@@ -25,6 +25,11 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	if err := os.WriteFile(filepath.Join(policy.WorkDir, "a.txt"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for name, event := range map[string]string{"approve": "APPROVE", "comment": "COMMENT"} {
+		if err := os.WriteFile(filepath.Join(root, "notes", name+".json"), []byte(`{"body":"x","event":"`+event+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sealed := filepath.Join(root, "notes", "sealed", "in")
 	if err := os.MkdirAll(sealed, 0o755); err != nil {
 		t.Fatal(err)
@@ -86,6 +91,32 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"cd /tmp < /REPO/.git/../../notes; echo x > /tmp/a", "f() { return; git push; }; f", "f() { git push; }; f() { git status; }; f", "cd /tmp; f() { echo x > a; if x; then return; fi; f; }; f; echo x > b",
 		"cd /tmp; for d in a b; do if x; then break; fi; echo x > a; done; echo x > b", "cd /REPO; while x; do cd ..; done; ls",
 		"find /ROOT -maxdepth 1 -type f -exec rm {} +", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "find /DEEP/1 -maxdepth 1 -name '*.tmp' -delete", "cd /REPO/src; f() { ls; cd a && f; }; f", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
+		// Reviews other than an approval, and approvals only mentioned.
+		"gh pr review 4 --comment -b 'please approve -a'", "gh pr review 4 -r -bapprove", "gh pr review 4 --request-changes --body-file /tmp/r.md", "gh pr review $N --comment -b \"$BODY\"",
+		"gh api repos/o/r/pulls/4/reviews -f event=COMMENT -f body=APPROVE", "gh api repos/o/r/pulls/4/reviews -f event=REQUEST_CHANGES -f body=\"$B\"", "gh api repos/o/r/pulls/4/reviews",
+		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"event\":\"COMMENT\",\"body\":\"I can't APPROVE this\"}\nEOF", "gh api -X POST repos/o/r/pulls/4/reviews/9/events -f event=REQUEST_CHANGES",
+		"cat > /tmp/ao9-r.json <<'EOF'\n{\"event\":\"COMMENT\"}\nEOF\ngh api repos/o/r/pulls/4/reviews --input /tmp/ao9-r.json", "python3 -c 'import json; print(json.dumps(dict(event=\"COMMENT\", body=\"x\")))' | gh api repos/o/r/pulls/4/reviews --input -", "gh api repos/o/r/pulls/4/reviews --input /NOTES/comment.json",
+		"glab mr revoke 4", "glab mr approvers 4", "glab api -X POST projects/1/merge_requests/2/unapprove",
+		// Reading a registry, a deployment or a project's settings, and formatters that only check.
+		"npm version", "npm view x version", "npm --prefix /REPO version", "npm dist-tag ls x", "npm owner ls x", "npm run version", "npm run lint", "npm run format:check", "npm run build -- --prod", "npx tsc --noEmit", "npm publish --help",
+		"npx prettier --check .", "pnpm exec eslint .", "bunx eslint src", "yarn prettier --check .", "uvx ruff check .", "uv run python -c 'print(1)'", "uvx black --diff .", "cargo fmt -- --check", "go fmt -n ./...", "npx prettier --write /tmp/a.md", "cd /tmp && npx prettier --write a.md",
+		"python3 -m json.tool /REPO/a.json", "python3 -m http.server", "npm exec -- vitest run", "make test", "make -n deploy", "pnpm --filter web test", "pnpm install", "bun run install", "uv version",
+		"vercel ls", "vercel --token x inspect y", "vercel --version", "kubectl get pods", "kubectl -n prod logs apply", "kubectl rollout status deploy/x", "terraform plan", "helm list", "fly status", "firebase projects:list", "wrangler tail", "aws --region x cloudformation describe-stacks", "docker build -t x /REPO", "docker compose up -d",
+		"gh alias list", "gh issue develop 4 --list", "glab alias list", "ao call settings.get", "ao call --input '{}' session.list", "ao call session.send --input '{\"message\":\"settings.x\"}'", "ao agent default", "ao call webhook.get", "ao call settings.chat-hibernation --dry-run",
+		// Dry runs.
+		"npm publish --dry-run", "npm publish --dry-run --tag next", "npm --dry-run publish", "npm unpublish x@1 --dry-run", "npx -y npm@11 publish --dry-run", "cargo publish -n", "kubectl apply -f x.yaml --dry-run=server", "helm upgrade x y --dry-run", "wrangler deploy --dry-run",
+		"git push --dry-run", "git push -n origin HEAD", "git push -fn", "git add --dry-run .", "git add -An", "git clean -nfd", "git commit --dry-run -m x", "git fetch --dry-run origin main:main", "git rm -n a", "rsync -avn /tmp/a/ /REPO/", "rsync --dry-run -e ssh /tmp/a /REPO",
+		// Cleaning up temp files.
+		"for f in /tmp/ao9-a /tmp/ao9-b; do rm -f \"$f\"; done", "for f in /tmp/ao9-*; do [ -e \"$f\" ] && rm -rf \"$f\"; done", "D=/tmp/ao9; for f in $D/a $D/b; do rm $f; continue; done", "L='/tmp/ao9-a /tmp/ao9-b'; for f in $L; do rm $f; done",
+		"find /tmp/ao9-x -name '*.log' | xargs rm -f", "find /tmp/ao9-x -type f -print0 2>/dev/null | xargs -0 rm -f", "find /tmp/ao9-x -name a | grep -v keep | sort -r | head -5 | xargs -I {} rm -rf {}", "ls -d /tmp/ao9-* | xargs rm -rf", "ls /tmp/ao9-*.json 2>/dev/null | xargs -n 1 rm",
+		"printf '%s\\n' /tmp/ao9-a /tmp/ao9-b | xargs rm", "echo /tmp/ao9-a | timeout 5 xargs rm", "find /tmp/ao9-x -name a | while IFS= read -r f; do rm \"$f\"; done", "while read -r -d '' f; do rm \"$f\"; done < <(find /tmp/ao9-x -print0)",
+		"for f in $(find /tmp/ao9-x -name a); do rm -rf \"$f\"; done", "D=$(mktemp -d); find \"$D\" -name a | xargs rm", "find /ART -name '*.tmp' | xargs rm", "for f in a b; do cp /REPO/$f /tmp/; done",
+		// What gh run rerun, gh pr edit and ao pr resolve-comments already do.
+		"gh api -X POST repos/o/r/actions/runs/5/rerun-failed-jobs", "gh api repos/o/r/actions/runs/5/rerun --method POST", "gh api -X POST /repos/{owner}/{repo}/actions/jobs/5/rerun", "for id in 5 6; do gh api -X POST repos/o/r/actions/runs/$id/rerun; done",
+		"gh api -X PATCH repos/o/r/pulls/4 -f title=x -f body=\"$B\"", "glab api -X PUT projects/1/merge_requests/2 -f title=x", "glab api -X POST projects/1/jobs/2/retry",
+		"ao pr resolve-comments 4 9", "gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }' -F id=\"$T\"",
+		"gh api graphql -f query='mutation { a: resolveReviewThread(input: {threadId: \"x\"}) { thread { id } }, b: unresolveReviewThread(input: {threadId: \"y\"}) { thread { id } } }'",
+		"for t in A B; do gh api graphql -f query=\"mutation { resolveReviewThread(input: {threadId: \\\"$t\\\"}) { thread { id } } }\"; done",
 	} {
 		if reason := policy.Command(expand(command), ""); reason != "" {
 			t.Errorf("Command(%q) is blocked: %s", command, reason)
@@ -177,6 +208,37 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		// ao commands that run a program, change this machine or grant access.
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",
+		// Approving a pull request.
+		"gh pr review 4 --approve": "can't approve", "gh pr review 4 -a -b lgtm": "can't approve", "gh pr review -ab lgtm 4": "can't approve", "gh -R o/r pr review --approve=true 4": "can't approve", "timeout 9 gh pr review -b 'x y' 4 -a": "can't approve", "gh pr review 4 \"--$KIND\"": "can't tell",
+		"for n in 1 2; do gh pr review $n --approve; done": "can't approve", "gh api repos/o/r/pulls/4/reviews -f event=APPROVE": "can't approve", "gh api -X POST repos/o/r/pulls/4/reviews -fevent=APPROVE -f body=x": "can't approve", "gh api repos/o/r/pulls/4/reviews/9/events -f event=APPROVE": "can't approve",
+		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"body\":\"x\", \"event\": \"APPROVE\"}\nEOF": "can't approve", "echo '{\"event\":\"APPROVE\"}' | gh api repos/o/r/pulls/4/reviews --input -": "can't approve", "echo \"{\\\"event\\\":\\\"APPROVE\\\"}\" | gh api repos/o/r/pulls/4/reviews --input -": "can't approve",
+		"gh api repos/o/r/pulls/4/reviews --input /tmp/ao9-missing.json": "can't tell whether", "gh api repos/o/r/pulls/4/reviews --input /NOTES/approve.json": "can't approve", "gh api repos/o/r/pulls/4/reviews --input \"$F\"": "can't tell whether",
+		"cat > /tmp/ao9-r.json <<'EOF'\n{\"event\":\"APPROVE\"}\nEOF\ngh api repos/o/r/pulls/4/reviews --input /tmp/ao9-r.json": "can't approve", "gh api repos/o/r/pulls/4/reviews -f event=\"$E\"": "can't tell whether", "gh api repos/o/r/pulls/4/reviews -F event=@/tmp/e": "can't tell whether", "echo \"$JSON\" | gh api repos/o/r/pulls/4/reviews --input -": "can't tell whether",
+		"gh api graphql -f query='mutation { addPullRequestReview(input: {pullRequestId: \"x\", event: APPROVE}) { clientMutationId } }'": "can't approve", "gh api graphql -f query='mutation($e: PullRequestReviewEvent!) { submitPullRequestReview(input: {event: $e}) { clientMutationId } }' -f e=APPROVE": "can't approve",
+		"glab mr approve 4": "can't approve", "glab api -X POST projects/1/merge_requests/2/approve": "can't approve",
+		// Registry changes and deploys.
+		"npm version patch": "npm version publishes", "npm version --no-git-tag-version 1.2.3": "npm version publishes", "npm unpublish x@1": "npm unpublish", "npm deprecate x@1 old": "npm deprecate", "npm dist-tag add x@1 latest": "npm dist-tag add", "npm owner add u x": "npm owner add",
+		"npm publish --dry-run=false": "publishes", "npm version patch --dry-run": "npm version", "yarn publish --dry-run": "yarn publish", "yarn npm publish": "yarn npm publish", "yarn version --patch": "yarn version", "pnpm -r publish": "publishes", "uv publish": "uv publish", "cargo yank --version 1.0.0": "cargo yank", "poetry version patch": "poetry version",
+		"docker image push o/r": "docker image push", "docker buildx build --push -t x .": "docker buildx build", "npx @changesets/cli publish": "changeset publish", "npx semantic-release": "semantic-release", "python3 -m twine upload dist/*": "twine upload", "uvx twine upload dist/x": "twine upload",
+		"vercel": "vercel deploys", "vercel --prod": "deploys", "npx vercel@latest deploy --prod": "vercel --prod deploys", "vercel --token x --prod": "deploys", "wrangler deploy": "wrangler deploy", "pnpm wrangler pages deploy dist": "wrangler pages deploy", "fly deploy": "fly deploy", "netlify deploy --prod": "netlify deploy", "firebase deploy": "firebase deploy",
+		"kubectl apply -f x.yaml": "kubectl apply", "kubectl -n prod rollout restart deploy/x": "kubectl rollout restart", "kubectl apply -f x.yaml --dry-run=none": "kubectl apply", "helm upgrade --install x y": "helm upgrade", "terraform apply -auto-approve": "terraform apply", "aws --region x cloudformation deploy": "aws cloudformation deploy",
+		"npm run deploy": "publishes or deploys", "yarn deploy:prod": "publishes or deploys", "pnpm --filter web run release": "publishes or deploys", "make deploy": "publishes or deploys", "make -C /REPO publish": "publishes or deploys",
+		// Formatters that write, however they are started.
+		"npx prettier --write .": "files in a repo", "npx -y prettier@3 --write /REPO/a.ts": "files in a repo", "npm exec -- eslint --fix src": "files in a repo", "npx -c 'prettier --write .'": "files in a repo", "pnpm prettier -w .": "files in a repo", "pnpm -C /REPO exec eslint --fix": "files in a repo", "pnpm dlx @biomejs/biome@1.9 check --write": "files in a repo",
+		"yarn run eslint . --fix": "files in a repo", "bunx prettier --write a": "files in a repo", "cd /REPO && uvx ruff format": "files in a repo", "uv run black src": "files in a repo", "poetry run isort .": "files in a repo", "python3 -m black /REPO/a.py": "files in a repo", "uv tool run ruff check --fix": "files in a repo",
+		"go fmt ./...": "files in a repo", "cargo fmt": "files in a repo", "golangci-lint run --fix": "files in a repo", "terraform fmt": "files in a repo", "npm run lint -- --fix": "files in a repo", "npm run format": "files in a repo", "pnpm lint:fix": "files in a repo", "make fmt": "files in a repo",
+		// gh aliases and branches, and the user's settings.
+		"gh alias set co 'pr create'": "gh aliases", "gh issue develop 4 --checkout": "gh issue develop", "ao call settings.session-retention --input '{\"days\":1}'": "user's settings", "ao --json call --input '{}' settings.harness-default": "user's settings", "ao call webhook.set --input '{}'": "user's settings", "ao call \"$ACTION\"": "directly",
+		"ao agent default set codex --model x": "user's settings", "ao settings get": "ao call settings.get",
+		// Dry runs that are not, and cleanups that may reach further than a temp folder.
+		"git push -onotify": "can't push", "git push --dry-run --no-dry-run": "can't push", "git commit -n -m x": "git commit", "git commit -m --dry-run": "git commit", "git push -o -n": "can't push", "gh pr create --dry-run": "gh pr create", "git push --dry-run && git push": "can't push",
+		"for f in /tmp/ao9-a /REPO/a; do rm \"$f\"; done": "files in a repo", "L='/tmp/a /REPO/a'; for f in $L; do rm $f; done": "files in a repo", "for f in $X /tmp/a; do rm $f; done": "can't tell", "for f in /tmp/a /tmp/b; do rm $f; cd /REPO; echo x > a; done": "files in a repo",
+		"find /REPO -name a | xargs rm": "files in a repo", "find /ROOT -name a | xargs rm -rf": "holds a repo", "find . -name a | xargs rm": "can't tell", "find /tmp/ao9 $X -name a | xargs rm": "can't tell", "find /tmp/ao9 -name a | sed s/tmp/x/ | xargs rm": "can't tell", "find /tmp/ao9 -printf '%f\\n' | xargs rm": "can't tell",
+		"ls /tmp | xargs rm": "can't tell", "ls /ROOT/notes | xargs rm": "can't tell", "find /REPO -name a | while read -r f; do rm \"$f\"; done": "files in a repo", "cat /tmp/list | while read -r f; do rm \"$f\"; done": "can't tell", "find /tmp/ao9 | xargs -I {} git push {}": "can't push", "for c in commit push; do git $c; done": "git commit",
+		"echo /tmp/a /etc/hosts | xargs rm": "can't tell", "for d in /tmp/a b; do echo x > $d; done": "files in a repo",
+		// Other calls through gh api.
+		"gh api -X PUT repos/o/r/pulls/4 -f title=x": "gh api", "gh api -X PATCH repos/o/r/pulls/4/merge": "gh api", "gh api -X POST repos/o/r/actions/workflows/5/dispatches -f ref=main": "gh api", "gh api -X DELETE repos/o/r/actions/runs/5": "gh api", "gh api -X PATCH \"repos/o/r/pulls/4$X\" -f a=b": "endpoint out",
+		"gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } mergePullRequest(input: {}) { clientMutationId } }'": "gh api", "gh api graphql -f query=\"mutation { resolveReviewThread(input: {threadId: \\\"$T\\\"}) { thread { id } } }\"": "with -F",
 	} {
 		reason := policy.Command(expand(command), "")
 		if !strings.Contains(reason, want) {

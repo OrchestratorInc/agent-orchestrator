@@ -48,6 +48,7 @@ func (p Policy) Command(command, dir string) string {
 		dir = p.WorkDir
 	}
 	s := newScan(p, dir)
+	s.whole = command
 	s.source(command)
 	s.finish()
 	return s.reason
@@ -210,17 +211,18 @@ func (s *scan) source(command string) (failed state, sure bool) {
 func (s *scan) reads(r *syntax.Redirect) {
 	switch r.Op {
 	case syntax.Hdoc, syntax.DashHdoc:
-		if s.input = ""; r.Hdoc != nil {
+		if s.input, s.listed = "", nil; r.Hdoc != nil {
 			s.input = s.render(r.Hdoc)
 		}
 	case syntax.WordHdoc:
+		s.listed = nil
 		if text := s.word(r.Word); text.known {
 			s.input = text.text
 		} else {
 			s.input = s.render(r.Word)
 		}
 	case syntax.RdrIn:
-		s.input = ""
+		s.input, s.listed = "", s.substituted(r.Word)
 	}
 }
 
@@ -282,7 +284,9 @@ func (s *scan) word(word *syntax.Word) value {
 		}
 		if quoted, ok := part.(*syntax.DblQuoted); ok {
 			for _, inner := range quoted.Parts {
-				if !add(inner) {
+				if lit, ok := inner.(*syntax.Lit); ok {
+					b.WriteString(quotedEscapes.Replace(lit.Value))
+				} else if !add(inner) {
 					return value{text: b.String()}
 				}
 			}
@@ -353,6 +357,9 @@ func lookedUp(words []*syntax.Word) string {
 	}
 	return filepath.Join(dir, name)
 }
+
+// quotedEscapes are the only escapes the shell reads in double quotes.
+var quotedEscapes = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`", "\\\n", "")
 
 func unescape(text string) string {
 	if !strings.Contains(text, `\`) {
@@ -522,6 +529,19 @@ func (g grammar) read(args []value) (given []option, rest []value) {
 	return given, nil
 }
 
+// all is every option in args, also those after an operand.
+func (g grammar) all(args []value) (given []option) {
+	for len(args) > 0 {
+		if args[0].text == "--" {
+			return given
+		}
+		more, rest := g.read(args)
+		given = append(given, more...)
+		args = rest[min(1, len(rest)):]
+	}
+	return given
+}
+
 // wrapped splits a wrapper's arguments into its options and the command it runs.
 func (g grammar) wrapped(args []value) (given []option, command []value) {
 	counted := !g.count
@@ -578,10 +598,8 @@ func (s *scan) wrapper(name string, args []value) {
 		return
 	}
 	if name == "xargs" {
-		s.input = ""
-		if len(inner) > 0 {
-			inner = append(slices.Clone(inner), value{}) // read from its input
-		}
+		s.xargs(given, inner)
+		return
 	}
 	s.call(inner)
 }
@@ -638,14 +656,10 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 		s.git(rest)
 	case "gh", "glab":
 		s.forge(name, rest)
-	case "npm", "pnpm", "yarn", "bun", "cargo", "gem", "poetry", "twine", "docker", "podman":
-		if action := publishes(rest); action != "" {
-			s.block(name + " " + action + " publishes, which an orchestrator can't do" + useWorker)
-		}
+	case "make", "gmake", "just":
+		s.makeTargets(name, rest)
 	default:
-		if writes, ok := fileWriters[name]; ok {
-			writes(s, rest)
-		}
+		s.named(name, rest)
 	}
 	return s.at.clone(), false
 }
@@ -663,21 +677,35 @@ func looksUp(args []value) bool {
 	return false
 }
 
-// publishes is the publishing action args name, or "". A word after a flag may be
-// the flag's value or the action, so both that word and the next one count.
-func publishes(args []value) string {
-	for i, a := range args {
-		if strings.HasPrefix(a.text, "-") {
-			continue
+// named checks a program by its name: publishing, deploying, running another
+// tool, formatting or writing files.
+func (s *scan) named(name string, args []value) {
+	if reason := published(name, args); reason != "" {
+		s.block(reason)
+		return
+	}
+	if _, ok := runners[name]; ok {
+		s.tool(name, args)
+		return
+	}
+	if name == "python" || name == "python3" {
+		if module := pythonModule(args); len(module) > 0 {
+			s.program(func(c *scan) { c.call(module) })
 		}
-		if slices.Contains([]string{"publish", "push", "upload"}, a.text) {
-			return a.text
-		}
-		if i == 0 || !strings.HasPrefix(args[i-1].text, "-") || strings.Contains(args[i-1].text, "=") {
-			return ""
+		return
+	}
+	if ops := operands(args); len(ops) > 0 {
+		if format, ok := subFormatters[name+" "+ops[0].text]; ok {
+			at := slices.Index(args, ops[0])
+			format(s, slices.Concat(args[:at], args[at+1:]))
+			return
 		}
 	}
-	return ""
+	if format, ok := formatters[name]; ok {
+		format(s, args)
+	} else if writes, ok := fileWriters[name]; ok {
+		writes(s, args)
+	}
 }
 
 func (s *scan) shell(name string, args []value) {
@@ -742,6 +770,10 @@ func (s *scan) ao(args []value) {
 			path = append(path, a.text)
 		}
 	}
+	if len(path) > 0 && path[0] == "settings" {
+		s.block("ao settings is not a command; read the settings with ao call settings.get")
+		return
+	}
 	if !Orchestrator.AOCommandAllowed(path...) {
 		s.block("ao " + strings.Join(path, " ") + " is not available to an orchestrator")
 		return
@@ -753,6 +785,10 @@ func (s *scan) ao(args []value) {
 				return
 			}
 		}
+	}
+	if reason := aoSettings(args); reason != "" {
+		s.block(reason)
+		return
 	}
 	s.outputFlags(args, "--output", "-o", "--out")
 }

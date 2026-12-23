@@ -15,6 +15,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -190,6 +191,19 @@ func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 		})
 		if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
 			t.Fatalf("%s: response = %#v, %v, want %s", tc.name, response, err, tc.want)
+		}
+	}
+}
+
+func TestACPOrchestratorCannotChangeSettingsThroughTheCallTool(t *testing.T) {
+	conv := &conversation{noFileEdits: true, workDir: "/repo"}
+	for action, blocked := range map[string]bool{"settings.session-retention": true, "settings.get": false, "session.list": false} {
+		reason := conv.blockedForOrchestrator(acpsdk.ToolCallUpdate{
+			Kind: acpsdk.Ptr(acpsdk.ToolKindOther), RawInput: map[string]any{"action": action},
+			Meta: map[string]any{"claudeCode": map[string]any{"toolName": "mcp__ao__call"}},
+		}, localshell.Policy{WorkDir: "/repo"})
+		if (reason != "") != blocked {
+			t.Errorf("%s: reason = %q, want blocked %v", action, reason, blocked)
 		}
 	}
 }

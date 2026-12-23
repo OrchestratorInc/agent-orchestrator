@@ -1,6 +1,7 @@
 package localshell
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -59,7 +60,7 @@ func (s *scan) git(args []value) {
 		s.block("name the git command directly")
 		return
 	}
-	if long(rest, "--help") || !s.gitWrites(sub.text, rest) {
+	if long(rest, "--help") || gitDryRun(sub.text, rest) || !s.gitWrites(sub.text, rest) {
 		return
 	}
 	if sub.text == "push" {
@@ -67,6 +68,29 @@ func (s *scan) git(args []value) {
 		return
 	}
 	s.block("git " + sub.text + " changes the repo, which an orchestrator can't do" + useWorker)
+}
+
+// gitDryRuns are the options that take a value, for each command that has a dry run.
+var gitDryRuns = map[string]grammar{
+	"add": {long: []string{"--chmod", "--pathspec-from-file"}}, "clean": {short: "e", long: []string{"--exclude"}}, "mv": {}, "rm": {long: []string{"--pathspec-from-file"}},
+	"commit": {short: "CFcmtSu", long: []string{"--author", "--cleanup", "--date", "--file", "--fixup", "--message", "--pathspec-from-file", "--reedit-message", "--reuse-message", "--squash", "--template", "--trailer"}},
+	"fetch":  {short: "jo", long: []string{"--deepen", "--depth", "--jobs", "--negotiation-tip", "--refmap", "--server-option", "--shallow-exclude", "--shallow-since", "--upload-pack"}},
+	"push":   {short: "o", long: []string{"--exec", "--push-option", "--receive-pack", "--repo"}},
+}
+
+// gitDryRun reports a command that only shows what it would do.
+func gitDryRun(sub string, args []value) bool {
+	options, ok := gitDryRuns[sub]
+	dry := false
+	for _, o := range options.all(args) {
+		switch {
+		case o.name == "--dry-run", o.name == "-n" && sub != "commit" && sub != "fetch":
+			dry = true
+		case o.name == "--no-dry-run":
+			dry = false
+		}
+	}
+	return ok && dry
 }
 
 func (s *scan) gitWrites(sub string, args []value) bool {
@@ -125,6 +149,8 @@ func (s *scan) gitWrites(sub string, args []value) bool {
 // ghWrites are the gh actions that change code, publish it, or change what a
 // repo is or trusts. Comments, reviews, issues and reruns are not here.
 var ghWrites = map[string][]string{
+	"alias":    {"delete", "import", "set"},
+	"issue":    {"develop"},
 	"pr":       {"checkout", "co", "create", "merge", "new", "revert", "update-branch"},
 	"repo":     {"archive", "autolink", "create", "delete", "deploy-key", "edit", "fork", "new", "rename", "sync", "unarchive"},
 	"release":  {"create", "delete", "delete-asset", "edit", "new", "upload"},
@@ -137,6 +163,7 @@ var ghWrites = map[string][]string{
 
 // glabWrites are the same for GitLab's glab.
 var glabWrites = map[string][]string{
+	"alias":        {"delete", "set"},
 	"mr":           {"accept", "checkout", "create", "create-for", "delete", "for", "merge", "new", "new-for", "rebase"},
 	"repo":         {"create", "delete", "fork", "mirror", "new", "prune", "publish", "transfer", "update"},
 	"release":      {"create", "delete", "new", "upload"},
@@ -155,6 +182,20 @@ var glabWrites = map[string][]string{
 // forgeAliases are the short names gh and glab come with.
 var forgeAliases = map[string][]string{
 	"gh co": {"pr", "checkout"}, "glab co": {"mr", "checkout"}, "glab pipe": {"ci"}, "glab pipeline": {"ci"}, "glab project": {"repo"},
+}
+
+const noApproval = "an orchestrator can't approve pull requests; it can comment or request changes, and the user approves"
+
+// approves reads the flags of gh pr review.
+func (s *scan) approves(args []value) bool {
+	for _, a := range args {
+		if !a.known && (a.text == "-" || a.text == "--") {
+			s.block("can't tell whether this approves the pull request; write the flag out")
+			return false
+		}
+	}
+	options := grammar{short: "FRb", long: []string{"--body", "--body-file", "--repo"}}
+	return slices.ContainsFunc(options.all(args), func(o option) bool { return o.name == "-a" || o.name == "--approve" })
 }
 
 // forge checks a gh or glab command.
@@ -188,10 +229,20 @@ func (s *scan) forge(name string, args []value) {
 		s.block("name the " + name + " command directly")
 		return
 	}
+	if (group.text == "pr" && action.text == "review" && s.approves(args)) || (name == "glab" && group.text == "mr" && action.text == "approve") {
+		s.block(noApproval)
+		return
+	}
+	if group.text == "issue" && action.text == "develop" && long(args, "-l", "--list") {
+		return
+	}
 	if slices.Contains(actions, action.text) {
 		reason := name + " " + group.text + " " + action.text + " changes or publishes a repo, which an orchestrator can't do" + useWorker
-		if name == "gh" && group.text == "pr" && action.text == "merge" {
+		switch {
+		case name == "gh" && group.text == "pr" && action.text == "merge":
 			reason = "merge pull requests with ao pr merge"
+		case group.text == "alias":
+			reason = "an orchestrator can't change " + name + " aliases; write the command out"
 		}
 		s.block(reason)
 		return
@@ -224,8 +275,112 @@ var ghDiscussion = regexp.MustCompile(`^/(notifications|repos/[^/]+/[^/]+/(issue
 	`pulls/comments/[^/]+|pulls/[^/]+/(comments|reviews|requested_reviewers)|releases/[^/]+/reactions))(/|$)`)
 
 // glabDiscussion is the same for GitLab.
-var glabDiscussion = regexp.MustCompile(`^/(todos|projects/[^/]+/(issues|labels|merge_requests/[^/]+/(approve|award_emoji|discussions|draft_notes|notes|unapprove)|` +
+var glabDiscussion = regexp.MustCompile(`^/(todos|projects/[^/]+/(issues|labels|merge_requests/[^/]+/(award_emoji|discussions|draft_notes|notes|unapprove)|` +
 	`repository/commits/[^/]+/(comments|discussions)))(/|$)`)
+
+// apiRoutes are the calls that do what an allowed gh or glab command does.
+var apiRoutes = map[string][]struct {
+	method string
+	route  *regexp.Regexp
+}{
+	"gh": {
+		{"POST", regexp.MustCompile(`^/repos/[^/]+/[^/]+/(actions/runs/[^/]+/(rerun|rerun-failed-jobs)|actions/jobs/[^/]+/rerun|check-(runs|suites)/[^/]+/rerequest)$`)},
+		{"PATCH", regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/[^/]+$`)},
+	},
+	"glab": {
+		{"POST", regexp.MustCompile(`^/projects/[^/]+/(jobs|pipelines)/[^/]+/retry$`)},
+		{"PUT", regexp.MustCompile(`^/projects/[^/]+/merge_requests/[^/]+$`)},
+	},
+}
+
+var (
+	ghReview     = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/[^/]+/reviews(/|$)`)
+	glabApproval = regexp.MustCompile(`^/projects/[^/]+/merge_requests/[^/]+/approve$`)
+	reviewEvent  = regexp.MustCompile(`\bevent["']?[\s:=,]+["']?(APPROVE|COMMENT|REQUEST_CHANGES)\b`)
+)
+
+// reviewApproves reports a review whose event is APPROVE, and says so when the
+// event can't be read. events are the event fields, input the file --input names.
+func (s *scan) reviewApproves(events []value, input value) bool {
+	if input.text != "" || !input.known {
+		events = append(events, s.inputEvent(input))
+	}
+	for _, event := range events {
+		if event.known && strings.EqualFold(event.text, "APPROVE") {
+			return true
+		}
+		if !event.known {
+			s.block("can't tell whether this review approves the pull request; write the event out with -f event=COMMENT, or in the JSON this command passes to --input")
+		}
+	}
+	return false
+}
+
+// inputEvent is the event of the review input holds: as the command writes it
+// out, or as it is in the file.
+func (s *scan) inputEvent(input value) value {
+	texts := []string{s.input, s.whole}
+	complete := input.text == "-" && s.input != "" && !strings.Contains(s.input, "unread_part")
+	if input.known && input.text != "-" {
+		for _, path := range s.paths(input.text) {
+			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxReview {
+				continue
+			}
+			if text, err := os.ReadFile(path); err == nil {
+				texts, complete = append(texts, string(text)), true
+			}
+		}
+	}
+	event := value{known: complete}
+	for _, text := range texts {
+		for _, found := range reviewEvent.FindAllStringSubmatch(text, -1) {
+			if event = (value{found[1], true}); event.text == "APPROVE" {
+				return event
+			}
+		}
+	}
+	return event
+}
+
+const maxReview = 1 << 20
+
+// resolvesThreads reports a GraphQL document whose only calls resolve or reopen
+// review threads.
+func resolvesThreads(query string) bool {
+	var fields strings.Builder
+	braces, parens, quoted := 0, 0, false
+	for i := 0; i < len(query); i++ {
+		switch c := query[i]; {
+		case quoted:
+			if c == '\\' {
+				i++
+			}
+			quoted = c != '"'
+		case c == '"':
+			quoted = true
+		case c == '#':
+			return false
+		case c == '(':
+			parens++
+		case c == ')':
+			parens--
+			fields.WriteByte(' ')
+		case c == '{':
+			braces++
+		case c == '}':
+			braces--
+			fields.WriteByte(' ')
+		case braces == 1 && parens == 0:
+			fields.WriteByte(c)
+		}
+	}
+	calls := strings.Fields(strings.ReplaceAll(graphQLAlias.ReplaceAllString(fields.String(), " "), ",", " "))
+	return braces == 0 && parens == 0 && len(calls) > 0 && !slices.ContainsFunc(calls, func(call string) bool {
+		return call != "resolveReviewThread" && call != "unresolveReviewThread"
+	})
+}
+
+var graphQLAlias = regexp.MustCompile(`\w+\s*:`)
 
 // graphQLRead matches a query document written out in the command.
 var graphQLRead = regexp.MustCompile(`^(\s|#[^\n]*\n)*(query\b|fragment\b|\{)`)
@@ -236,7 +391,8 @@ func (s *scan) forgeAPI(name string, args []value) {
 		discussion = glabDiscussion
 	}
 	method, body, mutation, reads, endpoint := "", false, false, false, ""
-	opaque := false
+	opaque, resolves, endpointKnown, input := false, false, false, value{known: true}
+	var events []value
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		mutation = mutation || strings.Contains(text, "mutation")
@@ -253,7 +409,7 @@ func (s *scan) forgeAPI(name string, args []value) {
 		if !strings.HasPrefix(text, "-") {
 			if text != "api" && endpoint == "" {
 				endpoint, _, _ = strings.Cut(strings.TrimPrefix(text, "https://api.github.com"), "?")
-				endpoint = "/" + strings.Trim(endpoint, "/")
+				endpoint, endpointKnown = "/"+strings.Trim(endpoint, "/"), args[i].known
 			}
 			continue
 		}
@@ -272,19 +428,42 @@ func (s *scan) forgeAPI(name string, args []value) {
 			}
 		case "-f", "-F", "--field", "--raw-field":
 			// -F reads a value that starts with @ from a file or stdin.
-			if query, ok := strings.CutPrefix(attached, "query="); ok {
-				reads = graphQLRead.MatchString(query)
+			key, text, _ := strings.Cut(attached, "=")
+			fromFile := strings.HasPrefix(text, "@") && (flag == "-F" || flag == "--field")
+			switch {
+			case key == "query":
+				reads, resolves = graphQLRead.MatchString(text), args[i].known && resolvesThreads(text)
+			case key == "event" || (!args[i].known && attached == key):
+				events = append(events, value{text, args[i].known && !fromFile})
 			}
 		case "--input":
-			opaque = true
+			opaque, input = true, value{strings.TrimPrefix(attached, "="), args[i].known && attached != ""}
 		}
 	}
 	switch {
 	case method == "GET" || method == "HEAD" || (method == "" && !body):
 	case endpoint == "/graphql" && !mutation && reads && !opaque:
-	case endpoint == "/graphql" && !mutation:
+	case endpoint == "/graphql" && resolves && !opaque:
+	case endpoint == "/graphql" && mutation && slices.ContainsFunc(args, func(a value) bool { return strings.Contains(a.text, "APPROVE") }):
+		s.block(noApproval)
+	case endpoint == "/graphql" && mutation:
+		s.block("this " + name + " api mutation can change a repo, which an orchestrator can't do; to resolve review threads the user asked you to resolve, " +
+			"write out only resolveReviewThread and pass the ids with -F")
+	case endpoint == "/graphql":
 		s.block("can't tell whether this GraphQL call only reads; write the query out with -f query='query { ... }'")
-	case discussion.MatchString(endpoint) && !strings.Contains(endpoint, ".."):
+	case strings.Contains(endpoint, ".."):
+		s.block("write the " + name + " api endpoint out without ..")
+	case name == "glab" && glabApproval.MatchString(endpoint), name == "gh" && ghReview.MatchString(endpoint) && s.reviewApproves(events, input):
+		s.block(noApproval)
+	case discussion.MatchString(endpoint):
+	case endpointKnown && slices.ContainsFunc(apiRoutes[name], func(r struct {
+		method string
+		route  *regexp.Regexp
+	}) bool {
+		return (method == r.method || (method == "" && r.method == "POST")) && r.route.MatchString(endpoint)
+	}):
+	case !endpointKnown:
+		s.block("can't tell what this " + name + " api call changes; write its endpoint out, or use a " + name + " command instead")
 	default:
 		s.block("this " + name + " api call can change a repo, which an orchestrator can't do" + useWorker)
 	}

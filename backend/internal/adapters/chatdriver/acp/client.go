@@ -264,6 +264,10 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 // blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
 // An edit or a command whose target cannot be read is blocked too.
 func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy localshell.Policy) string {
+	if stringField(nestedMap(call.Meta, "claudeCode"), "toolName") == "mcp__ao__call" {
+		input, _ := call.RawInput.(map[string]any)
+		return localshell.Action(stringField(input, "action"))
+	}
 	edits, kind := changesFiles(call.Kind), pointerValue(call.Kind)
 	if edits || kind == "" {
 		paths := editTargetPaths(call)

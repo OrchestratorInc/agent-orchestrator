@@ -3,7 +3,12 @@
 // desktop CLI's ao commands it may run.
 package localshell
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+import (
+	"slices"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+)
 
 // Orchestrator holds the ao commands of a local orchestrator.
 var Orchestrator = orchestratorshell.New(aoCommands)
@@ -58,4 +63,36 @@ var aoBrowserCommands = []string{
 	"act", "check", "click", "console", "dblclick", "devtools", "dialog", "drag", "errors", "fill", "fill-secret", "focus",
 	"frame", "get", "highlight", "hover", "login", "network", "open", "press", "screenshot", "scroll", "scrollintoview",
 	"select", "snapshot", "status", "tab", "tabs", "target", "type", "uncheck", "unhighlight", "wait",
+}
+
+// Action says why an orchestrator may not run the catalog action id (ao call), or "".
+func Action(id string) string {
+	changes := strings.HasPrefix(id, "settings.") && id != "settings.get"
+	if !changes && !slices.Contains([]string{"account.set-default", "repo-setup.apply", "repo-setup.apply-stream", "webhook.delete", "webhook.set"}, id) {
+		return ""
+	}
+	return id + " changes the user's settings, which an orchestrator can't do; tell the user what to change and link them to ao://settings"
+}
+
+// aoSettings says why an ao command that changes settings may not run, or "".
+func aoSettings(args []value) string {
+	ops := operands(args, "--input", "--host", "--org")
+	if len(ops) < 2 {
+		return ""
+	}
+	switch ops[0].text {
+	case "call":
+		if !ops[1].known {
+			return "name the ao call action directly"
+		}
+		if dryRun("ao", args) {
+			return ""
+		}
+		return Action(ops[1].text)
+	case "agent":
+		if ops[1].text == "default" && len(ops) > 2 && !long(args, "--help", "-h") {
+			return "ao agent default " + ops[2].text + " changes the user's settings, which an orchestrator can't do; tell the user what to change and link them to ao://settings"
+		}
+	}
+	return ""
 }

@@ -20,7 +20,7 @@ routines for anything recurring.
 | `cloud` | Check this computer's strain (`advise`) and ask the app to suggest Orchestrator Cloud (`suggest`) | Before starting several workers or one long task, as your instructions describe | [commands/cloud.md](commands/cloud.md) |
 | `browser`, `preview` | Look at or interact with a page in the Browser panel the user sees, or open a URL or file there | Checking a worker's result yourself, or showing the user a page | [commands/browser.md](commands/browser.md) ([commands/browser-remote.md](commands/browser-remote.md) on a remote host), [commands/preview.md](commands/preview.md) |
 | `computer` | List and call this session's desktop tools, when computer use is on | Looking at or operating a native app the user asks about | [commands/cua.md](commands/cua.md) |
-| `pr` | Merge a worker's PR | Only when the user explicitly asks and your rules allow it | `ao pr merge --help` |
+| `pr` | Merge a worker's PR (`merge`), or resolve its review threads (`resolve-comments`) | Only when the user explicitly asks and your rules allow it. This holds for resolving threads through `gh` too: otherwise leave them to the worker that fixed them. You can't approve a PR on GitHub; the user does | `ao pr merge --help`, `ao pr resolve-comments --help` |
 | `render`, `media` | Show a page, photo or video inline in chat | Answering with a chart, table, mockup or screenshot | [commands/render.md](commands/render.md), [commands/media.md](commands/media.md) |
 
 ## Conventions
