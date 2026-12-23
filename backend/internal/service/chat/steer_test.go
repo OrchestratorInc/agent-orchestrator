@@ -1055,8 +1055,8 @@ func TestPromoteQueuedTurnWithNothingRunningSendsAUserAuthoredAutomationItem(t *
 	}
 }
 
-// If the drain fails the selected message instead of sending it, Send now
-// reports that rather than success.
+// A selected message that cannot be sent fails on its own: Send now reports it,
+// and the message behind it stays held instead of going in its place.
 func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *testing.T) {
 	var changed *changedExcerptStore
 	provider := newSteerRecorder()
@@ -1091,6 +1091,7 @@ func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *
 		ConversationID: h.ctrl.ConversationID(), MessageID: source.ID,
 		Revision: source.Revision, Text: "Selected source",
 	}}})
+	behind := send(ports.ChatUserMessage{Text: "still valid"})
 	changed.changed.Store(true)
 	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 		ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateFailed})
@@ -1108,6 +1109,42 @@ func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *
 	})
 	if got := provider.sentTexts(); len(got) != 2 {
 		t.Fatalf("provider received %v, want only seed and active", got)
+	}
+	assertTurnStaysQueued(t, h, "still valid")
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, behind.ID); err != nil {
+		t.Fatalf("send the message behind it: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 3 || got[2] != "still valid" {
+		t.Fatalf("provider received %v, want the message behind it once it is chosen", got)
+	}
+}
+
+// Starting an idle queue is an ordinary send, so an agent that cannot steer can
+// do it. Into a running turn it is still refused.
+func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
+	h, provider := steerHarness(t)
+	provider.setCapabilities(productionCaps())
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "no steering here", ClientMessageID: "queued-no-steer", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
+		t.Fatalf("promotion into the running turn = %v, want ErrSteerUnsupported", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "no steering here" {
+		t.Fatalf("provider received %v, want the queued message as the next turn", got)
+	}
+	if calls := provider.steers(); len(calls) != 0 {
+		t.Fatalf("provider steers = %+v, want none", calls)
 	}
 }
 

@@ -265,9 +265,6 @@ func (s *Service) PromoteQueuedTurn(
 	if err != nil {
 		return PromoteQueuedTurnResult{}, err
 	}
-	if _, ok := controller.steerer(); !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	return controller.PromoteQueuedTurn(ctx, turnID)
 }
 
@@ -281,15 +278,12 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 
 // PromoteQueuedTurn reserves a durable queue item, asks the provider to absorb
 // it, then records the destination and retires the source as one store operation.
-// With no turn running it sends the item as the next turn instead.
+// With no turn running it sends the item as the next turn instead, which an
+// agent that cannot steer supports too.
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
 ) (PromoteQueuedTurnResult, error) {
-	steerer, ok := c.steerer()
-	if !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.handoffActive() {
@@ -315,6 +309,10 @@ func (c *Controller) PromoteQueuedTurn(
 		return c.startQueueLocked(ctx, turnID)
 	}
 
+	steerer, ok := c.steerer()
+	if !ok {
+		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
+	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
@@ -420,6 +418,17 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	if next.Origin != domain.MessageOriginHuman && !next.AuthoredByUser {
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
+	// A drain skips a message it cannot send and starts the next one. The user chose
+	// this one, so check it while the queue is still held.
+	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
+		if _, invalid := invalidBatchTurn(err); !invalid {
+			return PromoteQueuedTurnResult{}, err
+		}
+		if settleErr := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			return PromoteQueuedTurnResult{}, settleErr
+		}
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+	}
 	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
 		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
 	}
@@ -434,8 +443,7 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	case domain.TurnStateQueued:
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
 	case domain.TurnStateFailed, domain.TurnStateCancelled:
-		// The drain settled this message instead of sending it, for example
-		// because its excerpt went stale, and may have sent the next one.
+		// The drain settled this message instead of sending it.
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)
 	}
 	return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
