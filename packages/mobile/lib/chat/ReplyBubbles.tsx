@@ -42,9 +42,9 @@ export function ReplyBubbles({ text, streaming, selectionSource }: { text: strin
 }
 
 /** One bubble on the orchestrator's side, for what is not a plain reply. A list `fills` it: in a box as wide as its text, its lines wrap past the box. */
-export function ReplyBubble({ children, fills = false }: { children: ReactNode; fills?: boolean }) {
+export function ReplyBubble({ children, fills = false, widest = Infinity }: { children: ReactNode; fills?: boolean; widest?: number }) {
 	const styles = useThemedStyles(makeStyles);
-	const width = useReplyBubbleWidth();
+	const width = Math.min(useReplyBubbleWidth(), widest);
 	return <View style={[styles.bubble, fills ? { width, maxWidth: "100%" } : { maxWidth: width }]}>{children}</View>;
 }
 

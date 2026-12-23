@@ -93,7 +93,7 @@ export function OrchestratorQuestionCard({ activity, harness, superseded, onReso
 	};
 
 	return (
-		<ReplyBubble fills>
+		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question" style={styles.card}>
 				<ChatMarkdown text={question.prompt} streaming={false} />
 				<View accessibilityRole={question.multi ? undefined : "radiogroup"} style={styles.options}>
@@ -153,7 +153,7 @@ function AnsweredQuestions({ questions, answers, ending, open = false, action, p
 	const { picked, written } = answersTo(question, answers);
 	const left = !open && !picked.length && !written.length ? (answers ? "Skipped" : ending) : undefined;
 	return (
-		<ReplyBubble fills>
+		<ReplyBubble fills widest={CARD_WIDTH}>
 			<View testID="orchestrator-question-answered" style={styles.card}>
 				<ChatMarkdown text={question.prompt} streaming={false} />
 				{left ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.label, styles.muted]}>{left}</Text> : (
@@ -303,6 +303,8 @@ function CardAction({ label, primary = false, disabled, sending = false, onPress
 	);
 }
 
+/** Past this the options read as bars, not choices (the desktop's cap). */
+const CARD_WIDTH = 560;
 const ACTION_HEIGHT = 36;
 const ACTION_SLOP = { top: (touchTarget - ACTION_HEIGHT) / 2, bottom: (touchTarget - ACTION_HEIGHT) / 2 };
 const SEND_DISC = 30;
