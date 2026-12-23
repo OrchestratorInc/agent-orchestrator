@@ -249,7 +249,8 @@ func (p *Provider) makeEmulator(ctx context.Context, spec ports.DeviceSpec, made
 		return ports.MadeDevice{}, err
 	}
 	made.Token = token
-	base := strings.Trim(notAVDName.ReplaceAllString(strings.ReplaceAll(spec.Model, " ", "_")+"_"+owner, "-"), "-")
+	name := notAVDName.ReplaceAllString(strings.ReplaceAll(spec.Model, " ", "_")+"_"+owner, "-")
+	base := strings.Trim(strings.ReplaceAll(name, "..", "-"), "-")
 	made.ID = base
 	for n := 2; avdExists(made.ID); n++ {
 		made.ID = base + "_" + strconv.Itoa(n)

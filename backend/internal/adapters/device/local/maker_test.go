@@ -252,6 +252,10 @@ func TestMakeAndroidWritesCode(t *testing.T) {
 	if err != nil || second.ID != "Pixel_9_proj-7_2" || second.Token == made.Token {
 		t.Fatalf("second %+v, %v", second, err)
 	}
+	outside, err := p.MakeDevice(context.Background(), pixelSpec, "../../7")
+	if err != nil || strings.Contains(outside.ID, "..") || filepath.Dir(avdDir(outside.ID)) != filepath.Clean(avdHome()) {
+		t.Fatalf("made %+v, %v, want it in %s", outside, err, avdHome())
+	}
 	if err := p.DeleteMade(context.Background(), made); err != nil {
 		t.Fatal(err)
 	}
