@@ -21,7 +21,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { useParsedDiff } from "../hooks/useParsedDiff";
 import { useDiffHighlight } from "../hooks/useDiffHighlight";
-import { isImeEscape } from "../lib/ime-escape";
+import { isStrayEscape } from "../lib/ime-escape";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -858,7 +858,7 @@ function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: F
 					}}
 					onKeyDown={(event) => {
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-						if (isImeEscape(event.nativeEvent)) {
+						if (isStrayEscape(event.nativeEvent)) {
 							event.preventDefault();
 							event.stopPropagation();
 						} else if (event.key === "Escape") {

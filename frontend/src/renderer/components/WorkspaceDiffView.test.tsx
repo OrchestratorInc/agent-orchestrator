@@ -306,6 +306,8 @@ describe("ReviewDiffBody", () => {
 
 		expect(escapeAt(ended.timeStamp - 1)).toBe(false);
 		expect(model.cancel).not.toHaveBeenCalled();
+		fireEvent.keyDown(textarea, { key: "Escape", repeat: true });
+		expect(model.cancel).not.toHaveBeenCalled();
 		escapeAt(ended.timeStamp + 1);
 		expect(model.cancel).toHaveBeenCalledOnce();
 	});

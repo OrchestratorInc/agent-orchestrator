@@ -139,6 +139,8 @@ describe("ArtifactNoteBox", () => {
 
 		expect(escapeAt(ended.timeStamp - 1)).toBe(false);
 		expect(onClose).not.toHaveBeenCalled();
+		fireEvent.keyDown(textbox, { key: "Escape", repeat: true });
+		expect(onClose).not.toHaveBeenCalled();
 		escapeAt(ended.timeStamp + 1);
 		expect(onClose).toHaveBeenCalledOnce();
 	});
