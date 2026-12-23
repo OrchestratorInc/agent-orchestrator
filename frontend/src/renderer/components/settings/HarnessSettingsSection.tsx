@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
+import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
@@ -49,6 +50,7 @@ export function HarnessSettingsSection({
 	const [selectedHostId, setSelectedHostId] = useState(hostId ?? LOCAL_HOST);
 	useEffect(() => setSelectedHostId(hostId ?? LOCAL_HOST), [hostId]);
 	const remoteOffline = selectedHostId !== LOCAL_HOST && !connected.includes(selectedHostId);
+	const loopbackReach = useLoopbackReach(selectedHostId !== LOCAL_HOST && !remoteOffline ? selectedHostId : undefined);
 	// An open harness page replaces the list, so its search and filters step aside.
 	const [detailOpen, setDetailOpen] = useState(false);
 	const showToolbar = !detailOpen;
@@ -86,7 +88,7 @@ export function HarnessSettingsSection({
 			{!cloudView && selectedHostId === LOCAL_HOST ? <HarnessAutoUpdateToggle /> : null}
 		</div>) : null}
 	>
-		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
+		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline && loopbackReach === false ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
 		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
 }

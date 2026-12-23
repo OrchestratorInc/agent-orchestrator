@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
+import { useConnectedHosts } from "../../hooks/useHostConnection";
 import { parsePairingLink } from "../../lib/pairing-payload";
 import { hostConnectionState, hostStatusText } from "../../lib/remote-host-offline";
 import { useShellMaybe } from "../../lib/shell-context";
@@ -22,9 +23,11 @@ import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-stor
 import { useUiStore } from "../../stores/ui-store";
 import { fitHostLabel } from "../../../../../packages/shared/hosts/host-label";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { GitHubIcon } from "../GitHubIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import { HostGitHubDialog } from "./HostGitHubDialog";
 import { fetchMobileStatus } from "./ConnectMobileContent";
 import { MobileDevicesSection } from "./MobileDevicesSection";
 import { SettingsRow } from "./SettingsRow";
@@ -115,6 +118,8 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
 	const [replacing, setReplacing] = useState<Replacement | null>(null);
+	const [gitHubHost, setGitHubHost] = useState<SavedHost | null>(null);
+	const connected = useConnectedHosts();
 	const [removeBusy, setRemoveBusy] = useState(false);
 	const [removeError, setRemoveError] = useState("");
 	const formRef = useRef<HTMLFormElement>(null);
@@ -316,6 +321,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 								{t("shell.newTask")}
 							</Button>
 						) : null}
+						{connected.includes(host.hostId) ? <Button aria-label={t("remote.github.setUp", { label: host.label })} onClick={() => setGitHubHost(host)} size="icon-sm" type="button" variant="quiet"><GitHubIcon className="size-icon-md" /></Button> : null}
 						<Button aria-label={t("remote.editHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
 							setEditing(host);
 							setLabel(host.label);
@@ -370,6 +376,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsSection>
 		</form>
 
+		{gitHubHost ? <HostGitHubDialog hostId={gitHubHost.hostId} label={gitHubHost.label} onClose={() => setGitHubHost(null)} /> : null}
 		<ConfirmDialog
 			confirmLabel={t("shell.update")}
 			description={t("remote.updateAppDescription")}

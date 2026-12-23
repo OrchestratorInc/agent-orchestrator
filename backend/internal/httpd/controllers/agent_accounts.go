@@ -128,7 +128,7 @@ func (c *AgentAccountsController) startLogin(w http.ResponseWriter, r *http.Requ
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	start, err := c.Svc.StartLogin(r.Context(), in.Provider, agentaccounts.LoginRequest{Method: in.Method, Secret: in.Secret, Name: in.Name})
+	start, err := c.Svc.StartLogin(signInContext(r), in.Provider, agentaccounts.LoginRequest{Method: in.Method, Secret: in.Secret, Name: in.Name})
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return
@@ -147,7 +147,7 @@ func (c *AgentAccountsController) signInAgain(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	start, err := c.Svc.StartSignInAgain(r.Context(), strings.TrimSpace(chi.URLParam(r, "accountId")), agentaccounts.LoginRequest{Method: in.Method, Secret: in.Secret})
+	start, err := c.Svc.StartSignInAgain(signInContext(r), strings.TrimSpace(chi.URLParam(r, "accountId")), agentaccounts.LoginRequest{Method: in.Method, Secret: in.Secret})
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return

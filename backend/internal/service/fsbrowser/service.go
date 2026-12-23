@@ -1,4 +1,4 @@
-// Package fsbrowser provides read-only directory listings for remote clients.
+// Package fsbrowser lists and creates directories for remote clients.
 package fsbrowser
 
 import (
@@ -89,4 +89,32 @@ func (*Service) List(ctx context.Context, path string) (Listing, error) {
 		out.Entries = append(out.Entries, Entry{Name: entry.Name(), Path: child, GitRepo: gitErr == nil})
 	}
 	return out, nil
+}
+
+// Create makes one new folder named name inside parent and returns its path.
+func (*Service) Create(ctx context.Context, parent, name string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(parent) {
+		return "", apierr.Invalid("FS_PATH_NOT_ABSOLUTE", "path must be absolute on the daemon host", nil)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\\\x00") || !filepath.IsLocal(name) {
+		return "", apierr.Invalid("FS_INVALID_NAME", "enter a folder name without slashes or a leading dot", nil)
+	}
+	path := filepath.Join(filepath.Clean(parent), name)
+	if err := os.Mkdir(path, 0o755); err != nil { //nolint:gosec // A project folder gets the same mode mkdir gives it.
+		switch {
+		case errors.Is(err, os.ErrExist):
+			return "", apierr.Conflict("FS_EXISTS", "a file or folder with that name already exists", nil)
+		case errors.Is(err, os.ErrNotExist):
+			return "", apierr.NotFound("FS_NOT_FOUND", "no such directory on the daemon host")
+		case errors.Is(err, os.ErrPermission):
+			return "", apierr.Forbidden("FS_FORBIDDEN", "the daemon may not write to that directory")
+		default:
+			return "", apierr.Invalid("FS_CREATE_FAILED", "the folder could not be created", nil)
+		}
+	}
+	return path, nil
 }

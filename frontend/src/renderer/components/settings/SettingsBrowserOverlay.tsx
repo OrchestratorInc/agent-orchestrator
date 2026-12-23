@@ -5,22 +5,27 @@ import { BrowserPanelView, useBrowserAnnotationQueue } from "../BrowserPanel";
 import { SessionBrowserPopOut } from "../SessionBrowserPopOut";
 import { Button } from "../ui/button";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { sessionUiKey } from "../../lib/hosts";
 
 // Settings can run login terminals without a selected session. This Browser
 // belongs to the Settings page, so opening a device link never stops the PTY.
 const SETTINGS_BROWSER_ID = "settings-login-browser";
 
-export const SettingsBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
+/** Opens a login link in the Settings Browser and returns how to close it. With a
+ * host, a page's localhost callback reaches that host instead of this computer. */
+export type OpenSettingsBrowser = (url: string, hostId?: string) => () => void;
+
+export const SettingsBrowserLinkContext = createContext<OpenSettingsBrowser | undefined>(undefined);
 
 export function SettingsBrowserOverlay({ request, onClose }: {
-	request: { id: number; url: string };
+	request: { id: number; url: string; hostId?: string };
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
 	const [topbarHost, setTopbarHost] = useState<HTMLDivElement | null>(null);
 	const overlayRoot = useRef<HTMLDivElement>(null);
 	const hasNativeBrowser = Boolean(window.ao?.browser);
-	const browserView = useBrowserView({ sessionId: `${SETTINGS_BROWSER_ID}:${request.id}`, active: true, poppedOut: true, transient: true });
+	const browserView = useBrowserView({ sessionId: sessionUiKey(`${SETTINGS_BROWSER_ID}:${request.id}`, request.hostId), active: true, poppedOut: true, transient: true });
 	const annotationQueue = useBrowserAnnotationQueue({});
 	useEffect(() => {
 		const root = overlayRoot.current;

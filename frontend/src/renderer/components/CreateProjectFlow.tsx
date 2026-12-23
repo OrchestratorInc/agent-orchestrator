@@ -1005,7 +1005,7 @@ export function CreateProjectFlow({
 				</>
 			)}
 			<ProjectImportDialog
-				remote={Boolean(hostId)}
+				hostId={hostId}
 				disabled={isBusy}
 				approvedActions={projectApprovedActions}
 				onBack={() => void reopenSourcePicker()}
@@ -2051,7 +2051,7 @@ function ProjectImportDialog({
 	disabled,
 	events,
 	githubRepository,
-	remote = false,
+	hostId,
 	onBack,
 	onChangeApprovedActions,
 	onChangeFolder,
@@ -2072,7 +2072,7 @@ function ProjectImportDialog({
 	disabled: boolean;
 	events: GitPreparationEvent[];
 	githubRepository: ProjectGitHubRepository | null;
-	remote?: boolean;
+	hostId?: string;
 	onBack: () => void;
 	onChangeApprovedActions: (actions: string[]) => void;
 	onChangeFolder: () => void;
@@ -2090,6 +2090,7 @@ function ProjectImportDialog({
 	validation: ImportValidationResult | null;
 }) {
 	const { t } = useTranslation();
+	const remote = Boolean(hostId);
 	const requiredActions = validation?.root.requiredActions ?? [];
 	const needsRemote = importNeedsRemoteSetup(requiredActions);
 	const githubOwner = githubRepository?.owner.trim() ?? "";
@@ -2238,8 +2239,8 @@ function ProjectImportDialog({
 								</span>
 							) : null}
 							{needsRemote ? (
-								<WithGitHubState>
-								{(gh) => (remote || !gh.needsSetup) ? (
+								<WithGitHubState hostId={hostId}>
+								{(gh) => !gh.needsSetup ? (
 								<div className="space-y-3 pt-1">
 										<div className="space-y-1.5">
 											<Label htmlFor="githubRepoOwner" className="text-label font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
@@ -2397,7 +2398,7 @@ function ProjectImportDialog({
 											/>
 										</div>
 								</div>
-								) : <GitHubSetupPanel onReady={() => setGitHubReadyNonce((nonce) => nonce + 1)} />}
+								) : <GitHubSetupPanel hostId={hostId} onReady={() => setGitHubReadyNonce((nonce) => nonce + 1)} />}
 								</WithGitHubState>
 							) : (
 									<div className="space-y-2 rounded-md border border-border/70 bg-background/40 p-3">

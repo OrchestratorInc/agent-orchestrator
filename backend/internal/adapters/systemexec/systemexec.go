@@ -60,6 +60,20 @@ func newAdapter(dataDir string, client *http.Client) Adapter {
 	}
 }
 
+// AddManagedToolsToPATH puts AO's own copies of tools last on this process's
+// PATH, which sessions inherit.
+func AddManagedToolsToPATH(dataDir string) error {
+	dir := filepath.Join(dataDir, "bin", ports.ManagedToolsDir)
+	path := os.Getenv("PATH")
+	if slices.Contains(filepath.SplitList(path), dir) {
+		return nil
+	}
+	if path != "" {
+		path += string(os.PathListSeparator)
+	}
+	return os.Setenv("PATH", path+dir)
+}
+
 // LookPath resolves file against the daemon process PATH.
 func (Adapter) LookPath(file string) (string, error) {
 	return exec.LookPath(file)
