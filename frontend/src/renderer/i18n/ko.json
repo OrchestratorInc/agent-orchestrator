@@ -370,6 +370,7 @@
 	"scriptRun.announce.failed": "{{phase}} 단계 {{step}} 실패",
 	"scriptRun.announce.timedOut": "{{phase}} 단계 {{step}} 시간 초과",
 	"chat.usageLimit.title": "사용 한도에 도달했습니다",
+	"chat.usageLimit.botSaid": "사용 한도에 도달해서 지금은 답할 수 없습니다.",
 	"chat.usageLimit.scheduled": "자동 재개가 예약되었습니다.",
 	"chat.usageLimit.scheduledAt": "{{time}}에 자동으로 재개됩니다.",
 	"chat.usageLimit.resetsAt": "{{time}}에 초기화됩니다.",

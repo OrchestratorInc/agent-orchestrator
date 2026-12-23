@@ -410,6 +410,7 @@
 	"scriptRun.announce.failed": "{{phase}} step {{step}} failed",
 	"scriptRun.announce.timedOut": "{{phase}} step {{step}} timed out",
 	"chat.usageLimit.title": "Usage limit reached",
+	"chat.usageLimit.botSaid": "I've reached my usage limit, so I can't reply right now.",
 	"chat.usageLimit.scheduled": "Auto-resume is scheduled.",
 	"chat.usageLimit.scheduledAt": "Auto-resume at {{time}}.",
 	"chat.usageLimit.resetsAt": "Resets at {{time}}.",

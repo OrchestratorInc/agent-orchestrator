@@ -331,6 +331,7 @@
 	"scriptRun.announce.failed": "{{phase}} işleminin {{step}}. adımı başarısız oldu",
 	"scriptRun.announce.timedOut": "{{phase}} işleminin {{step}}. adımı zaman aşımına uğradı",
 	"chat.usageLimit.title": "Kullanım sınırına ulaşıldı",
+	"chat.usageLimit.botSaid": "Kullanım sınırıma ulaştım, bu yüzden şu anda yanıt veremiyorum.",
 	"chat.usageLimit.scheduled": "Otomatik devam planlandı.",
 	"chat.usageLimit.scheduledAt": "{{time}} itibarıyla otomatik devam edecek.",
 	"chat.usageLimit.resetsAt": "{{time}} itibarıyla sıfırlanır.",
