@@ -225,6 +225,8 @@ export interface CloudSideChatsHeld {
 	activeId?: string;
 	/** `complete` once a first read has reached the end; later reads only extend the list, so it stays showable. */
 	events: Map<string, { list: CloudCpSideChatEvent[]; after: number; complete: boolean }>;
+	/** Closed here, so a view that restored one before its close was confirmed cannot keep it again. */
+	closed: Set<string>;
 }
 
 export function cloudSideChatsKey(orgId: string, sessionId: string) {
@@ -236,7 +238,7 @@ export function cloudSideChatsHeld(queryClient: QueryClient, orgId: string, sess
 	const key = cloudSideChatsKey(orgId, sessionId);
 	const held = queryClient.getQueryData<CloudSideChatsHeld>(key);
 	if (held) return held;
-	const created: CloudSideChatsHeld = { sides: [], events: new Map() };
+	const created: CloudSideChatsHeld = { sides: [], events: new Map(), closed: new Set() };
 	queryClient.setQueryData(key, created);
 	return created;
 }
@@ -255,7 +257,7 @@ export interface CloudSideChatBackendOptions {
 function heldInMemory() {
 	const sessions = new Map<string, CloudSideChatsHeld>();
 	return (sessionId: string) => {
-		const session = sessions.get(sessionId) ?? { sides: [], events: new Map() };
+		const session = sessions.get(sessionId) ?? { sides: [], events: new Map(), closed: new Set() };
 		sessions.set(sessionId, session);
 		return session;
 	};
@@ -451,6 +453,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, held =
 			}
 			sides.delete(sideId);
 			const kept = held(sessionId);
+			kept.closed.add(sideId);
 			kept.events.delete(sideId);
 			kept.sides = kept.sides.filter((side) => side.id !== sideId);
 			const key = draftKey(sessionId, sideId);
@@ -473,7 +476,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, held =
 		},
 		keep: (sessionId, shown, activeId) => {
 			const kept = held(sessionId);
-			kept.sides = shown.filter((side) => entries.get(side.id)?.status !== "closed");
+			kept.sides = shown.filter((side) => !kept.closed.has(side.id));
 			kept.activeId = activeId;
 			for (const id of kept.events.keys()) if (!kept.sides.some((side) => side.id === id)) kept.events.delete(id);
 		},

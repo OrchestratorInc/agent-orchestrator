@@ -163,7 +163,7 @@ describe("cloudSideChatBackend", () => {
 				? { events: [first], hasMore: false, nextAfter: 1 } : Promise.reject(new Error("offline"))),
 		});
 		const sessions = new Map<string, CloudSideChatsHeld>();
-		const held = (id: string) => sessions.get(id) ?? sessions.set(id, { sides: [], events: new Map() }).get(id)!;
+		const held = (id: string) => sessions.get(id) ?? sessions.set(id, { sides: [], events: new Map(), closed: new Set() }).get(id)!;
 		const open = () => cloudSideChatBackend({ client: cp, orgId: "org-1", toMessage: () => ({ text: "" }), held });
 		const backend = open();
 		expect(backend.kept!("session-1")).toBeUndefined();
@@ -182,6 +182,8 @@ describe("cloudSideChatBackend", () => {
 		expect(cp.listSideChatEvents).toHaveBeenLastCalledWith("org-1", "session-1", "side-1", { after: 1, limit: 500 });
 
 		await next.requestClose({ sessionId: "session-1", sideId: "side-1", requestId: "r1", epoch: "e", expectedVersion: 0 });
+		// The view left before the close was confirmed, and one that restored it meanwhile, both still list it.
+		backend.keep!("session-1", kept.sides, "side-1");
 		next.keep!("session-1", kept.sides, "side-1");
 		expect(open().kept!("session-1")!.sides.map((side) => side.id)).toEqual(["side-2"]);
 		expect(held("session-1").events.has("side-1")).toBe(false);
