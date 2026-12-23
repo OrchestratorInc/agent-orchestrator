@@ -10,7 +10,7 @@ const SAMPLE_LOOKS = ["violet.listener", "teal.tuner", "orange.drummer"] as cons
 export const ORCHESTRATOR_INTRO_POINTS = [
 	{ title: "Chat with it", body: "Short replies in bubbles, with the steps behind them out of the way." },
 	{ title: "It runs the work", body: "It starts workers for you and tells you when their PRs are ready." },
-	{ title: "Pings only when needed", body: "A notification when it needs you, with its face on it." },
+	{ title: "Pings only when needed", body: "A notification when it needs you." },
 ] as const;
 
 /**
