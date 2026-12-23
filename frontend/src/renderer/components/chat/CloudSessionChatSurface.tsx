@@ -51,6 +51,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { cloudArtifactSessionFilesQueryKey } from "../../hooks/useCloudArtifacts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
@@ -3496,11 +3497,12 @@ export function CloudSessionChatSurface({
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const openArtifactFromChat = useCallback((path: string) => {
 		if (!artifactAtPath(session.artifactFiles, path)) {
+			if (cloudOrgId) void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, cloudOrgId, session.id) });
 			void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
 		}
 		if (onOpenArtifact) onOpenArtifact({ path });
 		else requestWorkspaceFileOpen(session.id, path, undefined, "artifact");
-	}, [cloud?.shared, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
+	}, [baseUrl, cloud?.shared, cloudOrgId, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// A file link in the transcript opens the file it names in the workspace, as
 	// the same file from the Files tab does (one tab for both). A file the agent
 	// wrote to this session's artifact directory opens in Artifacts instead, since
