@@ -20,6 +20,7 @@ import { PilotRoleRequests } from "./PilotRoles";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
+import { DragButton, PilotDragProvider } from "./PilotDrag";
 import { PilotPanes, usePilotPrune, usePilotRouteSync, type PilotTabInfo } from "./PilotPanes";
 import { activeTab, focusedPane, type PilotTab } from "../lib/pilot-layout";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
@@ -375,13 +376,13 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
 		return { title: session?.title || tab.session, projectName, machine, session };
 	};
-	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}>
+	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}><PilotDragProvider>
 		<ResizablePanelGroup orientation="horizontal" className="pilot-workspace">
 			{sidebarOpen && <ResizablePanel id="agents" minSize="155px" defaultSize="212px" maxSize="330px">
 				<aside className="pilot-rail">
 					<div><small>Projects</small><button aria-label="Add project" title="Add project" onClick={() => setDialog("add")}><Plus width={16} /></button></div>
 					<section className="pilot-projects">{[...projects].map(([id, name]) =>
-						<button key={id} className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></button>)}</section>
+						<DragButton key={id} tab={{ kind: "tasks", project: id }} label={name} className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></DragButton>)}</section>
 					{!projects.has(project) && <small>Selected project unavailable</small>}
 					{project !== PILOT_PROJECT && connected && (!!pc !== !!closet) && <button onClick={() => setDialog("link")}>Connect {pc ? "the-closet" : "PC"}</button>}
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
@@ -407,6 +408,6 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 						return <TaskTree available={machines.pc || machines.online} onNew={() => newAgent(tab.project)} />;
 					}} />
 			</ResizablePanel>
-		</ResizablePanelGroup>
+		</ResizablePanelGroup></PilotDragProvider>
 	</Machines.Provider>;
 }

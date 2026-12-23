@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { WorkspaceSession } from "../types/workspace";
 import { ChevronDown, ChevronRight, FolderPlus, Pencil, Trash2 } from "./app-icons";
 import { useTranslation } from "react-i18next";
+import { DragButton } from "./PilotDrag";
 import { chatRole, PilotRoleMenu, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
 
 type Entry = { session: WorkspaceSession; host?: string };
@@ -96,11 +97,11 @@ export function PilotAgentGroups({ project, entries, activeId, activeHost, selec
 		const title = session.title || session.id;
 		const role = queueRoleOf(roles, session.id, host);
 		return <div key={agentKey(entry)} className="pilot-agent-row">
-			<button aria-current={session.id === activeId && host === activeHost} onClick={() => select(entry)}>
+			<DragButton tab={{ kind: "chat", project, session: session.id, host }} label={title} aria-current={session.id === activeId && host === activeHost} onClick={() => select(entry)}>
 				<span>{title}</span>
 				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider} · {roleLabel(chatRole(role, session))}
 					{role.pending && " · " + t("pilot.role.requested", { role: roleLabel(role.pending.role) })}</small>
-			</button>
+			</DragButton>
 			<PilotRoleMenu project={project} entry={entry} title={title} />
 			{layout.groups.length > 0 && <select aria-label={"Move " + title + " to group"} title="Move agent to group"
 				value={groupFor(entry)} onChange={event => move(entry, event.target.value)}>

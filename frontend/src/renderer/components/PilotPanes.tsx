@@ -3,7 +3,7 @@ import { Fragment, Suspense, lazy, useEffect, useRef, type ReactNode } from "rea
 import { PILOT_PROJECT } from "../../shared/pilot-tree";
 import { useTranslation } from "react-i18next";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { activeTab, findTab, focusedPane, tabKey, type PilotNode, type PilotPane, type PilotTab } from "../lib/pilot-layout";
+import { activeTab, findTab, focusedPane, panes as allPanes, tabKey, type PilotNode, type PilotPane, type PilotTab } from "../lib/pilot-layout";
 import { loadSessionView } from "../lib/session-view-chunk";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 import { useUiStore } from "../stores/ui-store";
@@ -14,6 +14,8 @@ import { LazyChunkBoundary } from "./LazyChunkBoundary";
 import { Button } from "./ui/button";
 import { chatRole, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
 import { Pressable } from "./ui/pressable";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "./ui/context-menu";
+import { DragTab, PaneDropZones, useTabRowDrop } from "./PilotDrag";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -77,8 +79,31 @@ function ChatMeta({ tab, info }: { tab: Extract<PilotTab, { kind: "chat" }>; inf
 	return <small className="pilot-tab-meta" data-role={role}>{info.projectName} · {label(role)}</small>;
 }
 
+/** The keyboard way to do what a drag does. A context menu key or Shift+F10 opens it on a tab. */
+function TabMenu({ pane, tab }: { pane: PilotPane; tab: PilotTab }) {
+	const { t } = useTranslation();
+	const layout = usePilotLayoutStore(state => state.layout);
+	const { drop, moveBy } = usePilotLayoutStore.getState();
+	const key = tabKey(tab);
+	const at = pane.tabs.findIndex(item => tabKey(item) === key);
+	const others = allPanes(layout.root).map((item, index) => ({ item, index })).filter(({ item }) => item.id !== pane.id);
+	return <ContextMenuContent>
+		<ContextMenuItem disabled={at <= 0} onSelect={() => moveBy(pane.id, key, -1)}>{t("pilot.panes.moveLeft")}</ContextMenuItem>
+		<ContextMenuItem disabled={at < 0 || at >= pane.tabs.length - 1} onSelect={() => moveBy(pane.id, key, 1)}>{t("pilot.panes.moveRight")}</ContextMenuItem>
+		{pane.tabs.length > 1 && <>
+			<ContextMenuSeparator />
+			<ContextMenuItem onSelect={() => drop(tab, { pane: pane.id, zone: "right" })}>{t("pilot.panes.moveSplitRight")}</ContextMenuItem>
+			<ContextMenuItem onSelect={() => drop(tab, { pane: pane.id, zone: "bottom" })}>{t("pilot.panes.moveSplitDown")}</ContextMenuItem>
+		</>}
+		{!!others.length && <ContextMenuSeparator />}
+		{others.map(({ item, index }) => <ContextMenuItem key={item.id} onSelect={() => drop(tab, { pane: item.id, zone: "middle" })}>
+			{t("pilot.panes.moveToPane", { n: index + 1 })}</ContextMenuItem>)}
+	</ContextMenuContent>;
+}
+
 function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane: PilotPane; single: boolean }) {
 	const { t } = useTranslation();
+	const rowDrop = useTabRowDrop(pane.id, pane.tabs.length);
 	const focused = usePilotLayoutStore(state => state.layout.focused === pane.id);
 	const { activate, closeTab, closePane, split, focus } = usePilotLayoutStore.getState();
 	const current = activeTab(pane);
@@ -88,12 +113,12 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 		// itself (for example the new-agent composer) must not move the pane focus.
 		onPointerDownCapture={() => focus(pane.id)} onKeyUpCapture={() => focus(pane.id)}>
 		<header className="pilot-pane-header">
-			<div role="tablist" aria-label={t("pilot.panes.tabs")} className="pilot-pane-tabs">
-				{pane.tabs.map(tab => {
+			<div role="tablist" aria-label={t("pilot.panes.tabs")} className="pilot-pane-tabs" ref={rowDrop.setNodeRef}>
+				{pane.tabs.map((tab, index) => {
 					const key = tabKey(tab);
 					const info = describe(tab);
 					const selected = key === (current && tabKey(current));
-					return <div key={key} className="pilot-pane-tab" data-active={selected || undefined}>
+					return <ContextMenu key={key}><ContextMenuTrigger className="pilot-tab-trigger"><DragTab paneId={pane.id} tab={tab} label={info.title} index={index} className="pilot-pane-tab" data-active={selected || undefined}>
 						<Pressable role="tab" aria-selected={selected} data-active={selected} title={info.title} onClick={() => activate(pane.id, key)}>
 							<TabIcon tab={tab} />
 							<span className="pilot-tab-title">{info.title}</span>
@@ -103,7 +128,7 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 						<Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.panes.closeTab", { name: info.title })} onClick={() => closeTab(pane.id, key)}>
 							<X width={12} height={12} />
 						</Button>
-					</div>;
+					</DragTab></ContextMenuTrigger><TabMenu pane={pane} tab={tab} /></ContextMenu>;
 				})}
 			</div>
 			{currentInfo?.machine && <span className="pilot-pane-machine">{currentInfo.machine}</span>}
@@ -112,6 +137,7 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 			{!pane.tabs.length && !single && <IconButton label={t("pilot.panes.closePane")} onClick={() => closePane(pane.id)}><X width={14} height={14} /></IconButton>}
 		</header>
 		<div className="pilot-pane-body">
+			<PaneDropZones paneId={pane.id} />
 			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : <SessionTab tab={current} />)}</Fragment> :
 				<p className="pilot-pane-empty">{t("pilot.panes.empty")}</p>}
 		</div>
