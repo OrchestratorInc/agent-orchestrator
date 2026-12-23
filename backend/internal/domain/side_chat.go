@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// SideConversation is one launch-scoped /btw provider conversation. Its
-// provider host and transcript are independent of the main conversation.
+// SideConversation is one /btw provider conversation. Its provider host and
+// transcript are independent of the main conversation.
 type SideConversation struct {
 	PolicyVersion      int             `json:"-"`
 	BoundaryTurnID     string          `json:"-"`
@@ -16,7 +16,6 @@ type SideConversation struct {
 	SessionID          SessionID       `json:"sessionId"`
 	SourceProviderID   string          `json:"-"`
 	MainConversationID string          `json:"mainConversationId"`
-	AppRunID           string          `json:"-"`
 	ForceNew           bool            `json:"-"`
 	LaunchConfig       json.RawMessage `json:"-"`
 	ManualLabel        bool            `json:"manualLabel,omitempty"`
@@ -29,8 +28,6 @@ type SideConversation struct {
 	SourceMessageID    string          `json:"sourceMessageId,omitempty"`
 	SourceRevision     int64           `json:"sourceRevision,omitempty"`
 	SelectedText       string          `json:"selectedText,omitempty"`
-	ReferencePending   bool            `json:"-"`
-	ReferenceContext   string          `json:"-"`
 	SeedHistory        string          `json:"-"`
 	Harness            AgentHarness    `json:"-"`
 	Model              string          `json:"model,omitempty"`
@@ -42,7 +39,6 @@ type SideConversation struct {
 	OpeningStartedAt   *time.Time      `json:"openingStartedAt,omitempty"`
 	ErrorMessage       string          `json:"errorMessage,omitempty"`
 	RecreateRequired   bool            `json:"recreateRequired,omitempty"`
-	CleanupPending     bool            `json:"cleanupPending,omitempty"`
 	CreatedAt          time.Time       `json:"createdAt"`
 	UpdatedAt          time.Time       `json:"updatedAt"`
 	ClosedAt           *time.Time      `json:"-"`
@@ -152,9 +148,30 @@ type SideInput struct {
 	Schema  map[string]any `json:"schema,omitempty"`
 }
 
-// SideProviderCleanup identifies a registered provider fork pending deletion.
-type SideProviderCleanup struct {
-	ForkID    string
+// SideChatRecord is the saved form of a side conversation.
+type SideChatRecord struct {
+	ID        string
 	SessionID SessionID
-	Harness   AgentHarness
+	Closed    bool
+	HasWork   bool
+	Body      []byte
+}
+
+// SideChatItemKind names what a saved side chat item holds.
+type SideChatItemKind string
+
+const (
+	SideChatItemTurn     SideChatItemKind = "turn"
+	SideChatItemMessage  SideChatItemKind = "message"
+	SideChatItemActivity SideChatItemKind = "activity"
+	SideChatItemDraft    SideChatItemKind = "draft"
+)
+
+// SideChatItem is one saved part of a side transcript, or its unsent draft.
+type SideChatItem struct {
+	Kind     SideChatItemKind
+	ID       string
+	Position int64
+	State    string
+	Body     []byte
 }

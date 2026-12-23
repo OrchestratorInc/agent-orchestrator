@@ -211,7 +211,7 @@ func (s *Service) lockCurrentSide(ctx context.Context, side domain.SideConversat
 }
 
 func (s *Service) sideSelfReferenceContext(ctx context.Context, side domain.SideConversation, ref ports.ChatExcerptReference) (string, string, error) {
-	// Read the authoritative launch-scoped messages, never client-supplied source text.
+	// Read the saved messages, never client-supplied source text.
 	messages, err := s.sides.store.SideMessages(ctx, side.ID, nil)
 	if err != nil {
 		return "", "", err
@@ -252,25 +252,4 @@ func (s *Service) sideSelfReferenceContext(ctx context.Context, side domain.Side
 		return "", "", ErrExcerptStale
 	}
 	return fmt.Sprintf("user:\n---\n%s---\nassistant:\n---\n%s---\n", user.String(), assistant.String()), selected.Role, nil
-}
-
-// SideChatNumbers retains the private recovery contract for older desktop clients.
-// Names now derive from open tabs; historical counters must never reserve numbers.
-func (s *Service) SideChatNumbers(runID string, _ map[domain.SessionID]int) map[domain.SessionID]int {
-	if s.sides == nil || runID != s.sides.launchID() {
-		return nil
-	}
-	store, ok := s.sides.store.(*memorySideStore)
-	if !ok {
-		return nil
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	result := map[domain.SessionID]int{}
-	for _, side := range store.sides {
-		if side.ClosedAt == nil {
-			result[side.SessionID] = max(result[side.SessionID], sideChatNumber(side.Label))
-		}
-	}
-	return result
 }

@@ -541,14 +541,23 @@ When Codex proves fork ancestry, replay omits copied prefixes only if their stab
 item IDs and complete content match retained ancestor rows. Those rows stay in
 their original scope. Unknown ancestry or changed content is retained in full.
 
-Side-chat tabs are launch-scoped drafts until their first accepted Send. Draft
+Local side chats live in the `side_chats` and `side_chat_items` tables. The daemon
+saves a change before it answers, and the rows go away only when the user closes
+the side or the session is deleted. MCP servers and environment values are not
+stored; a side reads them from the main chat when its provider starts. Startup
+reads no side data. After hosts and sessions are reconciled, running answers
+reattach to their live hosts, waiting questions are sent, and idle hosts are
+released. An answer whose host is gone is marked interrupted without starting a
+provider, and later questions wait for the user. Stopping or archiving a session
+stops its side hosts and keeps the sides.
+
+Side-chat tabs are drafts until their first accepted Send. Draft
 creation reads conversation metadata only: it does not wake the parent, read its
 full transcript, or create a provider. Separate creation keys never merge unused
 drafts through empty anchors. The daemon serializes each side's submissions and
 atomically accepts the opening turn with its frozen latest completed parent
 context, model, effort, and launch configuration. Later parent work cannot move
-that cutoff. Opening-turn IDs and timestamps travel with the side's recovery
-state; the shared chat timeline shows that opening question and its lattice
+that cutoff. The shared chat timeline shows that opening question and its lattice
 loader while later questions remain in the queue dock.
 
 The renderer loads each saved side draft before freezing a Send or copying a
@@ -566,43 +575,20 @@ A matching daemon turn also settles a recovered delivery receipt without another
 submission, preserving handoff ownership and newer draft edits. Late HTTP replies
 cannot undo that acknowledgement or release a newer send's ownership.
 
-Unused drafts restore without provider work, including JSON-null launch settings.
-A recovered pre-dispatch receipt or
-interrupted startup with unverified ownership requires visible recreation instead
-of silently capturing newer context or submitting again. Safe startup retries
+Unused drafts restore without provider work. A startup interrupted before the
+question was sent continues with the recorded fork. Safe startup retries
 reuse the accepted turn and frozen configuration. Staged image bytes are loaded
 from daemon-owned attachment files after renderer remounts. Closing an unused
-draft requires no provider shutdown; an accepted startup retains the existing
-closing controller's cancellation, generation fencing, and cleanup ownership.
+draft requires no provider shutdown. A close is saved before the host stops, and
+unfinished cleanup continues after a restart.
 
 Current-context side forks fence source dispatch only during copying. The
 start/stop gate is released before provider I/O; Stop cancels the copy and Kill
 can terminate it. A canceled ACP copy terminates its destination host before
-releasing source dispatch. Native drivers record returned child ownership before
-loading it in private `side-forks/` files under the AO data directory. These files
-contain IDs and harness identity, never transcripts or launch credentials. A
-replacement daemon retires interrupted loads, stops their hosts before deletion,
-and retains failed deletions for retry. Adopted sides from the current desktop
-launch retain Electron's recovery path; previous-launch forks are retired. A
-child whose ACP reply never returns still has an unknown identity.
-
-ChatUI next-message suggestions use the same isolated native fork contract when
-an active desktop launch and the live provider's fork capability are available.
-Exact-turn providers receive the resolved native turn ID; current-context
-providers revalidate and fence the latest completed turn while copying. The
-child uses a scratch workspace, background permissions, its parent's model and
-the lowest advertised reasoning effort. Codex forks omit turn history from the fork response, enforce read-only access,
-and have tool network access disabled. Temporary forks retain a provider rollout
-so the existing cleanup API can delete them after their host stops. ACP retains the existing no-tools
-instruction policy rather than an enforced read-only sandbox. Unsupported
-providers and standalone daemons retain the bounded transcript-copy fallback.
-Suggestions create no visible side chat or durable transcript. Child IDs enter
-the same cleanup journal before loading and remain unadopted, so a replacement
-daemon retires them even within the same desktop launch. Completion and
-cancellation stop the child host before provider deletion; unsupported deletion
-can leave provider-side history, and genuine deletion failures retain ownership
-for retry through an active parent of the same harness.
-
+releasing source dispatch. Native drivers record the returned child in the side's
+row before loading it. A closed row stays until its host has stopped and the
+provider copy is deleted, so failed deletions are retried. A child whose ACP reply
+never returns still has an unknown identity.
 
 ```mermaid
 sequenceDiagram

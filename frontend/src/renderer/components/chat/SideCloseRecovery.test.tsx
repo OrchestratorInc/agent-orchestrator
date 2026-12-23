@@ -4,16 +4,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "../ui/tooltip";
 import { useIndependentSideChats } from "./IndependentSideChats";
-import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, type SideCloseEntry, type SideCloseRequest, type SideCloseState } from "../../../shared/side-close";
+import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, type SideCloseEntry, type SideCloseRequest, type SideCloseState } from "../../lib/side-close";
 
-const { get, post, put, patch, remove, capture, requestClose, getState, listeners, daemonListeners } = vi.hoisted(() => ({
- get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), remove: vi.fn(), capture: vi.fn(), requestClose: vi.fn(), getState: vi.fn(),
+const { get, post, put, patch, remove, requestClose, getState, listeners, daemonListeners } = vi.hoisted(() => ({
+ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), remove: vi.fn(), requestClose: vi.fn(), getState: vi.fn(),
  listeners: new Set<(state: SideCloseState) => void>(), daemonListeners: new Set<(status: { state: string; pid: number; port: number }) => void>(),
 }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { GET: get, POST: post, DELETE: remove, PUT: put, PATCH: patch }, apiErrorMessage: () => "Operation failed", getApiBaseUrl: () => "", subscribeApiBaseUrl: () => () => {} }));
+vi.mock("../../lib/side-close", async (original) => ({ ...await original<typeof import("../../lib/side-close")>(), createSideCloser: () => ({
+ requestClose, closeState: getState, onCloseStateChanged: (listener: (state: SideCloseState) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+}) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: {
  daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: (listener: (status: { state: string; pid: number; port: number }) => void) => { daemonListeners.add(listener); return () => daemonListeners.delete(listener); } },
- sideChats: { protocolVersion: 1, mode: "desktop", capture, requestClose, getCloseState: getState, onCloseStateChanged: (listener: (state: SideCloseState) => void) => { listeners.add(listener); return () => listeners.delete(listener); } },
 } }));
 
 const row = (id = "side", sessionId = "session") => ({ id, sessionId, state: "ready", label: id === "side" ? "Side" : id, mainConversationId: "main" });
@@ -30,7 +32,7 @@ beforeEach(() => {
  HTMLElement.prototype.scrollTo = vi.fn();
  getState.mockImplementation(async (sessionId: string) => ({ ...state, sessionId, sides: state.sides.filter(side => side.sessionId === sessionId) }));
  get.mockImplementation(async (path: string, options?: { params?: { path?: { sideId?: string } } }) => path.endsWith("/side-chats") ? { data: { sides: rows } } : path.endsWith("/draft") ? { data: { contentJson: "" } } : { data: { snapshot: snapshot(options?.params?.path?.sideId) } });
- put.mockResolvedValue({}); post.mockResolvedValue({}); patch.mockResolvedValue({}); capture.mockResolvedValue(undefined);
+ put.mockResolvedValue({}); post.mockResolvedValue({}); patch.mockResolvedValue({});
  requestClose.mockImplementation(async (request: SideCloseRequest) => { state = summary([entry("closed", 2, request.sideId, request.requestId)], state.revision + 2); return state; });
 });
 afterEach(() => vi.useRealTimers());
@@ -38,9 +40,9 @@ function Panel({ showId }: { showId?: string } = {}) { const chat = useIndepende
 async function setup() { const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false)); await waitFor(() => expect(hook.result.current.activeId).toBe("side")); await waitFor(() => expect(getState).toHaveBeenCalled()); return hook; }
 async function deleteFromPanel(name = "Side") { await userEvent.click(screen.getByRole("button", { name: `Close ${name}` })); await userEvent.click(screen.getByRole("button", { name: "Delete" })); }
 
-it("keeps a confirmed shutdown removed across remount after a lost IPC reply", async () => {
+it("keeps a confirmed shutdown removed across remount after a lost reply", async () => {
  const hook = await setup();
- requestClose.mockImplementationOnce(async (request: SideCloseRequest) => { state = summary([entry("closed", 2, "side", request.requestId)], 2); throw new Error("IPC reply lost after main accepted shutdown"); });
+ requestClose.mockImplementationOnce(async (request: SideCloseRequest) => { state = summary([entry("closed", 2, "side", request.requestId)], 2); throw new Error("Reply lost after the close"); });
  await act(async () => { await expect(hook.result.current.close("side")).rejects.toThrow(); });
  await waitFor(() => expect(hook.result.current.sides).toEqual([]));
  hook.unmount(); rows = [];
@@ -60,19 +62,19 @@ it.each(["error", "pending"])("selects a restored pending side without an empty 
 });
 
 it.each(["failed", "pending"])("keeps recovered existing rows readonly while initial close-state hydration is %s", async failure => {
- if (failure === "failed") getState.mockRejectedValue(new Error("IPC unavailable")); else getState.mockReturnValue(new Promise(() => {}));
+ if (failure === "failed") getState.mockRejectedValue(new Error("Status unavailable")); else getState.mockReturnValue(new Promise(() => {}));
  const hook = await setup(); await act(async () => hook.result.current.send("side", "blocked"));
  expect(post).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
 });
 
-it.each(["unconfirmed", "cleanup_pending"])("does not restore interaction for an authoritative %s result", async status => {
- const hook = await setup(); requestClose.mockImplementationOnce(async (request: SideCloseRequest) => state = summary([entry(status as SideCloseEntry["status"], 2, "side", request.requestId)], 2));
+it("does not restore interaction for an unconfirmed result", async () => {
+ const hook = await setup(); requestClose.mockImplementationOnce(async (request: SideCloseRequest) => state = summary([entry("unconfirmed", 2, "side", request.requestId)], 2));
  await act(async () => { await expect(hook.result.current.close("side")).rejects.toThrow(); });
  await act(async () => hook.result.current.send("side", "blocked"));
  expect(post).not.toHaveBeenCalled(); expect(hook.result.current.sides).toHaveLength(1);
 });
 
-it("restores interaction only for main's rejected-open classification", async () => {
+it("restores interaction only for the rejected-open classification", async () => {
  const hook = await setup(); requestClose.mockImplementationOnce(async (request: SideCloseRequest) => state = summary([entry("rejected_open", 2, "side", request.requestId)], 2));
  await act(async () => { await expect(hook.result.current.close("side")).rejects.toThrow(); });
  await act(async () => hook.result.current.send("side", "usable again")); expect(post).toHaveBeenCalledOnce();
@@ -98,7 +100,7 @@ it("clears the deleted side's queued editor while preserving the neighbor", asyn
  expect(screen.queryByLabelText("Edit queued side question")).not.toBeInTheDocument();
 });
 
-it("dispatches the authorized main close before a view can disable and recovers its eventual proof", async () => {
+it("dispatches the close before a view can disable and recovers its eventual proof", async () => {
  const reply = deferred<SideCloseState>(); requestClose.mockReturnValueOnce(reply.promise);
  const hook = renderHook(({ enabled }) => useIndependentSideChats("session", [], [], async () => [], false, enabled), { initialProps: { enabled: true } });
  await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
@@ -126,18 +128,17 @@ it("keeps the shared tab frame and target-only spinner while deletion is busy", 
  await waitFor(() => expect(screen.getByRole("tab", { name: "Other" })).toHaveFocus());
 });
 
-it("prevents middle-click deletion while the shared tab is waiting for provider cleanup", async () => {
- state = summary([entry("cleanup_pending")], 1);
+it("prevents middle-click deletion while the shared tab is already closing", async () => {
+ state = summary([entry("closing")], 1);
  render(<Panel />);
- const tab = await screen.findByRole("tab", { name: "Side" });
+ const tab = await screen.findByRole("tab", { name: /Side$/ });
  fireEvent(tab.closest("[data-terminal-tab-frame]")!, new MouseEvent("auxclick", { button: 1, bubbles: true }));
  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
  expect(screen.queryByRole("button", { name: "Close Side" })).not.toBeInTheDocument();
  expect(requestClose).not.toHaveBeenCalled();
- expect(screen.getByText(/agent is still stopping/)).toBeInTheDocument();
 });
 
-it("keeps duplicate confirmation busy with one main operation and an accessible status", async () => {
+it("keeps duplicate confirmation busy with one operation and an accessible status", async () => {
  const reply = deferred<SideCloseState>(); requestClose.mockReturnValueOnce(reply.promise);
  render(<Panel />); await screen.findByLabelText("Side chat question"); await deleteFromPanel();
  expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true");
@@ -159,15 +160,9 @@ it.each(["response", "network", "pending"])("applies shutdown proof independentl
 });
 
 it("keeps cached ready knowledge through a transient status read failure", async () => {
- const hook = await setup(); getState.mockRejectedValue(new Error("Transient IPC read failure"));
+ const hook = await setup(); getState.mockRejectedValue(new Error("Transient read failure"));
  vi.useFakeTimers(); await act(async () => vi.advanceTimersByTimeAsync(2001));
  await act(async () => hook.result.current.send("side", "still open")); expect(post).toHaveBeenCalledOnce();
-});
-
-it("allows a claimed restoring side to request close without enabling other mutations", async () => {
- state = summary([], 1, "restoring"); const hook = await setup();
- await act(async () => hook.result.current.send("side", "blocked")); expect(post).not.toHaveBeenCalled();
- await act(async () => hook.result.current.close("side")); expect(requestClose).toHaveBeenCalledOnce();
 });
 
 it("preserves a newly created selected tab and draft while another operation finishes", async () => {
@@ -258,15 +253,6 @@ it("does not let an older same-side completion dismiss a later busy dialog", asy
  await act(async () => second.resolve(summary([entry("closed", 4)], 4))); await screen.findByText("No side chat opened.");
 });
 
-it("allows a verified rejected-open side during restore, then revokes its proof on replacement", async () => {
- state = summary([entry("rejected_open", 2)], 2, "restoring"); const hook = await setup();
- await act(async () => hook.result.current.send("side", "verified open")); expect(post).toHaveBeenCalledOnce();
- state = summary([entry("unconfirmed", 3)], 3, "restoring", "replacement-daemon");
- await act(async () => { for (const listener of daemonListeners) listener({ state: "ready", pid: 2, port: 3002 }); });
- await waitFor(() => expect(getState.mock.calls.length).toBeGreaterThan(1));
- await act(async () => hook.result.current.send("side", "blocked on replacement")); expect(post).toHaveBeenCalledOnce();
-});
-
 it("keeps mutation errors owned by their side when another side reads successfully", async () => {
  rows = [row(), row("Other")]; const normal = get.getMockImplementation()!;
  get.mockImplementation((path: string, options: { params?: { path?: { sideId?: string } } }) => path.endsWith("/{sideId}") ? { data: { snapshot: snapshot(options.params?.path?.sideId, "failed") } } : normal(path, options));
@@ -294,19 +280,19 @@ it("fences a stale replaced draft failure after closure", async () => {
  expect(hook.result.current.sides).toEqual([]); expect(hook.result.current.error).toBeUndefined();
 });
 
-it("keeps an accepted close busy during restore until main publishes a terminal outcome", async () => {
- state = summary([], 1, "restoring"); const reply = deferred<SideCloseState>(); requestClose.mockReturnValueOnce(reply.promise);
+it("keeps an accepted close busy until the closer publishes a terminal outcome", async () => {
+ const reply = deferred<SideCloseState>(); requestClose.mockReturnValueOnce(reply.promise);
  const hook = await setup(); let finished = false; let closing!: Promise<void>;
  act(() => { closing = hook.result.current.close("side").finally(() => { finished = true; }); });
  await waitFor(() => expect(requestClose).toHaveBeenCalledOnce());
- await publish(summary([entry("closing", 1)], 2, "restoring")); expect(finished).toBe(false);
- await act(async () => reply.resolve(summary([entry("closing", 1)], 2, "restoring"))); expect(finished).toBe(false);
- await publish(summary([entry("closed", 2)], 3, "restoring")); await act(async () => closing);
+ await publish(summary([entry("closing", 1)], 2)); expect(finished).toBe(false);
+ await act(async () => reply.resolve(summary([entry("closing", 1)], 2))); expect(finished).toBe(false);
+ await publish(summary([entry("closed", 2)], 3)); await act(async () => closing);
  expect(finished).toBe(true); expect(hook.result.current.sides).toEqual([]);
 });
 
 it.each(["failed", "pending"])("does not describe an ordinary %s bootstrap as a shutdown failure", async failure => {
- if (failure === "failed") getState.mockRejectedValue(new Error("IPC unavailable")); else getState.mockReturnValue(new Promise(() => {}));
+ if (failure === "failed") getState.mockRejectedValue(new Error("Status unavailable")); else getState.mockReturnValue(new Promise(() => {}));
  render(<Panel />); await screen.findByRole("tab", { name: "Side" });
  expect(screen.queryByText(/shutdown could not be confirmed/i)).not.toBeInTheDocument();
  expect(screen.queryByText(/temporarily read-only/i)).not.toBeInTheDocument();
@@ -351,7 +337,7 @@ it("does not replace an HTTP row title with an older recovery label", async () =
 
 it.each(["failed", "pending"])("shows one side-owned warning when Delete cannot hydrate %s status", async failure => {
  rows = [row(), row("Other")];
- if (failure === "failed") getState.mockRejectedValue(new Error("IPC unavailable")); else getState.mockReturnValue(new Promise(() => {}));
+ if (failure === "failed") getState.mockRejectedValue(new Error("Status unavailable")); else getState.mockReturnValue(new Promise(() => {}));
  render(<Panel showId="side" />); await screen.findByRole("tab", { name: "Side" });
  if (failure === "pending") {
   vi.useFakeTimers(); fireEvent.click(screen.getByRole("button", { name: "Close Side" })); fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -369,7 +355,7 @@ it.each(["failed", "pending"])("shows one side-owned warning when Delete cannot 
 it("clears only the preflight warning when fresh hydration restores a usable side", async () => {
  const hook = await setup(); post.mockResolvedValueOnce({ error: {} });
  await act(async () => hook.result.current.send("side", "rejected question")); expect(hook.result.current.error).toBe("Operation failed");
- getState.mockRejectedValue(new Error("IPC unavailable")); vi.useFakeTimers();
+ getState.mockRejectedValue(new Error("Status unavailable")); vi.useFakeTimers();
  await act(async () => { for (const listener of daemonListeners) listener({ state: "ready", pid: 2, port: 3002 }); });
  await act(async () => { await expect(hook.result.current.close("side")).rejects.toThrow(); });
  expect(hook.result.current.error).toBe("Side chat is unavailable"); expect(requestClose).not.toHaveBeenCalled();

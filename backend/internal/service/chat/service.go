@@ -86,6 +86,7 @@ type Service struct {
 	onModelChanged   func(domain.SessionID, string)
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
+	harnessName      func(domain.AgentHarness) string
 	reports          *reportsvc.Coordinator
 	userMessage      OrchestratorUserMessage
 	renders          RenderFiles
@@ -324,7 +325,6 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	AppRunID   string
 	Store      Store
 	Reader     SnapshotReader
 	PageReader SnapshotPageReader
@@ -355,6 +355,8 @@ type Options struct {
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
+	// HarnessName is the product name of an agent, for messages to the user.
+	HarnessName func(domain.AgentHarness) string
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
 	Renders RenderFiles
 	// Media stores agent inline photos and videos. Defaults to Renders when it
@@ -446,6 +448,7 @@ func New(opts Options) *Service {
 		onModelChanged:         opts.OnModelChanged,
 		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
+		harnessName:            opts.HarnessName,
 		renders:                opts.Renders,
 		media:                  media,
 		dataDir:                opts.DataDir,
@@ -467,7 +470,8 @@ func New(opts Options) *Service {
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
-	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
+	archive, _ := opts.Store.(SideArchive)
+	svc.sides = newSideManager(svc, newSideStore(archive))
 	return svc
 }
 
@@ -2445,11 +2449,8 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 		return err
 	}
 	defer gate.unlock()
-	// Each side is marked closed before its host stops, and a host that fails to
-	// stop stays queued for the periodic cleanup retry. Stopping the main chat
-	// (Exit agent, agent switch, spawn rollback) must not depend on it.
-	if err := s.closeSessionSides(ctx, id); err != nil {
-		s.log.Warn("side chat cleanup deferred while stopping session", "session", id, "error", err)
+	if err := s.releaseSessionSides(ctx, id); err != nil {
+		s.log.Warn("side chat providers could not be stopped with their session", "session", id, "error", err)
 	}
 	s.viewMu.Lock()
 	delete(s.viewClosedAt, id)
@@ -2549,8 +2550,9 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 
 // TerminateAll stops every owned provider on explicit desktop quit.
 func (s *Service) TerminateAll(ctx context.Context) error {
+	var sidesErr error
 	if s.sides != nil {
-		s.sides.stopAll()
+		sidesErr = s.sides.terminateAll(ctx)
 	}
 	s.mu.RLock()
 	owners := make([]domain.ConversationOwner, 0, len(s.ownerControllers))
@@ -2570,7 +2572,7 @@ func (s *Service) TerminateAll(ctx context.Context) error {
 	}
 	workers.Wait()
 	close(errs)
-	var failures []error
+	failures := []error{sidesErr}
 	for err := range errs {
 		failures = append(failures, err)
 	}

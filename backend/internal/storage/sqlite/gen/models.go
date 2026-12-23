@@ -1149,6 +1149,22 @@ type ShellTerminal struct {
 	AgentConversationID       string
 }
 
+type SideChat struct {
+	ID        string
+	SessionID string
+	Closed    bool
+	Body      []byte
+}
+
+type SideChatItem struct {
+	SideID   string
+	Kind     string
+	ID       string
+	Position int64
+	State    string
+	Body     []byte
+}
+
 type TelemetryEvent struct {
 	ID          string
 	OccurredAt  time.Time

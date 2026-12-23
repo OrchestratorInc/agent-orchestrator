@@ -98,7 +98,6 @@
 	"awake.pausedTooltip": "Stay Awake は一時停止中です。クリックしてオフにします。",
 	"sideChat.deleting": "サイドチャットを削除中",
 	"sideChat.closeFailedOpen": "このサイドチャットを削除できませんでした。引き続き使用できます。",
-	"sideChat.closeCleanupPending": "このサイドチャットは閉じられましたが、エージェントはまだ停止中です。クリーンアップは自動的に再試行されます。",
 	"sideChat.closeUnconfirmed": "停止を確認できませんでした。このサイドチャットは一時的に読み取り専用です。",
 	"tabDock.toCenter": "離すとタブとして開きます",
 	"tabDock.toSidebar": "離すとサイドバーに移動します",

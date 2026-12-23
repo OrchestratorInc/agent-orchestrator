@@ -1,6 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import type { SideCloseEntry, SideCloseState } from "../../shared/side-close";
-import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+import { createSideCloser } from "./side-close";
 import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import type { CloudCpClient } from "./cloud-cp/client";
@@ -229,8 +228,7 @@ export interface CloudSideChatBackendOptions {
 
 /**
  * Side chats of one Cloud session, kept by its control plane and run in the
- * session's own sandbox. Closing has no main-process coordinator here: the
- * close state lives in this backend and follows the control plane's answer.
+ * session's own sandbox. The close state follows the control plane's answer.
  */
 export function cloudSideChatBackend({ client, orgId, toMessage, storage }: CloudSideChatBackendOptions): SideChatBackend {
 	const sides = new Map<string, SideChatSide>();
@@ -238,22 +236,19 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 	const pushed = new Set<string>();
 	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
 	const drafts = new Map<string, string>();
-	const epoch = crypto.randomUUID();
-	let revision = 0;
-	const entries = new Map<string, SideCloseEntry>();
-	const listeners = new Set<(state: SideCloseState) => void>();
 	const draftKey = (sessionId: string, sideId: string) => `cloud-side-chat-draft:${orgId}:${sessionId}:${sideId}`;
-	const closeState = (sessionId: string): SideCloseState => ({
-		protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION, sessionId, epoch, revision, recovery: "ready",
-		sides: [...entries.values()].filter((entry) => entry.sessionId === sessionId),
-	});
-	const setEntry = (entry: SideCloseEntry) => {
-		entries.set(entry.id, entry);
-		revision += 1;
-		const state = closeState(entry.sessionId);
-		for (const listener of listeners) listener(state);
-		return state;
-	};
+	const closer = createSideCloser(async (sessionId, sideId) => {
+		try {
+			await client.closeSideChat(orgId, sessionId, sideId);
+		} catch (error) {
+			if (!(error instanceof CloudCpError && error.status === 404)) throw error;
+		}
+		sides.delete(sideId);
+		events.delete(sideId);
+		const key = draftKey(sessionId, sideId);
+		drafts.delete(key);
+		try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
+	}, (sideId) => sides.get(sideId)?.label ?? "");
 	const cacheOf = (sideId: string) => {
 		const cache = events.get(sideId) ?? { list: [], after: 0 };
 		events.set(sideId, cache);
@@ -396,29 +391,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 			}
 			return {};
 		},
-		capture: async () => undefined,
-		closeState: async (sessionId) => closeState(sessionId),
-		onCloseStateChanged: (listener) => {
-			listeners.add(listener);
-			return () => { listeners.delete(listener); };
-		},
-		requestClose: async ({ sessionId, sideId, requestId, expectedVersion }) => {
-			const label = sides.get(sideId)?.label ?? "";
-			setEntry({ id: sideId, sessionId, label, version: expectedVersion + 1, operationId: requestId, status: "closing" });
-			try {
-				await client.closeSideChat(orgId, sessionId, sideId);
-			} catch (error) {
-				if (!(error instanceof CloudCpError && error.status === 404)) {
-					return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "rejected_open", error: { code: error instanceof CloudCpError ? error.code : undefined } });
-				}
-			}
-			sides.delete(sideId);
-			events.delete(sideId);
-			const key = draftKey(sessionId, sideId);
-			drafts.delete(key);
-			try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
-			return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "closed" });
-		},
+		...closer,
 		onConnectionChanged: () => () => undefined,
 		supports: { compact: false, retry: false, recover: false, editQueued: false },
 		maxAttachments: CLOUD_SIDE_CHAT_MAX_ATTACHMENTS,

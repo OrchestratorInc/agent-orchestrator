@@ -18,7 +18,6 @@ export type SideDeliveryReceipt = {
 	};
 };
 
-// Serialized only into the daemon's launch-scoped side store and Electron RAM.
 export type SideChatDraft = {
 	version: 1;
 	text: string;

@@ -4,10 +4,6 @@ import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import { installShellDownloadGuard } from "./main/shell-downloads";
-import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
-import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close";
-import { SideCloseController } from "./main/side-close-controller";
-import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
 import { initializeDesktopLog } from "./main/desktop-log";
 import { syncMacWindowButtons } from "./main/window-chrome";
@@ -1111,72 +1107,6 @@ function focusMainWindow(): void {
 	mainWindow.focus();
 }
 
-let sideLaunchState: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> } | undefined;
-const SIDE_STATE_PENDING_MS = 5_000;
-const SIDE_STATE_BACKSTOP_MS = 60_000;
-let sideStateTimer: ReturnType<typeof setTimeout> | undefined;
-let sideStateTimerPending = false;
-const sideCloseRecovery = new SideCloseRecovery();
-const sideCloseController = new SideCloseController({
-	ledger: sideCloseRecovery,
-	attachment: () => sideLaunchRecovery.attachment,
-	ensureClaimed: () => sideLaunchRecovery.ensureClaimed(),
-	capture: () => sideLaunchRecovery.captureForClose(),
-	onOwnershipChange: () => { sideLaunchState = sideCloseRecovery.state; },
-	onChange: (state: SideCloseState) => {
-		getShellWebContents()?.send("sideChats:closeStateChanged", state);
-		if (sideCloseController.hasPending() && sideStateTimer && !sideStateTimerPending) {
-			clearSideStateBackstop();
-			armSideStateBackstop();
-		}
-	},
-});
-function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> }, coverage: SideSnapshotCoverage): void {
-	sideCloseRecovery.remember(state, coverage);
-	sideLaunchState = sideCloseRecovery.state;
-	sideCloseController.reconcile(coverage);
-}
-
-function clearSideStateBackstop(): void {
-	if (sideStateTimer) clearTimeout(sideStateTimer);
-	sideStateTimer = undefined;
-	sideStateTimerPending = false;
-}
-
-function armSideStateBackstop(): void {
-	if (sideStateTimer) return;
-	const pending = sideCloseController.hasPending();
-	sideStateTimerPending = pending;
-	sideStateTimer = setTimeout(() => {
-		sideStateTimer = undefined;
-		sideStateTimerPending = false;
-		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) {
-			sideLaunchRecovery.captureCloseInBackground();
-			armSideStateBackstop();
-		}
-	}, pending ? SIDE_STATE_PENDING_MS : SIDE_STATE_BACKSTOP_MS);
-	sideStateTimer.unref?.();
-}
-
-const sideLaunchRecovery = new SideLaunchRecovery({
-	snapshot: () => sideLaunchState,
-	onRestore: (snapshot) => sideCloseRecovery.markRestoreAttempt(snapshot),
-	onRestoreAccepted: (snapshot) => { sideCloseRecovery.markRestoreAccepted(snapshot); sideLaunchState = sideCloseRecovery.state; sideCloseController.reconcile(); },
-	onSnapshot: rememberSideLaunchState,
-	onError: error => console.warn("AO: side chat recovery or capture failed", error),
-	onClaimed: () => { sideCloseController.setRecovery("restoring"); armSideStateBackstop(); },
-	onReady: () => {
-		sideCloseController.setRecovery("ready"); // gated until a post-ready capture is applied
-		sideLaunchRecovery.captureCloseInBackground();
-		armSideStateBackstop();
-	},
-});
-app.once("will-quit", () => {
-	sideLaunchRecovery.setAttachment(undefined);
-	sideCloseController.setAttachment(undefined, "unavailable");
-	clearSideStateBackstop();
-});
-
 // Runs each time the daemon becomes ready on a new process or port; set once
 // the remote hosts' IPC exists.
 let onDaemonReady: (() => void) | undefined;
@@ -1187,10 +1117,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 		&& (daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid);
 	if (nextStatus.state !== "ready" || daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid) daemonAttachmentGeneration++;
 	if (nextStatus.state !== "ready") disposeBrowserRuntimeLink();
-	if (nextStatus.state !== "ready") {
-		clearSideStateBackstop();
-		disposeBrowserStreamLink();
-	}
+	if (nextStatus.state !== "ready") disposeBrowserStreamLink();
 	daemonStatus = nextStatus;
 	if (nextStatus.state === "ready") launchTiming.mark("daemonReady");
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
@@ -1201,14 +1128,6 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 		establishBrowserRuntimeLink();
 		establishBrowserStreamLink();
 	}
-	const daemonIdentity = nextStatus.pid ?? daemonProcess?.pid;
-	if (sideLaunchRecovery.setAttachment(nextStatus.state === "ready" && nextStatus.port && daemonIdentity
-		? { generation: daemonAttachmentGeneration, pid: daemonIdentity, port: nextStatus.port, appRunId }
-		: undefined)) {
-		clearSideStateBackstop();
-	}
-	// The daemon status/URL event above precedes the new close epoch/projection.
-	sideCloseController.setAttachment(sideLaunchRecovery.attachment, sideLaunchRecovery.status);
 }
 
 const MAX_DAEMON_OUTPUT_CHARS = 12_000;
@@ -3680,7 +3599,6 @@ async function restartDaemon(): Promise<DaemonStatus> {
 	const child = daemonProcess;
 	lifecycleLog("daemon_restart_decision", { daemonPid: child?.pid ?? null, decision: "restart", cause: "user_requested" });
 	if (!child) return startDaemonForRestart();
-	await captureSideChatState().catch((error) => console.warn("AO: pre-restart side snapshot failed", error));
 
 	const exited = new Promise<boolean>((resolve) => {
 		let settled = false;
@@ -3783,32 +3701,6 @@ ipcMain.handle("daemon:restart", async () => {
 		return reportDaemonRestartFailure(error);
 	}
 });
-async function captureSideChatState(): Promise<void> {
-	const generation = daemonAttachmentGeneration;
-	// A verified OPEN side can accept a draft/receipt while an unrelated
-	// restore is rejected. Its capture must share the coverage-aware queue
-	// with close operations rather than wait for full-launch readiness.
-	const { attachment } = await sideLaunchRecovery.captureForClose();
-	if (generation !== daemonAttachmentGeneration || !sideLaunchRecovery.matches(attachment)) throw new Error("Side chat daemon attachment changed. Retry after reconnecting.");
-}
-
-ipcMain.handle("sideChats:capture", async (event, ...legacyCloseArguments: unknown[]) => {
-	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat capture request.");
-	if (legacyCloseArguments.length) throw new Error("Side chat close protocol changed. Reload the desktop app.");
-	return captureSideChatState();
-});
-ipcMain.handle("sideChats:confirmClose", () => {
-	throw new Error("Side chat close protocol changed. Reload the desktop app.");
-});
-ipcMain.handle("sideChats:requestClose", (event, input: SideCloseRequest) => {
-	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat close request.");
-	return sideCloseController.requestClose(input);
-});
-ipcMain.handle("sideChats:closeState", (event, sessionId: string) => {
-	if (event.sender !== getShellWebContents() || typeof sessionId !== "string" || !sessionId || sessionId.length > 255) throw new Error("Invalid side close query.");
-	return sideCloseController.summary(sessionId);
-});
-
 ipcMain.handle("editorHandoff:pathAction", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");
 	return editorHandoff.pathAction(input && typeof input === "object" ? input : {});
@@ -4348,20 +4240,6 @@ async function flushDaemonUsage(): Promise<void> {
 			method: "POST", signal: AbortSignal.timeout(3000),
 		});
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
-}
-
-async function retireSideChatsOnQuit(): Promise<void> {
-	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
-	if (shouldPreserveAgentsOnQuit()) return;
-	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
-	try {
-		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
-			method: "POST", headers: { "content-type": "application/json" },
-			body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
-		});
-		if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
-	} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
-	sideLaunchState = undefined;
 }
 
 ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) => {
@@ -6179,10 +6057,10 @@ app.on("before-quit", (event) => {
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
 			// Updates and OS shutdown never wait for the quit event. Otherwise,
-			// wait for it (up to 2 s) alongside the two daemon requests (up to
-			// 3 s each), while the daemon is still available and windows are hidden.
+			// wait for it (up to 2 s) alongside the daemon request (up to
+			// 3 s), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+			agentQuitCleanupPromise = Promise.all([quitHeld, flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);

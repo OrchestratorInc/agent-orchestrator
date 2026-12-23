@@ -1265,7 +1265,7 @@ func TestNewAOMCPServiceDistinguishesBtwPrefixedSessionFromSideHost(t *testing.T
 			}
 			return domain.SessionRecord{}, false, nil
 		},
-		sideByHostID: func(hostID string) (domain.SideConversation, bool) {
+		sideByHostID: func(_ context.Context, hostID string) (domain.SideConversation, bool) {
 			sideLookupCalls++
 			if hostID == "btw-run1-side-1" {
 				return domain.SideConversation{ID: "side-1", SessionID: "main-1", ProviderHostID: hostID}, true

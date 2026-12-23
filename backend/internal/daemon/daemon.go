@@ -598,7 +598,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
 		SideCleanupStartDelay: 22 * time.Second,
-		AppRunID:              cfg.AppRunID,
+		HarnessName:           harnessName,
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
@@ -700,9 +700,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// A dropped nudge never reached the agent, so its dedup is re-armed.
 	chatSvc.SetQueuedDeliveryCheck(lcStack.LCM.QueuedNudgeStale, lcStack.LCM.QueuedNudgeDropped)
 
-	if err := chatSvc.InitializeSideChats(ctx); err != nil {
-		log.Warn("side chat initialization failed", "error", err)
-	}
+	chatSvc.InitializeSideChats()
 	codexModelPlugin := codexagent.New()
 	codexModelDriver := codexappserver.New(codexModelPlugin, log)
 	modelDiscoverer := modelcatalog.Discoverer{
@@ -1944,7 +1942,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			defer close(done)
 			defer lcStack.StartReaperLoop()
 			restore := newStartupSteps(time.Now(), time.Now)
-			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
+			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store); reconcileErr != nil {
 				log.Error("persistent chat host reconciliation on boot failed", "err", reconcileErr)
 				sentryobs.CaptureBackground(ctx, reconcileErr, "chat", "reconcile", map[string]string{"reason": "chat_host"})
 			}
@@ -1964,6 +1962,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				log.Error("background session reconciliation on boot failed", "err", reconcileErr)
 			}
 			restore.done(stepSessions)
+			go func() {
+				defer sentryobs.RecoverBackground()
+				if resumeErr := chatSvc.ResumeSideChats(ctx, liveSideChatHosts(cfg.DataDir)); resumeErr != nil {
+					log.Warn("side chats could not all resume on boot", "err", resumeErr)
+				}
+			}()
 			<-reviewerChatsRecovered
 			restore.done(stepReviewerRecovery)
 			if reconcileErr := lcStack.ReconcileRuntime(ctx); reconcileErr != nil {
@@ -2696,7 +2700,7 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 
 type aoMCPDeps struct {
 	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
-	sideByHostID  func(hostID string) (domain.SideConversation, bool)
+	sideByHostID  func(ctx context.Context, hostID string) (domain.SideConversation, bool)
 	canvasEnabled func(ctx context.Context) bool
 }
 
@@ -2732,7 +2736,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			if deps.sideByHostID == nil {
 				return mcpserver.SessionConfig{}, false
 			}
-			side, ok := deps.sideByHostID(hostID)
+			side, ok := deps.sideByHostID(lookupCtx, hostID)
 			if !ok {
 				return mcpserver.SessionConfig{}, false
 			}

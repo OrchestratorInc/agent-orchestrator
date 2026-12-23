@@ -2,24 +2,17 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { SideCloseRequest } from "../../../shared/side-close";
 import { TooltipProvider } from "../ui/tooltip";
 
-const { get, post, put, remove, capture, closeState } = vi.hoisted(() => ({
-	get: vi.fn(), post: vi.fn(), put: vi.fn(), remove: vi.fn(), capture: vi.fn(), closeState: vi.fn(),
+const { get, post, put, remove } = vi.hoisted(() => ({
+	get: vi.fn(), post: vi.fn(), put: vi.fn(), remove: vi.fn(),
 }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: remove, PATCH: vi.fn() },
 	apiErrorMessage: (error: unknown) => error instanceof Error ? error.message : "Request failed",
 	getApiBaseUrl: () => "", subscribeApiBaseUrl: () => () => {},
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} }, sideChats: {
-	protocolVersion: 1, mode: "desktop", capture, getCloseState: closeState,
-	requestClose: async (request: SideCloseRequest) => ({
-		protocolVersion: 1, epoch: "test-daemon", revision: 1, recovery: "ready", sessionId: request.sessionId,
-		sides: [{ id: request.sideId, sessionId: request.sessionId, label: request.sideId, operationId: request.requestId, version: request.expectedVersion + 2, status: "closed" }],
-	}), onCloseStateChanged: () => () => {},
-} } }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} } } }));
 
 const excerpt: ChatDraftExcerptReference = {
 	id: "selection", conversationId: "main", messageId: "message", revision: 1, text: "selected text", role: "assistant",
@@ -37,9 +30,6 @@ beforeEach(() => {
 	});
 	post.mockResolvedValue({ data: { side: side("created") } });
 	put.mockResolvedValue({}); remove.mockResolvedValue({});
-	capture.mockResolvedValue(undefined); closeState.mockImplementation(async (sessionId: string) => ({
-		protocolVersion: 1, epoch: "test-daemon", revision: 0, recovery: "ready", sessionId, sides: [],
-	}));
 });
 
 async function mount() {
@@ -50,15 +40,6 @@ async function mount() {
 }
 
 describe("selection creation activation", () => {
-	it("activates an editable draft without waiting for the desktop recovery snapshot", async () => {
-		const hook = await mount();
-		post.mockResolvedValueOnce({ data: { side: { ...side("created"), state: "draft" } } });
-		capture.mockImplementation(() => new Promise(() => {}));
-		await act(async () => { await hook.result.current.create(undefined, true); });
-		expect(hook.result.current.activeId).toBe("created");
-		expect(hook.result.current.pending).toBe(false);
-		expect(post).toHaveBeenCalledOnce();
-	});
 	it("adds the original reference without stealing a destination chosen during the request", async () => {
 		const hook = await mount();
 		let complete!: (value: { data: { side: ReturnType<typeof side> } }) => void;

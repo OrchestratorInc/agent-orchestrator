@@ -43,7 +43,7 @@ func writeSideChatError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_NOT_READY", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrSideSettingsUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_SETTINGS_UNAVAILABLE", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrSideUnavailable), errors.Is(err, chatsvc.ErrSideLaunchUnclaimed):
+	case errors.Is(err, chatsvc.ErrSideUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrSideProviderUnsupported), errors.Is(err, chatsvc.ErrForkUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SIDE_UNSUPPORTED", err.Error(), nil)
@@ -331,71 +331,6 @@ func (c *ConversationsController) closeSideChat(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := svc.CloseIndependentSideChat(r.Context(), sideSession(r), sideID(r)); err != nil {
-		writeSideChatError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (c *ConversationsController) claimSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		AppRunID string `json:"appRunId"`
-	}
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if err := svc.ClaimSideChatLaunch(r.Context(), req.AppRunID); err != nil {
-		writeSideChatError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (c *ConversationsController) exportSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
-	if !ok {
-		return
-	}
-	runID := r.URL.Query().Get("appRunId")
-	sides, err := svc.ExportSideChatLaunch(r.Context(), runID)
-	if err != nil {
-		writeSideChatError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, SideChatLaunchState{AppRunID: runID, Sides: sides, Numbers: svc.SideChatNumbers(runID, nil)})
-}
-
-func (c *ConversationsController) recoverSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
-	if !ok {
-		return
-	}
-	var req SideChatLaunchState
-	if !decodeConversationBodyLimit(w, r, &req, 64<<20) {
-		return
-	}
-	if err := svc.RecoverSideChatLaunch(r.Context(), req.AppRunID, req.Sides); err != nil {
-		writeSideChatError(w, r, err)
-		return
-	}
-	svc.SideChatNumbers(req.AppRunID, req.Numbers)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (c *ConversationsController) retireSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
-	if !ok {
-		return
-	}
-	var req SideChatLaunchClaimRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if err := svc.RetireSideChatLaunch(r.Context(), req.AppRunID); err != nil {
 		writeSideChatError(w, r, err)
 		return
 	}

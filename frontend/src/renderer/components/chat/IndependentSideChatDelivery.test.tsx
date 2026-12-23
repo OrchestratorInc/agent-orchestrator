@@ -8,16 +8,14 @@ import { useIndependentSideChats } from "./IndependentSideChats";
 import { daemonSideChatBackend } from "./sideChatBackend";
 import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import { useUiStore } from "../../stores/ui-store";
-import { aoBridge } from "../../lib/bridge";
-import type { SideCloseRequest } from "../../../shared/side-close";
+import { createSideCloser } from "../../lib/side-close";
 
-const { get, post, put, remove, patch, closeProtocol } = vi.hoisted(() => ({
+const { get, post, put, remove, patch } = vi.hoisted(() => ({
 	get: vi.fn(),
 	post: vi.fn(),
 	put: vi.fn(),
 	remove: vi.fn(),
 	patch: vi.fn(),
-	closeProtocol: { status: "closed" as import("../../../shared/side-close").SideCloseStatus },
 }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: remove, PATCH: patch },
@@ -26,20 +24,12 @@ vi.mock("../../lib/api-client", () => ({
 	subscribeApiBaseUrl: () => () => {},
 }));
 vi.mock("../../lib/bridge", () => ({
-	aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} }, sideChats: {
-		protocolVersion: 1, mode: "desktop", capture: async () => {},
-		requestClose: async (request: SideCloseRequest) => ({
-			protocolVersion: 1, epoch: "test-daemon", revision: 1, recovery: "ready", sessionId: request.sessionId,
-			sides: [{ id: request.sideId, sessionId: request.sessionId, label: request.sideId, operationId: request.requestId, version: request.expectedVersion + 2, status: closeProtocol.status }],
-		}),
-		getCloseState: async (sessionId: string) => ({ protocolVersion: 1, epoch: "test-daemon", revision: 0, recovery: "ready", sessionId, sides: [] }),
-		onCloseStateChanged: () => () => {},
-	} },
+	aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} } },
 }));
 
 beforeEach(() => {
-	closeProtocol.status = "closed";
 	resetOptimisticRenamesForTest();
+	Object.assign(daemonSideChatBackend, createSideCloser(async () => { const { error } = await remove(); if (error) throw error; }));
 });
 
 describe("side delivery draft ownership", () => {
@@ -416,8 +406,8 @@ describe("side delivery draft ownership", () => {
 
 	/** Holds each side list GET until the test answers it; refresh() starts another one the way a close-state change does. */
 	function holdSideLists() {
-		let notifyCloseState!: Parameters<typeof aoBridge.sideChats.onCloseStateChanged>[0];
-		const listen = vi.spyOn(aoBridge.sideChats, "onCloseStateChanged").mockImplementation((listener) => {
+		let notifyCloseState!: Parameters<typeof daemonSideChatBackend.onCloseStateChanged>[0];
+		const listen = vi.spyOn(daemonSideChatBackend, "onCloseStateChanged").mockImplementation((listener) => {
 			notifyCloseState = listener;
 			return () => {};
 		});
@@ -1019,16 +1009,15 @@ describe("side panel navigation and recovery", () => {
 		expect(screen.getByRole("tab", { name: "First question" })).toHaveAttribute("aria-selected", "true");
 		expect(lexicalEditorText(screen.getByLabelText("Side chat question"))).toBe("First draft");
 	});
-	it("dismisses confirmation and retains a read-only warning tab when shutdown is unconfirmed", async () => {
-		closeProtocol.status = "unconfirmed";
+	it("keeps a usable tab with a warning when the close fails", async () => {
+		remove.mockResolvedValueOnce({ error: { code: "INTERNAL" }, response: { status: 500 } });
 		render(<SidePanelHarness />);
 		await screen.findByLabelText("Side chat question");
 		await userEvent.click(screen.getByRole("button", { name: "Close First question" }));
 		await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-		expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm shutdown");
-		expect(screen.queryByLabelText("Side chat question")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Retry close" })).not.toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Could not delete this side chat. You can keep using it.");
+		expect(screen.getByLabelText("Side chat question")).toBeInTheDocument();
 		expect(screen.getByRole("tab", { name: "First question" })).toBeInTheDocument();
 	});
 

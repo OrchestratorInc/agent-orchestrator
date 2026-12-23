@@ -144,10 +144,6 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.getSideDraft)
 	r.Put("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.putSideDraft)
 	r.Put("/sessions/{sessionId}/conversation/composer-draft", c.putComposerDraft)
-	r.Post("/side-chats/launch/claim", c.claimSideLaunch)
-	r.Get("/side-chats/launch/state", c.exportSideLaunch)
-	r.Post("/side-chats/launch/state", c.recoverSideLaunch)
-	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
@@ -2203,7 +2199,6 @@ func optionalTimestamp(t *time.Time) *string {
 }
 
 type sideChatConversationService interface {
-	SideChatNumbers(string, map[domain.SessionID]int) map[domain.SessionID]int
 	RenameSideChat(context.Context, domain.SessionID, string, string) error
 	CancelQueuedSideQuestion(context.Context, domain.SessionID, string, string) error
 	ListIndependentSideChats(context.Context, domain.SessionID) ([]domain.SideConversation, error)
@@ -2221,10 +2216,6 @@ type sideChatConversationService interface {
 	ResolveSideApproval(context.Context, domain.SessionID, string, string, string) error
 	ResolveSideInput(context.Context, domain.SessionID, string, string, ports.ChatInputResponse) error
 	CloseIndependentSideChat(context.Context, domain.SessionID, string) error
-	ClaimSideChatLaunch(context.Context, string) error
-	ExportSideChatLaunch(context.Context, string) ([]chatsvc.SideRecoveryRecord, error)
-	RecoverSideChatLaunch(context.Context, string, []chatsvc.SideRecoveryRecord) error
-	RetireSideChatLaunch(context.Context, string) error
 	WatchSideChat(context.Context, domain.SessionID, string) (string, <-chan struct{}, func(), error)
 }
 

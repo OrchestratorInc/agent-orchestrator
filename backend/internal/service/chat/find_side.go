@@ -7,16 +7,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// findSnapshot takes one lock and never calls SideSnapshot, which can restore a
-// provider. Side transcripts stay in the existing launch-owned memory store.
-func (m *memorySideStore) findSnapshot(ctx context.Context, id string) (domain.SideSnapshot, error) {
+func (m *sideStore) findSnapshot(ctx context.Context, id string) (domain.SideSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.SideSnapshot{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	side, ok := m.sides[id]
-	if !ok || side.ClosedAt != nil || side.AppRunID != m.runID {
+	side, err := m.load(ctx, id)
+	if err != nil {
 		return domain.SideSnapshot{}, ErrFindUnavailable
 	}
 	result := domain.SideSnapshot{Side: side}
@@ -45,13 +43,7 @@ func (s *Service) findSide(ctx context.Context, id string) (Snapshot, error) {
 	if s.sides == nil {
 		return Snapshot{}, ErrFindUnavailable
 	}
-	reader, ok := s.sides.store.(interface {
-		findSnapshot(context.Context, string) (domain.SideSnapshot, error)
-	})
-	if !ok {
-		return Snapshot{}, ErrFindUnavailable
-	}
-	side, err := reader.findSnapshot(ctx, id)
+	side, err := s.sides.store.findSnapshot(ctx, id)
 	if err != nil {
 		return Snapshot{}, err
 	}

@@ -98,7 +98,6 @@
 	"awake.pausedTooltip": "Stay Awake 已暂停。点击关闭。",
 	"sideChat.deleting": "正在删除侧边聊天",
 	"sideChat.closeFailedOpen": "无法删除此侧边聊天。你可以继续使用它。",
-	"sideChat.closeCleanupPending": "此侧边聊天已关闭，但其智能体仍在停止中。清理将自动重试。",
 	"sideChat.closeUnconfirmed": "无法确认关闭状态。此侧边聊天暂时为只读。",
 	"tabDock.toCenter": "松开以作为标签页打开",
 	"tabDock.toSidebar": "松开以移到侧边栏",

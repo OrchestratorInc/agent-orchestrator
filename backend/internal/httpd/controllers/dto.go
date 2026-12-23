@@ -5458,7 +5458,7 @@ type MobileDeviceIDParam struct {
 	ID string `path:"id" description:"The row's id from the device list."`
 }
 
-// CreateConversationSideChatRequest opens an independent launch-scoped side chat.
+// CreateConversationSideChatRequest opens an independent side chat.
 type CreateConversationSideChatRequest struct {
 	ForceNew       bool                                 `json:"forceNew,omitempty"`
 	Label          string                               `json:"label,omitempty" maxLength:"80"`
@@ -5501,7 +5501,7 @@ type SideSettingsRequest struct {
 	Effort string `json:"effort"`
 }
 
-// SideDraftRequest saves a launch-scoped side draft.
+// SideDraftRequest saves the unsent draft of a side chat.
 type SideDraftRequest struct {
 	ContentJSON string `json:"contentJson"`
 }
@@ -5512,7 +5512,7 @@ type ComposerDraftRequest struct {
 	HasDraft *bool `json:"hasDraft" nullable:"false"`
 }
 
-// SideDraftResponse returns a launch-scoped side draft.
+// SideDraftResponse returns the unsent draft of a side chat.
 type SideDraftResponse struct {
 	ContentJSON string `json:"contentJson"`
 }
@@ -5526,18 +5526,6 @@ type SideChatIDParam struct {
 type SideChatPageQuery struct {
 	Before string `query:"before,omitempty" description:"Read side turns older than this RFC3339 timestamp."`
 	Limit  *int   `query:"limit,omitempty" minimum:"1" maximum:"500"`
-}
-
-// SideChatLaunchClaimRequest claims a desktop launch for side chat recovery.
-type SideChatLaunchClaimRequest struct {
-	AppRunID string `json:"appRunId"`
-}
-
-// SideChatLaunchState carries the side state retained by Electron for recovery.
-type SideChatLaunchState struct {
-	Numbers  map[domain.SessionID]int     `json:"numbers,omitempty"`
-	AppRunID string                       `json:"appRunId"`
-	Sides    []chatsvc.SideRecoveryRecord `json:"sides"`
 }
 
 // SideLabelRequest renames a side conversation.

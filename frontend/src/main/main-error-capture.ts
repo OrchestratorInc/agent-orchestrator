@@ -6,7 +6,7 @@ import type { IpcMain, IpcMainInvokeEvent } from "electron";
 // module is the single path from those sites to the consented Sentry
 // transport. Error messages are scrubbed by the transport before sending.
 
-export const MAIN_ERROR_CATEGORIES = ["daemon", "update", "ipc", "window", "acp_runtime", "side_chat"] as const;
+export const MAIN_ERROR_CATEGORIES = ["daemon", "update", "ipc", "window", "acp_runtime"] as const;
 export type MainErrorCategory = (typeof MAIN_ERROR_CATEGORIES)[number];
 
 export const MAIN_ERROR_REASONS = [

@@ -49,12 +49,8 @@ func TestSideCompactionAcknowledgesReceiptBeforeDispatch(t *testing.T) {
 		t.Run(map[bool]string{false: "success", true: "ack failure"}[failAck], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			svc := New(Options{AppRunID: "run", Sessions: sideSessionReader{}})
-			now := time.Now().UTC()
-			if _, err := svc.sides.store.ClaimSideLaunch(ctx, "run", now); err != nil {
-				t.Fatal(err)
-			}
-			side := domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "session", AppRunID: "run", Generation: "g", State: "ready"}
+			svc := New(Options{Sessions: sideSessionReader{}})
+			side := domain.SideConversation{PolicyVersion: 1, ID: "side", SessionID: "session", Generation: "g", State: "ready"}
 			if _, _, err := svc.sides.store.CreateSideConversation(ctx, side); err != nil {
 				t.Fatal(err)
 			}

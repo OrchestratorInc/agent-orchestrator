@@ -22867,87 +22867,6 @@ paths:
       summary: Replace an ended shell terminal with a fresh shell in the same tab
       tags:
       - shellTerminals
-  /api/v1/side-chats/launch/claim:
-    post:
-      operationId: claimSideChatLaunch
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SideChatLaunchClaimRequest'
-        required: true
-      responses:
-        "204":
-          description: No Content
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-      summary: ""
-      tags:
-      - conversations
-  /api/v1/side-chats/launch/retire:
-    post:
-      operationId: retireSideChatLaunch
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SideChatLaunchClaimRequest'
-        required: true
-      responses:
-        "204":
-          description: No Content
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-      summary: ""
-      tags:
-      - conversations
-  /api/v1/side-chats/launch/state:
-    get:
-      operationId: exportSideChatLaunch
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SideChatLaunchState'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-      summary: ""
-      tags:
-      - conversations
-    post:
-      operationId: recoverSideChatLaunch
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SideChatLaunchState'
-        required: true
-      responses:
-        "204":
-          description: No Content
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-      summary: ""
-      tags:
-      - conversations
   /api/v1/system/github-auth:
     get:
       operationId: getGitHubAuthRequirement
@@ -38495,29 +38414,6 @@ components:
       - summary
       - createdAt
       type: object
-    SideChatLaunchClaimRequest:
-      properties:
-        appRunId:
-          type: string
-      required:
-      - appRunId
-      type: object
-    SideChatLaunchState:
-      properties:
-        appRunId:
-          type: string
-        numbers:
-          additionalProperties:
-            type: integer
-          type: object
-        sides:
-          items:
-            $ref: '#/components/schemas/SideRecoveryRecord'
-          type: array
-      required:
-      - appRunId
-      - sides
-      type: object
     SideChatListResponse:
       properties:
         sides:
@@ -38534,29 +38430,10 @@ components:
       required:
       - snapshot
       type: object
-    SideContent:
-      properties:
-        data:
-          type: string
-        mimeType:
-          type: string
-        name:
-          type: string
-        text:
-          type: string
-        type:
-          type: string
-        uri:
-          type: string
-      required:
-      - type
-      type: object
     SideConversation:
       properties:
         anchorTurnId:
           type: string
-        cleanupPending:
-          type: boolean
         contextMode:
           type: string
         createdAt:
@@ -38704,115 +38581,6 @@ components:
         turn:
           $ref: '#/components/schemas/SideTurn'
       required:
-      - turn
-      type: object
-    SideRecoveryRecord:
-      properties:
-        activities:
-          items:
-            $ref: '#/components/schemas/SideActivity'
-          type: array
-        activityProviderIds:
-          additionalProperties:
-            type: string
-          type: object
-        boundaryState:
-          type: string
-        boundaryTurnId:
-          type: string
-        cleanupOnly:
-          type: boolean
-        createKey:
-          type: string
-        decisionData:
-          additionalProperties:
-            items:
-              format: base64
-              type: string
-            type: array
-          type: object
-        draft:
-          type: string
-        generation:
-          type: string
-        harness:
-          type: string
-        hostStopped:
-          type: boolean
-        launchConfig: {}
-        messageProviderIds:
-          additionalProperties:
-            type: string
-          type: object
-        messages:
-          items:
-            $ref: '#/components/schemas/SideMessage'
-          type: array
-        nativeAnchorId:
-          type: string
-        policyVersion:
-          type: integer
-        providerForkId:
-          type: string
-        providerHostId:
-          type: string
-        referenceContext:
-          type: string
-        referencePending:
-          type: boolean
-        seedHistory:
-          type: string
-        side:
-          $ref: '#/components/schemas/SideConversation'
-        sourceProviderId:
-          type: string
-        turns:
-          items:
-            $ref: '#/components/schemas/SideRecoveryTurn'
-          type: array
-      required:
-      - policyVersion
-      - sourceProviderId
-      - launchConfig
-      - createKey
-      - side
-      - providerHostId
-      - providerForkId
-      - nativeAnchorId
-      - harness
-      - generation
-      - referenceContext
-      - referencePending
-      - seedHistory
-      - turns
-      - messages
-      - activities
-      - draft
-      type: object
-    SideRecoveryTurn:
-      properties:
-        content:
-          items:
-            $ref: '#/components/schemas/SideContent'
-          type: array
-        dispatchAttempt:
-          type: integer
-        effort:
-          type: string
-        model:
-          type: string
-        providerTurnId:
-          type: string
-        referenceContexts:
-          items:
-            type: string
-          type: array
-        settingsFrozen:
-          type: boolean
-        turn:
-          $ref: '#/components/schemas/SideTurn'
-      required:
-      - referenceContexts
       - turn
       type: object
     SideSettingsRequest:

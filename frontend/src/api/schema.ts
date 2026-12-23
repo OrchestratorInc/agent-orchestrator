@@ -7340,54 +7340,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/side-chats/launch/claim": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["claimSideChatLaunch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/side-chats/launch/retire": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["retireSideChatLaunch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/side-chats/launch/state": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["exportSideChatLaunch"];
-        put?: never;
-        post: operations["recoverSideChatLaunch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/system/github-auth": {
         parameters: {
             query?: never;
@@ -13576,33 +13528,14 @@ export interface components {
             text?: string;
             turnId: string;
         };
-        SideChatLaunchClaimRequest: {
-            appRunId: string;
-        };
-        SideChatLaunchState: {
-            appRunId: string;
-            numbers?: {
-                [key: string]: number;
-            };
-            sides: components["schemas"]["SideRecoveryRecord"][];
-        };
         SideChatListResponse: {
             sides: components["schemas"]["SideConversation"][];
         };
         SideChatSnapshotResponse: {
             snapshot: components["schemas"]["SideSnapshot"];
         };
-        SideContent: {
-            data?: string;
-            mimeType?: string;
-            name?: string;
-            text?: string;
-            type: string;
-            uri?: string;
-        };
         SideConversation: {
             anchorTurnId?: string;
-            cleanupPending?: boolean;
             contextMode: string;
             /** Format: date-time */
             createdAt: string;
@@ -13666,48 +13599,6 @@ export interface components {
             updatedAt: string;
         };
         SideQuestionResponse: {
-            turn: components["schemas"]["SideTurn"];
-        };
-        SideRecoveryRecord: {
-            activities: components["schemas"]["SideActivity"][];
-            activityProviderIds?: {
-                [key: string]: string;
-            };
-            boundaryState?: string;
-            boundaryTurnId?: string;
-            cleanupOnly?: boolean;
-            createKey: string;
-            decisionData?: {
-                [key: string]: string[];
-            };
-            draft: string;
-            generation: string;
-            harness: string;
-            hostStopped?: boolean;
-            launchConfig: unknown;
-            messageProviderIds?: {
-                [key: string]: string;
-            };
-            messages: components["schemas"]["SideMessage"][];
-            nativeAnchorId: string;
-            policyVersion: number;
-            providerForkId: string;
-            providerHostId: string;
-            referenceContext: string;
-            referencePending: boolean;
-            seedHistory: string;
-            side: components["schemas"]["SideConversation"];
-            sourceProviderId: string;
-            turns: components["schemas"]["SideRecoveryTurn"][];
-        };
-        SideRecoveryTurn: {
-            content?: components["schemas"]["SideContent"][];
-            dispatchAttempt?: number;
-            effort?: string;
-            model?: string;
-            providerTurnId?: string;
-            referenceContexts: string[];
-            settingsFrozen?: boolean;
             turn: components["schemas"]["SideTurn"];
         };
         SideSettingsRequest: {
@@ -42931,128 +42822,6 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    claimSideChatLaunch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SideChatLaunchClaimRequest"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    retireSideChatLaunch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SideChatLaunchClaimRequest"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    exportSideChatLaunch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SideChatLaunchState"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    recoverSideChatLaunch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SideChatLaunchState"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

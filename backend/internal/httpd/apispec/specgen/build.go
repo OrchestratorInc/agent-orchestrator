@@ -291,10 +291,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSideSettingsRequest":                       "SideSettingsRequest",
 	"ControllersSideDraftRequest":                          "SideDraftRequest",
 	"ControllersSideDraftResponse":                         "SideDraftResponse",
-	"ControllersSideChatLaunchClaimRequest":                "SideChatLaunchClaimRequest",
-	"ControllersSideChatLaunchState":                       "SideChatLaunchState",
-	"ChatSideRecoveryRecord":                               "SideRecoveryRecord",
-	"ChatSideRecoveryTurn":                                 "SideRecoveryTurn",
 	"DomainSideConversation":                               "SideConversation",
 	"DomainSideTurn":                                       "SideTurn",
 	"DomainSideContent":                                    "SideContent",
@@ -2660,25 +2656,6 @@ func shellTerminalOperations() []operation {
 			summary:    "Report whether a chat composer holds unsent text",
 			pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.ComposerDraftRequest{},
 			resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/side-chats/launch/claim", id: "claimSideChatLaunch", tag: "conversations",
-			reqBody: controllers.SideChatLaunchClaimRequest{},
-			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusConflict, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/side-chats/launch/state", id: "exportSideChatLaunch", tag: "conversations",
-			resps: []respUnit{{http.StatusOK, controllers.SideChatLaunchState{}}, {http.StatusConflict, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/side-chats/launch/state", id: "recoverSideChatLaunch", tag: "conversations",
-			reqBody: controllers.SideChatLaunchState{},
-			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusConflict, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/side-chats/launch/retire", id: "retireSideChatLaunch", tag: "conversations",
-			reqBody: controllers.SideChatLaunchClaimRequest{},
-			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusConflict, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", id: "resolveSessionConversationApproval", tag: "conversations",

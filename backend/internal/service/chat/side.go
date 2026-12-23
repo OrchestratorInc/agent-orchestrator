@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,50 +43,8 @@ var (
 	ErrSidePolicyRecreate = errors.New("side-chat safety boundary cannot be verified; close this side and create a new one")
 )
 
-// SideStore is the launch-scoped in-memory storage boundary. Side rows never become
-// the session's active main conversation or its active provider branch.
-type SideStore interface {
-	RenameSide(context.Context, string, string, time.Time) error
-	CancelSideTurn(context.Context, string, string, time.Time) error
-	ClaimSideLaunch(context.Context, string, time.Time) ([]domain.SideConversation, error)
-	RecoverInterruptedSideTurns(context.Context, string, time.Time) error
-	CreateSideConversation(context.Context, domain.SideConversation) (domain.SideConversation, bool, error)
-	SideConversationByCreateKey(context.Context, domain.SessionID, string, string) (domain.SideConversation, bool, error)
-	SideConversation(context.Context, string) (domain.SideConversation, error)
-	ListSideConversations(context.Context, domain.SessionID, string) ([]domain.SideConversation, error)
-	ListOpenSidesForRun(context.Context, string) ([]domain.SideConversation, error)
-	SetSideReady(context.Context, string, string, string, time.Time) error
-	SetSideRecovering(context.Context, string, string, time.Time) error
-	SetSideReconstructed(context.Context, string, string, time.Time) error
-	RegisterSideFork(context.Context, string, string, string, time.Time) error
-	SetSideFailed(context.Context, string, string, string, time.Time) error
-	CloseSideConversation(context.Context, string, time.Time) (domain.SideConversation, error)
-	SideHostCleanupPending(context.Context) []domain.SideConversation
-	CompleteSideHostCleanup(context.Context, string)
-	CompleteSideProviderCleanup(context.Context, string) error
-	SideProviderCleanupPending(context.Context) ([]domain.SideProviderCleanup, error)
-	ReserveSideTurn(context.Context, domain.SideTurn, string) (domain.SideTurn, bool, error)
-	ReserveSideStart(context.Context, domain.SideConversation, domain.SideTurn, string) (domain.SideTurn, error)
-	ClaimNextSideTurn(context.Context, string, map[string]bool, time.Time) (domain.SideTurn, domain.SideConversation, bool, error)
-	SettleSideTurn(context.Context, string, string, string, string, string, string, time.Time) error
-	SetSideTurnProviderID(context.Context, string, string, string, string) error
-	PrepareSideBoundary(context.Context, string, string, string) (bool, error)
-	RequeueSideTurn(context.Context, string, string) error
-	RetrySideTurn(context.Context, string, string) error
-	UpdateSideSettings(context.Context, string, string, string, time.Time) error
-	EditQueuedSideTurn(context.Context, string, string, string) error
-	SideTurn(context.Context, string, string) (domain.SideTurn, error)
-	SideTurns(context.Context, string, time.Time, int) ([]domain.SideTurn, bool, error)
-	UpsertSideMessage(context.Context, domain.SideMessage, string) error
-	SideMessages(context.Context, string, []string) ([]domain.SideMessage, error)
-	UpsertSideActivity(string, string, domain.SideActivity) error
-	SideActivities(string, []string) []domain.SideActivity
-	SideApproval(string, string) (domain.SideActivity, error)
-	SideInput(string, string) (domain.SideActivity, error)
-	SetSideDraft(context.Context, string, string, string, time.Time) error
-	SideDraft(context.Context, string) (string, error)
-	SetSideReference(context.Context, string, ports.ChatExcerptReference, string, string, time.Time) error
-}
+// SideHostPrefix starts the provider host name of every side chat.
+const SideHostPrefix = "btw-"
 
 // SideCreateRequest specifies the anchor and idempotency key for a new side chat.
 type SideCreateRequest struct {
@@ -98,7 +58,6 @@ type sideRuntime struct {
 	side                   domain.SideConversation
 	conv                   ports.ChatConversation
 	cancel                 context.CancelFunc
-	done                   <-chan struct{}
 	ctx                    context.Context
 	completed              chan ports.ChatEvent
 	mu                     sync.Mutex
@@ -124,12 +83,10 @@ type sideRefreshRun struct {
 
 type sideManager struct {
 	service     *Service
-	store       SideStore
+	store       *sideStore
 	mu          sync.Mutex
-	runID       string
 	ctx         context.Context
 	cancel      context.CancelFunc
-	started     bool
 	runtimes    map[string]*sideRuntime
 	restoring   map[string]context.CancelFunc
 	refreshing  map[string]*sideRefreshRun
@@ -145,15 +102,9 @@ type sideCleanupWork struct {
 	err  error
 }
 
-func (m *sideManager) launchID() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.runID
-}
-
-func newSideManager(s *Service, store SideStore, runID string) *sideManager {
+func newSideManager(s *Service, store *sideStore) *sideManager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &sideManager{service: s, store: store, runID: runID, ctx: ctx, cancel: cancel,
+	return &sideManager{service: s, store: store, ctx: ctx, cancel: cancel,
 		runtimes: make(map[string]*sideRuntime), restoring: make(map[string]context.CancelFunc),
 		refreshing: make(map[string]*sideRefreshRun),
 		preparing:  make(map[string]context.CancelFunc), submissions: make(map[string]controllerGate),
@@ -171,172 +122,108 @@ func (m *sideManager) submissionGate(id string) controllerGate {
 	return gate
 }
 
-// InitializeSideChats claims the desktop launch and restores only its sides.
-// A new launch removes the old AO transcript and drafts before creation opens.
-func (s *Service) InitializeSideChats(ctx context.Context) error {
-	if s.sides == nil {
-		return nil
-	}
-	if err := s.sides.store.RecoverInterruptedSideTurns(ctx, s.sides.launchID(), s.now()); err != nil {
-		return err
-	}
-	return s.sides.claim(ctx, s.sides.launchID())
+// InitializeSideChats starts the background work of side chats. It reads
+// nothing: a side loads when its main chat is opened or by ResumeSideChats.
+func (s *Service) InitializeSideChats() {
+	go s.sides.schedule()
+	go s.sides.cleanupLoop()
 }
 
-// ClaimSideChatLaunch claims side chat ownership for the current desktop launch.
-func (s *Service) ClaimSideChatLaunch(ctx context.Context, runID string) error {
-	if s.sides == nil {
-		return ErrSideUnavailable
-	}
-	if current := s.sides.launchID(); current != "" && current != runID {
-		return ErrSideLaunchUnclaimed
-	}
-	return s.sides.claim(ctx, runID)
-}
-
-// ExportSideChatLaunch exports ephemeral side state for Electron recovery.
-func (s *Service) ExportSideChatLaunch(_ context.Context, runID string) ([]SideRecoveryRecord, error) {
-	if s.sides == nil || runID == "" || runID != s.sides.launchID() {
-		return nil, ErrSideLaunchUnclaimed
-	}
-	store, ok := s.sides.store.(*memorySideStore)
-	if !ok {
-		return nil, ErrSideUnavailable
-	}
-	return store.export(runID), nil
-}
-
-// RetireSideChatLaunch stops and removes sides belonging to a desktop launch.
-func (s *Service) RetireSideChatLaunch(ctx context.Context, runID string) error {
-	if s.sides == nil || runID == "" || runID != s.sides.launchID() {
-		return ErrSideLaunchUnclaimed
-	}
-	sides, err := s.sides.store.ListOpenSidesForRun(ctx, runID)
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, side := range sides {
-		if err := s.CloseIndependentSideChat(ctx, side.SessionID, side.ID); err != nil {
-			failures = append(failures, err)
+// ResumeSideChats continues the work side chats had when the previous daemon
+// ended. hosts are the side provider processes that still run. A side without
+// work gets no process and gives up the one it had.
+func (s *Service) ResumeSideChats(ctx context.Context, hosts []string) error {
+	m := s.sides
+	unfinished, err := m.store.Unfinished(ctx)
+	seen := map[string]bool{}
+	for _, side := range unfinished {
+		if s.sideSessionOpen(ctx, side) && m.resume(ctx, side) {
+			seen[side.ProviderHostID] = true
 		}
 	}
-	return errors.Join(failures...)
-}
-
-// RecoverSideChatLaunch restores Electron-held side state after a daemon restart.
-func (s *Service) RecoverSideChatLaunch(ctx context.Context, runID string, records []SideRecoveryRecord) error {
-	if s.sides == nil || runID == "" || runID != s.sides.launchID() {
-		return ErrSideLaunchUnclaimed
-	}
-	for _, record := range records {
-		if record.CleanupOnly {
+	for _, host := range hosts {
+		if seen[host] {
 			continue
 		}
-		if session, err := s.requireChatSession(ctx, record.Side.SessionID); err != nil {
-			return err
-		} else if session.IsTerminated {
-			return ErrSideUnavailable
-		}
-		main, err := s.store.ConversationForSession(ctx, record.Side.SessionID)
-		if err != nil {
-			return err
-		}
-		if main.ID != record.Side.MainConversationID {
-			return ErrSideUnavailable
+		side, ok := m.store.sideByHostID(ctx, host)
+		switch {
+		case ok && side.State == "ready" && s.sideSessionOpen(ctx, side):
+			go m.releaseIdle(side)
+		case ok && (side.State == "opening" || side.State == "recovering"):
+			// The user opened it meanwhile.
+		case s.stopProviderHost != nil:
+			err = errors.Join(err, s.stopProviderHost(ctx, domain.SessionID(host)))
 		}
 	}
-	store, ok := s.sides.store.(*memorySideStore)
-	if !ok {
-		return ErrSideUnavailable
-	}
-	s.sides.mu.Lock()
-	created, err := store.recover(runID, records, s.now())
-	s.sides.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	for _, side := range created {
-		if side.State == "failed" && side.ErrorMessage == ErrSidePolicyRecreate.Error() && s.stopProviderHost != nil {
-			if err := s.stopProviderHost(ctx, domain.SessionID(side.ProviderHostID)); err != nil {
-				return errors.Errorf("stop side provider with an unverifiable boundary: %w", err)
-			}
-		}
-		if side.State == "ready" || side.State == "recovering" {
-			if err := s.sides.ensureRestore(side); err != nil {
-				s.sides.failOpen(side, err)
-			}
-		}
-	}
-	return nil
+	return err
 }
 
-func (m *sideManager) claim(ctx context.Context, runID string) error {
-	if runID == "" {
-		return ErrSideUnavailable
+func (s *Service) sideSessionOpen(ctx context.Context, side domain.SideConversation) bool {
+	record, err := s.requireChatSession(ctx, side.SessionID)
+	return err == nil && !record.IsTerminated
+}
+
+// resume reconnects a running answer to its live provider and sends questions
+// that were waiting. Questions behind a failed answer wait for the user.
+func (m *sideManager) resume(ctx context.Context, side domain.SideConversation) bool {
+	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
+	running, queued, held := false, false, false
+	for _, turn := range turns {
+		running = running || turn.State == "running"
+		queued = queued || turn.State == "queued"
+		if turn.State != "queued" {
+			held = turn.State == "failed"
+		}
 	}
-	retired, err := m.store.ClaimSideLaunch(ctx, runID, m.service.now())
+	switch {
+	case err != nil:
+	case running:
+		err = m.startRestore(side, true)
+	case !queued || held || side.State == "failed" && side.ErrorMessage != sideOpeningInterrupted:
+		return false
+	default:
+		err = m.connect(ctx, side)
+	}
 	if err != nil {
-		return err
+		m.service.log.Warn("side chat resume failed", "side", side.ID, "error", err)
 	}
-	var retiredRuntimes []*sideRuntime
+	return err == nil
+}
+
+// releaseIdle stops the provider of an idle side unless it still runs
+// background work, which then goes on connected.
+func (m *sideManager) releaseIdle(side domain.SideConversation) {
+	ctx, cancel := context.WithTimeout(m.ctx, sideRestoreLimit)
+	defer cancel()
+	if err := m.startRestore(side, true); err != nil {
+		return
+	}
+	runtime, err := m.awaitRuntime(ctx, side.ID)
+	if err != nil {
+		return
+	}
+	if hibernator, ok := runtime.conv.(ports.ChatProviderHibernator); ok {
+		if ready, err := hibernator.CanHibernate(ctx); err != nil || !ready {
+			return
+		}
+	}
 	m.mu.Lock()
-	if !m.started {
-		if err := m.recoverForkRecordsLocked(ctx, runID); err != nil {
-			m.mu.Unlock()
-			return errors.Errorf("recover side fork cleanup: %w", err)
-		}
-	}
-	m.runID = runID
-	for _, side := range retired {
-		if cancel := m.preparing[side.ID]; cancel != nil {
-			cancel()
-		}
-		if cancel := m.restoring[side.ID]; cancel != nil {
-			cancel()
-		}
-		if run := m.refreshing[side.ID]; run != nil {
-			run.cancel()
-		}
-		if runtime := m.runtimes[side.ID]; runtime != nil {
-			runtime.cancel()
-			retiredRuntimes = append(retiredRuntimes, runtime)
-			delete(m.runtimes, side.ID)
-		}
-	}
-	if !m.started {
-		m.started = true
-		go m.schedule()
-		go m.cleanupLoop()
+	runtime.mu.Lock()
+	busy := runtime.activeTurnID != "" || runtime.compacting || m.runtimes[side.ID] != runtime
+	runtime.mu.Unlock()
+	if !busy {
+		m.detachLocked(side.ID)
 	}
 	m.mu.Unlock()
-	for _, runtime := range retiredRuntimes {
-		_ = runtime.conv.Close()
+	if busy {
+		return
 	}
-	for _, side := range retired {
-		if side.State == "draft" && side.OpeningTurnID == "" {
-			continue
-		}
-		if m.service.stopProviderHost != nil {
-			_ = m.service.stopProviderHost(ctx, domain.SessionID(side.ProviderHostID))
-		}
-		m.deleteRegisteredFork(ctx, side, side.ProviderForkID)
+	if err := m.stopRuntime(ctx, side, runtime); err != nil {
+		m.service.log.Warn("idle side provider could not be stopped", "side", side.ID, "error", err)
 	}
-	sides, err := m.store.ListOpenSidesForRun(ctx, runID)
-	if err != nil {
-		return err
+	if m.hasQueuedTurn(side.ID) {
+		_ = m.startRestore(side, false)
 	}
-	for _, side := range sides {
-		if side.State == "ready" || side.State == "recovering" {
-			if err := m.ensureRestore(side); err != nil {
-				m.failOpen(side, err)
-			}
-		}
-		if side.State == "opening" {
-			_ = m.store.SetSideFailed(ctx, side.ID, side.Generation, "Side opening was interrupted; close and reopen it.", m.service.now())
-		}
-	}
-	return nil
 }
 
 // ListIndependentSideChats lists open sides belonging to the main chat.
@@ -349,23 +236,7 @@ func (s *Service) ListIndependentSideChats(ctx context.Context, session domain.S
 	} else if record.IsTerminated {
 		return nil, ErrSideUnavailable
 	}
-	sides, err := s.sides.store.ListSideConversations(ctx, session, s.sides.launchID())
-	if err != nil {
-		return nil, err
-	}
-	for i := range sides {
-		turns, _, err := s.sides.store.SideTurns(ctx, sides[i].ID, time.Time{}, 0)
-		if err != nil {
-			return nil, err
-		}
-		for _, turn := range turns {
-			if turn.State == "running" || turn.State == "queued" {
-				sides[i].HasWork = true
-				break
-			}
-		}
-	}
-	return sides, nil
+	return s.sides.store.ListSideConversations(ctx, session)
 }
 
 // WatchSideChat subscribes to events from one side chat generation.
@@ -399,9 +270,9 @@ func (m *sideManager) announce(sideID string) {
 	}
 }
 
-// CreateIndependentSideChat creates a launch-scoped draft without touching a provider.
+// CreateIndependentSideChat creates a draft without touching a provider.
 func (s *Service) CreateIndependentSideChat(ctx context.Context, id domain.SessionID, req SideCreateRequest) (domain.SideConversation, error) {
-	if s.sides == nil || s.sides.launchID() == "" {
+	if s.sides == nil {
 		return domain.SideConversation{}, ErrSideUnavailable
 	}
 	if strings.TrimSpace(req.IdempotencyKey) == "" {
@@ -414,7 +285,7 @@ func (s *Service) CreateIndependentSideChat(ctx context.Context, id domain.Sessi
 	if record.IsTerminated {
 		return domain.SideConversation{}, ErrSideUnavailable
 	}
-	if side, found, err := s.sides.store.SideConversationByCreateKey(ctx, id, s.sides.launchID(), req.IdempotencyKey); err != nil || found {
+	if side, found, err := s.sides.store.SideConversationByCreateKey(ctx, id, req.IdempotencyKey); err != nil || found {
 		return side, err
 	}
 	if !utf8.ValidString(req.Label) || utf8.RuneCountInString(req.Label) > 80 {
@@ -438,10 +309,10 @@ func (s *Service) CreateIndependentSideChat(ctx context.Context, id domain.Sessi
 	idNew := s.newID()
 	side := domain.SideConversation{
 		PolicyVersion: sidePolicyVersion, ID: idNew, SessionID: id,
-		MainConversationID: main.ID, AppRunID: s.sides.launchID(),
-		CreateKey: req.IdempotencyKey, ForceNew: req.ForceNew,
+		MainConversationID: main.ID,
+		CreateKey:          req.IdempotencyKey, ForceNew: req.ForceNew,
 		Label: label, ManualLabel: label != "",
-		ProviderHostID: "btw-" + s.sides.launchID() + "-" + idNew,
+		ProviderHostID: SideHostPrefix + idNew,
 		Harness:        record.Harness, Model: main.Settings.Model, Effort: main.Settings.ReasoningEffort,
 		Generation: s.newID(), State: "draft", CreatedAt: s.now(), UpdatedAt: s.now(),
 	}
@@ -479,8 +350,12 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
-	if source.conversation.ID != draft.MainConversationID || cfg.Harness != draft.Harness {
+	if source.conversation.ID != draft.MainConversationID {
 		return domain.SideConversation{}, ErrSideProviderUnsupported
+	}
+	if cfg.Harness != draft.Harness {
+		// The main chat changed agents after this draft was opened.
+		draft.Harness, draft.Model, draft.Effort = cfg.Harness, source.Settings().Model, source.Settings().ReasoningEffort
 	}
 	if lister, ok := source.conv.(ports.ChatModelLister); ok {
 		models, err := lister.ListModels(ctx)
@@ -542,48 +417,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if !nativeAtTurn {
 		nativeAnchor = ""
 	}
-	idNew := draft.ID
-	cloned := cloneStartConfig(cfg)
-	cfg.Env = cloned.Env
-	if cfg.Env == nil {
-		cfg.Env = map[string]string{}
-	}
-	cfg.Env["AO_SIDE_CONVERSATION_ID"] = idNew
-	cfg.Env["AO_SESSION_ID"] = "btw-" + s.sides.launchID() + "-" + idNew
-	cfg.Env["AO_SESSION"] = cfg.Env["AO_SESSION_ID"]
-	delete(cfg.Env, "AO_BROWSER_CAPABILITY")
-	delete(cfg.Env, "AO_PREVIEW_CAPABILITY")
-	// Tool servers inherit the main session's identity too. Rewrite it on a copy
-	// (the main controller still owns the original maps) so a side's `ao` tools,
-	// such as html_render, never attach output to the main chat's turn.
-	sideSessionID := cfg.Env["AO_SESSION_ID"]
-	servers := make([]ports.ChatMCPServerConfig, 0, len(cloned.MCPServers))
-	for _, server := range cloned.MCPServers {
-		if _, ok := server.Env["AO_SESSION_ID"]; ok {
-			server.Env["AO_SESSION_ID"] = sideSessionID
-			server.Env["AO_SIDE_CONVERSATION_ID"] = idNew
-		}
-		if relay := server.Relay; relay != nil {
-			if _, ok := relay.Env["AO_SESSION_ID"]; ok {
-				relay.Env["AO_SESSION_ID"] = sideSessionID
-				relay.Env["AO_SIDE_CONVERSATION_ID"] = idNew
-			}
-		}
-		if strings.EqualFold(strings.TrimSpace(server.Type), "http") && server.Name == "ao" {
-			if sideAO, ok := s.aoMCPServer(sideSessionID, aoMCPComputerUseTarget(server)); ok {
-				sideAO.Relay = server.Relay
-				servers = append(servers, sideAO)
-				continue
-			}
-			if server.Relay != nil {
-				servers = append(servers, *server.Relay)
-			}
-			continue
-		}
-		servers = append(servers, server)
-	}
-	cfg.MCPServers = servers
-	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
+	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories})
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -773,7 +607,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 	}
 	m.mu.Lock()
 	current, lookupErr := m.store.SideConversation(m.ctx, side.ID)
-	if lookupErr != nil || current.AppRunID != m.runID || current.Generation != side.Generation || current.RecreateRequired || current.ProviderForkID != "" || m.runtimes[side.ID] != nil || m.restoring[side.ID] != nil {
+	if lookupErr != nil || current.Generation != side.Generation || current.RecreateRequired || current.ProviderForkID != "" || m.runtimes[side.ID] != nil || m.restoring[side.ID] != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -805,6 +639,9 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		m.deleteRegisteredFork(cleanupCtx, side, providerID)
 	}()
 	failOpen := func(err error) {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
 		if providerID != "" && !errors.Is(err, ErrSidePolicyRecreate) {
 			err = errors.Errorf("%w: %w", ErrSidePolicyRecreate, err)
 		}
@@ -813,7 +650,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 	recordFork := func(recordCtx context.Context, id string) error {
 		providerID = id
 		side.ProviderForkID = id
-		if err := m.registerFork(recordCtx, side, id); err != nil {
+		if err := m.store.RegisterSideFork(recordCtx, side, id, m.service.now()); err != nil {
 			return err
 		}
 		m.announce(side.ID)
@@ -884,7 +721,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		if err == nil {
 			providerID = conv.ProviderConversationID()
 			side.ProviderForkID = providerID
-			err = m.registerFork(context.WithoutCancel(ctx), side, providerID)
+			err = m.store.RegisterSideFork(context.WithoutCancel(ctx), side, providerID, m.service.now())
 		}
 	}
 	if err != nil {
@@ -892,11 +729,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		return
 	}
 	side.ProviderForkID = providerID
-	if err := m.writeForkRecord(ctx, side, providerID, true); err != nil {
-		failOpen(err)
-		return
-	}
-	attached = m.attach(side, conv)
+	attached = m.attach(ctx, side, conv, sideAttachment{})
 	m.announce(side.ID)
 }
 
@@ -920,7 +753,29 @@ func (m *sideManager) recordOpenFailure(side domain.SideConversation, err error)
 	}
 }
 
-func (m *sideManager) ensureRestore(side domain.SideConversation) error {
+// sideRestoreLimit bounds one attempt to reconnect a side.
+const sideRestoreLimit = 45 * time.Second
+
+// connect starts the provider of a side in the background, or does nothing
+// when it is connected or connecting.
+func (m *sideManager) connect(ctx context.Context, side domain.SideConversation) error {
+	if side.State == "opening" {
+		return nil
+	}
+	if side.ProviderForkID != "" {
+		return m.startRestore(side, false)
+	}
+	cfg, driver, err := m.service.sideLaunchConfig(ctx, side)
+	if err != nil {
+		return err
+	}
+	go m.open(side, cfg, driver)
+	return nil
+}
+
+// startRestore connects a side to its provider conversation. With
+// reconnectOnly it attaches to a live process and never starts one.
+func (m *sideManager) startRestore(side domain.SideConversation, reconnectOnly bool) error {
 	if side.PolicyVersion != sidePolicyVersion || side.BoundaryState == "uncertain" {
 		return ErrSidePolicyRecreate
 	}
@@ -938,10 +793,29 @@ func (m *sideManager) ensureRestore(side domain.SideConversation) error {
 	if err := m.store.SetSideRecovering(m.ctx, side.ID, side.Generation, m.service.now()); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(m.ctx, sideRestoreLimit)
 	m.restoring[side.ID] = cancel
-	go m.restore(ctx, side)
+	go m.restore(ctx, side, reconnectOnly)
 	return nil
+}
+
+func (m *sideManager) awaitRuntime(ctx context.Context, id string) (*sideRuntime, error) {
+	for {
+		m.mu.Lock()
+		runtime, restoring := m.runtimes[id], m.restoring[id] != nil
+		m.mu.Unlock()
+		if runtime != nil {
+			return runtime, nil
+		}
+		if !restoring {
+			return nil, ErrSideNotReady
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // RetrySideConnection resumes the registered fork without replacing its context.
@@ -966,22 +840,14 @@ func (s *Service) RetrySideConnection(ctx context.Context, session domain.Sessio
 			}
 		}
 	}
-	if side.ProviderForkID == "" {
-		cfg, driver, err := s.sideLaunchConfig(side)
-		if err != nil {
-			return err
-		}
-		go s.sides.open(side, cfg, driver)
-		return nil
-	}
-	if err := s.sides.ensureRestore(side); err != nil {
+	if err := s.sides.connect(ctx, side); err != nil {
 		return err
 	}
 	s.sides.announce(sideID)
 	return nil
 }
 
-func (m *sideManager) restore(ctx context.Context, side domain.SideConversation) {
+func (m *sideManager) restore(ctx context.Context, side domain.SideConversation, reconnectOnly bool) {
 	connected := false
 	// fail records why the restore failed. It runs under m.mu together with the
 	// end of the restore, so a retry sees either this restore still running or
@@ -989,11 +855,14 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 	var fail func()
 	defer func() {
 		m.mu.Lock()
+		released := errors.Is(ctx.Err(), context.Canceled)
 		if cancel := m.restoring[side.ID]; cancel != nil {
 			cancel()
 		}
 		delete(m.restoring, side.ID)
-		if fail == nil && !connected && m.ctx.Err() == nil {
+		if released {
+			fail = nil
+		} else if fail == nil && !connected {
 			fail = func() { m.recordOpenFailure(side, errors.New("side provider could not resume; retry the connection")) }
 		}
 		if fail != nil {
@@ -1004,12 +873,21 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 			m.announce(side.ID)
 		}
 	}()
-	var source *Controller
-	var err error
-	for ctx.Err() == nil {
-		source, err = m.service.Controller(side.SessionID)
+	failWith := func(err error) {
+		m.service.log.Warn("side restore failed", "side", side.ID, "error", err)
+		fail = func() { m.recordOpenFailure(side, err) }
+	}
+	var cfg StartConfig
+	var driver ports.ChatDriver
+	for {
+		var err error
+		cfg, driver, err = m.service.sideLaunchConfig(ctx, side)
 		if err == nil {
 			break
+		}
+		if !errors.Is(err, ErrNoController) && !errors.Is(err, ErrControllerHandoff) {
+			failWith(err)
+			return
 		}
 		select {
 		case <-ctx.Done():
@@ -1017,15 +895,16 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		case <-time.After(time.Second):
 		}
 	}
-	if source == nil {
-		return
+	resume := driver.Resume
+	if reconnectOnly {
+		resume = func(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
+			return nil, ports.ErrChatHostNotRunning
+		}
+		if reconnector, ok := driver.(ports.ChatDriverReconnector); ok {
+			resume = reconnector.Reconnect
+		}
 	}
-	cfg, driver, err := m.service.sideLaunchConfig(side)
-	if err != nil {
-		m.service.log.Warn("side restore: main controller unavailable", "side", side.ID, "error", err)
-		return
-	}
-	conv, err := driver.Resume(ctx, ports.ChatResumeConfig{
+	conv, err := resume(ctx, ports.ChatResumeConfig{
 		SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: side.ProviderForkID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 		Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
@@ -1033,131 +912,66 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		ProviderScopeID: side.ID, ProviderIDsScoped: true,
 	})
+	if reconnectOnly && errors.Is(err, ports.ErrChatHostNotRunning) {
+		m.disconnected(ctx, side)
+		connected = true
+		return
+	}
 	if err != nil {
-		m.service.log.Warn("side restore failed", "side", side.ID, "error", err)
+		failWith(err)
 		return
 	}
-	if err := m.reconcileRestoredTurns(ctx, side, conv); err != nil {
-		_ = conv.Close()
-		fail = func() { m.recordOpenFailure(side, err) }
-		return
-	}
-	if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
-		activeProviderID := ""
-		turns, _, _ := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
-		for _, turn := range turns {
-			if turn.State == "running" {
-				activeProviderID = turn.ProviderTurnID
-				break
-			}
-		}
-		if err := activator.ActivateLiveReconnect(ctx, activeProviderID); err != nil {
+	attachment := sideAttachment{}
+	if reconnected, ok := conv.(ports.ChatLiveReconnector); !ok || !reconnected.ReconnectedLive() {
+		attachment.held = m.disconnected(ctx, side)
+	} else if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
+		// The host sends the whole running answer again.
+		attachment.replayed = true
+		active, _ := m.store.RunningSideTurn(ctx, side.ID)
+		if err := activator.ActivateLiveReconnect(ctx, active.ProviderTurnID); err != nil {
 			_ = conv.Close()
+			if stopErr := m.stopSideHost(ctx, side); stopErr != nil {
+				failWith(errors.Join(err, stopErr))
+				return
+			}
 			m.service.log.Warn("side provider replay activation failed", "side", side.ID, "error", err)
-			_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation,
-				"Side provider could not resume; close and reopen the side chat.", m.service.now())
-			m.announce(side.ID)
+			m.disconnected(ctx, side)
+			connected = true
 			return
 		}
 	}
-	connected = m.attach(side, conv)
+	connected = m.attach(ctx, side, conv, attachment)
 	if connected {
 		m.announce(side.ID)
 	}
 }
 
-// Reconcile against a fresh native observation; an ID alone is not live ownership.
-func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.SideConversation, conv ports.ChatConversation) error {
-	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
-	if err != nil {
-		return err
+// disconnected ends the answer of a side whose provider process is gone and
+// reports whether there was one.
+func (m *sideManager) disconnected(ctx context.Context, side domain.SideConversation) bool {
+	_, running := m.store.RunningSideTurn(ctx, side.ID)
+	if err := m.store.DisconnectSide(ctx, side.ID, sideAnswerInterrupted, m.service.now()); err != nil {
+		m.service.log.Warn("interrupted side answer could not be recorded", "side", side.ID, "error", err)
 	}
-	for _, turn := range turns {
-		if turn.State != "running" {
-			continue
-		}
-		// Codex performs a fresh thread/read. ACP ReadHistory is cached replay
-		// from session/load and cannot verify the current native outcome.
-		if side.Harness != domain.HarnessCodex {
-			return errors.New("could not verify the interrupted side turn; close and reopen the side chat; queued messages have not been sent")
-		}
-		history, ok := conv.(ports.ChatHistoryReader)
-		if !ok {
-			return errors.New("could not verify the interrupted side turn; close and reopen the side chat; queued messages have not been sent")
-		}
-		readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		events, readErr := history.ReadHistory(readCtx)
-		cancel()
-		if readErr != nil {
-			return errors.Errorf("could not verify the interrupted side turn; close and reopen the side chat: %w", readErr)
-		}
-		var completion *ports.ChatEvent
-		for i := range events {
-			if events[i].ProviderTurnID == turn.ProviderTurnID && events[i].Kind == ports.ChatEventTurnCompleted {
-				completion = &events[i]
-			}
-		}
-		if completion == nil {
-			return errors.New("the interrupted side turn has no verified outcome; close and reopen the side chat; queued messages have not been sent")
-		}
-		runtime := &sideRuntime{side: side, activeTurnID: turn.ID, providerTurnID: turn.ProviderTurnID, messageIDs: map[string]string{}, messageText: map[string]string{}, activityIDs: map[string]string{}, activityText: map[string]string{}}
-		messages, err := m.store.SideMessages(ctx, side.ID, []string{turn.ID})
-		if err != nil {
-			return err
-		}
-		for _, message := range messages {
-			if message.ProviderItemID != "" {
-				runtime.messageIDs[message.ProviderItemID] = message.ID
-			}
-		}
-		for _, activity := range m.store.SideActivities(side.ID, []string{turn.ID}) {
-			key := activity.ProviderItemID
-			if activity.RequestID != "" {
-				key = "request:" + activity.RequestID
-			}
-			if key != "" {
-				runtime.activityIDs[key] = activity.ID
-			}
-		}
-		for _, event := range events {
-			if event.ProviderTurnID != turn.ProviderTurnID {
-				continue
-			}
-			switch event.Kind {
-			case ports.ChatEventMessageCompleted:
-				m.projectSideMessage(runtime, event)
-			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventApprovalResolved, ports.ChatEventInputResolved:
-				m.projectSideActivity(runtime, event)
-			}
-		}
-		state, message := "completed", ""
-		if completion.TurnState != domain.TurnStateCompleted {
-			state = "failed"
-			if completion.Err != nil {
-				message = completion.Err.Error()
-			}
-		}
-		if err := m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, state, turn.ProviderTurnID, message, m.service.now()); err != nil {
-			return err
-		}
-		if state != "completed" {
-			return errors.New("the interrupted side turn failed; retry the connection before sending queued messages")
-		}
-	}
-	return nil
+	m.announce(side.ID)
+	return running
 }
 
-func (m *sideManager) attach(side domain.SideConversation, conv ports.ChatConversation) bool {
-	return m.attachWithRefreshCheck(side, conv, true)
+type sideAttachment struct {
+	replayed    bool
+	held        bool
+	skipRefresh bool
 }
 
-func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv ports.ChatConversation, checkRefresh bool) bool {
+// attach makes conv the provider of a side. It refuses when connecting was
+// cancelled, which happens under m.mu.
+func (m *sideManager) attach(connecting context.Context, side domain.SideConversation, conv ports.ChatConversation, how sideAttachment) bool {
 	ctx, cancel := context.WithCancel(m.ctx)
-	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, done: ctx.Done(), ctx: ctx,
+	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, ctx: ctx,
 		completed: make(chan ports.ChatEvent, 8), messageText: make(map[string]string),
-		messageIDs: make(map[string]string), activityIDs: make(map[string]string), activityText: make(map[string]string)}
+		messageIDs: make(map[string]string), activityIDs: make(map[string]string), activityText: make(map[string]string), dispatchBlocked: how.held}
 	m.mu.Lock()
-	if m.runID != side.AppRunID || m.ctx.Err() != nil {
+	if connecting.Err() != nil {
 		m.mu.Unlock()
 		cancel()
 		_ = conv.Close()
@@ -1169,21 +983,16 @@ func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv 
 		_ = conv.Close()
 		return false
 	}
-	turns, _, _ := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
-	var active *domain.SideTurn
-	for i := range turns {
-		if turns[i].State == "running" && turns[i].ProviderTurnID != "" {
-			active = &turns[i]
-			break
-		}
-	}
-	if active != nil {
+	active, running := m.store.RunningSideTurn(ctx, side.ID)
+	if running {
 		runtime.activeTurnID, runtime.providerTurnID = active.ID, active.ProviderTurnID
 		messages, _ := m.store.SideMessages(ctx, side.ID, []string{active.ID})
 		for _, message := range messages {
 			if message.ProviderItemID != "" {
 				runtime.messageIDs[message.ProviderItemID] = message.ID
-				runtime.messageText[message.ProviderItemID] = message.Text
+				if !how.replayed {
+					runtime.messageText[message.ProviderItemID] = message.Text
+				}
 			}
 		}
 		for _, activity := range m.store.SideActivities(side.ID, []string{active.ID}) {
@@ -1193,7 +1002,9 @@ func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv 
 			}
 			if key != "" {
 				runtime.activityIDs[key] = activity.ID
-				runtime.activityText[key] = activity.Text
+				if !how.replayed {
+					runtime.activityText[key] = activity.Text
+				}
 			}
 		}
 	}
@@ -1209,9 +1020,9 @@ func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv 
 		})
 	}
 	go m.consumeEvents(ctx, runtime)
-	if active != nil {
+	if running {
 		go func() {
-			m.awaitSideTurn(ctx, runtime, side, *active, active.ProviderTurnID)
+			m.awaitSideTurn(ctx, runtime, side, active, active.ProviderTurnID)
 			runtime.mu.Lock()
 			runtime.activeTurnID = ""
 			runtime.mu.Unlock()
@@ -1220,7 +1031,7 @@ func (m *sideManager) attachWithRefreshCheck(side domain.SideConversation, conv 
 			}
 			m.signal()
 		}()
-	} else if checkRefresh && runtime.needsEndpointRefresh() && !m.hasQueuedTurn(side.ID) {
+	} else if !how.skipRefresh && runtime.needsEndpointRefresh() && !m.hasQueuedTurn(side.ID) {
 		m.triggerEndpointRefresh(side.ID, runtime)
 	}
 	m.signal()
@@ -1421,23 +1232,15 @@ func (m *sideManager) schedule() {
 		}
 		for m.ctx.Err() == nil {
 			m.mu.Lock()
-			excluded := make(map[string]bool)
-			sides, err := m.store.ListOpenSidesForRun(m.ctx, m.runID)
-			if err != nil {
-				m.mu.Unlock()
-				break
-			}
-			for _, side := range sides {
-				runtime := m.runtimes[side.ID]
-				if runtime == nil {
-					excluded[side.ID] = true
-					continue
-				}
+			free := make(map[string]bool)
+			for id, runtime := range m.runtimes {
 				runtime.mu.Lock()
-				excluded[side.ID] = runtime.dispatchBlocked || runtime.compacting || runtime.activeTurnID != "" || runtime.endpointRefreshing
+				if !runtime.dispatchBlocked && !runtime.compacting && runtime.activeTurnID == "" && !runtime.endpointRefreshing {
+					free[id] = true
+				}
 				runtime.mu.Unlock()
 			}
-			turn, side, found, err := m.store.ClaimNextSideTurn(m.ctx, m.runID, excluded, m.service.now())
+			turn, side, found, err := m.store.ClaimNextSideTurn(m.ctx, free, m.service.now())
 			if err != nil || !found {
 				m.mu.Unlock()
 				break
@@ -1625,11 +1428,6 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 				m.announce(side.ID)
 			}
 			return
-		case <-runtime.done:
-			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-				"failed", providerTurnID, "Side provider connection ended.", m.service.now())
-			m.announce(side.ID)
-			return
 		case event := <-runtime.completed:
 			if event.ProviderTurnID != providerTurnID {
 				continue
@@ -1761,7 +1559,7 @@ func (m *sideManager) canStartEndpointRefreshLocked(side domain.SideConversation
 	if m.ctx.Err() != nil || m.runtimes[side.ID] != runtime || m.refreshing[side.ID] != nil || m.preparing[side.ID] != nil {
 		return false
 	}
-	if side.AppRunID != m.runID || side.Generation != runtime.side.Generation || side.State != "ready" ||
+	if side.Generation != runtime.side.Generation || side.State != "ready" ||
 		side.PolicyVersion != sidePolicyVersion || side.RecreateRequired ||
 		side.BoundaryState == "pending" || side.BoundaryState == "uncertain" || side.ProviderForkID == "" {
 		return false
@@ -1839,8 +1637,7 @@ func (m *sideManager) finishFailedEndpointRefresh(side domain.SideConversation, 
 	}
 	failed := false
 	if m.ctx.Err() == nil {
-		if current, lookupErr := m.store.SideConversation(context.Background(), side.ID); lookupErr == nil &&
-			current.AppRunID == m.runID && current.Generation == side.Generation {
+		if current, lookupErr := m.store.SideConversation(context.Background(), side.ID); lookupErr == nil && current.Generation == side.Generation {
 			m.recordOpenFailure(side, err)
 			failed = true
 		}
@@ -1882,8 +1679,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 		return
 	}
 	runtime.mu.Lock()
-	canRetire := freshSide.AppRunID == m.runID &&
-		freshSide.Generation == runtime.side.Generation &&
+	canRetire := freshSide.Generation == runtime.side.Generation &&
 		freshSide.State == "ready" &&
 		freshSide.PolicyVersion == sidePolicyVersion &&
 		!freshSide.RecreateRequired &&
@@ -1923,7 +1719,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		if m.ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			m.clearEndpointRefreshRun(side.ID, run)
 			return
 		}
@@ -1933,7 +1729,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 	if latest, readErr := m.store.SideConversation(ctx, side.ID); readErr == nil && latest.Generation == freshSide.Generation {
 		freshSide = latest
 	}
-	cfg, driver, err := m.service.sideLaunchConfig(freshSide)
+	cfg, driver, err := m.service.sideLaunchConfig(ctx, freshSide)
 	if err != nil {
 		m.finishFailedEndpointRefresh(freshSide, run, err)
 		return
@@ -1948,7 +1744,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 		ProviderScopeID: freshSide.ID, ProviderIDsScoped: true,
 	})
 	if err != nil {
-		if m.ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			m.clearEndpointRefreshRun(side.ID, run)
 			return
 		}
@@ -1969,7 +1765,7 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 		m.clearEndpointRefreshRun(side.ID, run)
 		return
 	}
-	if !m.attachWithRefreshCheck(freshSide, conv, false) {
+	if !m.attach(ctx, freshSide, conv, sideAttachment{skipRefresh: true}) {
 		if m.service.stopProviderHost != nil {
 			if _, lookupErr := m.store.SideConversation(context.Background(), freshSide.ID); errors.Is(lookupErr, ErrSideClosed) {
 				stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2001,6 +1797,78 @@ func (m *sideManager) stopAll() {
 			m.service.log.Warn("side detach failed", "side", runtime.side.ID, "error", err)
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.store.flush(ctx); err != nil {
+		m.service.log.Warn("streamed side chat text could not be saved", "error", err)
+	}
+}
+
+// terminateAll stops every side provider when the user quits everything.
+func (m *sideManager) terminateAll(ctx context.Context) error {
+	m.mu.Lock()
+	ids := slices.Collect(maps.Keys(m.runtimes))
+	ids = slices.AppendSeq(ids, maps.Keys(m.restoring))
+	ids = slices.AppendSeq(ids, maps.Keys(m.refreshing))
+	m.mu.Unlock()
+	failures := make([]error, len(ids))
+	var workers sync.WaitGroup
+	for i, id := range ids {
+		workers.Go(func() {
+			if side, err := m.store.SideConversation(ctx, id); err == nil {
+				failures[i] = m.release(ctx, side)
+			}
+		})
+	}
+	workers.Wait()
+	m.stopAll()
+	return errors.Join(failures...)
+}
+
+// release stops the provider of a side and keeps the side. A running answer
+// ends where it is and can be retried.
+func (m *sideManager) release(ctx context.Context, side domain.SideConversation) error {
+	runtime := m.detach(side.ID)
+	if err := m.store.DisconnectSide(ctx, side.ID, sideAnswerStopped, m.service.now()); err != nil {
+		return err
+	}
+	m.announce(side.ID)
+	if side.State == "draft" {
+		return nil
+	}
+	return m.stopRuntime(ctx, side, runtime)
+}
+
+func (m *sideManager) stopRuntime(ctx context.Context, side domain.SideConversation, runtime *sideRuntime) error {
+	if runtime != nil {
+		runtime.cancel()
+		_ = runtime.conv.Close()
+	}
+	if m.service.stopProviderHost == nil {
+		return nil
+	}
+	return m.service.stopProviderHost(ctx, domain.SessionID(side.ProviderHostID))
+}
+
+// detach cancels everything that connects a side and hands over its runtime.
+func (m *sideManager) detach(id string) *sideRuntime {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.detachLocked(id)
+}
+
+func (m *sideManager) detachLocked(id string) *sideRuntime {
+	for _, cancel := range []context.CancelFunc{m.restoring[id], m.preparing[id]} {
+		if cancel != nil {
+			cancel()
+		}
+	}
+	if run := m.refreshing[id]; run != nil {
+		run.cancel()
+	}
+	runtime := m.runtimes[id]
+	delete(m.runtimes, id)
+	return runtime
 }
 
 // SideSnapshot returns a paginated side transcript.
@@ -2011,11 +1879,6 @@ func (s *Service) SideSnapshot(ctx context.Context, session domain.SessionID, si
 	side, err := s.sides.ownedSide(ctx, session, sideID)
 	if err != nil {
 		return domain.SideSnapshot{}, err
-	}
-	if side.State == "ready" {
-		if err := s.sides.ensureRestore(side); err != nil {
-			s.sides.failOpen(side, err)
-		}
 	}
 	turns, more, err := s.sides.store.SideTurns(ctx, sideID, before, limit)
 	if err != nil {
@@ -2103,7 +1966,7 @@ func (m *sideManager) ownedSide(ctx context.Context, session domain.SessionID, s
 	if record.IsTerminated {
 		return side, ErrSideUnavailable
 	}
-	if side.SessionID != session || side.AppRunID != m.launchID() || side.ClosedAt != nil {
+	if side.SessionID != session {
 		return side, ErrSideUnavailable
 	}
 	return side, nil
@@ -2122,11 +1985,6 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	side, err := s.sides.ownedSide(ctx, session, sideID)
 	if err != nil {
 		return domain.SideTurn{}, err
-	}
-	if side.State == "ready" {
-		if err := s.sides.ensureRestore(side); err != nil {
-			s.sides.failOpen(side, err)
-		}
 	}
 	text := msg.Text
 	if (strings.TrimSpace(text) == "" && len(msg.Content) == 0 && len(msg.Excerpts) == 0) || len(text) > 128*1024 || strings.TrimSpace(msg.ClientMessageID) == "" {
@@ -2186,13 +2044,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	if err != nil {
 		return domain.SideTurn{}, err
 	}
-	if side.State != "ready" && side.State != "opening" {
-		return domain.SideTurn{}, ErrSideNotReady
-	}
-	s.sides.mu.Lock()
-	connected := s.sides.runtimes[sideID] != nil || s.sides.refreshing[sideID] != nil
-	s.sides.mu.Unlock()
-	if !connected && side.State != "opening" {
+	if side.State != "ready" && side.State != "opening" && side.State != "recovering" {
 		return domain.SideTurn{}, ErrSideNotReady
 	}
 	content := make([]domain.SideContent, 0, len(msg.Content))
@@ -2212,7 +2064,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		ID: s.newID(), SideID: sideID, ClientMessageID: msg.ClientMessageID, Text: text, Content: content,
 		References: references, CreatedAt: s.now()}
 	if starting {
-		turn, err := s.sides.store.ReserveSideStart(ctx, side, question, s.sides.launchID())
+		turn, err := s.sides.store.ReserveSideStart(ctx, side, question)
 		settleAttachments(err == nil)
 		if err != nil {
 			return domain.SideTurn{}, err
@@ -2221,7 +2073,7 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		if err != nil {
 			return domain.SideTurn{}, err
 		}
-		cfg, driver, err := s.sideLaunchConfig(side)
+		cfg, driver, err := s.sideLaunchConfig(ctx, side)
 		if err != nil {
 			s.sides.failOpen(side, err)
 			return turn, nil
@@ -2230,12 +2082,15 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 		s.sides.announce(sideID)
 		return turn, nil
 	}
-	turn, created, err := s.sides.store.ReserveSideTurn(ctx, question, s.sides.launchID())
+	turn, created, err := s.sides.store.ReserveSideTurn(ctx, question)
 	settleAttachments(err == nil)
 	if err != nil {
 		return domain.SideTurn{}, err
 	}
 	if created {
+		if err := s.sides.connect(ctx, side); err != nil {
+			s.sides.failOpen(side, err)
+		}
 		s.sides.noteEndpointRefreshDrain(sideID)
 		s.sides.signal()
 		s.sides.announce(sideID)
@@ -2356,6 +2211,9 @@ func (s *Service) RetrySideQuestion(ctx context.Context, session domain.SessionI
 	if err := s.sides.store.RetrySideTurn(ctx, sideID, turnID); err != nil {
 		return err
 	}
+	if err := s.sides.connect(ctx, side); err != nil {
+		return err
+	}
 	s.sides.signal()
 	s.sides.announce(sideID)
 	return nil
@@ -2381,7 +2239,7 @@ func (s *Service) UpdateSideSettings(ctx context.Context, session domain.Session
 	return nil
 }
 
-// SaveSideDraft keeps a side draft in launch-scoped memory.
+// SaveSideDraft saves the unsent draft of a side chat.
 func (s *Service) SaveSideDraft(ctx context.Context, session domain.SessionID, sideID, contentJSON string) error {
 	if s.sides == nil {
 		return ErrSideUnavailable
@@ -2393,14 +2251,14 @@ func (s *Service) SaveSideDraft(ctx context.Context, session domain.SessionID, s
 	if len(contentJSON) > 40<<20 {
 		return ErrSideDraftTooLarge
 	}
-	if err := s.sides.store.SetSideDraft(ctx, sideID, s.sides.launchID(), contentJSON, s.now()); err != nil {
+	if err := s.sides.store.SetSideDraft(ctx, sideID, contentJSON); err != nil {
 		return err
 	}
 	s.sides.announce(sideID)
 	return nil
 }
 
-// SideDraft returns a side draft from launch-scoped memory.
+// SideDraft returns the unsent draft of a side chat.
 func (s *Service) SideDraft(ctx context.Context, session domain.SessionID, sideID string) (string, error) {
 	if s.sides == nil {
 		return "", ErrSideUnavailable
@@ -2417,14 +2275,16 @@ func (s *Service) CompactSideChat(ctx context.Context, session domain.SessionID,
 	if s.sides == nil {
 		return ports.ChatCompactionResult{}, ErrSideUnavailable
 	}
-	if _, err := s.sides.ownedSide(ctx, session, sideID); err != nil {
+	side, err := s.sides.ownedSide(ctx, session, sideID)
+	if err != nil {
 		return ports.ChatCompactionResult{}, err
 	}
-	s.sides.mu.Lock()
-	runtime := s.sides.runtimes[sideID]
-	s.sides.mu.Unlock()
-	if runtime == nil {
-		return ports.ChatCompactionResult{}, ErrSideUnavailable
+	if err := s.sides.startRestore(side, false); err != nil {
+		return ports.ChatCompactionResult{}, err
+	}
+	runtime, err := s.sides.awaitRuntime(ctx, sideID)
+	if err != nil {
+		return ports.ChatCompactionResult{}, err
 	}
 	compactor, ok := runtime.conv.(ports.ChatCompactor)
 	if !ok || !runtime.conv.Capabilities().Has(ports.ChatCapabilityCompaction) {
@@ -2491,71 +2351,41 @@ func (s *Service) CloseIndependentSideChat(ctx context.Context, session domain.S
 	}
 	owned, err := s.sides.ownedSide(ctx, session, sideID)
 	if err != nil {
-		if errors.Is(err, ErrSideClosed) {
-			return s.sides.closeJournalSide(ctx, session, sideID)
-		}
 		return err
 	}
 	return s.closeSide(ctx, owned)
 }
 
+// closeSide returns once the side is durably closed. A provider that could not
+// be stopped now is stopped by the cleanup loop.
 func (s *Service) closeSide(ctx context.Context, owned domain.SideConversation) error {
-	sideID := owned.ID
 	s.sides.mu.Lock()
-	if err := ctx.Err(); err != nil {
+	side, err := s.sides.store.CloseSideConversation(ctx, owned.ID, s.now())
+	if err != nil {
 		s.sides.mu.Unlock()
 		return err
 	}
-	current, closeErr := s.sides.store.SideConversation(ctx, sideID)
-	if closeErr == nil && (current.AppRunID != owned.AppRunID || current.Generation != owned.Generation || current.SessionID != owned.SessionID) {
-		closeErr = ErrSideUnavailable
-	}
-	if closeErr == nil && current.ProviderForkID != "" {
-		closeErr = s.sides.writeForkRecordLocked(ctx, current, current.ProviderForkID, false)
-	}
-	if closeErr != nil {
-		s.sides.mu.Unlock()
-		return closeErr
-	}
-	// A retired journal is an accepted close intent even if the caller goes
-	// away immediately after the durable write. Finish the RAM commit.
-	side, closeErr := s.sides.store.CloseSideConversation(context.WithoutCancel(ctx), sideID, s.now())
-	if closeErr != nil {
-		s.sides.mu.Unlock()
-		return closeErr
-	}
-	if cancel := s.sides.restoring[sideID]; cancel != nil {
-		cancel()
-	}
-	if run := s.sides.refreshing[sideID]; run != nil {
-		run.cancel()
-	}
-	if cancel := s.sides.preparing[sideID]; cancel != nil {
-		cancel()
-	}
-	runtime := s.sides.runtimes[sideID]
-	delete(s.sides.runtimes, sideID)
+	runtime := s.sides.detachLocked(side.ID)
 	s.sides.mu.Unlock()
 	if runtime != nil {
 		runtime.cancel()
 		_ = runtime.conv.Interrupt(ctx, "")
 		_ = runtime.conv.Close()
 	}
-	return s.sides.finishSideClose(ctx, side)
+	s.sides.announce(side.ID)
+	s.sides.finishSideClose(ctx, side)
+	return nil
 }
 
-func (m *sideManager) finishSideClose(ctx context.Context, side domain.SideConversation) error {
+func (m *sideManager) finishSideClose(ctx context.Context, side domain.SideConversation) {
 	if side.State == "draft" && side.OpeningTurnID == "" {
-		m.announce(side.ID)
-		return nil
+		return
 	}
 	if err := m.stopSideHost(ctx, side); err != nil {
-		return errors.Errorf("stop side provider host: %w", err)
+		m.service.log.Warn("side provider host stop will be retried", "side", side.ID, "error", err)
+		return
 	}
-	m.announce(side.ID)
 	m.deleteRegisteredFork(ctx, side, side.ProviderForkID)
-	m.signal()
-	return nil
 }
 
 // Provider I/O is single-flight, but no metadata lock is held while it runs.
@@ -2583,34 +2413,17 @@ func (m *sideManager) runCleanup(ctx context.Context, key string, action func() 
 
 func (m *sideManager) stopSideHost(ctx context.Context, side domain.SideConversation) error {
 	return m.runCleanup(ctx, "host:"+side.ProviderHostID, func() error {
-		m.mu.Lock()
-		stopped := false
-		var epoch uint64
-		if store, ok := m.store.(*memorySideStore); ok {
-			store.mu.Lock()
-			stopped = store.hostStopped[side.ID]
-			epoch = store.cleanupEpoch[side.ID]
-			store.mu.Unlock()
-		}
-		m.mu.Unlock()
+		forkID, stopped := m.store.HostCleanup(side.ID)
 		if !stopped && m.service.stopProviderHost != nil {
 			if err := m.service.stopProviderHost(ctx, domain.SessionID(side.ProviderHostID)); err != nil {
 				return err
 			}
 		}
-		m.mu.Lock()
-		if store, ok := m.store.(*memorySideStore); ok {
-			store.mu.Lock()
-			changed := epoch != store.cleanupEpoch[side.ID]
-			store.mu.Unlock()
-			if changed {
-				m.mu.Unlock()
-				return ErrSideNotReady
-			}
+		done, err := m.store.CompleteSideHostCleanup(context.WithoutCancel(ctx), side.ID, forkID)
+		if err == nil && !done {
+			err = ErrSideNotReady
 		}
-		m.store.CompleteSideHostCleanup(context.WithoutCancel(ctx), side.ID)
-		m.mu.Unlock()
-		return nil
+		return err
 	})
 }
 
@@ -2625,18 +2438,9 @@ func (m *sideManager) deleteRegisteredFork(ctx context.Context, side domain.Side
 }
 
 func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.SideConversation, id string) {
-	// A close request and the cleanup tick may have queued the same identity
-	// before either completed. Do not repeat a cleanup that the first drained.
-	if store, ok := m.store.(*memorySideStore); ok {
-		store.mu.Lock()
-		completed := false
-		for _, fork := range store.completedForks {
-			completed = completed || fork == id
-		}
-		store.mu.Unlock()
-		if completed {
-			return
-		}
+	// The side may have been kept, or another caller finished this already.
+	if pending, _ := m.store.HostCleanup(side.ID); pending != id {
+		return
 	}
 	source, err := m.service.Controller(side.SessionID)
 	if err != nil {
@@ -2651,8 +2455,8 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 			m.service.log.Warn("side provider cleanup failed", "side", side.ID, "error", err)
 		}
 	}
-	if err := m.completeForkCleanup(context.WithoutCancel(ctx), side, id); err != nil {
-		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
+	if err := m.store.CompleteSideProviderCleanup(context.WithoutCancel(ctx), id); err != nil {
+		m.service.log.Warn("side fork cleanup could not be recorded", "side", side.ID, "error", err)
 	}
 }
 
@@ -2678,77 +2482,94 @@ func (m *sideManager) cleanupLoop() {
 func (m *sideManager) retryCleanup() {
 	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
 	defer cancel()
-	sides, listErr := m.store.ListOpenSidesForRun(ctx, m.launchID())
-	if listErr == nil && m.service.sessions != nil {
-		for _, side := range sides {
+	m.mu.Lock()
+	connected := make([]domain.SideConversation, 0, len(m.runtimes))
+	for _, runtime := range m.runtimes {
+		connected = append(connected, runtime.side)
+	}
+	m.mu.Unlock()
+	if m.service.sessions != nil {
+		for _, side := range connected {
 			record, found, err := m.service.sessions.GetSession(ctx, side.SessionID)
 			if err == nil && (!found || record.IsTerminated || domain.NormalizeSessionMode(record.Mode) != domain.SessionModeChat) {
-				_ = m.service.closeSide(ctx, side)
+				_ = m.release(ctx, side)
 			}
 		}
 	}
-	for _, side := range m.store.SideHostCleanupPending(ctx) {
-		_ = m.stopSideHost(ctx, side)
-	}
-	items, err := m.store.SideProviderCleanupPending(ctx)
-	if err != nil {
-		m.service.log.Warn("side provider cleanup query failed", "error", err)
-		return
-	}
-	for _, item := range items {
-		m.deleteRegisteredFork(ctx, domain.SideConversation{SessionID: item.SessionID, Harness: item.Harness}, item.ForkID)
+	for _, side := range m.store.CleanupPending() {
+		m.finishSideClose(ctx, side)
 	}
 }
 
-// frozenSideConfig contains the launch configuration that survives daemon recovery.
-// It is never included in renderer-facing side summaries.
-type frozenSideConfig struct {
-	DataDir               string
-	WorkspacePath         string
-	Env                   map[string]string
-	Permissions           domain.PermissionMode
-	ReadOnly              bool
-	NoFileEdits           bool `json:",omitempty"`
-	SystemPrompt          string
-	AdditionalDirectories []string
-	MCPServers            []ports.ChatMCPServerConfig
-}
-
-func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
+// sideLaunchConfig joins what the side froze at its first question with the
+// environment and tool servers its main chat has now.
+func (s *Service) sideLaunchConfig(ctx context.Context, side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
 	var frozen frozenSideConfig
 	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
-	driver, err := s.drivers.Driver(side.Harness)
-	hostID := side.ProviderHostID
-	if hostID == "" {
-		hostID = frozen.Env["AO_SESSION_ID"]
+	source, release, err := s.workingController(ctx, side.SessionID)
+	if err != nil {
+		return StartConfig{}, nil, err
 	}
-	servers := s.refreshSideAOMCPServers(hostID, frozen.MCPServers)
-	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: servers}, driver, err
+	defer release()
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
+	if err != nil {
+		return StartConfig{}, nil, err
+	}
+	if cfg.Harness != side.Harness {
+		name := string(side.Harness)
+		if s.harnessName != nil {
+			name = s.harnessName(side.Harness)
+		}
+		return StartConfig{}, nil, errors.Errorf("this side chat was started with %s; switch the main chat back to %s to continue it", name, name)
+	}
+	env, servers := s.sideEnvironment(cfg, side)
+	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: servers}, driver, nil
 }
 
-func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCPServerConfig) []ports.ChatMCPServerConfig {
-	if len(servers) == 0 {
-		return servers
+// sideEnvironment gives a side its own identity in a copy of the main chat's
+// environment and tool servers.
+func (s *Service) sideEnvironment(cfg StartConfig, side domain.SideConversation) (map[string]string, []ports.ChatMCPServerConfig) {
+	cloned := cloneStartConfig(cfg)
+	env := cloned.Env
+	if env == nil {
+		env = map[string]string{}
 	}
-	refreshed := make([]ports.ChatMCPServerConfig, 0, len(servers))
-	for _, server := range servers {
-		cloned := cloneMCPServerConfig(server)
-		if strings.EqualFold(strings.TrimSpace(cloned.Type), "http") && cloned.Name == "ao" {
-			if sideAO, ok := s.aoMCPServer(hostID, aoMCPComputerUseTarget(cloned)); ok {
-				sideAO.Relay = cloned.Relay
-				refreshed = append(refreshed, sideAO)
-				continue
-			}
-			if cloned.Relay != nil {
-				refreshed = append(refreshed, *cloned.Relay)
-				continue
+	env["AO_SIDE_CONVERSATION_ID"] = side.ID
+	env["AO_SESSION_ID"] = side.ProviderHostID
+	env["AO_SESSION"] = side.ProviderHostID
+	delete(env, "AO_BROWSER_CAPABILITY")
+	delete(env, "AO_PREVIEW_CAPABILITY")
+	// Tool servers inherit the main session's identity too. Rewrite it on a copy
+	// (the main controller still owns the original maps) so a side's `ao` tools,
+	// such as html_render, never attach output to the main chat's turn.
+	servers := make([]ports.ChatMCPServerConfig, 0, len(cloned.MCPServers))
+	for _, server := range cloned.MCPServers {
+		if _, ok := server.Env["AO_SESSION_ID"]; ok {
+			server.Env["AO_SESSION_ID"] = side.ProviderHostID
+			server.Env["AO_SIDE_CONVERSATION_ID"] = side.ID
+		}
+		if relay := server.Relay; relay != nil {
+			if _, ok := relay.Env["AO_SESSION_ID"]; ok {
+				relay.Env["AO_SESSION_ID"] = side.ProviderHostID
+				relay.Env["AO_SIDE_CONVERSATION_ID"] = side.ID
 			}
 		}
-		refreshed = append(refreshed, cloned)
+		if strings.EqualFold(strings.TrimSpace(server.Type), "http") && server.Name == "ao" {
+			if sideAO, ok := s.aoMCPServer(side.ProviderHostID, aoMCPComputerUseTarget(server)); ok {
+				sideAO.Relay = server.Relay
+				servers = append(servers, sideAO)
+				continue
+			}
+			if server.Relay != nil {
+				servers = append(servers, *server.Relay)
+			}
+			continue
+		}
+		servers = append(servers, server)
 	}
-	return refreshed
+	return env, servers
 }
 
 func aoMCPComputerUseTarget(server ports.ChatMCPServerConfig) string {
@@ -2779,15 +2600,11 @@ func (s *Service) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMC
 }
 
 // SideByHostID returns the open side conversation for a btw-* provider host ID.
-func (s *Service) SideByHostID(hostID string) (domain.SideConversation, bool) {
-	if s.sides == nil || hostID == "" {
+func (s *Service) SideByHostID(ctx context.Context, hostID string) (domain.SideConversation, bool) {
+	if s.sides == nil {
 		return domain.SideConversation{}, false
 	}
-	store, ok := s.sides.store.(*memorySideStore)
-	if !ok {
-		return domain.SideConversation{}, false
-	}
-	return store.sideByHostID(hostID)
+	return s.sides.store.sideByHostID(ctx, hostID)
 }
 
 // RenameSideChat updates a user-owned title without changing its context.
@@ -2824,19 +2641,15 @@ func (s *Service) CancelQueuedSideQuestion(ctx context.Context, session domain.S
 	return nil
 }
 
-func (s *Service) closeSessionSides(ctx context.Context, session domain.SessionID) error {
-	if s.sides == nil || s.sides.launchID() == "" {
+// releaseSessionSides stops the side providers of a session that is stopping.
+func (s *Service) releaseSessionSides(ctx context.Context, session domain.SessionID) error {
+	if s.sides == nil {
 		return nil
 	}
-	sides, err := s.sides.store.ListSideConversations(ctx, session, s.sides.launchID())
-	if err != nil {
-		return err
-	}
-	var failures []error
+	sides, err := s.sides.store.ListSideConversations(ctx, session)
+	failures := []error{err}
 	for _, side := range sides {
-		if err := s.closeSide(ctx, side); err != nil {
-			failures = append(failures, err)
-		}
+		failures = append(failures, s.sides.release(ctx, side))
 	}
 	return errors.Join(failures...)
 }

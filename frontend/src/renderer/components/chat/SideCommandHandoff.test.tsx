@@ -1,27 +1,20 @@
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
+import { daemonSideChatBackend } from "./sideChatBackend";
+import { createSideCloser } from "../../lib/side-close";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "../ui/tooltip";
 import { emptySideChatDraft } from "./sideChatDraft";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { SideCloseRequest } from "../../../shared/side-close";
 
-const { get, post, put, capture } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), capture: vi.fn() }));
+const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: vi.fn(), PATCH: vi.fn() },
 	apiErrorMessage: (e: unknown) => e instanceof Error ? e.message : "Request failed",
 	getApiBaseUrl: () => "", subscribeApiBaseUrl: () => () => {},
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} }, sideChats: {
-	protocolVersion: 1, mode: "desktop", capture,
-	requestClose: async (request: SideCloseRequest) => ({
-		protocolVersion: 1, epoch: "test-daemon", revision: 1, recovery: "ready", sessionId: request.sessionId,
-		sides: [{ id: request.sideId, sessionId: request.sessionId, label: request.sideId, operationId: request.requestId, version: request.expectedVersion + 2, status: "closed" }],
-	}),
-	getCloseState: async (sessionId: string) => ({ protocolVersion: 1, epoch: "test-daemon", revision: 0, recovery: "ready", sessionId, sides: [] }),
-	onCloseStateChanged: () => () => {},
-} } }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} } } }));
 
 const drafts = new Map<string, string>();
 const creations = new Map<string, string>();
@@ -32,7 +25,7 @@ let loseSend = false;
 beforeEach(() => {
 	vi.clearAllMocks(); drafts.clear(); creations.clear(); requests.length = 0;
 	loseCreation = false; loseSend = false;
-	capture.mockResolvedValue(undefined);
+	Object.assign(daemonSideChatBackend, createSideCloser(async () => {}));
 	HTMLElement.prototype.scrollTo = vi.fn();
 	get.mockImplementation(async (path, options) => {
 		const id = options?.params?.path?.sideId;
@@ -139,11 +132,12 @@ it("delivers a nested command as the frozen question without creating another de
 	expect(requests[0]).toMatchObject({ text: "/side explain files" });
 });
 
-it("does not create or dispatch after the source session changes during capture", async () => {
+it("does not create or dispatch after the source session changes during the save", async () => {
 	const hook = renderHook(({ session }) => useIndependentSideChats(session, [], [], async () => [], true), { initialProps: { session: "session" } });
 	await waitFor(() => expect(hook.result.current.activeId).toBe("source"));
 	let release!: () => void;
-	capture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+	const write = put.getMockImplementation()!;
+	put.mockImplementationOnce(async (...args) => { await write(...args); await new Promise<void>((resolve) => { release = resolve; }); return {}; });
 	let sending!: Promise<void>;
 	act(() => { sending = hook.result.current.send("source", "/btw question"); });
 	await waitFor(() => expect(release).toBeDefined());
@@ -156,7 +150,8 @@ it("does not create or dispatch after the source session changes during capture"
 it("stops preparation when its source unmounts", async () => {
 	const hook = await setup();
 	let release!: () => void;
-	capture.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+	const write = put.getMockImplementation()!;
+	put.mockImplementationOnce(async (...args) => { await write(...args); await new Promise<void>((resolve) => { release = resolve; }); return {}; });
 	let sending!: Promise<void>;
 	act(() => { sending = hook.result.current.send("source", "/btw question"); });
 	await waitFor(() => expect(release).toBeDefined());
@@ -235,37 +230,34 @@ it.each([404,409,500])("cancels a handoff rejected by destination HTTP %i withou
  expect(creations.size).toBe(1);
 });
 
-it("keeps newer text, files and references while cancellation waits for capture, and blocks repeated actions",async()=>{
+it("keeps newer text, files and references while cancellation waits for the save, and blocks repeated actions",async()=>{
  const hook=await setup();loseSend=true;
  await act(async()=>{await hook.result.current.send("source","/btw explain files")});
  const old=JSON.parse(drafts.get("source")!).pendingCommand;
  let release!:()=>void;
- capture.mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve}));
+ const write = put.getMockImplementation()!;
+	put.mockImplementationOnce(async (...args) => { await write(...args); await new Promise<void>((resolve) => { release = resolve; }); return {}; });
  let cancelling!:Promise<void>;
  act(()=>{cancelling=hook.result.current.cancelHandoff("source")});
  await waitFor(()=>expect(release).toBeDefined());
  expect(JSON.parse(drafts.get("source")!).pendingCommand).toMatchObject({...old,cancelRequested:true});
  const newer={...emptySideChatDraft(),text:"new draft",attachments:[{id:"new",path:"/staged/new.txt",name:"new.txt",mimeType:"text/plain",bytes:2}],references:[{id:"quote",conversationId:"main",messageId:"answer",revision:1,text:"selected",role:"assistant" as const}]};
- await act(async()=>{await hook.result.current.replaceDraft("source",newer)});
+ let replacing!:Promise<void>;
+ act(()=>{replacing=hook.result.current.replaceDraft("source",newer)});
  const before=post.mock.calls.length;
  await act(async()=>{await hook.result.current.cancelHandoff("source");await hook.result.current.send("source","/btw another")});
  expect(post).toHaveBeenCalledTimes(before);
- await act(async()=>{release();await cancelling});
+ await act(async()=>{release();await cancelling;await replacing});
  expect(JSON.parse(drafts.get("source")!)).toMatchObject(newer);
  expect(JSON.parse(drafts.get("source")!).pendingCommand).toBeUndefined();
 });
 
-it.each(["intent save","intent capture","clear save","clear capture"])("retains retryable cancellation after failed %s and remount",async stage=>{
+it.each(["intent save","clear save"])("retains retryable cancellation after failed %s and remount",async stage=>{
  const hook=await setup();loseSend=true;
  await act(async()=>{await hook.result.current.send("source","/btw explain files")});
  const writer=put.getMockImplementation()!;
- if(stage.endsWith("save")) {
-  if(stage.startsWith("clear"))put.mockImplementationOnce(writer);
-  put.mockResolvedValueOnce({error:new Error("save failed")});
- } else {
-  if(stage.startsWith("clear"))capture.mockResolvedValueOnce(undefined);
-  capture.mockRejectedValueOnce(new Error("capture failed"));
- }
+ if(stage.startsWith("clear"))put.mockImplementationOnce(writer);
+ put.mockResolvedValueOnce({error:new Error("save failed")});
  const selectedDestination=hook.result.current.activeId;
  await act(async()=>{await hook.result.current.cancelHandoff("source")});
  expect(hook.result.current.activeId).toBe(selectedDestination);
@@ -316,7 +308,8 @@ it.each(["close","unmount"])("does not clear cancellation after source %s",async
  const hook=await setup();loseSend=true;
  await act(async()=>{await hook.result.current.send("source","/btw explain files")});
  let release!:()=>void;
- capture.mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve}));
+ const write = put.getMockImplementation()!;
+	put.mockImplementationOnce(async (...args) => { await write(...args); await new Promise<void>((resolve) => { release = resolve; }); return {}; });
  let cancelling!:Promise<void>;
  act(()=>{cancelling=hook.result.current.cancelHandoff("source")});
  await waitFor(()=>expect(release).toBeDefined());

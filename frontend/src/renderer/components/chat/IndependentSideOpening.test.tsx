@@ -9,7 +9,7 @@ import { useIndependentSideChats } from "./IndependentSideChats";
 import { emptySideChatDraft, type SideChatDraft } from "./sideChatDraft";
 import { INLINE_ATTACHMENT_BYTES } from "../../lib/attachment-uploads";
 
-const { get, post, put, patch, capture } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), capture: vi.fn() }));
+const { get, post, put, patch } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, PATCH: patch },
 	apiErrorMessage: (error: unknown) => error instanceof Error ? error.message : "Request failed",
@@ -17,10 +17,6 @@ vi.mock("../../lib/api-client", () => ({
 }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: {
 	daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} },
-	sideChats: { protocolVersion: 1, mode: "desktop", capture,
-		getCloseState: async (sessionId: string) => ({ protocolVersion: 1, epoch: "daemon", revision: 0, recovery: "ready", sessionId, sides: [] }),
-		onCloseStateChanged: () => () => {},
-	},
 } }));
 
 type Snapshot = components["schemas"]["SideSnapshot"];
@@ -48,7 +44,6 @@ beforeEach(() => {
 		return { data: { snapshot: structuredClone(snapshot) } };
 	});
 	put.mockImplementation(async (_path, options) => { draft = JSON.parse(options.body.contentJson); return {}; });
-	capture.mockResolvedValue(undefined);
 	post.mockResolvedValue({});
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -207,11 +202,11 @@ describe("deferred side opening", () => {
 		await act(async () => { accept({}); await sending; });
 	});
 
-	it.each([false, true])("keeps a frozen follow-up identity when recovery capture fails before dispatch (remount: %s)", async remount => {
+	it.each([false, true])("keeps a frozen follow-up identity when saving it fails before dispatch (remount: %s)", async remount => {
 		acceptOpening("first", "completed");
 		const view = render(<Harness />);
 		await screen.findByText("My first question");
-		capture.mockRejectedValueOnce(new Error("Capture unavailable"));
+		put.mockImplementationOnce(async (_path, options) => { draft = JSON.parse(options.body.contentJson); throw new Error("Save unavailable"); });
 		await act(async () => { await chat.send("side", "Frozen follow-up"); });
 		expect(post).not.toHaveBeenCalled();
 		const original = draft.pendingDelivery!.request;
@@ -655,7 +650,8 @@ describe("deferred side opening", () => {
 		render(<Harness />);
 		await screen.findByRole("combobox", { name: "Side chat question" });
 		let release!: () => void;
-		capture.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+		const write = put.getMockImplementation()!;
+		put.mockImplementationOnce(async (...args) => { await write(...args); await new Promise<void>(resolve => { release = resolve; }); return {}; });
 		post.mockImplementation(async (_path, options) => { acceptOpening(options.body.clientMessageId); return { data: { turn: snapshot.turns[0] } }; });
 		let sending!: Promise<void>;
 		act(() => { chat.setQuestionDraft("side", "My first question"); });

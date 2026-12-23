@@ -74,14 +74,12 @@ func newSideWorkflowWithMCPServers(t *testing.T, mode string, servers []ports.Ch
 	changed := &changedExcerptStore{Store: st, mode: mode}
 	var ids atomic.Int64
 	dataDir := t.TempDir()
-	svc := chatsvc.New(chatsvc.Options{Store: changed, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: driver}, AppRunID: "workflow", DataDir: dataDir, SkillSharingEnabled: func(context.Context) bool { return true }, NewID: func() string { return fmt.Sprintf("workflow-%d", ids.Add(1)) }})
+	svc := chatsvc.New(chatsvc.Options{Store: changed, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: driver}, DataDir: dataDir, SkillSharingEnabled: func(context.Context) bool { return true }, NewID: func() string { return fmt.Sprintf("workflow-%d", ids.Add(1)) }})
 	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: harnessType, WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default", SystemPrompt: "Frozen instructions", MCPServers: servers})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.InitializeSideChats(ctx); err != nil {
-		t.Fatal(err)
-	}
+	svc.InitializeSideChats()
 	t.Cleanup(func() { svc.StopAll(ctx) })
 	return &sideWorkflow{harness: &harness{st: st, svc: svc, ctrl: ctrl, conv: main, rendersDir: dataDir}, driver: driver, changed: changed}
 }
@@ -134,6 +132,51 @@ func (h *sideWorkflow) awaitSide(t *testing.T, id string, pred func(domain.SideS
 	t.Fatalf("side did not settle: %+v", snap)
 	return snap
 }
+
+// stopDaemon detaches from every provider like an app update does.
+func (h *sideWorkflow) stopDaemon(t *testing.T, id string) domain.SideConversation {
+	t.Helper()
+	snap, err := h.svc.SideSnapshot(context.Background(), testSession, id, time.Time{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.StopAll(context.Background())
+	return snap.Side
+}
+
+func startMain(t *testing.T, h *sideWorkflow, svc *chatsvc.Service) {
+	t.Helper()
+	if _, err := svc.Start(t.Context(), chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
+		ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// awaitSent returns what the first side provider was asked.
+func (h *sideWorkflow) awaitSent(t *testing.T) []string {
+	t.Helper()
+	provider := h.provider(0)
+	for deadline := time.Now().Add(5 * time.Second); provider.sendCallCount() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	return provider.sentTexts()
+}
+
+type reconnectingSideDriver struct {
+	*connectedSideForkDriver
+	reconnect func() (ports.ChatConversation, error)
+}
+
+func (d reconnectingSideDriver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	if d.reconnect != nil {
+		return d.reconnect()
+	}
+	return d.Resume(ctx, cfg)
+}
+
 func (h *sideWorkflow) provider(index int) *fakeConversation {
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		h.driver.mu.Lock()
@@ -182,8 +225,11 @@ func TestSideExplicitNewSharesAnchorAndKeepsMainIndependent(t *testing.T) {
 	if err := h.svc.Stop(context.Background(), testSession); err != nil {
 		t.Fatal(err)
 	}
-	if sides, err := h.svc.ListIndependentSideChats(context.Background(), testSession); err != nil || len(sides) != 0 {
-		t.Fatalf("parent stop retained sides: %v %v", sides, err)
+	for _, side := range []domain.SideConversation{one, two} {
+		snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].State == "failed" })
+		if snap.Side.State != "ready" || snap.Turns[0].ErrorMessage != "Stopped." || len(snap.Messages) != 1 {
+			t.Fatalf("side after its main chat stopped: %+v", snap)
+		}
 	}
 }
 
@@ -824,7 +870,7 @@ func TestSideChatMintsOwnHTTPMCPTokenAndIsolatesRelay(t *testing.T) {
 	if mainServers[0].Headers["Authorization"] != "Bearer hmac-main" || mainServers[0].Relay.Env["AO_SESSION_ID"] != string(testSession) {
 		t.Fatalf("main ao HTTP server was mutated: headers=%v relay=%+v", mainServers[0].Headers, mainServers[0].Relay)
 	}
-	lookedUp, ok := h.svc.SideByHostID(sideSessionID)
+	lookedUp, ok := h.svc.SideByHostID(ctx, sideSessionID)
 	if !ok || lookedUp.ID != side.ID || lookedUp.SessionID != testSession {
 		t.Fatalf("SideByHostID(%q) = %+v, %v", sideSessionID, lookedUp, ok)
 	}
@@ -857,9 +903,10 @@ func TestSideChatFallsBackToStdioRelayWhenHTTPMCPUnavailable(t *testing.T) {
 func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 	ctx := context.Background()
 	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
-	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+	mainServers := []ports.ChatMCPServerConfig{
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
-	}, domain.HarnessClaudeCode)
+	}
+	h := newSideWorkflowWithMCPServers(t, "", mainServers, domain.HarnessClaudeCode)
 	h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
@@ -885,28 +932,19 @@ func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 		return len(s.Turns) == 1 && s.Turns[0].State == "completed"
 	})
 
-	records, err := h.svc.ExportSideChatLaunch(ctx, "workflow")
-	if err != nil || len(records) != 1 {
-		t.Fatalf("ExportSideChatLaunch = %+v, %v", records, err)
-	}
-	if !strings.Contains(string(records[0].LaunchConfig), "127.0.0.1:41001") {
-		t.Fatalf("exported launch config missing old port: %s", records[0].LaunchConfig)
-	}
-
-	wire, err := json.Marshal(records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(wire, &records); err != nil {
-		t.Fatal(err)
-	}
+	side = h.stopDaemon(t, side.ID)
 
 	var (
 		resumedMu  sync.Mutex
 		resumedCfg ports.ChatResumeConfig
 	)
 	resumedConv := newFakeConversation()
-	resumedConv.providerConversationID = records[0].ProviderForkID
+	resumedConv.providerConversationID = side.ProviderForkID
+	resumed := func() []ports.ChatMCPServerConfig {
+		resumedMu.Lock()
+		defer resumedMu.Unlock()
+		return resumedCfg.MCPServers
+	}
 	replacementMain := newFakeConversation()
 	replacementDriver := &connectedSideForkDriver{}
 	replacementDriver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) {
@@ -924,7 +962,7 @@ func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 	var replIDs atomic.Int64
 	replacement := chatsvc.New(chatsvc.Options{
 		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
-		Drivers: fakeRegistry{driver: replacementDriver}, AppRunID: "workflow", DataDir: t.TempDir(),
+		Drivers: fakeRegistry{driver: replacementDriver}, DataDir: t.TempDir(),
 		NewID: func() string { return fmt.Sprintf("repl-%d", replIDs.Add(1)) },
 	})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
@@ -939,33 +977,27 @@ func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 	if _, err := replacement.Start(ctx, chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
 		WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
-		ProviderConversationID: h.conv.ProviderConversationID(),
+		ProviderConversationID: h.conv.ProviderConversationID(), MCPServers: mainServers,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.InitializeSideChats(ctx); err != nil {
+	replacement.InitializeSideChats()
+	if err := replacement.ResumeSideChats(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.RecoverSideChatLaunch(ctx, "workflow", records); err != nil {
+	if attached := resumed(); attached != nil {
+		t.Fatalf("idle side started a provider: %+v", attached)
+	}
+	if _, err := replacement.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "After restart", ClientMessageID: "port-q-2"}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
-		if err == nil && snap.Side.State == "ready" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("recovered side did not reach ready: %+v %v", snap, err)
-		}
+	for deadline := time.Now().Add(5 * time.Second); resumedConv.sendCallCount() == 0 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	resumedMu.Lock()
-	gotServers := resumedCfg.MCPServers
-	resumedMu.Unlock()
-	wantURL := "http://127.0.0.1:42002/mcp/side/" + records[0].ProviderHostID + "/ao"
+	gotServers := resumed()
+	wantURL := "http://127.0.0.1:42002/mcp/side/" + side.ProviderHostID + "/ao"
 	if len(gotServers) != 1 || gotServers[0].Type != "http" || gotServers[0].URL != wantURL ||
-		gotServers[0].Headers["Authorization"] != "Bearer hmac-new-"+records[0].ProviderHostID {
+		gotServers[0].Headers["Authorization"] != "Bearer hmac-new-"+side.ProviderHostID {
 		t.Fatalf("recovered side MCPServers = %+v, want URL %q", gotServers, wantURL)
 	}
 	if gotServers[0].Relay == nil || gotServers[0].Relay.Env["AO_SIDE_CONVERSATION_ID"] != side.ID {
@@ -984,9 +1016,10 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
-			h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+			mainServers := []ports.ChatMCPServerConfig{
 				{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
-			}, domain.HarnessCodex)
+			}
+			h := newSideWorkflowWithMCPServers(t, "", mainServers, domain.HarnessCodex)
 			h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 				return ports.ChatMCPServerConfig{
 					Name:    "ao",
@@ -1012,29 +1045,19 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 				return len(s.Turns) == 1 && s.Turns[0].State == "completed"
 			})
 
-			records, err := h.svc.ExportSideChatLaunch(ctx, "workflow")
-			if err != nil || len(records) != 1 {
-				t.Fatalf("ExportSideChatLaunch = %+v, %v", records, err)
-			}
-			wire, err := json.Marshal(records)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(wire, &records); err != nil {
-				t.Fatal(err)
-			}
+			side = h.stopDaemon(t, side.ID)
 
 			staleConv := &staleEndpointConversation{
 				hibernationConversation: &hibernationConversation{fakeConversation: newFakeConversation()},
 				reconnected:             true,
 			}
-			staleConv.providerConversationID = records[0].ProviderForkID
+			staleConv.providerConversationID = side.ProviderForkID
 			staleConv.turnSeq = 1
 			staleConv.needsRefresh.Store(true)
 			staleConv.bgRunning.Store(true)
 
 			freshConv := newFakeConversation()
-			freshConv.providerConversationID = records[0].ProviderForkID
+			freshConv.providerConversationID = side.ProviderForkID
 			freshConv.turnSeq = 2
 
 			var (
@@ -1062,7 +1085,7 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			var replIDs atomic.Int64
 			replacement := chatsvc.New(chatsvc.Options{
 				Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
-				Drivers: fakeRegistry{driver: replacementDriver}, AppRunID: "workflow", DataDir: t.TempDir(),
+				Drivers: fakeRegistry{driver: reconnectingSideDriver{connectedSideForkDriver: replacementDriver}}, DataDir: t.TempDir(),
 				NewID: func() string { return fmt.Sprintf("repl-def-%d", replIDs.Add(1)) },
 			})
 			t.Cleanup(func() { replacement.StopAll(context.Background()) })
@@ -1077,14 +1100,12 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			if _, err := replacement.Start(ctx, chatsvc.StartConfig{
 				SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
 				WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
-				ProviderConversationID: h.conv.ProviderConversationID(),
+				ProviderConversationID: h.conv.ProviderConversationID(), MCPServers: mainServers,
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := replacement.InitializeSideChats(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if err := replacement.RecoverSideChatLaunch(ctx, "workflow", records); err != nil {
+			replacement.InitializeSideChats()
+			if err := replacement.ResumeSideChats(ctx, []string{side.ProviderHostID}); err != nil {
 				t.Fatal(err)
 			}
 			deadline := time.Now().Add(5 * time.Second)
@@ -1203,9 +1224,9 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			}
 			gotServers := resumedCfgs[1].MCPServers
 			resumedMu.Unlock()
-			wantURL := "http://127.0.0.1:42002/mcp/side/" + records[0].ProviderHostID + "/ao"
+			wantURL := "http://127.0.0.1:42002/mcp/side/" + side.ProviderHostID + "/ao"
 			if len(gotServers) != 1 || gotServers[0].Type != "http" || gotServers[0].URL != wantURL ||
-				gotServers[0].Headers["Authorization"] != "Bearer hmac-new-"+records[0].ProviderHostID {
+				gotServers[0].Headers["Authorization"] != "Bearer hmac-new-"+side.ProviderHostID {
 				t.Fatalf("refreshed side MCPServers = %+v, want URL %q", gotServers, wantURL)
 			}
 			freshConv.emit(
@@ -1227,6 +1248,10 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 	}
 }
 
+func (d *ctxResumeSideDriver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	return d.Resume(ctx, cfg)
+}
+
 type ctxResumeSideDriver struct {
 	*connectedSideForkDriver
 	resumeCtx func(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error)
@@ -1245,9 +1270,10 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 
 	ctx := context.Background()
 	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
-	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+	mainServers := []ports.ChatMCPServerConfig{
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
-	}, domain.HarnessCodex)
+	}
+	h := newSideWorkflowWithMCPServers(t, "", mainServers, domain.HarnessCodex)
 	h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
@@ -1273,29 +1299,19 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 		return len(s.Turns) == 1 && s.Turns[0].State == "completed"
 	})
 
-	records, err := h.svc.ExportSideChatLaunch(ctx, "workflow")
-	if err != nil || len(records) != 1 {
-		t.Fatalf("ExportSideChatLaunch = %+v, %v", records, err)
-	}
-	wire, err := json.Marshal(records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(wire, &records); err != nil {
-		t.Fatal(err)
-	}
+	side = h.stopDaemon(t, side.ID)
 
 	staleConv := &staleEndpointConversation{
 		hibernationConversation: &hibernationConversation{fakeConversation: newFakeConversation()},
 		reconnected:             true,
 	}
-	staleConv.providerConversationID = records[0].ProviderForkID
+	staleConv.providerConversationID = side.ProviderForkID
 	staleConv.turnSeq = 1
 	staleConv.needsRefresh.Store(true)
 	staleConv.bgRunning.Store(true)
 
 	freshConv := newFakeConversation()
-	freshConv.providerConversationID = records[0].ProviderForkID
+	freshConv.providerConversationID = side.ProviderForkID
 	freshConv.turnSeq = 1
 
 	resumeStarted := make(chan struct{})
@@ -1329,7 +1345,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	var replIDs atomic.Int64
 	replacement := chatsvc.New(chatsvc.Options{
 		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
-		Drivers: fakeRegistry{driver: replacementDriver}, AppRunID: "workflow", DataDir: t.TempDir(),
+		Drivers: fakeRegistry{driver: replacementDriver}, DataDir: t.TempDir(),
 		NewID: func() string { return fmt.Sprintf("repl-to-%d", replIDs.Add(1)) },
 	})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
@@ -1344,14 +1360,12 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	if _, err := replacement.Start(ctx, chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
 		WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
-		ProviderConversationID: h.conv.ProviderConversationID(),
+		ProviderConversationID: h.conv.ProviderConversationID(), MCPServers: mainServers,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := replacement.InitializeSideChats(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := replacement.RecoverSideChatLaunch(ctx, "workflow", records); err != nil {
+	replacement.InitializeSideChats()
+	if err := replacement.ResumeSideChats(ctx, []string{side.ProviderHostID}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -1391,7 +1405,6 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	}
 	close(questionEnqueued)
 
-	// Avoid SideSnapshot here because it triggers ensureRestore on ready sides.
 	var failedSide domain.SideConversation
 	failDeadline := time.After(5 * time.Second)
 	for {

@@ -3,7 +3,8 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
-import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
+import { registerChatDraftFlusher } from "../../lib/chat-draft-boundary";
+import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../lib/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
@@ -820,7 +821,6 @@ export function useIndependentSideChats(
 			const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 			if (saved.error) throw saved.error;
 			if (available() && draftsRef.current[sideId] === next) clearSideError(sideId, "draft-save");
-			if (available()) await backend.capture().catch(() => undefined);
 		} catch (cause) {
 			// The daemon already owns this message. A failed local save must never resend it.
 			if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "draft-save" });
@@ -1200,11 +1200,9 @@ export function useIndependentSideChats(
 						: undefined,
 				});
 				if (requestError || !data) throw requestError;
-				const available = () => current() && !["closing", "unconfirmed", "cleanup_pending", "closed"].includes(closeStatus(closeProjection.current, data.side.id) ?? "");
+				const available = () => current() && !["closing", "unconfirmed", "closed"].includes(closeStatus(closeProjection.current, data.side.id) ?? "");
 				if (!available())
 					throw new Error("Side chat is no longer active.");
-				void backend.capture().catch(() => undefined);
-				if (!available()) throw new Error("Side chat is no longer active.");
 				if (excerpt) {
 					if (!canMutateSide(closeProjection.current, data.side.id)) throw new Error("Side chat status is unavailable.");
 					// An unconfirmed create can recover an existing, inactive side. Load
@@ -1298,7 +1296,6 @@ export function useIndependentSideChats(
 				const { error: requestError } = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 				if (!available()) return;
 				if (requestError) throw requestError;
-				await backend.capture();
 			} catch (cause) { if (available()) throw cause; }
 		},
 		[sessionId, operationCurrent, loadDraft, backend],
@@ -1412,18 +1409,19 @@ export function useIndependentSideChats(
 				.then(({ error: requestError }) => {
 					if (requestError) throw requestError;
 					if (available() && draftsRef.current[activeId] === currentDraft) clearSideError(activeId, "draft-save");
-					if (available()) return backend.capture();
-					return;
 				})
 				.catch((cause) => {
 					if (available())
 						setSideError({ id: activeId, message: apiErrorMessage(cause), kind: "draft-save" });
 				});
 		};
+		const unregister = registerChatDraftFlusher(save);
 		const timer = window.setTimeout(() => {
+			unregister();
 			save();
 		}, 350);
 		return () => {
+			unregister();
 			window.clearTimeout(timer);
 			if (
 				!closedSidesRef.current.has(activeId) &&
@@ -1454,10 +1452,9 @@ export function useIndependentSideChats(
 		const persist = async (draft: SideChatDraft) => {
 			const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(draft), available);
 			if (saved.error) throw saved.error;
-			await backend.capture();
 		};
 		try {
-			// A remount/crash after this capture can only finish cancellation, never send.
+			// A remount/crash after this save can only finish cancellation, never send.
 			await persist(apply(false));
 			await persist(apply(true));
 			if (available()) clearSideError(sideId, "delivery");
@@ -1508,7 +1505,6 @@ export function useIndependentSideChats(
 					setDrafts((current) => ({ ...current, [sideId]: next }));
 					const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available, true);
 					if (saved.error) throw saved.error;
-					await backend.capture();
 				};
 				try {
 					const draft = await loadSubmissionDraft(sideId);
@@ -1582,7 +1578,6 @@ export function useIndependentSideChats(
 						...current,
 						[sideId]: (current[sideId] ?? []).filter(({ path }) => !original.attachments.some((submitted) => submitted.path === path)),
 					}));
-					await backend.capture().catch(() => undefined);
 				} catch (cause) {
 					if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "delivery" });
 					if (propagateError) throw cause;
@@ -1714,7 +1709,6 @@ export function useIndependentSideChats(
 				// Persist the receipt before dispatch so reconnect can retry the exact request.
 				const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(pending), available, true);
 				if (saved.error) throw saved.error;
-				await backend.capture();
 				const settings = await submittedSettings;
 				if (settings?.error) throw settings.error;
 				if (acceptedDeliveries.get(sideId)?.has(frozen.clientMessageId)) return;
@@ -1761,7 +1755,6 @@ export function useIndependentSideChats(
 				}
 				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id });
 				void refreshSnapshotRef.current(sideId).catch(() => undefined);
-				await backend.capture().catch(() => undefined);
 				if (!available()) return;
 				await acceptDelivery(sideId, frozen, opening);
 				// The first accepted question may have named this tab. A list refresh
@@ -1782,7 +1775,7 @@ export function useIndependentSideChats(
 					const settled = draftsRef.current[sideId];
 					if (settled && draftLoads.current.get(sideId)?.ready && (settled.pendingDelivery?.clientMessageId === deliveryId || failureKind === "rejected")) {
 						await backend.saveDraft(sessionId, sideId, JSON.stringify(settled), available)
-							.then(({ error }) => { if (error) throw error; return backend.capture(); })
+							.then(({ error }) => { if (error) throw error; })
 							.catch(() => undefined);
 					}
 				}
@@ -1826,8 +1819,6 @@ export function useIndependentSideChats(
 			let resolveTerminal!: (state: SideCloseState) => void;
 			const terminal = new Promise<SideCloseState>(resolve => { resolveTerminal = resolve; });
 			closeWaiters.current.set(requestId, { sideId, expectedVersion, resolve: resolveTerminal, current });
-			// The main process owns dispatch, classification and cleanup even if this
-			// view disappears or its IPC reply is lost.
 			const response = backend.requestClose({ sessionId, sideId, requestId, epoch: state.epoch, expectedVersion });
 			const settled = response.then(summary => {
 				if (current()) reconcileCloseSummary(summary);
@@ -1946,7 +1937,6 @@ export function useIndependentSideChats(
 			setDrafts(current => ({ ...current, [destination.id]: copied }));
 			const saved = await backend.saveDraft(sessionId, destination.id, JSON.stringify(copied), operationCurrent(destination.id));
 			if (saved.error) throw saved.error;
-			await backend.capture();
 			activate();
 		})().catch(cause => {
 			if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "recreate" });
@@ -1978,7 +1968,7 @@ export function useIndependentSideChats(
 	);
 	const readOnly = Boolean(activeId && closingSidesRef.current.has(activeId));
 	const status = activeId ? closeStatus(closeProjection.current, activeId) : undefined;
-	const warning = activeId && status && !canMutateSide(closeProjection.current, activeId) && status !== "closing" ? (status === "cleanup_pending" ? "cleanup_pending" : "unconfirmed") : status === "rejected_open" ? "open" : undefined;
+	const warning = activeId && status && !canMutateSide(closeProjection.current, activeId) && status !== "closing" ? "unconfirmed" : status === "rejected_open" ? "open" : undefined;
 	const activeError = error || listError || (activeId ? Object.values(sideErrors[activeId] ?? {}).at(-1) : undefined);
 	const { next: nextTurn, busy } = useMemo(() => snapshot ? sideQueue(snapshot, backend.supports.retry) : { next: undefined, busy: false }, [snapshot, backend]);
 	const activeEchos = useMemo(() => {
@@ -2104,10 +2094,10 @@ export function useIndependentSideChats(
 							const active = side.id === currentActiveId;
 							const renaming = renameId === side.id;
 							const closingTab = isClosing(side.id);
-							const closeDisabled = renaming || closingTab || closeStatus(closeProjection.current, side.id) === "cleanup_pending";
+							const closeDisabled = renaming || closingTab;
 							const label = side.label?.trim() || t("sideChat.defaultLabel");
 							const requestClose = () => {
-								if (isClosing(side.id) || closeStatus(closeProjection.current, side.id) === "cleanup_pending") return;
+								if (isClosing(side.id)) return;
 								setFocusKey(0);
 								setConfirmClose({ id: crypto.randomUUID(), sideId: side.id, requestId: crypto.randomUUID(), scope: creationScopeRef.current });
 							};
@@ -2332,7 +2322,7 @@ export function useIndependentSideChats(
 			>
 				{tabBar}
 				{closeDialog}
-				{warning ? <div role="alert" className="shrink-0 border-b border-border bg-surface px-4 py-3 text-xs text-warning">{t(warning === "open" ? "sideChat.closeFailedOpen" : warning === "cleanup_pending" ? "sideChat.closeCleanupPending" : "sideChat.closeUnconfirmed")}</div> : null}
+				{warning ? <div role="alert" className="shrink-0 border-b border-border bg-surface px-4 py-3 text-xs text-warning">{t(warning === "open" ? "sideChat.closeFailedOpen" : "sideChat.closeUnconfirmed")}</div> : null}
 				{snapshot && snapshot.side.id === activeId ? (
 					<>
 						{!readOnly && !transcriptLoading && (snapshot.side.state === "recovering" && !openingInFlight || snapshot.side.state === "failed" && !openingFailure) ? (

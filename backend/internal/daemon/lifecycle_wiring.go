@@ -717,6 +717,15 @@ func buildAgentRegistry() (*adapters.Registry, error) {
 	return agentregistry.Build()
 }
 
+func harnessName(harness domain.AgentHarness) string {
+	for _, agent := range agentregistry.Harnessed() {
+		if agent.Harness == harness {
+			return agent.Manifest.Name
+		}
+	}
+	return string(harness)
+}
+
 // agentRegistry adapts the generic adapter Registry to ports.AgentResolver: it
 // maps a session's harness onto the registered adapter of the same id and
 // asserts that adapter drives an agent. Empty harnesses are invalid at the

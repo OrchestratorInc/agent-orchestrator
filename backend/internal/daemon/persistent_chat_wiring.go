@@ -9,6 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 type persistentChatSessionStore interface {
@@ -19,7 +21,7 @@ type persistentChatSessionStore interface {
 // reconcilePersistentChatHosts removes hosts only when durable state proves
 // there is no live Chat session to adopt. An unreadable session set is not
 // evidence that any host is orphaned.
-func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store persistentChatSessionStore, appRunIDs ...string) error {
+func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store persistentChatSessionStore) error {
 	records, err := store.ListAllSessions(ctx)
 	if err != nil {
 		return errors.Errorf("list sessions for persistent chat hosts: %w", err)
@@ -29,8 +31,8 @@ func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store per
 		return errors.Errorf("list reviews for persistent chat hosts: %w", err)
 	}
 	keep := persistentChatHostKeepSet(records, reviews)
-	if len(appRunIDs) > 0 && appRunIDs[0] != "" {
-		keepLaunchSideHosts(dataDir, appRunIDs[0], keep)
+	for _, host := range liveSideChatHosts(dataDir) {
+		keep[host] = struct{}{}
 	}
 	return persistenthost.Reconcile(ctx, dataDir, keep)
 }
@@ -49,18 +51,23 @@ func persistentChatHostKeepSet(records []domain.SessionRecord, reviews []domain.
 	return keep
 }
 
-// Launch identity in the host name preserves side providers until Electron
-// restores its RAM snapshot. A fresh desktop launch has a different identity,
-// so the existing authenticated reconciliation retires its predecessor's hosts.
-func keepLaunchSideHosts(dataDir, runID string, keep map[string]struct{}) {
+var _ chatsvc.SideArchive = (*store.Store)(nil)
+
+// liveSideChatHosts names the running side chat providers. Host reconciliation
+// leaves them alone: ResumeSideChats knows which of them still have work.
+func liveSideChatHosts(dataDir string) []string {
 	entries, err := os.ReadDir(filepath.Join(dataDir, "chat-hosts"))
 	if err != nil {
-		return
+		return nil
 	}
-	prefix := "btw-" + runID + "-"
+	var hosts []string
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
-			keep[entry.Name()] = struct{}{}
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), chatsvc.SideHostPrefix) {
+			continue
+		}
+		if _, alive := persistenthost.HostPID(dataDir, entry.Name()); alive {
+			hosts = append(hosts, entry.Name())
 		}
 	}
+	return hosts
 }

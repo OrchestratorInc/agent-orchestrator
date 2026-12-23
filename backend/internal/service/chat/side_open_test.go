@@ -109,7 +109,7 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 	var stops []domain.SessionID
 	svc := chatsvc.New(chatsvc.Options{
 		Store: st, Sessions: st, Reader: fullSnapshotReader(st), Drivers: fakeRegistry{driver: driver},
-		AppRunID: "reopen-test", Log: slog.New(slog.DiscardHandler),
+		Log:   slog.New(slog.DiscardHandler),
 		NewID: func() string { return fmt.Sprintf("reopen-%d", ids.Add(1)) },
 		StopProviderHost: func(_ context.Context, host domain.SessionID) error {
 			stopsMu.Lock()
@@ -124,9 +124,7 @@ func TestCodexSideReopenUsesConnectedNativeFork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.InitializeSideChats(ctx); err != nil {
-		t.Fatal(err)
-	}
+	svc.InitializeSideChats()
 	h := &harness{st: st, svc: svc, ctrl: ctrl, conv: main}
 	completeMain := func(client string) string {
 		t.Helper()
@@ -265,23 +263,24 @@ func TestSideRecoveryFailureRetryAndCloseFence(t *testing.T) {
 				}
 				return newFakeConversation(), nil
 			}
-			svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Drivers: fakeRegistry{driver: driver}, AppRunID: "run", NewID: func() string { return fmt.Sprintf("recovery-%d", ids.Add(1)) }, Log: slog.New(slog.DiscardHandler)})
+			svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Drivers: fakeRegistry{driver: driver}, NewID: func() string { return fmt.Sprintf("recovery-%d", ids.Add(1)) }, Log: slog.New(slog.DiscardHandler)})
 			t.Cleanup(func() { svc.StopAll(ctx) })
 			_, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.InitializeSideChats(ctx); err != nil {
-				t.Fatal(err)
-			}
-			side := domain.SideConversation{PolicyVersion: 1, ID: "recovered", SessionID: testSession, MainConversationID: "", State: "ready"}
+			svc.InitializeSideChats()
+			side := domain.SideConversation{PolicyVersion: 1, ID: "recovered", SessionID: testSession, State: "ready", ProviderHostID: "btw-recovered", ProviderForkID: "side-fork", LaunchConfig: json.RawMessage(`{"WorkspacePath":"test-workspace"}`), Generation: "g", Harness: domain.HarnessCodex}
 			mainRecord, err := st.ConversationForSession(ctx, testSession)
 			if err != nil {
 				t.Fatal(err)
 			}
 			side.MainConversationID = mainRecord.ID
-			records := []chatsvc.SideRecoveryRecord{{PolicyVersion: 1, Side: side, ProviderHostID: "btw-run-recovered", ProviderForkID: "side-fork", LaunchConfig: json.RawMessage(`{"WorkspacePath":"test-workspace"}`), Generation: "g", Harness: domain.HarnessCodex}}
-			if err := svc.RecoverSideChatLaunch(ctx, "run", records); err != nil {
+			rec, err := chatsvc.EncodeSide(side)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SaveSideChat(ctx, rec, nil); err != nil {
 				t.Fatal(err)
 			}
 			await := func(state string) {
@@ -294,6 +293,10 @@ func TestSideRecoveryFailureRetryAndCloseFence(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 				t.Fatalf("side never reached %s", state)
+			}
+			await("ready")
+			if err := svc.RetrySideConnection(ctx, testSession, side.ID); err != nil {
+				t.Fatal(err)
 			}
 			await("failed")
 			if _, err := svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "q", ClientMessageID: "c"}); !errors.Is(err, chatsvc.ErrSideNotReady) {
@@ -309,7 +312,7 @@ func TestSideRecoveryFailureRetryAndCloseFence(t *testing.T) {
 			if err := svc.RetrySideConnection(ctx, testSession, side.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "q", ClientMessageID: "c"}); !errors.Is(err, chatsvc.ErrSideNotReady) {
+			if _, err := svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "q", ClientMessageID: "c"}); err != nil {
 				t.Fatalf("recovering send: %v", err)
 			}
 			if closeDuringRecovery {

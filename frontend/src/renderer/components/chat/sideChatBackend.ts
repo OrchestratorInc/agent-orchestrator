@@ -1,7 +1,7 @@
 import type { components } from "../../../api/schema";
-import type { SideCloseRequest, SideCloseState } from "../../../shared/side-close";
 import { apiClient, eventStreamBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { createSideCloser, type SideCloseRequest, type SideCloseState } from "../../lib/side-close";
 import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 
 export type SideChatSide = components["schemas"]["SideConversation"];
@@ -22,9 +22,8 @@ export interface SideChatWatch {
 }
 
 /**
- * Where a session's side chats live: the local daemon (with Electron's close
- * coordinator and launch capture), or AO Cloud. The side chat UI reads and
- * writes through this alone.
+ * Where a session's side chats live: the local daemon or AO Cloud. The side
+ * chat UI reads and writes through this alone.
  */
 export interface SideChatBackend {
 	list(sessionId: string): Promise<SideChatResult<{ sides: SideChatSide[] }>>;
@@ -50,8 +49,6 @@ export interface SideChatBackend {
 	 * outlives a relaunch; a send passes it for the receipt it is about to dispatch.
 	 */
 	saveDraft(sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean, durable?: boolean): Promise<SideChatResult<unknown>>;
-	/** Records the launch's side state where it outlives a daemon restart. */
-	capture(): Promise<unknown>;
 	closeState(sessionId: string): Promise<SideCloseState>;
 	onCloseStateChanged(listener: (state: SideCloseState) => void): () => void;
 	requestClose(request: SideCloseRequest): Promise<SideCloseState>;
@@ -117,10 +114,10 @@ export const daemonSideChatBackend: SideChatBackend = {
 	),
 	readDraft: readSideChatDraft,
 	saveDraft: saveSideChatDraft,
-	capture: () => aoBridge.sideChats.capture(),
-	closeState: (sessionId) => aoBridge.sideChats.getCloseState(sessionId),
-	onCloseStateChanged: (listener) => aoBridge.sideChats.onCloseStateChanged(listener),
-	requestClose: (request) => aoBridge.sideChats.requestClose(request),
+	...createSideCloser(async (sessionId, sideId) => {
+		const { error, response } = await apiClient.DELETE("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}", { params: { path: { sessionId, sideId } } });
+		if (error && response.status !== 404) throw error;
+	}),
 	onConnectionChanged: (listener) => {
 		let identity: string | undefined;
 		let receivedStatus = false;

@@ -132,19 +132,14 @@ func BenchmarkFindTenThousandMessages(b *testing.B) {
 	}
 }
 
-func TestFindSideReadsOnlyCurrentLaunchAndDispatchedTurns(t *testing.T) {
-	memory := newMemorySideStore()
-	memory.runID = "run"
-	memory.sides["side"] = domain.SideConversation{ID: "side", AppRunID: "run", State: "ready"}
+func TestFindSideReadsOnlyDispatchedTurns(t *testing.T) {
+	memory := newSideStore(nil)
+	memory.sides["side"] = domain.SideConversation{ID: "side", State: "ready"}
 	memory.turns["side"] = []domain.SideTurn{{ID: "done", State: "completed"}, {ID: "queue", State: "queued"}, {ID: "cancel", State: "cancelled"}}
 	memory.messages["side"] = []domain.SideMessage{{ID: "visible", TurnID: "done", Text: "needle", Role: "assistant", Sequence: 1}, {ID: "queued", TurnID: "queue", Text: "needle"}, {ID: "cancelled", TurnID: "cancel", Text: "needle"}}
 	page, err := memory.findSnapshot(context.Background(), "side")
 	if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != "visible" {
 		t.Fatalf("page=%#v, err=%v", page, err)
-	}
-	memory.runID = "another"
-	if _, err := memory.findSnapshot(context.Background(), "side"); !errors.Is(err, ErrFindUnavailable) {
-		t.Fatalf("other launch = %v", err)
 	}
 }
 
