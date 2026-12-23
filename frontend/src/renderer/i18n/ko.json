@@ -2837,6 +2837,7 @@
 	"shell.sortName": "이름",
 	"shell.sortManual": "수동",
 	"shell.newSessionIn": "새 세션 위치",
+	"shell.noMessagesYet": "아직 메시지가 없습니다",
 	"shell.orchestratorNotStarted": "시작 전",
 	"shell.runsInCloud": "클라우드에서 실행",
 	"shell.runsOnHost": "{{host}}에서 실행",

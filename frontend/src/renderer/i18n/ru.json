@@ -3380,6 +3380,7 @@
 	"shell.sortName": "Название",
 	"shell.sortManual": "Вручную",
 	"shell.newSessionIn": "Новая сессия в",
+	"shell.noMessagesYet": "Сообщений пока нет",
 	"shell.orchestratorNotStarted": "Не запущен",
 	"shell.runsInCloud": "Работает в облаке",
 	"shell.runsOnHost": "Работает на {{host}}",

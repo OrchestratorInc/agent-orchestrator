@@ -2837,6 +2837,7 @@
 	"shell.sortName": "Name",
 	"shell.sortManual": "Manuell",
 	"shell.newSessionIn": "Neue Sitzung in",
+	"shell.noMessagesYet": "Noch keine Nachrichten",
 	"shell.orchestratorNotStarted": "Nicht gestartet",
 	"shell.runsInCloud": "Läuft in der Cloud",
 	"shell.runsOnHost": "Läuft auf {{host}}",

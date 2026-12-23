@@ -2821,6 +2821,7 @@
 	"shell.sortName": "名称",
 	"shell.sortManual": "手动",
 	"shell.newSessionIn": "新建会话于",
+	"shell.noMessagesYet": "暂无消息",
 	"shell.orchestratorNotStarted": "未启动",
 	"shell.runsInCloud": "在云端运行",
 	"shell.runsOnHost": "在 {{host}} 上运行",

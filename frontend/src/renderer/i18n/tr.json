@@ -3335,6 +3335,7 @@
 	"shell.sortName": "Ad",
 	"shell.sortManual": "Manuel",
 	"shell.newSessionIn": "Yeni oturum konumu",
+	"shell.noMessagesYet": "Henüz mesaj yok",
 	"shell.orchestratorNotStarted": "Başlatılmadı",
 	"shell.runsInCloud": "Bulutta çalışır",
 	"shell.runsOnHost": "{{host}} üzerinde çalışır",

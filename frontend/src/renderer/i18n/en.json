@@ -3422,6 +3422,7 @@
 	"shell.sortName": "Name",
 	"shell.sortManual": "Manual",
 	"shell.newSessionIn": "New session in",
+	"shell.noMessagesYet": "No messages yet",
 	"shell.orchestratorNotStarted": "Not started",
 	"shell.runsInCloud": "Runs in the cloud",
 	"shell.runsOnHost": "Runs on {{host}}",
