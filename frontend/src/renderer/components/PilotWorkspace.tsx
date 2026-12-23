@@ -352,6 +352,8 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		projects: new Set(projects.keys()),
 		sessions: host => { const list = sessionsOn(host); return list && new Set(list.map(s => s.id)); },
 	} });
+	// Before the early return below, so that the hook order stays the same.
+	const shells = useShellTerminals().data;
 	if (!remoteId) return children;
 	const { pc, closet } = hostOf(project);
 	const choose = (id: string) => {
@@ -369,7 +371,6 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const { pc: here, online: up } = machinesOf(id);
 		reveal({ kind: "new", project: id, host: up && (!here || activeHost) ? remoteId : undefined });
 	};
-	const shells = useShellTerminals().data;
 	const describe = (tab: PilotTab): PilotTabInfo => {
 		const projectName = projects.get(tab.project) ?? tab.project;
 		if (tab.kind === "tasks") return { title: projectName, projectName };

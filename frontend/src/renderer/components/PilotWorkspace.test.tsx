@@ -20,6 +20,18 @@ it("checks for desktop updates from the task workspace", async () => {
 	expect(check).toHaveBeenCalledOnce();
 });
 
+it("keeps the same hooks when the shared host appears after the first render", async () => {
+	const local = [{ id: PILOT_PROJECT, name: "Shared tasks", sessions: [] } as unknown as WorkspaceSummary];
+	const tree = (remoteId?: string) => <QueryClientProvider client={client}><TooltipProvider>
+		<PilotWorkspace remoteId={remoteId} local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}><p>Plain</p></PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>;
+	const client = new QueryClient();
+	const view = render(tree());
+	expect(screen.getByText("Plain")).toBeTruthy();
+	view.rerender(tree("paired"));
+	expect(await screen.findByRole("tab", { name: /Shared tasks/ })).toBeTruthy();
+});
+
 it("lays out prerequisites left to right without duplicating a shared node", () => {
 	const root = { ...leaf, id: "T-1" };
 	const first = { ...leaf, dependencies: [root.id] };
