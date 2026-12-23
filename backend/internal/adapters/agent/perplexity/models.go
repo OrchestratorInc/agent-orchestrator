@@ -46,14 +46,14 @@ func ParseModels(output []byte) ([]ports.AgentModelInfo, error) {
 	models := make([]ports.AgentModelInfo, 0, len(response.Modes)+len(response.Models))
 	for _, mode := range response.Modes {
 		if mode.Mode != "" {
-			models = append(models, ports.AgentModelInfo{ID: mode.Mode, Label: mode.Label, IsDefault: mode.Default})
+			models = append(models, ports.AgentModelInfo{ID: mode.Mode, Label: mode.Label, IsDefault: mode.Default, Efforts: []string{}})
 		}
 	}
 	for _, item := range response.Models {
 		if item.Model == "" {
 			continue
 		}
-		info := ports.AgentModelInfo{ID: item.Model, Label: item.Label, IsDefault: item.Default, Efforts: item.Efforts, DefaultEffort: item.DefaultEffort}
+		info := ports.AgentModelInfo{ID: item.Model, Label: item.Label, IsDefault: item.Default, Efforts: append([]string{}, item.Efforts...), DefaultEffort: item.DefaultEffort}
 		models = append(models, info)
 		for _, speed := range item.Speeds {
 			if speed.Model != "" && speed.Model != item.Model {
