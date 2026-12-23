@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
+import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import "./pilot-workspace.css";
@@ -23,6 +23,7 @@ import { SidebarUpdateRow } from "./SidebarUpdate";
 import { PilotPanes, usePilotPrune, usePilotRouteSync, type PilotTabInfo } from "./PilotPanes";
 import { activeTab, focusedPane, type PilotTab } from "../lib/pilot-layout";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
+import { containsTask, indexTasks, orderGroups, taskStatus, waitsFor, type TaskIndex } from "../lib/pilot-deps";
 
 function PilotUpdate() {
 	const status = useUpdateStatus();
@@ -102,25 +103,59 @@ function canArchive(task: PilotTask): boolean {
 		task.state === "done" || task.state === "cancelled";
 }
 
-export function filterTasks(tasks: PilotTask[], search: string, state: string): PilotTask[] {
+/** Tasks that match the search text and the state. An open task also matches Ready or Waiting when statusOf tells which. */
+export function filterTasks(tasks: PilotTask[], search: string, state: string, statusOf?: (task: PilotTask) => string): PilotTask[] {
 	const term = search.trim().toLowerCase();
 	if (!term && !state) return tasks;
 	return tasks.flatMap(task => {
-		const children = filterTasks(task.children ?? [], term, state);
-		const match = (!state || (!task.progress && task.state === state)) &&
+		const children = filterTasks(task.children ?? [], term, state, statusOf);
+		const match = (!state || (!task.progress && (task.state === state || statusOf?.(task) === state))) &&
 			[task.id, task.title, task.owner, task.execution_host, ...task.hosts].some(value => value?.toLowerCase().includes(term));
 		if (match) return [task];
 		return children.length ? [{ ...task, children }] : [];
 	});
 }
 
+/** What the rows of one task tree need to show and follow dependencies. */
+const TreeLinks = createContext<{ index: TaskIndex; focus: { id: string; n: number } | null; goto: (id: string) => void } | null>(null);
+
+const statusLabel = (status: string) => status === "ready" ? "Ready" : status === "waiting" ? "Waiting" : status;
+
+function TaskId({ id }: { id: string }) {
+	const links = useContext(TreeLinks)!;
+	return <button type="button" className="pilot-id" aria-label={"Show " + id} onClick={() => links.goto(id)}>{id}</button>;
+}
+
+function TaskDependencies({ task }: { task: PilotTask }) {
+	const { index } = useContext(TreeLinks)!;
+	const waits = waitsFor(task, index);
+	const blocks = index.blocks.get(task.id) ?? [];
+	if (!waits.length && !blocks.length) return null;
+	return <div className="pilot-deps">
+		{!!waits.length && <span>Waits for {waits.map((id, position) => <Fragment key={id}>{position > 0 && ", "}<TaskId id={id} /></Fragment>)}</span>}
+		{!!blocks.length && <span className="pilot-blocks" role="note" tabIndex={0} title={blocks.join(", ")}
+			aria-label={`Blocks ${blocks.length} ${blocks.length === 1 ? "task" : "tasks"}: ${blocks.join(", ")}`}>Blocks {blocks.length}</span>}
+	</div>;
+}
+
 function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
 	const [open, setOpen] = useState(Boolean(task.progress));
+	const { index, focus } = useContext(TreeLinks)!;
+	const item = useRef<HTMLLIElement>(null);
+	const current = useRef(task);
+	current.current = task;
+	// A jump from a dependency label opens the groups on the way and scrolls to the target.
+	useEffect(() => {
+		if (!focus) return;
+		if (current.current.progress && containsTask(current.current, focus.id)) setOpen(true);
+		if (current.current.id === focus.id) item.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+	}, [focus]);
+	const status = taskStatus(task, index);
 	const done = task.progress ? task.progress.total > 0 && task.progress.done === task.progress.total : task.state === "done";
-	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : Circle;
+	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : status === "waiting" ? CircleDashed : Circle;
 	const Chevron = open ? ChevronDown : ChevronRight;
 	const host = task.execution_host || task.hosts.map(h => h === "pc" ? "PC" : h === "any" ? "Any machine" : h).join(", ");
-	return <li>
+	return <li ref={item} id={"pilot-task-" + task.id} className={[status === "waiting" ? "pilot-waiting" : "", focus?.id === task.id ? "pilot-focus" : ""].join(" ").trim() || undefined}>
 		<div className="pilot-row-actions">
 		<button className="pilot-row" aria-expanded={open} onClick={() => setOpen(!open)}>
 			<Chevron width={14} />
@@ -130,7 +165,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 				<small>{task.id} · {task.priority}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
 			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}</span> :
-				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
+				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : statusLabel(status)}</small>}
 		</button>
 		{!task.archived_at && task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
 		{task.state === "review" && task.reviewer === "principal" && actor === "principal" &&
@@ -138,6 +173,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 		{actor === "principal" && archiveAllowed(task.id) && <button disabled={busy} aria-label={(task.archived_at ? "Restore " : "Archive ") + task.id} onClick={() => archive(task)}>{task.archived_at ? "Restore" : "Archive"}</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
 		</div>
+		{!task.progress && <TaskDependencies task={task} />}
 		{open && (task.progress ? <ul>{task.children?.map(child =>
 			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul> :
 			<dl><Definition definition={task.definition} />
@@ -193,9 +229,25 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 	const pending = useRef(false);
 	const [target, plan] = useState<PlanTarget>();
 	const [saved, setSaved] = useState("");
-	const tasks = [...filterTasks(filterArchive(data?.tasks ?? [], archived), search, state)].reverse();
-	const all = (items: PilotTask[]): PilotTask[] => items.flatMap(task => [task, ...all(task.children ?? [])]);
-	const byId = new Map(all(data?.tasks ?? []).map(task => [task.id, task]));
+	const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
+	const index = useMemo(() => indexTasks(data?.tasks ?? []), [data]);
+	const tasks = orderGroups([...filterTasks(filterArchive(data?.tasks ?? [], archived), search, state, task => taskStatus(task, index))].reverse());
+	const byId = index.byId;
+	// Jump to a task from a dependency label. Clear the filters that could hide it.
+	function goto(id: string) {
+		const target = index.byId.get(id);
+		if (!target) return;
+		setGraph(false);
+		setSearch("");
+		setState("");
+		setArchived(Boolean(target.archived_at));
+		setFocus({ id, n: Date.now() });
+	}
+	useEffect(() => {
+		if (!focus) return;
+		const timer = setTimeout(() => setFocus(null), 2500);
+		return () => clearTimeout(timer);
+	}, [focus]);
 	const archiveAllowed = (id: string) => {
 		const task = byId.get(id);
 		if (!task) return false;
@@ -238,7 +290,7 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 			<select aria-label="Task archive" value={archived ? "archived" : "active"} onChange={e => { setArchived(e.target.value === "archived"); setState(""); }}><option value="active">Active tasks</option><option value="archived">Archived tasks</option></select>
 			<select aria-label="Filter tasks" value={state} onChange={e => setState(e.target.value)}>
 				<option value="">All states</option>
-				{["open", "running", "review", "done", "cancelled"].map(s => <option key={s}>{s}</option>)}
+				{["open", "ready", "waiting", "running", "review", "done", "cancelled"].map(s => <option key={s}>{s}</option>)}
 			</select>
 		</div>
 		{archiveError && <p role="alert">{archiveError}</p>}
@@ -246,7 +298,7 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		{!data && !isError && <p>Loading shared tasks…</p>}
 		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <TreeLinks.Provider value={{ index, focus, goto }}><ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul></TreeLinks.Provider>}
 		{target && data && <PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={task => {
 			setSaved(task.id + " saved");
 			setSearch("");

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
@@ -395,4 +395,50 @@ it("does not open a closed tab again when its URL arrives late", async () => {
 	rerender({ routeProject: "aoq-notes", composing: true });
 	expect(paneTabs()).toEqual([["Shared tasks"]]);
 	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
+});
+
+const dependencyTree = (): PilotTask[] => {
+	const child = (id: string, parent: string, extra: Partial<PilotTask> = {}): PilotTask => ({ ...leaf, id, seq: Number(id.slice(2)), parent, state: "open", title: "Task " + id, ...extra });
+	const alpha = { ...group, id: "T-10", seq: 10, title: "Alpha", progress: { done: 0, total: 3 }, children: [
+		child("T-5", "T-10", { dependencies: ["T-4"] }), child("T-4", "T-10"), child("T-7", "T-10", { dependencies: ["T-4"] })] };
+	const beta = { ...group, id: "T-20", seq: 20, title: "Beta", progress: { done: 0, total: 1 }, children: [child("T-6", "T-20", { dependencies: ["T-4"] })] };
+	return [alpha, beta];
+};
+const row = (id: string) => within(document.getElementById("pilot-task-" + id)!);
+
+it("shows Ready and Waiting with the prerequisites, and what each task blocks", async () => {
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	const order = ["T-4", "T-5", "T-7"].map(id => document.getElementById("pilot-task-" + id)!);
+	expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(row("T-4").getByText("Ready")).toBeTruthy();
+	expect(row("T-5").getByText("Waiting")).toBeTruthy();
+	expect(row("T-5").getByText(/Waits for/).textContent).toBe("Waits for T-4");
+	const blocks = row("T-4").getByText("Blocks 3");
+	expect(blocks.getAttribute("title")).toBe("T-5, T-7, T-6");
+	expect(blocks.getAttribute("aria-label")).toBe("Blocks 3 tasks: T-5, T-7, T-6");
+	expect(row("T-4").queryByText(/Waits for/)).toBeNull();
+});
+
+it("filters by Ready and Waiting", async () => {
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "waiting" } });
+	expect(screen.queryByText("Task T-4")).toBeNull();
+	expect(screen.getByText("Task T-5")).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Filter tasks"), { target: { value: "ready" } });
+	expect(screen.getByText("Task T-4")).toBeTruthy();
+	expect(screen.queryByText("Task T-5")).toBeNull();
+});
+
+it("opens a closed group and highlights the task when a label names it from another group", async () => {
+	const scroll = vi.fn();
+	Element.prototype.scrollIntoView = scroll;
+	mount(true, undefined, "principal", dependencyTree());
+	await screen.findByText("Task T-4");
+	fireEvent.click(screen.getByRole("button", { name: /Alpha/ }));
+	expect(screen.queryByText("Task T-4")).toBeNull();
+	fireEvent.click(row("T-6").getByRole("button", { name: "Show T-4" }));
+	expect((await screen.findByText("Task T-4")).closest("li")!.className).toContain("pilot-focus");
+	expect(scroll).toHaveBeenCalled();
 });

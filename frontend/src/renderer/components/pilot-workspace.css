@@ -209,3 +209,8 @@
 .pilot-pane-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pilot-pane-body > .pilot-tree { flex: 1; min-height: 0; }
 .pilot-pane-empty { margin: auto; padding: 16px; font-size: var(--font-size-sm); color: var(--muted-foreground); text-align: center; }
+.pilot-deps { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: -4px 10px 8px 46px; font-size: 11px; color: var(--muted-foreground); }
+.pilot-tree .pilot-id { display: inline; padding: 0; font-size: inherit; font-variant-numeric: tabular-nums; color: var(--pilot-accent); text-decoration: underline; text-underline-offset: 2px; }
+.pilot-blocks { cursor: default; }
+.pilot-waiting .pilot-title, .pilot-waiting .pilot-row > svg { opacity: .65; }
+.pilot-focus { background: var(--pilot-tint); border-radius: 6px; transition: background .3s; }
