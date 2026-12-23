@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -799,7 +800,13 @@ func TestMobileDisablePreservesEnabledStateWhenStopErrorLeavesListenerRunning(t 
 		err:          stopErr,
 		stillRunning: true,
 	}
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	bridge := &BridgeService{
+		Devices:     devices,
+		Codes:       mobilebridge.NewPairingCodes(nil),
 		LAN:         lan,
 		ConfigPath:  path,
 		ClearServe:  func() error { cleared++; return nil },
@@ -818,6 +825,18 @@ func TestMobileDisablePreservesEnabledStateWhenStopErrorLeavesListenerRunning(t 
 	}
 	if cleared != 0 {
 		t.Fatalf("secure-pairing proxy cleared %d times while listener remained live", cleared)
+	}
+	code, err := bridge.NewPairingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := bridge.PairDevice(ctx, requestscope.CredentialPairingCode, code.Code, "Phone", "ios"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled pairing returned %v", err)
+	}
+	if _, err := bridge.PairDevice(t.Context(), requestscope.CredentialPairingCode, code.Code, "Phone", "ios"); err != nil || len(devices.List()) != 1 {
+		t.Fatalf("pairing retry after a failed stop: %v", err)
 	}
 }
 
