@@ -170,7 +170,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.run_action("show", task=task)["task"]["assessment"]["allowed_agents"],
                          ["alice", "gpt-5", "claude-code:opus"])
         edited = self.run_action("edit", None, task=task, revision=1, assessment=dict(allowed_agents=[]))["task"]
-        self.assertNotIn("allowed_agents", edited["assessment"])
+        self.assertIsNone(edited["assessment"]["allowed_agents"])
 
     def test_large_scope_suggests_a_split(self):
         row = self.run_action("create", title="Big", definition=EXECUTION, ste_reviewed=True,
@@ -216,8 +216,14 @@ class QueueTests(unittest.TestCase):
 
     def test_an_empty_allowed_agents_list_allows_every_agent(self):
         task = self.create(assessment=ASSESSED | {"allowed_agents": []})
-        self.assertNotIn("allowed_agents", self.run_action("show", task=task)["task"]["assessment"])
+        self.assertIsNone(self.run_action("show", task=task)["task"]["assessment"]["allowed_agents"])
         self.assertEqual(self.run_action("claim", "bob", task=task)["task"]["owner"], "bob")
+
+    def test_the_queue_stores_no_restriction_as_null(self):
+        for given in ({"allowed_agents": []}, {"allowed_agents": None}):
+            stored = self.run_action("show", task=self.create(assessment=ASSESSED | given))["task"]["assessment"]
+            self.assertIn("allowed_agents", stored)
+            self.assertIsNone(stored["allowed_agents"])
 
     def test_high_risk_task_needs_the_principal_or_a_reviewer_the_principal_selects(self):
         high = ASSESSED | {"risk": "high"}
