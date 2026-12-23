@@ -140,9 +140,9 @@ type Tracker struct {
 	worktrees []string
 	listedAt  time.Time
 	disk      Disk
-	// screensRead is when a daemon last looked for stops on the terminals' screens.
-	screensRead time.Time
-	pending     sync.WaitGroup
+	// screens is, by session, the launch whose end was already read from its terminal's screen, where it stays.
+	screens map[domain.SessionID]string
+	pending sync.WaitGroup
 
 	saveMu sync.Mutex
 	saved  string
@@ -174,7 +174,7 @@ func New(deps Deps) *Tracker {
 			deps.Paths = append(deps.Paths, home)
 		}
 	}
-	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}, reads: map[string]*volumeRead{}}
+	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}, reads: map[string]*volumeRead{}, screens: map[domain.SessionID]string{}}
 	t.load()
 	return t
 }
@@ -389,6 +389,11 @@ func (t *Tracker) machine(rec domain.SessionRecord) (Machine, reading) {
 
 // ObserveExit takes the report of an agent process that ended by itself.
 func (t *Tracker) ObserveExit(ctx context.Context, r agentexit.Report) {
+	t.observeExit(ctx, r, func() {})
+}
+
+// observeExit calls judged once the report has been weighed, whatever came of it.
+func (t *Tracker) observeExit(ctx context.Context, r agentexit.Report, judged func()) {
 	id := domain.SessionID(r.SessionID)
 	if t.deps.Stopping != nil && t.deps.Stopping(id) {
 		return
@@ -418,6 +423,7 @@ func (t *Tracker) ObserveExit(ctx context.Context, r agentexit.Report) {
 		t.deps.Logger.Debug("local agent ended by itself", "session", rec.ID, "code", r.ExitCode, "signal", r.Signal, "cause", cause,
 			"diskLow", m.DiskLow, "diskCritical", m.DiskCritical, "memoryCritical", m.MemoryCritical, "oomKill", m.OOMKill)
 		t.record(rec, cause, r.At, blamed)
+		judged()
 	})
 }
 
@@ -580,6 +586,10 @@ func (t *Tracker) Dismiss(id domain.SessionID) {
 func (t *Tracker) snapshot() []Stop {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.snapshotLocked()
+}
+
+func (t *Tracker) snapshotLocked() []Stop {
 	out := make([]Stop, 0, len(t.stops))
 	for _, stop := range t.stops {
 		out = append(out, *stop)
@@ -694,18 +704,22 @@ func orchestratorMessage(stops []Stop, cause Cause, recovered, offload bool) str
 }
 
 // recoverTerminals finds agents that ended while no daemon was running and nothing could be written: the supervisor
-// left the end on the terminal's screen. It stays there, so one an earlier daemon already found is passed over.
+// left the end on the terminal's screen. It stays there, so one already judged is passed over.
 func (t *Tracker) recoverTerminals(ctx context.Context) {
 	if t.deps.Output == nil {
 		return
 	}
-	now := t.deps.Now()
 	recs, err := t.deps.Sessions.ListAllSessions(context.WithoutCancel(ctx))
 	if err != nil {
 		return
 	}
+	launches := map[domain.SessionID]string{}
+	for _, rec := range recs {
+		launches[rec.ID] = rec.Metadata.RuntimeLaunchID
+	}
 	t.mu.Lock()
-	seen := t.screensRead.Truncate(time.Second)
+	maps.DeleteFunc(t.screens, func(id domain.SessionID, launch string) bool { return launches[id] != launch })
+	seen := maps.Clone(t.screens)
 	t.mu.Unlock()
 	for _, rec := range recs {
 		if ctx.Err() != nil {
@@ -719,12 +733,13 @@ func (t *Tracker) recoverTerminals(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if r, ok := agentexit.ParseUndelivered(screen); ok && r.LaunchID == rec.Metadata.RuntimeLaunchID && !r.At.Before(seen) {
-			r.SessionID = string(rec.ID)
-			t.ObserveExit(ctx, r)
+		if r, ok := agentexit.ParseUndelivered(screen); ok && r.LaunchID == rec.Metadata.RuntimeLaunchID && seen[rec.ID] != r.LaunchID {
+			r.SessionID, r.Output = string(rec.ID), screen
+			t.observeExit(ctx, r, func() {
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				t.screens[rec.ID] = r.LaunchID
+			})
 		}
 	}
-	t.mu.Lock()
-	t.screensRead = now
-	t.mu.Unlock()
 }

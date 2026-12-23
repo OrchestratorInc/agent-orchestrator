@@ -504,6 +504,9 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	}
 	req.Header.Set("Authorization", "Bearer "+host.Token)
 	req.Header.Set("X-AO-Expected-Host-ID", host.HostID)
+	if c.fromSession != "" {
+		req.Header.Set(caller.AgentHeader, "1")
+	}
 	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
 	if err != nil {
 		return nil, daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: err}

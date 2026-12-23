@@ -28,13 +28,17 @@ func readVolume(path string) (Volume, error) {
 	return Volume{ID: volumeID(dir, path), Total: total, Free: available}, nil
 }
 
-// volumeID is the folder path's volume is mounted at: a volume can sit in a folder of another one, under its letter.
+// volumeID names the volume path is on, wherever it is mounted: under a letter, or in a folder of another volume.
 func volumeID(dir *uint16, path string) string {
-	root := make([]uint16, windows.MAX_LONG_PATH)
+	root, name := make([]uint16, windows.MAX_LONG_PATH), make([]uint16, windows.MAX_PATH)
 	if err := windows.GetVolumePathName(dir, &root[0], uint32(len(root))); err != nil {
 		return strings.ToLower(filepath.VolumeName(path))
 	}
-	return strings.ToLower(windows.UTF16ToString(root))
+	if err := windows.GetVolumeNameForVolumeMountPoint(&root[0], &name[0], uint32(len(name))); err != nil {
+		// A network share has no volume name.
+		return strings.ToLower(windows.UTF16ToString(root))
+	}
+	return strings.ToLower(windows.UTF16ToString(name))
 }
 
 // Reclaimable adds nothing: Windows counts all it can free already.

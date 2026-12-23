@@ -13,6 +13,10 @@ import (
 // Header names the calling AO session on a CLI request to the daemon.
 const Header = "X-AO-Caller-Session"
 
+// AgentHeader says an agent's session made the call from another machine (--host). Its session id is not sent there: it
+// could be the id of one of that machine's own sessions.
+const AgentHeader = "X-AO-Caller-Agent"
+
 // ShellTerminalEnv marks a shell the user opened in a session's terminal tab.
 // Those shells carry AO_SESSION_ID too, but a command typed there is not the
 // agent's, so the CLI sends no caller from them.

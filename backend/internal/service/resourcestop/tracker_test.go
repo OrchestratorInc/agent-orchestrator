@@ -36,6 +36,8 @@ type computer struct {
 	dataDir  string
 	// purgeable answers what the system could free on a volume; nil is nothing.
 	purgeable func(free uint64) uint64
+	// output answers for a terminal's screen; nil is screen.
+	output func() (string, error)
 }
 
 func newComputer(t *testing.T) *computer {
@@ -91,7 +93,12 @@ func (c *computer) tracker() *Tracker {
 	return New(Deps{
 		DataDir: c.dataDir, Sessions: c, Paths: []string{"/data"},
 		Stopping: func(id domain.SessionID) bool { return c.stopping[id] },
-		Output:   func(context.Context, domain.SessionRecord) (string, error) { return c.screen, nil },
+		Output: func(context.Context, domain.SessionRecord) (string, error) {
+			if c.output != nil {
+				return c.output()
+			}
+			return c.screen, nil
+		},
 		Tell: func(_ context.Context, _ domain.ProjectID, skip []domain.SessionID, message string) error {
 			c.tries++
 			if c.tellErr != nil {
@@ -543,6 +550,57 @@ func TestAClosedNoticeStaysClosedThoughTheScreenStillTellsOfIt(t *testing.T) {
 	c.free["/work"] = 0
 	wantShown(t, start(), "")
 
-	c.screen = "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now.Add(time.Second)})
+	c.update("w", func(rec *domain.SessionRecord) { rec.Metadata.RuntimeLaunchID = "launch-2" })
+	c.screen = "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-2", ExitCode: 1, At: c.now})
 	wantShown(t, start(), "w:out_of_disk")
+}
+
+func TestAStopOnAScreenIsNotLostBeforeItIsJudged(t *testing.T) {
+	marker := func(c *computer) string {
+		return "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now})
+	}
+	found := func(t *testing.T, c *computer) {
+		t.Helper()
+		next := c.tracker()
+		next.recoverTerminals(context.Background())
+		next.Wait()
+		wantShown(t, next, "w:out_of_disk")
+	}
+	t.Run("the screen could not be read", func(t *testing.T) {
+		c := newComputer(t)
+		c.add("w", domain.KindWorker, domain.SessionModeTUI)
+		c.free["/work"], c.screen = 0, marker(c)
+		c.now = c.now.Add(time.Minute)
+		c.output = func() (string, error) { return "", errors.New("no terminal yet") }
+		tr := c.tracker()
+		tr.recoverTerminals(context.Background())
+		tr.Wait()
+		tr.save()
+		c.output = nil
+		found(t, c)
+	})
+	t.Run("the daemon ended first", func(t *testing.T) {
+		c := newComputer(t)
+		c.add("w", domain.KindWorker, domain.SessionModeTUI)
+		c.free["/work"], c.screen = 0, marker(c)
+		c.now = c.now.Add(time.Minute)
+		var reads atomic.Int32
+		judging, judge := make(chan struct{}), make(chan struct{})
+		c.output = func() (string, error) {
+			if reads.Add(1) == 2 {
+				close(judging)
+				<-judge
+			}
+			return c.screen, nil
+		}
+		tr := c.tracker()
+		defer func() {
+			close(judge)
+			tr.Wait()
+		}()
+		tr.recoverTerminals(context.Background())
+		<-judging
+		tr.save()
+		found(t, c)
+	})
 }

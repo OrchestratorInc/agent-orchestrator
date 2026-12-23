@@ -452,6 +452,7 @@ func TestSettingsCloudOffloadMarksAgentCallersAndTheSource(t *testing.T) {
 		{name: "the CLI outside a session", source: "cli", wantSource: "cli"},
 		{name: "an agent session's CLI", header: caller.Header, source: "cli", wantAgent: true, wantSource: "cli"},
 		{name: "an agent session's capability", header: browserCapabilityHeader, wantAgent: true, wantSource: "other"},
+		{name: "an agent session on another machine", header: caller.AgentHeader, source: "cli", wantAgent: true, wantSource: "cli"},
 		{name: "an agent token", token: true, source: "anything", wantAgent: true, wantSource: "other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

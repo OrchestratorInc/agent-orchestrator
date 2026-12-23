@@ -244,3 +244,10 @@ it("leaves an agent stopped while the daemon cannot say why it stopped, unless i
 	daemon.old = true;
 	expect(await stopped()).toBe(false);
 });
+
+it("asks again before an agent starts by itself, however new the last answer is", async () => {
+	const client = new QueryClient();
+	expect(await stoppedForResource(client, "w1")).toBe(false);
+	daemon.stops = [stop("w1")];
+	expect(await stoppedForResource(client, "w1")).toBe(true);
+});

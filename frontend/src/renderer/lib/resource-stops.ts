@@ -26,7 +26,7 @@ export interface ResourceStops {
 
 const POLL_MS = 10_000;
 const UNSUPPORTED_POLL_MS = 5 * 60_000;
-/** How old an answer may be when opening a session decides whether to start its agent again. */
+/** Notices that show at the same moment share one answer. */
 const FRESH_MS = 2_000;
 
 export const resourceStopsQueryKey = ["resource-stops"] as const;
@@ -52,7 +52,7 @@ export const resourceStopsQueryOptions = {
  */
 export async function stoppedForResource(queryClient: QueryClient, sessionId: string): Promise<boolean> {
 	try {
-		const { stops } = await queryClient.fetchQuery({ queryKey: resourceStopsQueryKey, queryFn: fetchResourceStops, retry: false, staleTime: FRESH_MS });
+		const { stops } = await queryClient.fetchQuery({ queryKey: resourceStopsQueryKey, queryFn: fetchResourceStops, retry: false, staleTime: 0 });
 		return stops.some((stop) => stop.sessionId === sessionId);
 	} catch {
 		return true;

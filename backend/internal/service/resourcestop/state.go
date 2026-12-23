@@ -3,10 +3,11 @@ package resourcestop
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -15,8 +16,9 @@ import (
 const stateBytes = 64 << 10
 
 type state struct {
-	ScreensRead time.Time `json:"screensRead"`
-	Stops       []Stop    `json:"stops"`
+	Stops []Stop `json:"stops"`
+	// Screens is, by session, the launch whose end was already read from its terminal's screen.
+	Screens map[domain.SessionID]string `json:"screens,omitempty"`
 }
 
 func (t *Tracker) statePath() string { return filepath.Join(t.deps.DataDir, "resource-stops.json") }
@@ -40,7 +42,8 @@ func (t *Tracker) load() {
 			t.stops[stop.SessionID] = &stop
 		}
 	}
-	t.screensRead, t.saved = kept.ScreensRead, encodeState(kept)
+	maps.Copy(t.screens, kept.Screens)
+	t.saved = encodeState(kept)
 }
 
 // save writes the stops when they changed. A failure is tried again on the next tick.
@@ -50,11 +53,9 @@ func (t *Tracker) save() {
 	}
 	t.saveMu.Lock()
 	defer t.saveMu.Unlock()
-	stops := t.snapshot()
 	t.mu.Lock()
-	read := t.screensRead
+	body := encodeState(state{Stops: t.snapshotLocked(), Screens: t.screens})
 	t.mu.Unlock()
-	body := encodeState(state{ScreensRead: read, Stops: stops})
 	if body == t.saved {
 		return
 	}
@@ -66,7 +67,7 @@ func (t *Tracker) save() {
 }
 
 func encodeState(s state) string {
-	if len(s.Stops) == 0 && s.ScreensRead.IsZero() {
+	if len(s.Stops) == 0 && len(s.Screens) == 0 {
 		return ""
 	}
 	body, err := json.Marshal(s)

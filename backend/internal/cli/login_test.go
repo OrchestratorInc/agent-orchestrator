@@ -624,6 +624,59 @@ func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
 	}
 }
 
+// On another machine the caller's session id would name a session of that machine, so it is not sent. That an agent is
+// calling is, or turning cloud offload on there would pass for the person's own choice.
+func TestAnAgentCannotTurnOnCloudOffloadOnAnotherMachine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		session, input string
+		refused        bool
+	}{
+		"agent turns it on":  {"agent-1", `{"enabled":true}`, true},
+		"agent turns it off": {"agent-1", `{"enabled":false}`, false},
+		"person turns it on": {"", `{"enabled":true}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var changes []string
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v1/identity":
+					_, _ = io.WriteString(w, `{"hostId":"h_b","apiVersion":1}`)
+				case "GET /api/v1/access/actions/settings.cloud-offload":
+					_, _ = io.WriteString(w, `{"action":{"id":"settings.cloud-offload","level":"manage","method":"PATCH","allowed":true,"path":"/api/v1/settings/cloud-offload","body":{"type":"object"}}}`)
+				case "PATCH /api/v1/settings/cloud-offload":
+					body, _ := io.ReadAll(r.Body)
+					if got := r.Header.Get(caller.Header); got != "" {
+						t.Errorf("sent this machine's session %q to another machine", got)
+					}
+					if r.Header.Get(caller.AgentHeader) != "" && strings.Contains(string(body), "true") {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"error":"forbidden","code":"CLOUD_OFFLOAD_REQUIRES_USER","message":"only the user can turn it on"}`)
+						return
+					}
+					changes = append(changes, string(body))
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(remote.Close)
+			f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+			f.start(t)
+			f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+			t.Setenv("AO_SESSION_ID", tc.session)
+			t.Setenv(caller.ShellTerminalEnv, "")
+			_, err := f.exec(t, "call", "settings.cloud-offload", "--host", "box", "--input", tc.input)
+			if refused := err != nil && strings.Contains(err.Error(), "only the user can turn it on"); refused != tc.refused || (len(changes) == 0) != tc.refused {
+				t.Fatalf("err = %v, changes = %v, want refused = %v", err, changes, tc.refused)
+			}
+		})
+	}
+	if _, err := (&linkFixture{}).exec(t, "cloud", "offload", "on", "--host", "box"); ExitCode(err) != 2 {
+		t.Fatalf("ao cloud offload took --host: %v", err)
+	}
+}
+
 func TestHostFlagStaysOnTheMachineTheNameFirstMatched(t *testing.T) {
 	var calls []hostCall
 	other := remoteDaemon(t, "tok-b", &calls)

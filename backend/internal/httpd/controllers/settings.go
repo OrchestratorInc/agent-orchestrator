@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -520,7 +521,7 @@ func (c *SettingsController) setCloudOffload(w http.ResponseWriter, r *http.Requ
 	snapshot, err := c.Svc.SetCloudOffload(r.Context(), settingssvc.CloudOffloadChange{
 		Enabled:    req.Enabled,
 		MaxWorkers: req.MaxCloudWorkers,
-		FromAgent:  fromAgent(r) || access.CallerFrom(r.Context()).Kind == access.CallerToken,
+		FromAgent:  fromAgent(r) || r.Header.Get(caller.AgentHeader) != "" || access.CallerFrom(r.Context()).Kind == access.CallerToken,
 		Source:     source,
 	})
 	if errors.Is(err, settingssvc.ErrCloudOffloadUnsupported) {

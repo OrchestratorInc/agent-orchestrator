@@ -230,6 +230,7 @@ func TestCloudSuggestSurfacesDaemonErrors(t *testing.T) {
 type offloadDaemon struct {
 	mu          sync.Mutex
 	settings    string
+	reads       int
 	patches     []string
 	callers     []string
 	reasons     []string
@@ -238,10 +239,21 @@ type offloadDaemon struct {
 	patchBody   string
 }
 
-func (d *offloadDaemon) setSettings(settings string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.settings = settings
+// changeAfterRead changes the settings once a command has read them.
+func (d *offloadDaemon) changeAfterRead(t *testing.T, settings string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		d.mu.Lock()
+		if d.reads > 0 {
+			d.settings = settings
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the settings were never read")
+		}
+	}
 }
 
 // newOffloadDaemon fakes the daemon routes the offload commands use; it answers advice with cloudAdviceBody.
@@ -265,6 +277,7 @@ func newOffloadDaemon(t *testing.T, settings string) *offloadDaemon {
 		case strings.HasPrefix(r.URL.Path, "/internal/"):
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/settings":
+			d.reads++
 			_, _ = io.WriteString(w, d.settings)
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/settings/cloud-offload":
 			body, _ := io.ReadAll(r.Body)
@@ -722,8 +735,7 @@ func TestAWaitingCloudWorkerStartGoesByTheLimitOfNow(t *testing.T) {
 				_, err := c.holdCloudOffloadSlot(context.Background())
 				done <- err
 			}()
-			time.Sleep(300 * time.Millisecond)
-			d.setSettings(tc.settings)
+			d.changeAfterRead(t, tc.settings)
 			if err := lock.Release(); err != nil {
 				t.Fatal(err)
 			}
