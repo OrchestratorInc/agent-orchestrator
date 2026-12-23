@@ -9,6 +9,14 @@ let syncVersion = 0;
 let activeHost: string | undefined;
 let pendingSave = 0;
 
+function hostKey(cfg: ServerConfig | null): string | undefined {
+	return cfg?.hostId || cfg?.host;
+}
+
+function cacheKey(host: string | undefined): string {
+	return `${LANGUAGE_CACHE_KEY}:${host ?? "unpaired"}`;
+}
+
 export type RemoteDictationModel = {
 	id: string;
 	name: string;
@@ -33,19 +41,19 @@ function normalizePreference(value: string | null | undefined): string | null {
 	return trimmed;
 }
 
-export async function loadCachedDictationLanguage(): Promise<string | null> {
+export async function loadCachedDictationLanguage(host?: string): Promise<string | null> {
 	try {
-		return normalizePreference(await AsyncStorage.getItem(LANGUAGE_CACHE_KEY));
+		return normalizePreference(await AsyncStorage.getItem(cacheKey(host)));
 	} catch {
 		return null;
 	}
 }
 
-export async function saveCachedDictationLanguage(language: string | null): Promise<void> {
+export async function saveCachedDictationLanguage(language: string | null, host?: string): Promise<void> {
 	const next = normalizePreference(language);
 	try {
-		if (next === null) await AsyncStorage.removeItem(LANGUAGE_CACHE_KEY);
-		else await AsyncStorage.setItem(LANGUAGE_CACHE_KEY, next);
+		if (next === null) await AsyncStorage.removeItem(cacheKey(host));
+		else await AsyncStorage.setItem(cacheKey(host), next);
 	} catch {
 		// Cache persistence is best-effort.
 	}
@@ -80,18 +88,19 @@ export async function fetchDictationStatus(cfg: ServerConfig | null): Promise<Re
 
 export async function saveDictationLanguage(cfg: ServerConfig | null, language: string | null): Promise<RemoteDictationStatus | null> {
 	const version = ++syncVersion;
-	activeHost = cfg?.hostId || cfg?.host;
+	const host = hostKey(cfg);
+	activeHost = host;
 	pendingSave = version;
 	try {
 		const local = normalizePreference(language);
 		setSharedDictationLanguage(local);
-		await saveCachedDictationLanguage(local);
+		await saveCachedDictationLanguage(local, host);
 		if (!cfg?.host || version !== syncVersion) return null;
 		const status = await postDictationLanguage(cfg, local ?? "");
 		if (version !== syncVersion) return null;
 		const synced = typeof status.language === "string" ? normalizePreference(status.language) : local;
 		setSharedDictationLanguage(synced);
-		await saveCachedDictationLanguage(synced);
+		await saveCachedDictationLanguage(synced, host);
 		return version === syncVersion ? status : null;
 	} finally {
 		if (pendingSave === version) pendingSave = 0;
@@ -123,22 +132,23 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null): Pro
 	language: string | null;
 	status: RemoteDictationStatus | null;
 }> {
-	const host = cfg?.hostId || cfg?.host;
+	const host = hostKey(cfg);
 	if (host !== activeHost) {
 		activeHost = host;
 		syncVersion++;
 		pendingSave = 0;
+		setSharedDictationLanguage(null);
 	}
 	if (pendingSave) return { language: getSharedDictationLanguage(), status: null };
 	const version = ++syncVersion;
-	const cached = await loadCachedDictationLanguage();
+	const cached = await loadCachedDictationLanguage(host);
 	const status = await fetchDictationStatus(cfg);
 	if (version !== syncVersion) return { language: getSharedDictationLanguage(), status };
 	if (status && typeof status.language === "string") {
 		const remote = normalizePreference(status.language);
 		if (remote !== null || status.languageConfigured) {
 			setSharedDictationLanguage(remote);
-			await saveCachedDictationLanguage(remote);
+			await saveCachedDictationLanguage(remote, host);
 			return { language: getSharedDictationLanguage(), status };
 		}
 	}

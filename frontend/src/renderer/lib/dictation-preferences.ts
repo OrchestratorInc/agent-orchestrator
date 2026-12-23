@@ -71,7 +71,8 @@ export function syncDictationLanguageFromStatus(status: { language?: string | nu
 	const migrated = read(keys.languageMigrated) === "1";
 	if (migrated || remote !== null || status.languageConfigured === true) {
 		write(keys.languageMigrated, "1");
-		write(keys.language, null);
+		// Kept in step as a rollback copy: an older renderer still reads this key.
+		write(keys.language, remote);
 		syncedLanguage = remote;
 		return;
 	}
@@ -93,7 +94,7 @@ export async function migrateDictationLanguage(
 	const legacy = migrated ? null : normalizeStoredLanguage(read(keys.language));
 	if (migrated || remote !== null || status.languageConfigured === true || legacy === null) {
 		write(keys.languageMigrated, "1");
-		write(keys.language, null);
+		write(keys.language, remote);
 		syncedLanguage = remote;
 		return { language: remote };
 	}
@@ -106,7 +107,7 @@ export async function migrateDictationLanguage(
 				}
 				const saved = normalizeStoredLanguage(updated.language);
 				write(keys.languageMigrated, "1");
-				write(keys.language, null);
+				write(keys.language, saved);
 				syncedLanguage = saved;
 				return { language: saved, confirmed: updated };
 			})
@@ -152,10 +153,6 @@ export function dictationForcedLanguage(): string | undefined {
 export function setDictationLanguage(language: string | null) {
 	const next = normalizeStoredLanguage(language);
 	syncedLanguage = next;
-	if (read(keys.languageMigrated) === "1") {
-		write(keys.language, null);
-		return;
-	}
 	write(keys.language, next);
 }
 

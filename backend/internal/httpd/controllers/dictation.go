@@ -180,6 +180,11 @@ func writeDictation(w http.ResponseWriter, r *http.Request) func(dictation.Statu
 			envelope.WriteError(w, r, err)
 			return
 		}
+		if requestscope.IsLAN(r.Context()) {
+			// A raw installation failure can name local paths. Remote clients
+			// cannot manage models anyway, so they get no diagnostic.
+			status.Error = ""
+		}
 		envelope.WriteJSON(w, http.StatusOK, status)
 	}
 }

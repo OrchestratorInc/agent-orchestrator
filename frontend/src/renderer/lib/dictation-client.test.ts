@@ -153,7 +153,8 @@ it("migrates legacy localStorage language to the daemon once and honors language
 	expect(save).not.toHaveBeenCalled();
 	await starting;
 	expect(Socket.instances[0].url).toContain("language=it-IT");
-	expect(localStorage.getItem("ao.dictation.language")).toBeNull();
+	// Kept as a rollback copy for the pre-daemon renderer.
+	expect(localStorage.getItem("ao.dictation.language")).toBe("it-IT");
 	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");
 	await dictationClient.cancel();
 
@@ -167,13 +168,15 @@ it("migrates legacy localStorage language to the daemon once and honors language
 	});
 	await dictationClient.start();
 	expect(mocks.post).not.toHaveBeenCalled();
-	expect(Socket.instances[1].url).not.toContain("language=");
+	expect(new URL(Socket.instances[1].url).searchParams.get("language")).toBe("");
 	await dictationClient.cancel();
 });
 
-it("leaves the language out when recognition is automatic", async () => {
+it("asks for automatic detection when the shared language is unset", async () => {
 	await dictationClient.start();
-	expect(Socket.instances[0].url).not.toContain("language=");
+	const url = new URL(Socket.instances[0].url);
+	expect(url.searchParams.has("language")).toBe(true);
+	expect(url.searchParams.get("language")).toBe("");
 	await dictationClient.cancel();
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {

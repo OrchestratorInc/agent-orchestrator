@@ -92,8 +92,10 @@ export const dictationClient = {
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
-		// The daemon passes this to the worker's decoder; absent leaves detection automatic.
-		if (language) base.searchParams.set("language", language);
+		// The daemon passes this to the worker's decoder. Always sent: an empty
+		// value asks for automatic detection, so a preference changed by another
+		// client between this snapshot and the socket opening cannot override it.
+		base.searchParams.set("language", language ?? "");
 		const socket = new WebSocket(base);
 		let stream: MediaStream | undefined;
 		let context: AudioContext | undefined;
