@@ -1988,9 +1988,9 @@ function isProbe(segment: Segment): boolean {
 	return PROBES.has(segment.binary);
 }
 
-type Heredoc = { delimiter: string; stripTabs: boolean };
+type Heredoc = { delimiter: string; stripTabs: boolean; quoted: boolean };
 const HEREDOC_START = /(?<!<)<<(?!<)(-?)[ \t]*/y;
-const HEREDOC_PART = /\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$]+/y;
+const HEREDOC_PART = /\$\([^()]*\)|`[^`]*`|\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$`]+/y;
 const ANSI_DELIMITER_PART = /\\(?:x([\da-fA-F]{1,2})|([0-7]{1,3})|(u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8})|c(\\\\|.)|(.))|[^\\]+/g;
 
 const ANSI_ESCAPES: Record<string, string> = {
@@ -2026,18 +2026,20 @@ function readHeredoc(text: string, start: number) {
 	let end = wordStart;
 	if (text[end] === "#") return;
 	let delimiter = "";
+	let quoted = false;
 	while (end < text.length) {
 		HEREDOC_PART.lastIndex = end;
 		const part = HEREDOC_PART.exec(text);
 		if (!part) break;
 		const [raw, ansi, single, double, escaped] = part;
+		quoted ||= (ansi ?? single ?? double ?? escaped) !== undefined;
 		if (ansi !== undefined) delimiter += decodeAnsiDelimiter(ansi);
 		else if (double !== undefined) delimiter += double.replace(/\\(["$\\`])/g, "$1");
 		else delimiter += single ?? escaped ?? raw;
 		end = HEREDOC_PART.lastIndex;
 	}
 	if (end === wordStart || (end < text.length && !/[ \t|&;()<>]/.test(text[end]))) return;
-	return { delimiter, stripTabs: opener[1] === "-", end };
+	return { delimiter, stripTabs: opener[1] === "-", quoted, end };
 }
 
 /**
@@ -2049,25 +2051,29 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 	const lines: string[] = [];
 	let line = "";
 	let continuation = "";
+	let body = "";
 	let quote: string | undefined;
 	let heredocs: Heredoc[] = [];
 	let nextHeredoc = 0;
 	for (const part of command.trim().split("\n")) {
 		const heredoc = heredocs[nextHeredoc];
 		if (heredoc) {
-			const candidate = heredoc.stripTabs ? part.replace(/^\t+/, "") : part;
+			body += part;
+			if (!heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(body)) {
+				body = body.slice(0, -1);
+				continue;
+			}
+			const candidate = heredoc.stripTabs ? body.replace(/^\t+/, "") : body;
+			body = "";
 			if (candidate === heredoc.delimiter) nextHeredoc += 1;
 			continue;
 		}
-		let scanned = scanLine(part, continuation ? undefined : quote);
+		const scanned = scanLine(continuation + part, quote);
 		if (scanned.continued) {
-			continuation += scanned.text;
+			continuation = scanned.text;
 			continue;
 		}
-		if (continuation) {
-			scanned = scanLine(continuation + part, quote);
-			continuation = "";
-		}
+		continuation = "";
 		quote = scanned.quote;
 		heredocs = scanned.heredocs;
 		nextHeredoc = 0;
@@ -2089,7 +2095,7 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 function scanLine(text: string, open: string | undefined) {
 	let quote = open;
 	const heredocs: Heredoc[] = [];
-	// A comment starts a word: `#` after an unescaped, unquoted space or tab.
+	// A comment starts a word: `#` after an unescaped, unquoted blank or operator.
 	let blank = true;
 	for (let i = 0; i < text.length; i += 1) {
 		const char = text[i]!;
@@ -2115,7 +2121,7 @@ function scanLine(text: string, open: string | undefined) {
 			}
 		} else if (char === "#" && afterBlank) {
 			return { text: text.slice(0, i), quote, heredocs };
-		} else if (char === " " || char === "\t") {
+		} else if (/[ \t;|&()<>]/.test(char)) {
 			blank = true;
 		}
 	}
