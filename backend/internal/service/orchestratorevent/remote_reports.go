@@ -118,6 +118,12 @@ func (r *RemoteReports) waiting(ctx context.Context, id domain.ProjectID, now ti
 		if !from.ReportsHere || last == nil {
 			continue
 		}
+		if domain.ReportState(last.State) == domain.ReportSilent && !heedsSilent(v2, project, from) {
+			if err := r.remote.ReportHandled(ctx, id, from); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		wakes := !v2
 		if v2 {
 			if wakes, err = r.wakes(ctx, project, from, sessions, now); err != nil {
@@ -129,6 +135,13 @@ func (r *RemoteReports) waiting(ctx context.Context, id domain.ProjectID, now ti
 		}
 	}
 	return out, nil
+}
+
+// heedsSilent reports whether the orchestrator here is to learn that a worker stopped without reporting: V1 never,
+// V2 by the project's setting, and not once the worker went on.
+func heedsSilent(v2 bool, project domain.ProjectRecord, from domain.RemoteSession) bool {
+	return v2 && project.Config.SilentWorkers.WithDefault() != domain.SilentWorkersOff &&
+		from.Status != string(domain.StatusWorking) && from.Status != string(domain.StatusNeedsInput)
 }
 
 // wakes is what the filter decides for a worker here.

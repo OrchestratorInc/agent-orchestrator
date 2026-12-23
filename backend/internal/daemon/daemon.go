@@ -1196,6 +1196,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthLoop.AddAnyModeTickHook(remoteReports)
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewSilentElsewhere(store, linkedProjects, reportCoordinator.Exclusive))
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewTakeOver(store, linkedProjects, reportCoordinator.Exclusive, orchestratorEvents.ReportCreated))
 	linkedProjects.OnCards(healthLoop.Poke)
 	healthDone := healthLoop.Start(ctx)
