@@ -23,7 +23,6 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
@@ -76,9 +75,9 @@ type conversation struct {
 	asyncCompaction bool
 	readOnly        bool
 	disableNetwork  bool
-	// noFileEdits pins the read-only sandbox for an orchestrator that writes only
-	// its artifacts: patches inside writableDir follow the user's mode, others
-	// are declined.
+	// noFileEdits marks an Orchestrator V2 orchestrator: it runs in the read-only
+	// sandbox, and AO answers each command and patch (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits bool
 	writableDir string
 	// turnMode is the approval mode the latest turn asked for, if any.
@@ -1147,28 +1146,17 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
-	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
-		// An orchestrator runs only ao and read-only commands, or writes into its
-		// artifacts or a temp folder; anything else is declined, not put to the user.
-		// A request whose command cannot be read is declined like a refused one.
-		var p approvalPayload
-		_ = json.Unmarshal(req.Params, &p)
-		if p.Command == "" {
-			return map[string]any{"decision": "decline"}, nil
+	if c.noFileEdits {
+		// AO decides for a V2 orchestrator and does not ask the user. Codex takes no
+		// reason with a decline, so the log has it.
+		if decision, reason := c.orchestratorDecision(req.Method, req.Params); decision != "" {
+			if reason != "" && c.log != nil {
+				c.log.Info("orchestrator tool call blocked", "method", req.Method, "reason", reason)
+			}
+			return map[string]any{"decision": decision}, nil
 		}
-		if allowed, _ := localshell.Orchestrator.Allowed(p.Command, c.writableDir); !allowed {
-			return map[string]any{"decision": "decline"}, nil
-		}
-		return map[string]any{"decision": "accept"}, nil
-	}
-	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
-		// An orchestrator writes only its artifacts: any other patch is declined,
-		// and an artifact patch follows the user's mode.
-		if !c.patchOnlyInside(req.Params) {
-			return map[string]any{"decision": "decline"}, nil
-		}
-		if c.acceptsEdits() {
-			return map[string]any{"decision": "accept"}, nil
+		if tool != nil && c.acceptsEdits() {
+			return tool.reply(ports.ChatDecision{ID: "accept"}), nil
 		}
 	}
 
@@ -1258,27 +1246,53 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 		ports.ErrChatAuthRequired, reason)
 }
 
-// patchOnlyInside reports a file-change approval whose patch writes only inside
-// the writable folder. The paths come from the item, read before the request; a
-// request that asks for a broader write root is never inside.
-func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
+// orchestratorDecision answers a V2 orchestrator's command or patch, with the
+// reason for a decline. It is empty for a request the user answers.
+func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
+	policy := localshell.Policy{WorkDir: c.workspace, Artifacts: c.writableDir}
+	switch method {
+	case codexproto.MethodItemCommandExecutionRequestApproval:
+		var p approvalPayload
+		_ = json.Unmarshal(params, &p)
+		if p.Command == "" {
+			return "decline", "the command could not be read"
+		}
+		if reason := policy.Command(p.Command, p.Cwd); reason != "" {
+			return "decline", reason
+		}
+		return "accept", ""
+	case codexproto.MethodItemFileChangeRequestApproval:
+		if reason := c.patchBlocked(params, policy); reason != "" {
+			return "decline", reason
+		}
+		if c.acceptsEdits() {
+			return "accept", ""
+		}
+	}
+	return "", ""
+}
+
+// patchBlocked says why a V2 orchestrator may not apply a patch, or "". A
+// request to write under a whole root, or one whose files are unknown, is blocked.
+func (c *conversation) patchBlocked(params json.RawMessage, policy localshell.Policy) string {
+	const unknown = "the patch doesn't say which files it changes"
 	var p codexproto.FileChangeRequestApprovalParams
 	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {
-		return false
+		return unknown
 	}
 	if p.GrantRoot != nil && *p.GrantRoot != "" {
-		return false
+		return "write access to a whole folder is not available to an orchestrator"
 	}
 	paths := c.conn.fileChangePaths(p.ItemID)
 	if len(paths) == 0 {
-		return false
+		return unknown
 	}
 	for _, path := range paths {
-		if !orchestratorshell.Editable(c.writableDir, path) {
-			return false
+		if reason := policy.Edit(path); reason != "" {
+			return reason
 		}
 	}
-	return true
+	return ""
 }
 
 // acceptsEdits reports whether the user's mode for this turn accepts edits

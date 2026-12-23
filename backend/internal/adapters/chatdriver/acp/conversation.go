@@ -237,11 +237,12 @@ type conversation struct {
 	liveApprovalRev uint64
 	autoModeRefusal string
 	permissionFor   PermissionPolicy
-	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
-	// the permission mode: an Orchestrator V2 orchestrator writes only its
-	// artifacts.
+	// noFileEdits marks an Orchestrator V2 orchestrator: whatever the permission
+	// mode, it may not change a repo or workDir, or publish (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits       bool
 	writableDir       string
+	workDir           string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler

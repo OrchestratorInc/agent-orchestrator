@@ -1056,12 +1056,11 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 	return policy, sandbox, approvalReviewer(mode)
 }
 
-// noFileEditsApproval is the posture of an orchestrator that writes only its
-// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
-// user answers (never Codex's own reviewer). Every patch reaches AO, which
-// applies it only inside the artifacts folder, and so does every command
-// Codex does not know to be read-only, which AO runs only when an orchestrator
-// may (orchestratorshell): the sandbox alone would let a network write through.
+// noFileEditsApproval is the posture of an orchestrator that may not change a
+// repo, in every mode: the read-only sandbox, and untrusted approvals (never
+// Codex's own reviewer). Every patch, and every command Codex does not know to
+// be read-only, reaches AO, which answers it (localshell.Policy): the sandbox
+// alone would let a push through.
 func noFileEditsApproval() (policy, sandbox, reviewer string) {
 	return "untrusted", "read-only", "user"
 }

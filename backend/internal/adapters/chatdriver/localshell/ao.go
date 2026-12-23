@@ -1,10 +1,11 @@
-// Package localshell holds the desktop ao CLI's commands an Orchestrator V2
-// orchestrator may run, for orchestratorshell's checks.
+// Package localshell decides what a local Orchestrator V2 orchestrator may do:
+// Policy blocks changing a repo and publishing, and Orchestrator lists the
+// desktop CLI's ao commands it may run.
 package localshell
 
 import "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 
-// Orchestrator decides the shell commands of a local orchestrator.
+// Orchestrator holds the ao commands of a local orchestrator.
 var Orchestrator = orchestratorshell.New(aoCommands)
 
 // aoCommands lists the ao commands an orchestrator may run. A nil entry allows
