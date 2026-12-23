@@ -62,7 +62,7 @@ func TestEnsureToolInstallsOnceAndPublishesAtomically(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !agentDeviceTool.installed(dir) {
+	if complete, err := agentDeviceTool.installed(dir); !complete || err != nil {
 		t.Fatal("tool not reported installed")
 	}
 	raw, _ := os.ReadFile(calls)
@@ -118,8 +118,11 @@ func TestEnsureToolRefreshesAnInstallFromAnOlderLockfile(t *testing.T) {
 		npm, calls := fakeNPM(t, false)
 		for range 2 {
 			dir, err := ensureTool(context.Background(), slog.Default(), root, npm, tool)
-			if err != nil || dir == old || !tool.installed(dir) {
+			if err != nil || dir == old {
 				t.Fatalf("%s online = %q, %v; want a new install", tool.pkg, dir, err)
+			}
+			if complete, err := tool.installed(dir); !complete || err != nil {
+				t.Fatalf("%s online: incomplete install: %v", tool.pkg, err)
 			}
 		}
 		if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "\n") != 1 {

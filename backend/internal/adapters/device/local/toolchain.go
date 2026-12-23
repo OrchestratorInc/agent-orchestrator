@@ -60,20 +60,26 @@ func (t tool) entryPath(dir string) string {
 	return filepath.Join(append([]string{dir, "node_modules", t.pkg}, t.entry...)...)
 }
 
-func (t tool) installed(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, installedSentinel)); err != nil {
-		return false
+func (t tool) installed(dir string) (bool, error) {
+	for _, path := range []string{filepath.Join(dir, installedSentinel), t.entryPath(dir)} {
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
 	}
-	_, err := os.Stat(t.entryPath(dir))
-	return err == nil
+	return true, nil
 }
 
 // installs lists the complete installs of t's version, newest first. Older
-// builds of AO named the directory after the version alone. That one and the
-// one for lock are found even when the tool's directory cannot be listed.
+// builds of AO named the directory after the version alone. A read error is
+// returned only when no complete install was found.
 func (t tool) installs(root string, lock []byte) ([]string, error) {
 	names := []string{t.version, filepath.Base(t.dir(root, lock))}
-	entries, listErr := os.ReadDir(t.home(root))
+	entries, readErr := os.ReadDir(t.home(root))
+	if errors.Is(readErr, fs.ErrNotExist) {
+		return nil, nil
+	}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), t.version+"-lock-") && !slices.Contains(names, entry.Name()) {
 			names = append(names, entry.Name())
@@ -81,12 +87,16 @@ func (t tool) installs(root string, lock []byte) ([]string, error) {
 	}
 	var dirs []string
 	for _, name := range names {
-		if dir := filepath.Join(t.home(root), name); t.installed(dir) {
+		dir := filepath.Join(t.home(root), name)
+		complete, err := t.installed(dir)
+		if complete {
 			dirs = append(dirs, dir)
+		} else if err != nil {
+			readErr = err
 		}
 	}
-	if len(dirs) == 0 && listErr != nil && !errors.Is(listErr, fs.ErrNotExist) {
-		return nil, errors.Errorf("list %s installs: %w", t.pkg, listErr)
+	if len(dirs) == 0 && readErr != nil {
+		return nil, errors.Errorf("read %s installs: %w", t.pkg, readErr)
 	}
 	slices.SortStableFunc(dirs, func(a, b string) int { return installedAt(b).Compare(installedAt(a)) })
 	return dirs, nil
