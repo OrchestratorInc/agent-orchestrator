@@ -75,7 +75,7 @@ export function WorkerFilterMenu({ filters, onFilters, repositories }: { filters
 	);
 }
 
-/** The View button of a list of worker sessions: its order and its density. */
+/** The View button of a list of worker sessions: its order, and its density where the list has one. */
 export function WorkerViewMenu({
 	density,
 	sort,
@@ -83,10 +83,10 @@ export function WorkerViewMenu({
 	onDensity,
 	onSort,
 }: {
-	density: WorkerListDensity;
+	density?: WorkerListDensity;
 	sort: WorkerSort;
 	sortLabel: string;
-	onDensity: (density: WorkerListDensity) => void;
+	onDensity?: (density: WorkerListDensity) => void;
 	onSort: (sort: WorkerSort) => void;
 }) {
 	const { t } = useTranslation();
@@ -109,12 +109,16 @@ export function WorkerViewMenu({
 					<DropdownMenuRadioItem value="recent">{t("inspector.workersSort.recent")}</DropdownMenuRadioItem>
 					<DropdownMenuRadioItem value="name">{t("inspector.workersSort.name")}</DropdownMenuRadioItem>
 				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("inspector.workersDensityLabel")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup onValueChange={(value) => onDensity(value as WorkerListDensity)} value={density}>
-					<DropdownMenuRadioItem value="comfortable">{t("inspector.workersDensity.comfortable")}</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="compact">{t("inspector.workersDensity.compact")}</DropdownMenuRadioItem>
-				</DropdownMenuRadioGroup>
+				{onDensity ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel>{t("inspector.workersDensityLabel")}</DropdownMenuLabel>
+						<DropdownMenuRadioGroup onValueChange={(value) => onDensity(value as WorkerListDensity)} value={density}>
+							<DropdownMenuRadioItem value="comfortable">{t("inspector.workersDensity.comfortable")}</DropdownMenuRadioItem>
+							<DropdownMenuRadioItem value="compact">{t("inspector.workersDensity.compact")}</DropdownMenuRadioItem>
+						</DropdownMenuRadioGroup>
+					</>
+				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

@@ -93,7 +93,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 		});
 	};
 	const { data: sessions, isLoading, failed } = useBotOps().sessions;
-	const { density, sort } = useSessionListOptions();
+	const { sort } = useSessionListOptions();
 	const rows = useMemo(() => {
 		const byId = new Map((sessions ?? []).map((session) => [session.id, session]));
 		return sortWorkers(matchingBotSessions(sessions ?? [], filters), sort).flatMap((worker) => {
@@ -120,14 +120,14 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	return (
 		<ul className={framed ? "@container flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "@container -mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
 			{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
-				<SessionRow child={child} compact={density === "compact"} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
+				<SessionRow child={child} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
 			))}
 			{rows.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 		</ul>
 	);
 }
 
-function SessionRow({ session, child, framed, compact, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; compact: boolean; onOpen: () => void }) {
+function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [composing, setComposing] = useState(false);
@@ -145,7 +145,7 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 				className={cn(
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
 					"relative flex w-full min-w-0 items-center gap-2.5 text-sm focus-visible:ring-2 focus-visible:ring-ring/60",
-					framed ? cn(compact ? "min-h-8" : "min-h-10", "px-3") : "min-h-8 rounded-md px-1.5",
+					framed ? "min-h-10 px-3" : "min-h-8 rounded-md px-1.5",
 				)}
 				onClick={onOpen}
 				onKeyDown={
@@ -187,7 +187,6 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 			{actions ? (
 				<CloudSessionActions
 					child={child}
-					compact={compact}
 					composing={composing}
 					menuOpen={menuOpen}
 					onComposing={setComposing}
@@ -203,7 +202,6 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 function CloudSessionActions({
 	session,
 	child,
-	compact,
 	composing,
 	menuOpen,
 	onComposing,
@@ -212,7 +210,6 @@ function CloudSessionActions({
 }: {
 	session: WorkspaceSession;
 	child: OrchestratorChildView;
-	compact: boolean;
 	composing: boolean;
 	menuOpen: boolean;
 	onComposing: (on: boolean) => void;
@@ -254,7 +251,7 @@ function CloudSessionActions({
 		<>
 			<WorkerRowActions
 				child={child}
-				className={cn("invisible group-hover/row:visible group-focus-within/row:visible", compact ? "top-1" : "top-2", menuOpen && "visible")}
+				className={cn("invisible group-hover/row:visible group-focus-within/row:visible", "top-2", menuOpen && "visible")}
 				menuOpen={menuOpen}
 				onCompose={() => onComposing(true)}
 				onKill={() => setKilling(true)}

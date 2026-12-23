@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { NO_WORKER_FILTERS, workerRepositories, type WorkerFilters } from "../../lib/worker-groups";
-import { setSessionListDensity, setSessionListSort, useSessionListOptions } from "../../lib/worker-list-options";
+import { setSessionListSort, useSessionListOptions } from "../../lib/worker-list-options";
 import { WorkerFilterChips, WorkerFilterMenu, WorkerViewMenu } from "../WorkerListControls";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
@@ -265,7 +265,7 @@ export function BotPanel({ bot, className, open = true }: {
 							<div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
 								<WorkerFilterChips filters={filters} onFilters={setFilters} />
 								{filtered && repositories.length === 0 ? null : <WorkerFilterMenu filters={filters} onFilters={setFilters} repositories={repositories} />}
-								<WorkerViewMenu density={listOptions.density} onDensity={setSessionListDensity} onSort={setSessionListSort} sort={listOptions.sort} sortLabel={t("bots.sessions.sortLabel")} />
+								<WorkerViewMenu onSort={setSessionListSort} sort={listOptions.sort} sortLabel={t("bots.sessions.sortLabel")} />
 							</div>
 						) : undefined
 					}
