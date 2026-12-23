@@ -7,11 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -82,8 +84,12 @@ type process struct {
 	// reconnected means the provider process and initialized protocol connection
 	// survived a prior daemon. The replacement must not initialize/resume it a
 	// second time.
-	reconnected   bool
-	nextRequestID int64
+	reconnected       bool
+	nextRequestID     int64
+	aoMCPURL          string
+	activeTurn        bool
+	activeTurnThreads []string
+	hasDetachedReplay bool
 	// stop releases the process. It must be safe to call more than once.
 	stop func() error
 	// terminate destroys a persistent host for explicit session shutdown.
@@ -96,21 +102,15 @@ type spawnFunc func(ctx context.Context, bin, workdir string, env []string) (*pr
 type versionProbeFunc func(context.Context, string) (string, error)
 type persistentConnectFunc func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
 
-type fixedCodexPlugin string
-
-func (p fixedCodexPlugin) ResolveBinary(context.Context) (string, error) { return string(p), nil }
-func (fixedCodexPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusUnknown, nil
-}
-
 // Driver opens Codex conversations over `codex app-server`.
 type Driver struct {
-	plugin       codexPlugin
-	log          *slog.Logger
-	spawn        spawnFunc
-	versionProbe versionProbeFunc
-	persistent   bool
-	connectHost  persistentConnectFunc
+	plugin         codexPlugin
+	log            *slog.Logger
+	spawn          spawnFunc
+	versionProbe   versionProbeFunc
+	persistent     bool
+	connectHost    persistentConnectFunc
+	onConversation func(*conversation)
 	// asyncCompaction reports whether the last Codex that named its version can
 	// compact in the background.
 	asyncCompaction atomic.Bool
@@ -125,18 +125,6 @@ func New(plugin codexPlugin, log *slog.Logger) *Driver {
 		plugin: plugin, log: log, spawn: spawnAppServer,
 		versionProbe: installedCodexVersion, persistent: true, connectHost: persistenthost.ConnectOrStart,
 	}
-}
-
-// DiscoverModels performs the same bounded app-server model/list read as a live
-// conversation without creating a provider thread.
-func DiscoverModels(ctx context.Context, binary, workdir string, env map[string]string) ([]ports.ChatModel, error) {
-	driver := New(fixedCodexPlugin(binary), slog.New(slog.DiscardHandler))
-	conv, err := driver.connect(ctx, workdir, env, "")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conv.Close() }()
-	return conv.ListModels(ctx)
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)
@@ -524,6 +512,41 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err != nil {
 		return nil, err
 	}
+	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
+	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
+	hasActiveTurn := conv.proc.activeTurn || len(conv.proc.activeTurnThreads) > 0 || conv.proc.hasDetachedReplay
+	if staleAOMCP && !hasActiveTurn {
+		conv.readOnly = cfg.ReadOnly
+		conv.noFileEdits = cfg.NoFileEdits
+		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
+		conv.launchMode = cfg.Permissions
+		conv.threadID = cfg.ProviderConversationID
+		canHibernate, checkErr := conv.CanHibernate(ctx)
+		if checkErr != nil {
+			d.log.Warn("codex: background work check inconclusive before stale AO MCP retirement; keeping host live",
+				"sessionID", cfg.SessionID, "error", checkErr)
+		}
+		if checkErr == nil && canHibernate {
+			if err := conv.Terminate(); err != nil {
+				return nil, errors.Errorf("%w: stop Codex host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
+			}
+			if cfg.ReconnectOnly {
+				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+			}
+			conv, reconnected, err = d.connectSession(
+				ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+				false, !cfg.ReadOnly && cfg.SkillSessionID == "",
+			)
+			if err != nil {
+				return nil, err
+			}
+			if reconnected {
+				_ = conv.Close()
+				return nil, errors.Errorf("%w: Codex host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
+			}
+			staleAOMCP = false
+		}
+	}
 	if reconnected {
 		// The host preserved the already-initialized app-server connection and its
 		// loaded thread. Host replay bridges output and unresolved server requests
@@ -532,6 +555,19 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.noFileEdits = cfg.NoFileEdits
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
+		conv.staleAOMCP = staleAOMCP
+		var recoveredActive map[string]struct{}
+		for _, threadID := range conv.proc.activeTurnThreads {
+			if threadID == "" {
+				continue
+			}
+			if recoveredActive == nil {
+				recoveredActive = make(map[string]struct{}, len(conv.proc.activeTurnThreads))
+			}
+			recoveredActive[threadID] = struct{}{}
+		}
+		conv.reconnectedActiveThreads = recoveredActive
+		conv.reconnectedBusy = len(recoveredActive) == 0 && conv.proc.activeTurn
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
 		conv.tierUnknown, conv.planUnknown = true, true
@@ -645,6 +681,30 @@ const aoToolTimeoutSec = 210
 // Codex gives an MCP tool call 60 s by default, under a computer-use
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
+func (c *conversation) effectiveBrowserCapability() string {
+	if c.browserCapability != "" {
+		return c.browserCapability
+	}
+	return c.shellEnv["AO_BROWSER_CAPABILITY"]
+}
+
+func isSideAOMCPURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(parsed.Path, "/mcp/side/")
+}
+
+func aoHTTPMCPURL(servers []ports.ChatMCPServerConfig) string {
+	for _, server := range servers {
+		if strings.TrimSpace(server.Name) == "ao" && strings.EqualFold(strings.TrimSpace(server.Type), "http") {
+			return strings.TrimSpace(server.URL)
+		}
+	}
+	return ""
+}
+
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
 	if c.asyncCompaction {
@@ -666,7 +726,15 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 		if server.Name == "ao" {
 			entry["default_tools_approval_mode"] = "approve"
 			entry["tool_timeout_sec"] = aoToolTimeoutSec
-			if server.Type != "http" && server.Env["AO_SESSION_ID"] != "" {
+			if server.Type == "http" {
+				if capability := c.effectiveBrowserCapability(); capability != "" && !isSideAOMCPURL(server.URL) {
+					server.Headers = maps.Clone(server.Headers)
+					if server.Headers == nil {
+						server.Headers = map[string]string{}
+					}
+					server.Headers["X-AO-Browser-Capability"] = capability
+				}
+			} else if server.Env["AO_SESSION_ID"] != "" {
 				entry["env_vars"] = []string{"AO_BROWSER_CAPABILITY", "AO_AGENT_BROWSER_URL"}
 				if capability := c.shellEnv["AO_BROWSER_CAPABILITY"]; capability != "" {
 					server.Env = maps.Clone(server.Env)
@@ -707,7 +775,11 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 	}
 
 	conv := newConversation(proc, d.log, providerScopeID)
+	if d.onConversation != nil {
+		d.onConversation(conv)
+	}
 	conv.codexHome = env["CODEX_HOME"]
+	conv.browserCapability = env["AO_BROWSER_CAPABILITY"]
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()
 		return nil, err
@@ -781,12 +853,14 @@ func (d *Driver) connectSession(
 		Env:           launchEnv(env),
 		Argv:          launchArgs(env),
 	}
+	var preparedBrowserCapability string
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
 			preparedEnv, prepareErr := prepareEnv(prepareCtx)
 			if prepareErr != nil {
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
+			preparedBrowserCapability = preparedEnv["AO_BROWSER_CAPABILITY"]
 			return persistenthost.PreparedProvider{
 				Env: launchEnv(preparedEnv), Argv: launchArgs(preparedEnv),
 			}, nil
@@ -806,11 +880,15 @@ func (d *Driver) connectSession(
 		return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
-		stdin:         transport.Stdin,
-		stdout:        transport.Stdout,
-		reconnected:   transport.Reconnected,
-		nextRequestID: transport.NextRequestID,
-		stop:          transport.Stdin.Close,
+		stdin:             transport.Stdin,
+		stdout:            transport.Stdout,
+		reconnected:       transport.Reconnected,
+		nextRequestID:     transport.NextRequestID,
+		aoMCPURL:          transport.AOMCPURL,
+		activeTurn:        transport.ActiveTurn,
+		activeTurnThreads: slices.Clone(transport.ActiveTurnThreads),
+		hasDetachedReplay: transport.HasDetachedReplay,
+		stop:              transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()
 			// As for ACP hosts: the host's own shutdown can take about 6 s.
@@ -820,9 +898,17 @@ func (d *Driver) connectSession(
 		},
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
+	if d.onConversation != nil {
+		d.onConversation(conv)
+	}
 	conv.codexHome = env["CODEX_HOME"]
 	conv.workspace = workdir
 	conv.shellEnv = shellEnv
+	browserCapability := preparedBrowserCapability
+	if browserCapability == "" {
+		browserCapability = env["AO_BROWSER_CAPABILITY"]
+	}
+	conv.browserCapability = browserCapability
 	conv.shared = transport.SharedCodex
 	conv.backgroundObserved.SessionID = string(sessionID)
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
@@ -970,12 +1056,11 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 	return policy, sandbox, approvalReviewer(mode)
 }
 
-// noFileEditsApproval is the posture of an orchestrator that writes only its
-// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
-// user answers (never Codex's own reviewer). Every patch reaches AO, which
-// applies it only inside the artifacts folder, and so does every command
-// Codex does not know to be read-only, which AO runs only when an orchestrator
-// may (orchestratorshell): the sandbox alone would let a network write through.
+// noFileEditsApproval is the posture of an orchestrator that may not change a
+// repo, in every mode: the read-only sandbox, and untrusted approvals (never
+// Codex's own reviewer). Every patch, and every command Codex does not know to
+// be read-only, reaches AO, which answers it (localshell.Policy): the sandbox
+// alone would let a push through.
 func noFileEditsApproval() (policy, sandbox, reviewer string) {
 	return "untrusted", "read-only", "user"
 }

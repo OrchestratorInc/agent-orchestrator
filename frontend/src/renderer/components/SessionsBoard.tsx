@@ -22,7 +22,6 @@ import {
 	workerSessions,
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
-import { withoutBotSessions } from "../lib/bots";
 import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
@@ -47,7 +46,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { demoBoardSessions } from "../lib/demo-board-sessions";
 import { useUiStore } from "../stores/ui-store";
-import { useLeaveShareSupported } from "../lib/leave-share";
+import { canLeaveSharedProject, useLeaveShareSupported } from "../lib/leave-share";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
 import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -78,9 +77,10 @@ type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
 	projectId?: string;
 	hostId?: string;
+	cloudScope?: boolean;
 };
 
-export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
+export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -99,7 +99,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
-		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
+		: projectId ? all.filter((candidate) => candidate.id === projectId
+			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
@@ -114,7 +115,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		providerStartsInPlace(projectSandboxProvider(cloudProject.config, offering));
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
@@ -168,10 +169,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// the owner's orchestrator: they can't start tasks or an orchestrator
 	// here, so the board offers neither and doesn't ask them to.
 	const guest = Boolean(workspace?.shared);
-	// A guest can leave a project shared with them as a whole, from its header
-	// as from its sidebar row.
 	const leaveSupported = useLeaveShareSupported();
-	const leaveOrgId = !hostId && workspace?.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
+	const leaveOrgId = !hostId && workspace && canLeaveSharedProject(workspace.shared) && leaveSupported ? workspace.cloudOrgId : undefined;
 	const leaveButton = leaveOrgId && workspace ? (
 		<Button
 			type="button"
@@ -479,7 +478,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
 						data-testid="board-archive-button"
 						// The shell's archive modal, the same one the sidebar and Cmd+K open.
-						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, returnFocus: event.currentTarget })}
+						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, cloudProject: cloudScope, returnFocus: event.currentTarget })}
 						// The xs button at 30px (no Button size is 30).
 						className="h-7.5 gap-1 px-2 text-xs"
 						size="none"

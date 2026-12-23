@@ -19,6 +19,8 @@ import {
 	npmInvocation,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
+	patchClaudeDenyReason,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -50,7 +52,17 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 			"claude-host.mjs",
+			"sandbox-launcher.mjs",
+			"sandbox-policy.mjs",
 		]);
+	});
+});
+
+describe("Claude Agent SDK pin", () => {
+	it("matches the version the ACP adapter pins, so the runtime ships one copy", () => {
+		const { packages } = JSON.parse(readFileSync(join(import.meta.dirname, "../acp-runtime/package-lock.json"), "utf8"));
+		const sdk = "@anthropic-ai/claude-agent-sdk";
+		expect(packages[""].dependencies[sdk]).toBe(packages["node_modules/@agentclientprotocol/claude-agent-acp"].dependencies[sdk]);
 	});
 });
 
@@ -776,6 +788,87 @@ async function replay(current, detached) {
 	});
 });
 
+describe("patchClaudePlaceholderTurn", () => {
+	const source = `async function handle(message, session, asyncTasks, params) {
+                this.startAutonomousCycle(params.sessionId, session, message);
+                if (message.type === "result") {
+                        const isAutonomousResult = true;
+                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
+                            await asyncTasks.autonomousTurnEnded("completed");
+                        }
+                        session.owedTrailingIdles++;
+                }
+                if (message.type === "system") {
+                                if (message.state === "idle") {
+                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
+                                }
+                }
+}`;
+	const placeholder = { type: "result", num_turns: 0, is_error: false };
+	const reply = { type: "result", num_turns: 1, is_error: false };
+	const idle = { type: "system", state: "idle" };
+	const output = { type: "assistant", parent_tool_use_id: null };
+	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
+
+	function chat(text) {
+		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
+		const ended = [];
+		const asyncTasks = {
+			autonomousTurn: undefined,
+			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
+			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+		};
+		const session = { owedTrailingIdles: 0 };
+		const agent = { startAutonomousCycle() {} };
+		return { asyncTasks, ended, send: async (...messages) => {
+			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
+		} };
+	}
+
+	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
+
+	function adapter(text, tasks = runtime) {
+		const directory = temporaryDirectory();
+		mkdirSync(join(directory, "v1"));
+		writeFileSync(join(directory, "async-tasks.js"), tasks);
+		const path = join(directory, "v1", "acp-agent.js");
+		writeFileSync(path, text);
+		return path;
+	}
+
+	function patched() {
+		const path = adapter(source);
+		patchClaudePlaceholderTurn(path);
+		return readFileSync(path, "utf8");
+	}
+
+	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, subagentOutput, idle);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, output, idle);
+		expect(ended).toEqual([]);
+		await send(reply);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("fails packaging when the upstream turn handling changes", () => {
+		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
+			const path = adapter(text, tasks);
+			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
+			expect(readFileSync(path, "utf8")).toBe(text);
+		}
+	});
+});
+
 describe("patchClaudePermissionFallback", () => {
 	const source = `export const AUTO_MODE_FALLBACK = "acceptEdits";
 const AUTO_MODE_FALLBACK_REASON = "the selected model does not support Auto mode; using Accept edits instead.";
@@ -841,6 +934,34 @@ export function resolveInitialPermissionMode(sources, logger, availability) {
 			expect(() => patchClaudePermissionFallback(path, adapter)).toThrow("permission fallback patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
+	});
+});
+
+describe("patchClaudeDenyReason", () => {
+	const source = `async (toolInput, answer) => {
+            const request = async () => answer;
+            const [toolName, signal, parentToolUseId, sessionId, agentID, previewContent, toolUseID] = ["Bash", { aborted: false }, , , , , "tool-1"];
+            const response = await request({
+            }, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);
+            if (signal.aborted)
+                throw new Error("Tool use aborted");
+            return { behavior: "deny", message: "User refused permission to run tool" };
+        }`;
+
+	it("tells the agent why Orchestrator blocked a call, and leaves the user's refusal alone", async () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		patchClaudeDenyReason(path);
+		const ask = new Function(`return ${readFileSync(path, "utf8")}`)();
+		expect(await ask({}, { _meta: { "orchestrator.inc/denyReason": "Blocked by Orchestrator" } }))
+			.toEqual({ behavior: "deny", message: "Blocked by Orchestrator", toolUseID: "tool-1" });
+		expect((await ask({}, {})).message).toBe("User refused permission to run tool");
+	});
+
+	it("fails packaging when the adapter changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source.replace("Tool use aborted", "Aborted"));
+		expect(() => patchClaudeDenyReason(path)).toThrow("deny reason patch");
 	});
 });
 

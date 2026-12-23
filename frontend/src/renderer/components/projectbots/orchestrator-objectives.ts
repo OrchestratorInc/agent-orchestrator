@@ -30,14 +30,6 @@ export const ORCHESTRATOR_OBJECTIVES = [
 		text: "projectBots.objectives.securityEngineer.text",
 	},
 	{
-		id: "migration-engineer",
-		color: "blue" as BotColor,
-		character: "arranger" as BotCharacter,
-		title: "projectBots.objectives.migrationEngineer.title",
-		subtitle: "projectBots.objectives.migrationEngineer.subtitle",
-		text: "projectBots.objectives.migrationEngineer.text",
-	},
-	{
 		id: "latency-optimizer",
 		color: "amber" as BotColor,
 		character: "trumpeter" as BotCharacter,

@@ -161,7 +161,7 @@ var commandSpecs = map[string]commandSpec{
 	// betting on a flag that can be rejected.
 	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
-	"grok":        {args: []string{"models"}, parser: parseGrokModels},
+	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
 	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
@@ -220,12 +220,6 @@ func Base(agentID string) ports.AgentModelCatalog {
 	switch agentID {
 	case "docker-agent":
 		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-	case "muse":
-		return catalog(agentID, "official-catalog", entryMode, now,
-			model("muse-spark", "Muse Spark", true),
-			model("muse-spark-1.1", "Muse Spark 1.1", false),
-			model("muse-spark-1.2", "Muse Spark 1.2", false),
-		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The
 		// interactive /model picker accepts the labels, not the provider IDs.
@@ -307,10 +301,11 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 
 // Discoverer implements the model-discovery port for production daemon wiring.
 type Discoverer struct {
-	CodexModels       CodexModelListFunc
-	ACPOptions        map[string]ACPOptionListFunc
-	ClaudeModels      ClaudeModelListFunc
-	ClaudeFingerprint ClaudeFingerprintFunc
+	CodexModels          CodexModelListFunc
+	ACPOptions           map[string]ACPOptionListFunc
+	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
+	ClaudeModels         ClaudeModelListFunc
+	ClaudeFingerprint    ClaudeFingerprintFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -322,6 +317,11 @@ type CodexModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) 
 // id because each agent reaches that catalog through its own command line, and
 // the value a session accepts is exactly the value the catalog advertised.
 type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
+
+// ACPModelEffortProbeFunc selects one advertised model in a short-lived ACP
+// session and returns the configuration catalog that model exposes. Keyed by
+// harness id like ACPOptionListFunc.
+type ACPModelEffortProbeFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
 // ClaudeModelListFunc obtains the Claude model IDs the configured provider
 // actually serves, in that provider's own ID format. It returns an error
@@ -342,6 +342,33 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 	return catalog, err
 }
 
+// ProbeModelEfforts probes the reasoning levels of one advertised model. It is
+// separate from catalog discovery so a probe timeout or refusal leaves the
+// model list untouched.
+func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		return ports.AgentModelEfforts{}, errors.New("a model is required to probe its efforts")
+	}
+	probe := d.ACPModelEffortProbes[request.AgentID]
+	if probe == nil || request.CredentialType != "" {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable: %w", request.AgentID, ports.ErrModelEffortProbeUnavailable)
+	}
+	request.Model = model
+	options, err := probe(ctx, request)
+	if err != nil {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe: %w", request.AgentID, err)
+	}
+	efforts, defaultEffort := []string{}, ""
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
+		if efforts == nil {
+			efforts = []string{}
+		}
+	}
+	return ports.AgentModelEfforts{Efforts: efforts, DefaultEffort: defaultEffort}, nil
+}
+
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
 	if request.AgentID == "fx" && request.CredentialType == "" {
 		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
@@ -351,7 +378,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "muse" || request.AgentID == "memcode" {
+	if request.AgentID == "memcode" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -836,6 +863,32 @@ func compareVersions(a, b []int) int {
 	return 0
 }
 
+func acpEffortOption(options []ports.ChatConfigOption) (ports.ChatConfigOption, bool) {
+	for _, option := range options {
+		if option.Type == ports.ChatConfigOptionSelect &&
+			(option.Category == "thought_level" || option.ID == "effort") {
+			return option, true
+		}
+	}
+	return ports.ChatConfigOption{}, false
+}
+
+func acpEffortLevels(option ports.ChatConfigOption) ([]string, string) {
+	var efforts []string
+	for _, choice := range option.Choices {
+		level := strings.TrimSpace(choice.Value)
+		if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+			continue
+		}
+		efforts = append(efforts, level)
+	}
+	defaultEffort := ""
+	if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+		defaultEffort = current
+	}
+	return efforts, defaultEffort
+}
+
 func discoverACPOptionCatalog(
 	ctx context.Context,
 	request ports.AgentModelDiscoveryRequest,
@@ -879,24 +932,8 @@ func discoverACPOptionCatalog(
 	// ACP advertises effort levels for the selected model only, so they stay on it.
 	var efforts []string
 	var defaultEffort string
-	for _, option := range options {
-		if option.Type != ports.ChatConfigOptionSelect ||
-			(option.Category != "thought_level" && option.ID != "effort") {
-			continue
-		}
-		for _, choice := range option.Choices {
-			level := strings.TrimSpace(choice.Value)
-			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
-				continue
-			}
-			efforts = append(efforts, level)
-		}
-		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
-			defaultEffort = current
-		}
-		// A session advertises one effort option for the selected model; a second
-		// one would describe another model or repeat the same choices.
-		break
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
 	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
@@ -925,8 +962,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent":
+	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
+	// and Muse.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1086,6 +1124,9 @@ var catalogSchemaVersions = map[string]string{
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
 	"agy":         "gemini-dir-v1",
+	// Catalogs cached before Muse discovery used `muse acp` hold the old
+	// hardcoded list.
+	"muse": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1169,6 +1210,10 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
+	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the

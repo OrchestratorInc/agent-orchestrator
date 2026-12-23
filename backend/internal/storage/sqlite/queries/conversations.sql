@@ -931,15 +931,20 @@ WHERE status = 'running'
       )
   );
 
--- Restart reconciliation: a turn left running by a dead controller is not
--- evidence the work finished, so it is settled honestly rather than silently
--- completed.
+-- Restart reconciliation fails work left in flight. Intake held by a usage
+-- limit can stay queued when the same conversation resumes its provider.
 -- name: SettleOrphanedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND state IN ('queued', 'running')
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id)
+           AND EXISTS (SELECT 1 FROM conversations
+                       WHERE id = conversation_turns.conversation_id
+                         AND current_session_id = conversation_turns.handled_by_session_id));
 
 -- name: SettleStoppedControllerTurns :exec
 UPDATE conversation_turns
@@ -947,6 +952,8 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id))
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
@@ -1458,7 +1465,16 @@ WHERE conversations.id = sqlc.arg(conversation_id)
       SELECT 1 FROM conversation_messages
       JOIN conversation_turns AS member ON member.id = conversation_messages.turn_id
       JOIN conversation_turns AS turn ON turn.id = sqlc.arg(turn_id)
-      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids')))
+      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids'))
+             -- Hold an automated turn for a direct chat prompt already waiting
+             -- behind it. Event and relay batches keep their normal delivery.
+             OR (member.conversation_id = turn.conversation_id
+                 AND member.handled_by_session_id = turn.handled_by_session_id
+                 AND member.branch_id = conversations.active_branch_id AND turn.branch_id = member.branch_id
+                 AND member.state = 'queued' AND member.promotion_started_at IS NULL AND member.rolled_back_at IS NULL
+                 AND conversation_messages.origin = 'human' AND conversation_messages.sender_session_id = ''
+                 AND EXISTS (SELECT 1 FROM conversation_messages AS prompt
+                             WHERE prompt.turn_id = turn.id AND prompt.role = 'user')))
         AND conversation_messages.role = 'user'
         AND (conversation_messages.origin = 'human' OR conversation_messages.authored_by_user = 1)
         AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
@@ -1552,6 +1568,34 @@ SET provider_switch_json = sqlc.arg(provider_switch_json)
 WHERE id = sqlc.arg(id)
   AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued';
+
+-- name: SetQueuedComposerSwitch :execrows
+UPDATE conversation_turns
+SET provider_switch_json = sqlc.arg(provider_switch_json)
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND state = 'queued' AND promotion_started_at IS NULL
+  AND CASE WHEN json_valid(provider_switch_json)
+           THEN coalesce(json_extract(provider_switch_json, '$.resetContext'), 0) = 0
+           ELSE provider_switch_json = '' END
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages m
+      WHERE m.turn_id = conversation_turns.id AND m.role = 'user' AND m.origin = 'human'
+  );
+
+-- name: ReleaseQueuedComposerSwitch :exec
+UPDATE conversation_turns
+SET provider_switch_json = ''
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.provider_switch_json = sqlc.arg(provider_switch_json)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS boundary
+      WHERE boundary.conversation_id = conversation_turns.conversation_id
+        AND boundary.state = 'queued'
+        AND boundary.provider_switch_json <> ''
+        AND boundary.provider_switch_json <> sqlc.arg(provider_switch_json)
+        AND (boundary.requested_at, boundary.rowid) < (conversation_turns.requested_at, conversation_turns.rowid)
+  );
 
 -- Claim one selected queue item before contacting the provider. execrows is the
 -- compare-and-set result: zero means the turn is absent, settled, or already being
@@ -1647,14 +1691,22 @@ UPDATE conversation_turns
 SET provider_input_text = ?
 WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
 
--- Stopping the agent stops the queue with it: a brake that starts new work
--- instead of ending it would be the wrong shape for the button the user pressed.
--- The cutoff is the moment the user pressed stop, so a message typed after that
--- is still delivered rather than swept up by a cancellation it predates.
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?;
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.requested_at <= sqlc.arg(requested_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS handoff
+      WHERE CAST(sqlc.arg(current_harness) AS TEXT) <> ''
+        AND handoff.conversation_id = conversation_turns.conversation_id
+        AND handoff.state = 'queued'
+        AND (handoff.requested_at, handoff.rowid) <= (conversation_turns.requested_at, conversation_turns.rowid)
+        AND CASE WHEN json_valid(handoff.provider_switch_json)
+                 THEN json_extract(handoff.provider_switch_json, '$.targetHarness') <> CAST(sqlc.arg(current_harness) AS TEXT)
+            END
+  );
 
 -- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
@@ -2159,14 +2211,6 @@ LIMIT 1;
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
 WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running');
-
--- name: SelectConversationContextResetSequence :one
-SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) AS sequence
-FROM conversation_activities
-WHERE conversation_id = ?
-  AND kind = 'system'
-  AND provider_item_id = ?
-  AND provider_item_id <> '';
 
 -- Activities the agent still remembers, filtered the same way messages are and for
 -- the same reason. See SelectConversationMessages.

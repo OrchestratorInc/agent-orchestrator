@@ -155,6 +155,7 @@ import { useComposerTokenRenderer } from "./sentComposerTokens";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
@@ -162,7 +163,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { BubbleCopyMenu } from "./BubbleCopyMenu";
+import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
@@ -213,6 +214,7 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	orchestratorMessageText,
 	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
@@ -298,10 +300,65 @@ const STREAM_STALL_MS = 1000;
 // landing at once; a backlog beyond this is shown whole.
 const STREAM_FINISH_SETTLE_MS = 90;
 const STREAM_FINISH_MAX_BACKLOG = 2000;
+const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export interface StreamGraphemeCache {
+	text: string;
+	graphemes: string[];
+}
 
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+function hasOpeningVisibleChars(text: string, threshold: number): boolean {
+	let visible = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text[i]!.trim().length > 0) {
+			visible++;
+			if (visible >= threshold) return true;
+		}
+	}
+	return false;
+}
+
+function openingImmediatePrefix(graphemes: string[], threshold: number): { text: string; count: number } {
+	let visible = 0;
+	let count = 0;
+	let text = "";
+	for (const grapheme of graphemes) {
+		text += grapheme;
+		count++;
+		visible += grapheme.trim().length;
+		if (visible >= threshold) break;
+	}
+	return { text, count };
+}
+
+export function updateStreamGraphemes(cache: StreamGraphemeCache, nextText: string): string[] {
+	if (cache.text === nextText) return cache.graphemes;
+	if (cache.graphemes.length > 0 && nextText.startsWith(cache.text)) {
+		const suffix = nextText.slice(cache.text.length);
+		const lastCodeUnit = cache.text.charCodeAt(cache.text.length - 1);
+		const completesSurrogate =
+			lastCodeUnit >= 0xd800 &&
+			lastCodeUnit <= 0xdbff &&
+			suffix.length > 0 &&
+			suffix.charCodeAt(0) >= 0xdc00 &&
+			suffix.charCodeAt(0) <= 0xdfff;
+		if (!completesSurrogate) {
+			const seam = cache.graphemes.pop()! + suffix;
+			for (const { segment } of STREAM_GRAPHEME_SEGMENTER.segment(seam)) {
+				cache.graphemes.push(segment);
+			}
+			cache.text = nextText;
+			return cache.graphemes;
+		}
+	}
+	cache.graphemes = streamGraphemes(nextText);
+	cache.text = nextText;
+	return cache.graphemes;
 }
 
 function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) {
@@ -328,21 +385,16 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const [reducedMotion, setReducedMotion] = useState(
 		() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
 	);
-	// Set while a finished reply's last burst is still playing out.
-	const [finishing, setFinishing] = useState(false);
-	const smooth = (message.streaming || finishing) && !reducedMotion && message.text.length <= STREAM_SMOOTH_MAX_CHARS;
 	// A snapshot can first reach the renderer after the provider has already emitted
 	// text. Keep that first durable burst visible; only later deltas need smoothing.
 	const [visibleText, setVisibleText] = useState(() => message.text);
 	const visibleRef = useRef(visibleText);
 	const targetRef = useRef(message.text);
-	const targetGraphemes = useMemo(
-		() => smooth ? streamGraphemes(message.text) : [],
-		[message.text, smooth],
-	);
-	const visibleGraphemeCountRef = useRef(targetGraphemes.length);
-	const targetGraphemesRef = useRef(targetGraphemes);
+	const graphemeCacheRef = useRef<StreamGraphemeCache>({ text: "", graphemes: [] });
+	const visibleGraphemeCountRef = useRef(0);
+	const targetGraphemesRef = useRef<string[]>([]);
 	const messageIdRef = useRef(message.id);
+	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
 	const lastFrameAtRef = useRef<number | undefined>(undefined);
 	const snapshotTimerRef = useRef<number | undefined>(undefined);
@@ -373,7 +425,9 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const endFinishing = useCallback(() => {
 		if (!finishingRef.current) return;
 		finishingRef.current = false;
-		setFinishing(false);
+		graphemeCacheRef.current = { text: "", graphemes: [] };
+		targetGraphemesRef.current = [];
+		visibleGraphemeCountRef.current = 0;
 	}, []);
 
 	const scheduleDrain = useCallback(() => {
@@ -424,32 +478,45 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		frameRef.current = window.requestAnimationFrame(tick);
 	}, [cancelDrain, endFinishing]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
+		const resetGraphemes = () => {
+			graphemeCacheRef.current = { text: "", graphemes: [] };
+			targetGraphemesRef.current = [];
+			visibleGraphemeCountRef.current = 0;
+		};
+		if (openingDoneRef.current === null) {
+			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+		}
+		const markOpeningDone = (text: string) => {
+			if (!openingDoneRef.current && hasOpeningVisibleChars(text, STREAM_OPENING_IMMEDIATE_CHARS)) {
+				openingDoneRef.current = true;
+			}
+		};
 		const showWhole = () => {
 			cancelDrain();
+			resetGraphemes();
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
+			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
 		};
 		if (message.id !== messageIdRef.current) {
 			cancelDrain();
 			endFinishing();
+			resetGraphemes();
 			messageIdRef.current = message.id;
 			targetRef.current = message.text;
-			targetGraphemesRef.current = targetGraphemes;
 			lastGrowthAtRef.current = undefined;
 			gapMsRef.current = undefined;
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
+			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
 		}
 
 		const grew = message.text !== targetRef.current && message.text.startsWith(targetRef.current);
 		targetRef.current = message.text;
-		targetGraphemesRef.current = targetGraphemes;
 		// A hidden window draws no frames, so a reveal would stall and replay once the
 		// reader is back. Show what arrived now; the fade treats it as settled too.
 		if (reducedMotion || pageHidden()) {
@@ -467,9 +534,6 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			}
 			if (!finishingRef.current) {
 				finishingRef.current = true;
-				setFinishing(true);
-				// The graphemes are computed once `finishing` is set.
-				return;
 			}
 		}
 		if (adaptive && grew && message.streaming) {
@@ -492,31 +556,55 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		}
 		if (message.text.length > STREAM_SMOOTH_MAX_CHARS) {
 			if (frameRef.current !== undefined) cancelDrain();
+			resetGraphemes();
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
+				markOpeningDone(message.text);
 				setVisibleText(message.text);
 			} else if (snapshotTimerRef.current === undefined) {
 				snapshotTimerRef.current = window.setTimeout(() => {
 					snapshotTimerRef.current = undefined;
 					visibleRef.current = targetRef.current;
+					markOpeningDone(targetRef.current);
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
 			return;
 		}
+		if (message.text === visibleRef.current) {
+			cancelDrain();
+			resetGraphemes();
+			endFinishing();
+			return;
+		}
+		const targetGraphemes = updateStreamGraphemes(graphemeCacheRef.current, message.text);
+		targetGraphemesRef.current = targetGraphemes;
+		if (!openingDoneRef.current) {
+			const opening = openingImmediatePrefix(targetGraphemes, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemes.length) {
+				showWhole();
+				return;
+			}
+			visibleRef.current = opening.text;
+			visibleGraphemeCountRef.current = opening.count;
+			markOpeningDone(opening.text);
+			setVisibleText(opening.text);
+			scheduleDrain();
+			return;
+		}
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
 		// different target grapheme. Reconcile that trailing fragment before using
 		// the old grapheme count, otherwise the drain can skip the merged suffix.
-		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemesRef.current);
+		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemes);
 		visibleGraphemeCountRef.current = reconciled.count;
 		if (reconciled.text !== visibleRef.current) {
 			visibleRef.current = reconciled.text;
 			setVisibleText(reconciled.text);
 		}
-		if (visibleGraphemeCountRef.current < targetGraphemesRef.current.length) scheduleDrain();
+		if (visibleGraphemeCountRef.current < targetGraphemes.length) scheduleDrain();
 		else endFinishing();
-	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain, targetGraphemes]);
+	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain]);
 
 	useEffect(
 		() => cancelDrain,
@@ -1276,14 +1364,16 @@ export function TurnActions({
 	rollbackDisabled = false,
 	timestamp,
 	className,
-}: TurnActionsProps & { className?: string }) {
+	messageActions,
+}: TurnActionsProps & { className?: string; messageActions?: ReactNode }) {
 	const copyOnly = useContext(TurnActionsCopyOnly);
 	// Copy-only hides Roll back, so a turn with only that has no row at all.
-	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
+	if (!messageActions && !retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
 			<div className="-ml-1.5 flex h-7 items-center gap-0.5" data-turn-actions="">
+				{messageActions}
 				{retry ? <RetryTurnButton retry={retry} /> : null}
 				{copyText !== undefined ? (
 					<div className="size-7 shrink-0">
@@ -1495,6 +1585,12 @@ export const TurnActionsCopyOnly = createContext(false);
  */
 export const BubbleReplies = createContext(false);
 
+/** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
+export const HideSubagentLaunches = createContext(false);
+
+/** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
+export const HideTurnChanges = createContext(false);
+
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
 export const FirstNewMessage = createContext<string | undefined>(undefined);
@@ -1505,58 +1601,6 @@ export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set())
 function BubbleMenu({ text, children }: { text: string | undefined; children: ReactElement }) {
 	return text ? <BubbleCopyMenu text={text}>{children}</BubbleCopyMenu> : children;
 }
-
-/** How long a bot's typing bubble stays away between one task and the next. */
-const TYPING_DIP_MS = 450;
-/** How long it stays away after a message of the bot's lands: it has just said something. */
-const TYPING_SENT_MS = 700;
-/** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
-const TYPING_STEADY_MS = 1200;
-
-/**
- * Whether a bot's typing bubble is there, whatever it says (dots or a phrase).
- * It is away while the bot has nothing under way to show (`idle`), steps away
- * when a message of the bot's lands (`replies` grows), and for a beat when one
- * task ends and the next starts, as someone typing stops and starts again.
- * `gone`: a message of the bot's has landed since it was last there. It gives
- * up its room, so the message takes its place and does not push it down.
- */
-function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): { here: boolean; gone: boolean } {
-	const [dipping, setDipping] = useState(false);
-	const [replied, setReplied] = useState(false);
-	const lastTask = useRef(taskId);
-	const lastReplies = useRef(replies);
-	const steadySince = useRef(Date.now());
-	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
-	const timer = useRef<number | undefined>(undefined);
-	// Before paint: the frame the message lands in must not show the bubble under it.
-	useLayoutEffect(() => {
-		const sent = replies > lastReplies.current;
-		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
-		lastReplies.current = replies;
-		if (taskId) lastTask.current = taskId;
-		if (sent) setReplied(true);
-		// A message landing always shows; a change of task only once the bubble has been steady.
-		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
-		setDipping(true);
-		window.clearTimeout(timer.current);
-		timer.current = window.setTimeout(() => {
-			timer.current = undefined;
-			steadySince.current = Date.now();
-			setDipping(false);
-		}, sent ? TYPING_SENT_MS : TYPING_DIP_MS);
-	}, [idle, replies, taskId]);
-	useEffect(() => () => window.clearTimeout(timer.current), []);
-	useEffect(() => {
-		if (!idle) steadySince.current = Date.now();
-	}, [idle]);
-	const here = !idle && !dipping;
-	useEffect(() => {
-		if (here) setReplied(false);
-	}, [here]);
-	return { here, gone: !here && replied };
-}
-
 
 /**
  * The commands the turn ran, in order, for a bubbles chat: a command the reply
@@ -1592,8 +1636,12 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
-/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
-export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
+export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+/** How long a chat with nothing coming stays behind that loader. */
+export const STALLED_SETUP_MS = 30_000;
+
+export { ChatBotIdentity } from "./BotMessageActions";
 
 /**
  * Set on the orchestrator's own chat of a project that has been a bot: how the
@@ -1783,7 +1831,7 @@ export function HumanMessage({
 	const outerComments = parseArtifactCommentMessage(visibleText);
 	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
 	// it may also sit inside an artifact's batch, as the user's message there.
-	const carried = outerComments && outerComments.batch.path !== CANVAS_COMMENTS_PATH ? outerComments : null;
+	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
 	// Canvas comments the message carried are drawn as tiles, not as their text.
 	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
 	const visibleMessageText = canvasParts.text;
@@ -1833,6 +1881,9 @@ export function HumanMessage({
 					<Pencil aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			) : null}
+			{!queued && !aside && !message.fromAside && body ? (
+				<BotMessageActions message={message} text={body} start={message.text.indexOf(body)} />
+			) : null}
 			<CopyButton
 				text={visibleMessageText}
 				label="Copy user message"
@@ -1856,11 +1907,11 @@ export function HumanMessage({
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? (
-				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
+				<time className={cn("self-center pb-2 text-xs tabular-nums text-muted-foreground", animateIn && "chat-bot-row-enter")} dateTime={message.createdAt} data-message-time-stamp="">
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
+						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
 			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
 					{message.authorName}
@@ -1897,7 +1948,11 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{annotations.length > 0 ? (
+					{annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment ? (
+						<div className={cn("min-w-0 max-w-[min(78%,560px)]", animateIn && "chat-human-message-enter")}>
+							<BotReplyPreview quote={annotations[0]} onSelect={onSelectAnnotation} />
+						</div>
+					) : annotations.length > 0 ? (
 						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
 					) : null}
 					{stripAttachments ? (
@@ -2240,7 +2295,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
 	const rowCopy = copyReady && !bubble;
-	const showActions = rowCopy || rollbackReady || retryReady;
+	const botAction = useContext(BotMessageAction);
+	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
+	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
 	// Replies in a row read as one group: a reply that opens or closes on a text
 	// bubble joins the reply beside it (styles.css closes the gap and the corners).
 	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew;
@@ -2259,7 +2316,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			{firstNew ? (
-				<div role="separator" className="chat-live-label flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
+				// Fades in with a reply that lands while the reader watches; one the chat opened on is just there.
+				<div role="separator" className={cn("flex items-center gap-3 pb-3 text-xs text-muted-foreground", bubblesEnter && "chat-live-label")} data-new-messages="">
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
 					{t("chat.newMessages")}
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
@@ -2302,12 +2360,22 @@ export const AssistantMessage = memo(function AssistantMessage({
 							</div>
 							</BubbleMenu>
 							)}
+							<BotReactionMarker message={message} start={part.start} />
 							{copyReady ? (
-								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-									<div className="size-7 shrink-0">
-										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
-									</div>
-									<MessageTimestamp createdAt={message.createdAt} timeOnly />
+								<div className="flex shrink-0 items-center opacity-0 has-[[data-state=open]]:opacity-100 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									{botAction && !renderingStreaming ? (
+										<>
+											<BotMessageActions message={message} text={part.text} start={part.start} />
+											<BubbleMoreMenu text={cards ? cards.join("\n") : part.text}>
+												<MessageTimestamp createdAt={message.createdAt} timeOnly />
+											</BubbleMoreMenu>
+										</>
+									) : (
+										<>
+											<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
+											<MessageTimestamp createdAt={message.createdAt} timeOnly />
+										</>
+									)}
 								</div>
 							) : null}
 						</div>
@@ -2331,6 +2399,14 @@ export const AssistantMessage = memo(function AssistantMessage({
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
 					copyText={rowCopy ? message.text : undefined}
+					messageActions={rowBotActions ? (
+						<>
+							<BotReactionMarker message={message} start={0} />
+							<div className="flex items-center opacity-0 focus-within:opacity-100 group-hover/message:opacity-100">
+								<BotMessageActions message={message} text={message.text} start={0} />
+							</div>
+						</>
+					) : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					// A bubble's time is beside its Copy, so the row does not repeat it.
@@ -2472,7 +2548,7 @@ const LIVE_RECONNECT_CHIP =
  * this row fades out where it is and "Worked for" opens at the top of the turn, with
  * the turn's total, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, replies = 0, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, blocked = false, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2487,8 +2563,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 */
 	step?: ConversationActivity;
 	stepStartedAt?: string;
-	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
-	replies?: number;
+	/** The turn waits on the reader (a question or an approval); a bot's row says so. */
+	blocked?: boolean;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
@@ -2553,22 +2629,17 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
-	// What a bot's typing bubble says in a bubbles chat. With nothing to say and nothing
-	// under way (its reply is being written above, or it waits on the reader), or while
-	// it only waits on something else, the bubble is away.
+	// What a bot's working row says in a bubbles chat. It always has words ("Working on
+	// it" with nothing more specific, as while its reply is written above) and stays one
+	// line tall for the whole turn; while it only waits (on something, or on the reader), the face rests.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
-	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const { here: typing, gone: typingGone } = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
-	// A bot's bubbles chat says what it is doing in a bubble beside its face (the only place the face shows), and
+	const phrase = said ? undefined : blocked ? "you" : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns.
-				    Once a message of the bot's lands, the message takes its place instead. */}
-				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""} hidden={typingGone || undefined}>
-					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
-				</div>
+			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
+				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "waiting" || phrase === "you"} />
 			</div>
 		);
 	}
@@ -5038,12 +5109,9 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
-/** Orchestrator V2: a tell, or a digest of what happened while the user was away, drawn as one of the orchestrator's own replies. */
+/** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const { t } = useTranslation();
-	const text = message.kind === "digest"
-		? `**${t("chat.orchestratorMessage.digestHeading")}**\n\n${(message.items ?? []).map((item) => `- ${item}`).join("\n")}`
-		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const text = orchestratorMessageText(message);
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
@@ -5115,6 +5183,7 @@ export function SteerMessage({
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
 	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
 	// Guidance that tags people started an aside: a dashed box, as a message.
@@ -5143,6 +5212,7 @@ export function SteerMessage({
 					ariaLabel="Steered attachments"
 					className={cn((body || annotations.length > 0) && "mt-2")}
 				/>
+				<CloudMessageAttachments attachments={cloudAttachments} className={cn((body || annotations.length > 0) && "mt-2")} />
 				<ConversationContentItems
 					content={remainingContent}
 					ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5162,7 +5232,7 @@ export function SteerMessage({
 			data-bubble-starts={steerBubble ? "" : undefined}
 			data-chat-focus-id={activity.id}
 		>
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
+			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
 					label={
@@ -5186,7 +5256,7 @@ export function SteerMessage({
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
-					{attachments.length > 0 || remainingContent.length > 0 ? (
+					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
@@ -5195,6 +5265,7 @@ export function SteerMessage({
 								ariaLabel="Steered attachments"
 								className="contents"
 							/>
+							<CloudMessageAttachments attachments={cloudAttachments} className="contents" />
 							<ConversationContentItems
 								content={remainingContent}
 								ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5216,7 +5287,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
+					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && cloudAttachments.length === 0 && remainingContent.length === 0) ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
@@ -5715,6 +5786,7 @@ export function TurnResults({
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
+	const hideChanges = useContext(HideTurnChanges);
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	const split = useMemo(
 		() => splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts),
@@ -5726,7 +5798,7 @@ export function TurnResults({
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
-			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
+			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
 	);
 }

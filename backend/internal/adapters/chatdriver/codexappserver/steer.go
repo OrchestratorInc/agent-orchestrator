@@ -115,26 +115,20 @@ func (c *conversation) Steer(
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(turn)}, nil
 }
 
-// steerInput converts the complete provider-neutral message before the request is
-// sent. Codex turn/steer accepts the same image URL input shape as turn/start;
-// other structured blocks have no honest app-server representation here.
 func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 	input := make([]codexproto.UserInput, 0, 1+len(msg.Content))
 	if strings.TrimSpace(msg.Text) != "" {
-		text := msg.Text
-		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &text})
+		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &msg.Text})
 	}
 	for _, item := range msg.Content {
-		switch item.Type {
-		case "image":
-			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return nil, errors.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
-			}
-			url := "data:" + item.MIMEType + ";base64," + item.Data
-			input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
-		default:
+		if item.Type != "image" {
 			return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, item.Type)
 		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return nil, errors.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
+		}
+		url := "data:" + item.MIMEType + ";base64," + item.Data
+		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
 	}
 	if len(input) == 0 {
 		return nil, errors.New("steer message has no content")

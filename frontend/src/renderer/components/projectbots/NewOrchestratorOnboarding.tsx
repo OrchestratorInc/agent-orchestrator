@@ -4,15 +4,18 @@ import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "../../hooks/useProjectBot";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
+import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useUiStore } from "../../stores/ui-store";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
+import { projectBotViewId } from "../bots/bot-ops";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
@@ -99,11 +102,13 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg border-y border-transparent bg-clip-padding px-3 py-2 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
+const OBJECTIVE_INPUT_MAX_LENGTH = 2000;
+
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
-			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
+			<BotMascot animation="choice" color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
 			<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				<span className="shrink-0 text-control font-medium text-foreground">{t(objective.title)}</span>
 				<span className="truncate text-control text-muted-foreground">{t(objective.subtitle)}</span>
@@ -139,9 +144,9 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					value={character}
 					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
-					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
+					className="flex h-16 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot color={botLookToken(color, character)} className="h-6 w-7" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-10 w-11 max-w-full" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -151,7 +156,8 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 /**
  * Orchestrator V2's "+" as one pop-up over the open page, in three steps: what
  * it works toward (a ready objective or one written from scratch), its
- * character, name and colour, then its repos, on this computer or in Cloud.
+ * character, name and colour, then its repos, on this computer, on a connected
+ * self-hosted machine or in Cloud.
  * Nothing is made until the last Continue: then the orchestrator is created
  * with its objective, its repos are added, and, once its chat is up, it opens
  * on the orchestrator's own hello.
@@ -160,13 +166,17 @@ export function NewOrchestratorOnboarding() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const close = useUiStore((state) => state.closeNewOrchestrator);
-	const projects = useWorkspaceQuery().data ?? [];
+	const localProjects = useWorkspaceQuery().data ?? [];
+	const remoteProjects = useRemoteWorkspaces().data ?? [];
+	const projects = [...localProjects, ...remoteProjects];
+	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
+	// The self-hosted machine it is made on; unset for this computer and Cloud.
+	const hostId = repos.cloud ? undefined : repos.hostId;
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
-	const createLocal = useCreateOrchestratorProject();
+	const createLocal = useCreateOrchestratorProject(hostId);
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
-	const addRepos = useAddNewOrchestratorRepos(cloudOrgId);
-	const startChat = useStartNewOrchestratorChat();
+	const addRepos = useAddNewOrchestratorRepos(cloudOrgId, hostId);
 	const [step, setStep] = useState<OnboardingStep>("objective");
 	// The first step picks a template, Start from scratch to begin with; the next step edits its objective.
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("own");
@@ -205,7 +215,6 @@ export function NewOrchestratorOnboarding() {
 		setColor(ready?.color ?? freeColor);
 		setCharacter(ready?.character ?? DEFAULT_BOT_CHARACTER);
 	};
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
@@ -218,27 +227,30 @@ export function NewOrchestratorOnboarding() {
 			// Placement and Back are locked once it is made, so a retry always finds it here.
 			let projectId = made?.id;
 			if (!projectId) {
-				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
+				projectId = await (cloud ? createCloud : createLocal).mutateAsync({
+					name: shownName.trim(),
+					color: look,
+					objective: objectiveText,
+					...(objective ? { objectiveTemplate: objective.id } : {}),
+				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
+				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
-			writeBotSetup(projectId, {
+			writeBotSetup(projectBotViewId({ id: projectId, hostId }), {
 				page: true,
 				repos: picked.length ? { names: picked.map((repo) => repo.name), paths: picked.map((repo) => repo.path) } : { later: true },
 				done: true,
+				starting: true,
 			});
-			// On this computer the pop-up stays on its last step until the chat is up,
-			// so it opens on the orchestrator, not on an empty chat still starting.
-			// A start that fails still opens it: the chat page says why and offers Retry.
-			if (!cloud) await startChat(projectId).catch(() => undefined);
 			close();
-			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
+			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId }, ...(hostId ? { search: { host: hostId } } : {}) });
 		} catch (err) {
 			setError(apiErrorMessage(err, t("projectBots.create.failed")));
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
@@ -281,16 +293,17 @@ export function NewOrchestratorOnboarding() {
 					id="new-orchestrator-objective"
 					value={objectiveValue}
 					placeholder={t("projectBots.objectives.writeOwn")}
-					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+					maxLength={OBJECTIVE_INPUT_MAX_LENGTH}
 					rows={3}
 					aria-invalid={objectiveTooLong || undefined}
 					onChange={(event) => setEdited(event.target.value)}
 					className="min-h-0 resize-none placeholder:text-passive"
 				/>
+				<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objectiveValue.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center" />
+				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
 			</OnboardingDialog>
 		);
 	}

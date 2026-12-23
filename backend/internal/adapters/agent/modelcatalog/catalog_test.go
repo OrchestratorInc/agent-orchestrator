@@ -832,7 +832,7 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 		{agent: "claude-code", mode: ports.ModelSelectionCatalog},
 		{agent: "codex", mode: ports.ModelSelectionCatalog},
 		{agent: "amp", mode: ports.ModelSelectionModeList, count: 4},
-		{agent: "muse", mode: ports.ModelSelectionCatalog, count: 3},
+		{agent: "muse", mode: ports.ModelSelectionCatalog},
 		{agent: "aider", mode: ports.ModelSelectionCatalog},
 		{agent: "autohand", mode: ports.ModelSelectionCatalog},
 		{agent: "kimchi", mode: ports.ModelSelectionCatalog},
@@ -854,21 +854,40 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 	}
 }
 
-func TestMuseReturnsStaticCatalogWithoutStartingAgent(t *testing.T) {
-	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
-		AgentID: "muse",
-		Binary:  "/missing/muse",
-	})
+// Muse's models are account-scoped and change between releases (Ember and
+// Wonder replaced the Spark line), so they come from `muse acp` session/new.
+func TestMuseDiscoveryUsesACPModelOptions(t *testing.T) {
+	discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{"muse": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "mode", Name: "Mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
+				Choices: []ports.ChatConfigOptionChoice{{Value: "allowAll", Name: "Allow all"}},
+			},
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "muse-ember-1.1"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "muse-wonder-1.0", Name: "muse-wonder-1.0"},
+					{Value: "muse-ember-1.1", Name: "muse-ember-1.1"},
+					{Value: "muse-spark-1.3", Name: "muse-spark-1.3"},
+				},
+			},
+		}, nil
+	}}}
+	got, err := discoverer.Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "muse", Binary: "muse"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []ports.AgentModelInfo{
-		{ID: "muse-spark", Label: "Muse Spark", IsDefault: true},
-		{ID: "muse-spark-1.1", Label: "Muse Spark 1.1"},
-		{ID: "muse-spark-1.2", Label: "Muse Spark 1.2"},
+		{ID: "muse-ember-1.1", Label: "muse-ember-1.1", IsDefault: true},
+		{ID: "muse-spark-1.3", Label: "muse-spark-1.3"},
+		{ID: "muse-wonder-1.0", Label: "muse-wonder-1.0"},
 	}
-	if got.Source != "official-catalog" || !reflect.DeepEqual(got.Models, want) {
-		t.Fatalf("catalog = %#v, want models %#v", got, want)
+	if !reflect.DeepEqual(got.Models, want) || got.Source != "acp" {
+		t.Fatalf("catalog = %#v, want models %#v from ACP", got, want)
+	}
+	if got.CustomModelEntry != ports.CustomModelEntryDirect || !got.AllowCustom {
+		t.Fatalf("customModelEntry = %q, allowCustom = %v; want direct entry kept for models the account does not list", got.CustomModelEntry, got.AllowCustom)
 	}
 }
 
@@ -1180,6 +1199,60 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Models, want) {
 		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
+	var probed string
+	discoverer := Discoverer{ACPModelEffortProbes: map[string]ACPModelEffortProbeFunc{
+		"opencode-v2": func(_ context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			probed = request.Model
+			return []ports.ChatConfigOption{
+				{
+					ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "opencode-go/deepseek-v4.1-flash"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"},
+						{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"},
+					},
+				},
+				{
+					ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "high"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "default", Name: "Default"},
+						{Value: "low", Name: "Low"},
+						{Value: "high", Name: "High"},
+						{Value: "max", Name: "Max"},
+					},
+				},
+			}, nil
+		},
+	}}
+	got, err := discoverer.ProbeModelEfforts(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected non-default model", probed)
+	}
+	if !reflect.DeepEqual(got.Efforts, []string{"low", "high", "max"}) || got.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high max] and high", got.Efforts, got.DefaultEffort)
+	}
+}
+
+func TestProbeModelEffortsUnavailableForUnsupportedHarness(t *testing.T) {
+	discoverer := Discoverer{}
+	for _, request := range []ports.AgentModelDiscoveryRequest{
+		{AgentID: "codex", Model: "gpt-5"},
+		{AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash", CredentialType: "anthropic_api_key"},
+	} {
+		_, err := discoverer.ProbeModelEfforts(context.Background(), request)
+		if !errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			t.Fatalf("%s effort probe error = %v, want ErrModelEffortProbeUnavailable", request.AgentID, err)
+		}
 	}
 }
 
@@ -1850,7 +1923,7 @@ func TestTauCatalogFingerprintTracksProjectHome(t *testing.T) {
 // survive instead.
 func TestACPOnlyHarnessReportsDiscoveryFailure(t *testing.T) {
 	boom := errors.New("workspace path must be absolute")
-	for _, agentID := range []string{"deepseek-harness", "devin"} {
+	for _, agentID := range []string{"deepseek-harness", "devin", "muse"} {
 		t.Run(agentID, func(t *testing.T) {
 			discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
 				agentID: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {

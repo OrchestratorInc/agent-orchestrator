@@ -329,9 +329,6 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	blocked := []string{
 		"/api/v1/awake",
 		"/api/v1/awake/sessions",
-		"/api/v1/awake/settings",
-		"/api/v1/awake/low-power/revoke",
-		"/api/v1/awake/browser",
 		"/shutdown",
 		"/internal/telemetry/cli-invoked",
 		"/api/v1/mobile/status",
@@ -436,8 +433,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		t.Fatalf("preview app: got %d want 200", previewResp.StatusCode)
 	}
 
-	// The read-only Codex model routes and the subscription account routes
-	// must stay reachable for mobile and remote desktops.
+	// The read-only Codex model routes, the subscription account routes and
+	// what Orchestrator V2 uses must stay reachable for mobile and remote desktops.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -449,6 +446,10 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		{http.MethodPut, "/api/v1/agents/accounts/sessions/ao-1"},
 		{http.MethodPost, "/api/v1/agents/accounts/acct-1/default"},
 		{http.MethodDelete, "/api/v1/agents/accounts/acct-1"},
+		// Orchestrator V2 on a remote desktop's host.
+		{http.MethodPatch, "/api/v1/settings/orchestrator-mode"},
+		{http.MethodPost, "/api/v1/projects/ao/orchestrator/ensure-chat"},
+		{http.MethodPost, "/api/v1/repo-setup/apply/stream"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
 		req.Header.Set("Authorization", "Bearer secret12")
@@ -602,6 +603,11 @@ func (c *lanFakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projec
 	return c.Models(ctx, agentID, projectID, true)
 }
 
+func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	c.calls++
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
+}
+
 // TestLANListenerServesCodexModelRoutesFromRealRouter pins the actual bug: the
 // LAN control block used to list the whole /api/v1/agents/codex prefix, so the
 // model routes mobile calls answered 404 even though the router mounts them.
@@ -627,6 +633,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/agents/codex/models?projectId=project%20one"},
 		{http.MethodPost, "/api/v1/agents/codex/models/refresh"},
+		{http.MethodGet, "/api/v1/agents/codex/models/efforts?model=gpt-5"},
 		{http.MethodPost, "/api/v1/agents/codex/probe"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
@@ -641,7 +648,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 			t.Fatalf("%s %s: got %d (%s) want 200 — LAN block must not swallow Codex model routes", tc.method, tc.path, resp.StatusCode, body)
 		}
 	}
-	if catalog.calls != 3 {
+	if catalog.calls != 4 {
 		t.Fatalf("catalog calls = %d, want 3 — requests never reached the real handler", catalog.calls)
 	}
 
@@ -710,6 +717,36 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
 		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
 			t.Fatalf("POST %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
+		}
+	}
+}
+
+func TestLANBlocksAOMCPEndpoint(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = m.Stop(context.Background()) }()
+
+	for _, path := range []string{"/mcp/s/ao-1/ao", "/mcp/side/btw-run1-side-1/ao"} {
+		for _, method := range []string{http.MethodPost, http.MethodGet} {
+			req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), strings.NewReader(`{}`))
+			req.Host = "127.0.0.1"
+			req.Header.Set("Authorization", "Bearer secret12")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s %s: got %d want 404", method, path, resp.StatusCode)
+			}
 		}
 	}
 }

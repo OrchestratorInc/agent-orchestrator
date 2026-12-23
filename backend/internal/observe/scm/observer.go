@@ -188,7 +188,8 @@ func defaultRateLimitCooldown(now time.Time) time.Duration {
 // Config holds optional observer knobs. Zero values use production defaults.
 type Config struct {
 	// Tick is the fast PR/CI polling interval. Zero uses DefaultTickInterval.
-	Tick time.Duration
+	Tick       time.Duration
+	StartDelay time.Duration
 	// ReviewInterval is the slower review-thread refresh interval.
 	ReviewInterval time.Duration
 	// Clock supplies timestamps for observations and tests. Nil uses time.Now.
@@ -204,6 +205,8 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// AfterPoll is called after every poll of the loop and must not block. Nil skips it.
+	AfterPoll func()
 	// Telemetry receives aggregated poll and provider request durations and
 	// rate-limit cooldowns. Nil reports nothing.
 	Telemetry ports.EventSink
@@ -272,7 +275,8 @@ type Observer struct {
 	// lifecycle is notified after successful persistence of meaningful changes.
 	lifecycle Lifecycle
 	// tick is the active PR/CI polling cadence.
-	tick time.Duration
+	tick       time.Duration
+	startDelay time.Duration
 	// reviewInterval is the minimum duration between review-thread fetches per PR.
 	reviewInterval time.Duration
 	// unresolvedThreadRecheck is the longest an open PR with a stored unresolved
@@ -304,6 +308,10 @@ type Observer struct {
 	branchStates BranchStateReconciler
 	// forceMu guards forcedReviews, pendingLifecycle, runCtx, stopped, refreshInFlight, refreshPending, and refreshWake.
 	forceMu sync.Mutex
+	// viewers is the login each provider key's credentials act as, from the
+	// poll's identity pass; guarded by viewersMu.
+	viewersMu sync.Mutex
+	viewers   map[string]string
 	// forcedReviews holds PR URLs whose metadata and review threads the next
 	// poll fetches regardless of guards and review cadence. Each request is
 	// consumed by exactly one poll, whatever its outcome.
@@ -328,6 +336,7 @@ type Observer struct {
 	// telemetry.go). Nil reports nothing.
 	telemetry ports.EventSink
 	stats     scmStats
+	afterPoll func()
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -338,6 +347,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		store:                    store,
 		lifecycle:                lifecycle,
 		tick:                     cfg.Tick,
+		startDelay:               cfg.StartDelay,
 		reviewInterval:           cfg.ReviewInterval,
 		clock:                    cfg.Clock,
 		logger:                   cfg.Logger,
@@ -346,6 +356,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
 		telemetry:                cfg.Telemetry,
+		afterPoll:                cfg.AfterPoll,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -395,9 +406,13 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 				o.logger.Error("scm observer: initial credential check failed", "err", err)
 			}
 		})
-		return o.Poll(ctx)
+		err := o.Poll(ctx)
+		if o.afterPoll != nil {
+			o.afterPoll()
+		}
+		return err
 	}
-	pollDone := observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
+	pollDone := observe.StartStaggeredTriggeredPollLoop(ctx, o.tick, o.startDelay, o.trigger, poll, o.logger, "scm observer")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -896,6 +911,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
+	obs.Viewer = o.viewerLogin(obs.Provider, obs.Host)
 	local, err := o.latestLocalPR(writeCtx, subj)
 	if err != nil {
 		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
@@ -911,10 +927,24 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	prepared := o.prepareForPersistence(obs, local, opts, now)
 	if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
+		open := !prepared.PR.Merged && !prepared.PR.Closed
+		// Details can arrive a poll after the change that moved the PR (a
+		// failed details read), carrying a conversation comment to relay. A
+		// failed relay stays pending, since later polls carry no details.
+		relay := open && o.hasPendingLifecycle(local)
 		if prepared.PR.Details != nil {
 			pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 			if err := o.store.WriteSCMObservation(writeCtx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+				return dispatchIncomplete
+			}
+			relay = relay || open
+		}
+		if relay && o.lifecycle != nil {
+			if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
+				prURL := firstNonEmpty(local.URL, prepared.PR.URL)
+				o.markPendingLifecycle(prURL)
+				o.logger.Warn("scm observer: lifecycle after PR details failed", "session", subj.session.ID, "pr", prURL, "err", err)
 				return dispatchIncomplete
 			}
 		}
@@ -969,6 +999,25 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
 	return dispatchApplied
+}
+
+// rememberViewer records the login provider key ik's credentials act as.
+func (o *Observer) rememberViewer(ik, login string) {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	if o.viewers == nil {
+		o.viewers = map[string]string{}
+	}
+	o.viewers[ik] = login
+}
+
+// viewerLogin is the login the SCM credentials act as for provider and host,
+// as the last identity pass resolved it, so the lifecycle can tell the
+// agent's own comments apart; empty if unknown.
+func (o *Observer) viewerLogin(provider, host string) string {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	return o.viewers[identityKey(provider, host)]
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.
@@ -1374,15 +1423,13 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		if branch == "" {
 			continue
 		}
-		if sess.ProjectID == "" && sess.BotID != "" {
-			botRepos, err := o.botSCMSessionRepos(ctx, sess, branch)
+		if sess.ProjectID == "" {
+			// A standalone session has no project repo to discover new PRs in,
+			// but PRs it already tracks (a preserved bot worker's, say) keep
+			// refreshing from the repo each one records.
+			repos, err := o.trackedPRRepos(ctx, sess)
 			if err != nil {
 				return nil, nil, err
-			}
-			sessionRepos = append(sessionRepos, botRepos...)
-			repos := make([]ports.SCMRepo, 0, len(botRepos))
-			for _, sr := range botRepos {
-				repos = append(repos, sr.repo)
 			}
 			if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
 				return nil, nil, err
@@ -1462,52 +1509,23 @@ func (o *Observer) addTrackedSubjects(ctx context.Context, out map[string]*subje
 	return nil
 }
 
-// botRepoStore is the optional bot read boundary. A store without bot
-// persistence has no bot sessions to observe.
-type botRepoStore interface {
-	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
-	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
-}
-
-// botSCMSessionRepos are the repos a bot's worker opens PRs in: the bot repos
-// it was started on, each with its clone's other remotes, so its PRs are
-// found by branch and refreshed like a project worker's. A bot session has
-// no project; its repos come from the bot.
-func (o *Observer) botSCMSessionRepos(ctx context.Context, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
-	bots, ok := o.store.(botRepoStore)
-	if !ok || sess.Kind == domain.KindBot {
-		return nil, nil
-	}
-	used, err := bots.ListSessionBotRepoIDs(ctx, sess.ID)
-	if err != nil || len(used) == 0 {
-		return nil, err
-	}
-	all, err := bots.ListBotRepos(ctx, sess.BotID)
+// trackedPRRepos are the repos of the PRs a session tracks that record their
+// own provider, host and repo.
+func (o *Observer) trackedPRRepos(ctx context.Context, sess domain.SessionRecord) ([]ports.SCMRepo, error) {
+	prs, err := o.store.ListPRsBySession(ctx, sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[domain.BotRepoID]domain.BotRepo, len(all))
-	for _, repo := range all {
-		byID[repo.ID] = repo
-	}
-	var checkouts [][]ports.SCMRepo
-	for _, id := range used {
-		repo, ok := byID[id]
-		if !ok {
+	var repos []ports.SCMRepo
+	for _, pr := range o.sessionTrackedPRs(sess, prs) {
+		if pr.Provider == "" || pr.Host == "" || pr.Repo == "" {
 			continue
 		}
-		originURL := strings.TrimSpace(repo.OriginURL)
-		if originURL == "" && repo.Path != "" {
-			originURL = resolveGitOriginURL(repo.Path)
+		if repo, ok := repoForTrackedPR(pr, nil); ok {
+			repos = append(repos, repo)
 		}
-		origin, ok := o.provider.ParseRepository(originURL)
-		if !ok {
-			o.logger.Debug("scm observer: bot repo has no supported SCM origin", "bot", sess.BotID, "repo", repo.Name)
-			continue
-		}
-		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: repo.Path}, origin))
 	}
-	return checkoutSessionRepos(sess, branch, false, checkouts...), nil
+	return repos, nil
 }
 
 // The stored origin remains usable when the checkout is temporarily unavailable.
@@ -1881,34 +1899,49 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				continue
 			}
 			known := domain.PullRequest{
-				URL:          firstNonEmpty(pr.URL, pr.HTMLURL),
-				SessionID:    sr.session.ID,
-				Number:       pr.Number,
-				Draft:        pr.Draft,
-				SourceBranch: pr.SourceBranch,
-				TargetBranch: pr.TargetBranch,
-				HeadSHA:      pr.HeadSHA,
-				Author:       strings.TrimSpace(pr.Author),
-				Provider:     repo.Provider,
-				Host:         repo.Host,
-				Repo:         repoFullName(repo),
-				ProviderID:   pr.ProviderID,
-				UpdatedAt:    now,
+				URL:               firstNonEmpty(pr.URL, pr.HTMLURL),
+				HTMLURL:           firstNonEmpty(pr.HTMLURL, pr.URL),
+				SessionID:         sr.session.ID,
+				Number:            pr.Number,
+				Title:             pr.Title,
+				Draft:             pr.Draft,
+				SourceBranch:      pr.SourceBranch,
+				TargetBranch:      pr.TargetBranch,
+				HeadSHA:           pr.HeadSHA,
+				BaseSHA:           pr.BaseSHA,
+				Author:            strings.TrimSpace(pr.Author),
+				AuthorAvatarURL:   pr.AuthorAvatarURL,
+				Provider:          repo.Provider,
+				Host:              repo.Host,
+				Repo:              repoFullName(repo),
+				ProviderID:        pr.ProviderID,
+				ProviderState:     pr.ProviderState,
+				CreatedAtProvider: pr.CreatedAtProvider,
+				UpdatedAtProvider: pr.UpdatedAtProvider,
+				UpdatedAt:         now,
 			}
-			// The open baseline below would overwrite a stored PR's final state.
-			if pr.Merged || pr.Closed {
-				row, stored, err := o.store.FindPR(ctx, known)
-				if err != nil {
-					o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
-					if markRepoFailed != nil {
-						markRepoFailed(repo)
+			row, stored, err := o.store.FindPR(ctx, known)
+			if err != nil {
+				o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
+				if markRepoFailed != nil {
+					markRepoFailed(repo)
+				}
+				continue
+			}
+			if stored {
+				reopened := pr.Merged && row.Closed && row.SessionID == sr.session.ID
+				if ((!pr.Merged && !pr.Closed) || reopened) && row.SessionID == sr.session.ID {
+					key := keyForTrackedPR(row, repo)
+					listedPRs[key] = true
+					subjects[key] = &subject{
+						session: sr.session,
+						repo:    repo,
+						branch:  sr.branch,
+						known:   row,
+						hasPR:   true,
 					}
 				}
-				// Reopened and merged since the last poll: track it again, as a reopen would.
-				reopened := row.Closed && pr.Merged && row.SessionID == sr.session.ID
-				if err != nil || (stored && !reopened) {
-					continue
-				}
+				continue
 			}
 			// Persist the discovered PR as an open baseline row immediately, before
 			// the refresh/lifecycle pass runs. A session can own several PRs, and a
@@ -1956,6 +1989,9 @@ func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []session
 			continue
 		}
 		id.Login = strings.TrimSpace(id.Login)
+		if id.Login != "" {
+			o.rememberViewer(ik, id.Login)
+		}
 		if !id.Human || id.Login == "" {
 			continue
 		}
@@ -2474,7 +2510,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		HeadFromFork:             obs.PR.HeadFromFork,
 		HeadIsDefaultBranch:      obs.PR.HeadIsDefaultBranch,
 		HeadSHA:                  obs.PR.HeadSHA,
-		Title:                    obs.PR.Title,
+		Title:                    firstNonEmpty(obs.PR.Title, local.Title),
 		Additions:                obs.PR.Additions,
 		Deletions:                obs.PR.Deletions,
 		ChangedFiles:             obs.PR.ChangedFiles,
@@ -2991,6 +3027,11 @@ func (o *Observer) inRateLimitCooldown(now time.Time, providerKey string) bool {
 	}
 	delete(o.rateLimitUntil, providerKey)
 	return false
+}
+
+// RateLimited reports whether polling of a provider is held back by its rate limit now.
+func (o *Observer) RateLimited(providerKey string) bool {
+	return o.inRateLimitCooldown(o.clock().UTC(), providerKey)
 }
 
 func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d time.Duration) {

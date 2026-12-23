@@ -108,11 +108,12 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
 	activityStart := make(chan struct{})
-	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, Rechecks: lcm})
+	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, StartDelay: 11 * time.Second, Rechecks: lcm})
 	turnFailurePoller := activityobserver.NewTurnFailureObserver(store, lcm, agents, activityobserver.TurnFailureConfig{
-		Logger:   logger,
-		Wake:     sessionChanges,
-		IdleTick: turnFailureIdleTick,
+		Logger:     logger,
+		Wake:       sessionChanges,
+		IdleTick:   turnFailureIdleTick,
+		StartDelay: 14 * time.Second,
 	})
 	nativeSessionPoller := activityobserver.NewNativeSessionObserver(store, lcm, agents, activityobserver.NativeSessionConfig{DataDir: dataDir, Logger: logger})
 	herdrServer, err := herdr.Start(ctx, dataDir, lcm, logger)
@@ -122,7 +123,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		logger.Warn("fx Herdr listener unavailable", "error", err)
 	}
 	artifactVersions := artifactversions.New(store, dataDir, logger)
-	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
+	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger, StartDelay: 6 * time.Second})
 	return &lifecycleStack{
 		orchestratorTurnEnded: orchestratorTurnEnded,
 		LCM:                   lcm,
@@ -278,7 +279,6 @@ type sessionLifecycle interface {
 	RefreshReposFiles(ctx context.Context) error
 	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
-	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
 	HibernateIdleSubagents(ctx context.Context) error
@@ -299,8 +299,10 @@ type sessionLifecycle interface {
 	SetComputerUseEnabled(enabled func(context.Context) bool)
 	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
+	RefreshOrchestratorPromptsAfterStart(ctx context.Context) error
 	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool))
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
 	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
@@ -312,6 +314,13 @@ type sessionLifecycle interface {
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
+	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
+	// again and asks each to continue; the version refresh sweep drives it.
+	ResumeAfterQuit(ctx context.Context) error
+	// NoteInterruptedWork records the sessions the last run left mid-turn and
+	// the orchestrators it left running, by a quit or a crash, for
+	// ResumeAfterQuit. It runs once at startup, before agents are marked exited.
+	NoteInterruptedWork(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
@@ -407,6 +416,9 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	}
 	scratchWS, err := scratchworkspace.New(scratchworkspace.Options{
 		ManagedRoot: filepath.Join(cfg.DataDir, "worktrees"),
+		// Retired bot sessions became Scratchpad workers and keep their
+		// folders under <data>/bots, so they can still restore.
+		RetiredRoots: []string{filepath.Join(cfg.DataDir, "bots")},
 	})
 	if err != nil {
 		return nil, nil, nil, errors.Errorf("scratch session workspace: %w", err)

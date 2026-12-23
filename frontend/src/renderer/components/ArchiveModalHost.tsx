@@ -7,9 +7,8 @@ import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { isArchivedSession } from "../lib/standalone-archive";
-import { withoutBotSessions } from "../lib/bots";
 import { useUiStore, type ArchiveModalRequest } from "../stores/ui-store";
-import { workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { SessionArchiveModal } from "./SessionArchiveModal";
 
 /**
@@ -31,7 +30,7 @@ export function ArchiveModalHost() {
 
 function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalRequest }) {
 	const navigate = useNavigate();
-	const { hostId, projectId } = request;
+	const { cloudProject, hostId, projectId } = request;
 	const connectedHosts = useConnectedHosts();
 	const connected = !hostId || connectedHosts.includes(hostId);
 	// Enabled and subscribed only while open. This stays mounted after the first
@@ -44,9 +43,12 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	const loading = (hostId ? remote : local).isPending;
 
 	const liveSessions = useMemo(() => {
-		const scoped = projectId ? (workspaces ?? []).filter((workspace) => workspace.id === projectId) : workspaces ?? [];
+		const scoped = projectId
+			? (workspaces ?? []).filter((workspace) => workspace.id === projectId
+				&& (cloudProject === undefined || (workspace.kind === CLOUD_PROJECT_KIND) === cloudProject))
+			: workspaces ?? [];
 		return archivedNewestFirst(scoped);
-	}, [projectId, workspaces]);
+	}, [cloudProject, projectId, workspaces]);
 	// Closing keeps the last list on screen: disabled, the cloud part of the
 	// workspace list can drop out, and the exit animation would show it empty.
 	const shownSessionsRef = useRef(liveSessions);
@@ -72,7 +74,11 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	useEffect(() => {
 		if (!open || !router) return;
 		return router.subscribe("onBeforeNavigate", (event) => {
-			if (event.pathChanged) useUiStore.getState().closeArchive();
+			const previousCloud = new URLSearchParams(event.fromLocation?.searchStr).get("cloud");
+			const nextCloud = new URLSearchParams(event.toLocation?.searchStr).get("cloud");
+			if (event.pathChanged || previousCloud !== nextCloud) {
+				useUiStore.getState().closeArchive();
+			}
 		});
 	}, [open, router]);
 
@@ -110,7 +116,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 
 function archivedNewestFirst(workspaces: WorkspaceSummary[]): WorkspaceSession[] {
 	return workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)))
+		.flatMap((workspace) => workerSessions(workspace.sessions))
 		.filter(isArchivedSession)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
