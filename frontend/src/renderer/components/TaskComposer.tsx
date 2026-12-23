@@ -1747,6 +1747,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// A run the daemon lost (a restart), or a daemon that stopped answering, never ends on its own.
 		// Judged only at a poll, so a hidden window, where polling pauses, never reads as a lost run.
 		if (Math.max(watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt) - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- endWatchedUpdate is rebuilt each render; it only reads refs and setters, so it must not re-run the poll check.
 	}, [watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt, watchedJobs.data, watchedUpdate]);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
