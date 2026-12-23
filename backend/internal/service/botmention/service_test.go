@@ -470,3 +470,21 @@ func TestAnExitedBotIsNotLeftWorking(t *testing.T) {
 		t.Fatalf("notices = %q, want %q", f.chat.replyKeys, want)
 	}
 }
+
+func TestAnOldMentionIsCheckedLessOftenAndThenGivenUp(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	if recent := f.service.RunPending(ctx); recent != 1 {
+		t.Fatalf("recent = %d, want 1", recent)
+	}
+	f.now = f.now.Add(time.Hour)
+	if recent := f.service.RunPending(ctx); recent != 0 || len(f.chat.replies) != 0 {
+		t.Fatalf("recent = %d, replies = %+v, want a slow check and no notice", recent, f.chat.replies)
+	}
+	f.now = f.now.Add(7 * 24 * time.Hour)
+	f.service.RunPending(ctx)
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}

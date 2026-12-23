@@ -24,6 +24,8 @@ const MaxMentions = 5
 const (
 	recheck          = 2 * time.Second
 	idle             = time.Minute
+	quickRecheckFor  = 10 * time.Minute
+	maxPending       = 7 * 24 * time.Hour
 	deliveryGrace    = time.Minute
 	deliveryTimeout  = 30 * time.Second
 	maxReplyInPrompt = 4000
@@ -311,7 +313,8 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// RunPending looks at every unanswered mention and returns how many there were.
+// RunPending looks at every unanswered mention and returns how many are recent
+// enough to look at again soon.
 func (s *Service) RunPending(ctx context.Context) int {
 	pending, err := s.store.PendingBotMentions(ctx)
 	if err != nil {
@@ -320,12 +323,16 @@ func (s *Service) RunPending(ctx context.Context) int {
 		}
 		return 1
 	}
+	recent := 0
 	for _, mention := range pending {
+		if s.now().Sub(mention.CreatedAt) < quickRecheckFor {
+			recent++
+		}
 		if err := s.check(ctx, mention); err != nil && ctx.Err() == nil {
 			s.log.Warn("bot mentions: check", "session", mention.TargetSessionID, "error", err)
 		}
 	}
-	return len(pending)
+	return recent
 }
 
 func (s *Service) check(ctx context.Context, m domain.BotMention) error {
@@ -375,6 +382,9 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 	exited := session.Activity.State == domain.ActivityExited && s.now().Sub(session.Activity.LastActivityAt) >= deliveryGrace
 	if !running || exited {
 		return s.fail(ctx, m, m.TargetName+" stopped running before it answered.")
+	}
+	if s.now().Sub(m.CreatedAt) >= maxPending {
+		return s.fail(ctx, m, m.TargetName+" has not answered in a week, so this chat stopped waiting. Open its chat to see where it is.")
 	}
 	needsInput := session.Activity.State.NeedsInput()
 	if needsInput == m.NeedsInputTold {
