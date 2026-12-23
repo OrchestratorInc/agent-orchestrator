@@ -885,7 +885,7 @@ func scriptArg(words []*syntax.Word) (string, bool) {
 // are refused, only ASCII with tabs and newlines is read, and cp and mkdir are
 // refused because PowerShell rebinds them to other commands.
 func powerShellScript(script string) bool {
-	if strings.ContainsAny(script, "`@{}\"\\") {
+	if strings.ContainsAny(script, "`@{}\"\\%") {
 		return false
 	}
 	for _, r := range script {

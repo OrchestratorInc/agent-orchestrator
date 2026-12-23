@@ -255,6 +255,7 @@ func TestWindowsShellWrappers(t *testing.T) {
 		"pwsh -Command 'echo \u2018a\u2019; Set-Content C:/repo/marker bypass; #\u2019'",
 		`pwsh -Command 'cp C:/repo/main.go -L C:/path/to/artifacts/payload'`,
 		`pwsh -Command 'mkdir C:/path/to/artifacts/a,C:/repo/new'`,
+		`pwsh -Command 'rg --% foo ; echo --pre C:/path/to/artifacts/pre.cmd f.txt'`,
 		`"` + filepath.Join(t.TempDir(), "appdata", "local", "microsoft", "windowsapps", "pwsh.exe") + `" -Command 'ls'`,
 	}
 	for _, command := range allowed {
