@@ -15,7 +15,7 @@ func adoptSource(t *testing.T, st *fakeStore) string {
 	dir := t.TempDir()
 	st.sessions["mer-0"] = domain.SessionRecord{
 		ID: "mer-0", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
-		Mode: domain.SessionModeChat,
+		Mode:     domain.SessionModeChat,
 		Metadata: domain.SessionMetadata{WorkspacePath: dir, Branch: "feature/source", DiffBaseSHA: "abc"},
 	}
 	return dir
