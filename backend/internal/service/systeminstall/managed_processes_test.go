@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
@@ -60,10 +61,10 @@ func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
 		text := "1 /usr/local/bin/ao\n"
 		if argv[0] == "ps" && alive {
-			text = "/opt/homebrew/Cellar/kimi-code/1.2.0/bin/kimi --provider-hub\n"
+			text = filepath.ToSlash(testenv.AbsPath("/opt/homebrew/Cellar/kimi-code")) + "/1.2.0/bin/kimi --provider-hub\n"
 		}
 		if len(argv) > 1 && argv[1] == "--cellar" {
-			text = "/opt/homebrew/Cellar/kimi-code\n"
+			text = testenv.AbsPath("/opt/homebrew/Cellar/kimi-code") + "\n"
 		}
 		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
 			text = "123 " + text
@@ -96,7 +97,8 @@ func TestManagedProcessReferencesRespectReleaseBoundaries(t *testing.T) {
 		{"mutable launcher", "node " + filepath.Join(s.managedRoot, "bin", "codex"), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := s.managedReleaseHasProcess(managedProcessSnapshot{commands: []string{tt.command}}, TargetCodex, record, "v1")
+			// A process list prints forward slashes whatever the host is.
+			got := s.managedReleaseHasProcess(managedProcessSnapshot{commands: []string{filepath.ToSlash(tt.command)}}, TargetCodex, record, "v1")
 			if got != tt.want {
 				t.Fatalf("release referenced=%v want %v", got, tt.want)
 			}
