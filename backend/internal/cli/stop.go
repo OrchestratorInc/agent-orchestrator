@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +20,7 @@ const defaultStopTimeout = 10 * time.Second
 
 type stopOptions struct {
 	timeout time.Duration
+	force   bool
 	json    bool
 }
 
@@ -41,6 +46,7 @@ func newStopCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultStopTimeout, "How long to wait for daemon shutdown")
+	cmd.Flags().BoolVarP(&opts.force, "force", "f", false, "Force stop even when worker sessions are active, terminating their process trees")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -70,8 +76,8 @@ func (c *commandContext) stopDaemon(ctx context.Context, opts stopOptions) (daem
 		return daemonStatus{}, fmt.Errorf("daemon pid %d is alive but ownership could not be verified", st.PID)
 	}
 
-	if err := c.requestShutdown(ctx, st.Port); err != nil {
-		return daemonStatus{}, fmt.Errorf("request daemon shutdown: %w", err)
+	if err := c.requestShutdown(ctx, st.Port, opts.force); err != nil {
+		return daemonStatus{}, err
 	}
 	// inspectDaemon verified this daemon either by its PID or, when the PID is
 	// hidden from this process (see probeOwnedDaemon), over loopback only.
@@ -122,27 +128,50 @@ func (c *commandContext) waitForHiddenStopped(ctx context.Context, pid int, runF
 	}
 }
 
-func (c *commandContext) requestShutdown(ctx context.Context, port int) error {
+func (c *commandContext) requestShutdown(ctx context.Context, port int, force bool) error {
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, fmt.Sprintf("http://%s:%d/shutdown", config.LoopbackHost, port), http.NoBody)
+	payload, err := json.Marshal(struct {
+		CheckActiveWorkers bool `json:"checkActiveWorkers"`
+		Force              bool `json:"force"`
+	}{
+		CheckActiveWorkers: true,
+		Force:              force,
+	})
 	if err != nil {
 		return err
 	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, fmt.Sprintf("http://%s:%d/shutdown", config.LoopbackHost, port), bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
 	if err := identifyCaller(req); err != nil {
 		return err
 	}
 	resp, err := c.deps.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("request daemon shutdown: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
 		return exitError{code: exitRefused, err: fmt.Errorf("the daemon refused to stop for this caller (HTTP %d)", resp.StatusCode)}
 	}
+	if resp.StatusCode == http.StatusConflict {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		var env struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &env) == nil && strings.TrimSpace(env.Error.Message) != "" {
+			return fmt.Errorf("%s", strings.TrimSpace(env.Error.Message))
+		}
+		return fmt.Errorf("request daemon shutdown: HTTP %d", resp.StatusCode)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return fmt.Errorf("request daemon shutdown: HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
