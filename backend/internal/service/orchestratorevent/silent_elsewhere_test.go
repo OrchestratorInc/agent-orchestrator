@@ -16,7 +16,7 @@ func newWorkerForStudio(t *testing.T, mode domain.OrchestratorMode) (*remoteRig,
 	t.Helper()
 	r := newRemoteRig(t)
 	r.mode = mode
-	r.h.AddAnyModeTickHook(NewSilentElsewhere(r.store, r.places, r.coordinator.Exclusive))
+	r.h.AddAnyModeTickHook(NewSilentElsewhere(r.store, rigPlaces{r.places, r}, r.coordinator.Exclusive))
 	r.reports = reportsvc.New(reportsvc.Deps{Store: r.store, Now: func() time.Time { return r.now }, OnCreated: New(Deps{Sink: r.filter.Handle, Mode: r.h.mode}).ReportCreated,
 		Serialize: r.coordinator.Exclusive, OrchestratorElsewhere: r.places.OrchestratorElsewhere})
 	worker := r.session(domain.KindWorker)
@@ -69,7 +69,7 @@ func TestSilentStopIsNotedForAnOrchestratorElsewhere(t *testing.T) {
 			r.report(worker, domain.ReportBlocked, "Need a key")
 			r.afterGather()
 			r.wantWakes(0, "the orchestrator here is not the worker's")
-			if got := r.o.status(r.ctx, "proj"); !strings.Contains(got, "(reports to the orchestrator on Studio, not to you)") {
+			if got := r.o.status(r.ctx, "proj"); !strings.Contains(got, `(reports to "Boss" on Studio, not to you)`) {
 				t.Errorf("status = %s", got)
 			}
 			followUps := r.followUps()
@@ -78,6 +78,34 @@ func TestSilentStopIsNotedForAnOrchestratorElsewhere(t *testing.T) {
 				t.Errorf("a watch on it: %v", err)
 			}
 		})
+	}
+}
+
+func TestStatusNamesWhoAWorkerStartedFromCloudReportsTo(t *testing.T) {
+	r, _ := newWorkerForStudio(t, domain.OrchestratorModeV2)
+	worker := r.session(domain.KindWorker)
+	rec, _, _ := r.store.GetSession(r.ctx, worker)
+	rec.DisplayName, rec.StartedByUser, rec.CloudOrigin = "For Cloud", true, &domain.CloudOrigin{SessionID: "lead"}
+	other := rec
+	other.DisplayName, other.CloudOrigin = "Mine", nil
+	if _, err := r.store.CreateSession(r.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.CreateSession(r.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	r.sync(domain.SessionCard{ID: "lead", Kind: domain.KindOrchestrator, Title: "Cloud lead", Status: "idle", Place: domain.PlaceCloud})
+	status := map[string]string{}
+	for _, line := range strings.Split(r.o.status(r.ctx, "proj"), "\n") {
+		if name, rest, ok := strings.Cut(strings.TrimPrefix(line, "- ["), "]"); ok {
+			_, status[name], _ = strings.Cut(rest, ") ")
+		}
+	}
+	if got, want := status["For Cloud"], `(reports to "Cloud lead" in Cloud, not to you): idle`; got != want {
+		t.Errorf("status = %q, want %q", got, want)
+	}
+	if got, want := status["Mine"], "(started by the user): idle"; got != want {
+		t.Errorf("status = %q, want %q", got, want)
 	}
 }
 
@@ -129,6 +157,28 @@ func TestSilentStopElsewhereSkipsExpectedQuiet(t *testing.T) {
 	}
 }
 
+func TestASilentNoteWaitsUntilTheLastReportWasFetched(t *testing.T) {
+	r, worker := newWorkerForStudio(t, domain.OrchestratorModeV2)
+	r.tick(r.h)
+	r.turn(worker, r.now, r.now.Add(time.Minute))
+	r.now = r.now.Add(time.Minute)
+	r.report(worker, domain.ReportDone, "merged")
+	if _, err := r.store.RecordSessionLatestUserPrompt(r.ctx, worker, "go on", r.now); err != nil {
+		t.Fatal(err)
+	}
+	r.unfetched = true
+	r.turn(worker, r.now.Add(time.Second), r.now.Add(time.Minute))
+	r.pass(30 * time.Minute)
+	if got := r.silentReports(worker); len(got) != 0 {
+		t.Fatalf("noted over a report that Studio never saw: %+v", got)
+	}
+	r.unfetched = false
+	r.pass(time.Minute)
+	if got := r.silentReports(worker); len(got) != 1 {
+		t.Fatalf("silent reports = %+v, want one once Studio has the report", got)
+	}
+}
+
 func TestAnOrchestratorThatEndedElsewhereLeavesTheWorkerToThisOne(t *testing.T) {
 	r, worker := newWorkerForStudio(t, domain.OrchestratorModeV2)
 	r.sync(domain.SessionCard{ID: "web-1", Kind: domain.KindOrchestrator, Title: "Boss", Status: "terminated", Ended: true, Place: "h_studio"})
@@ -149,10 +199,11 @@ func TestTheOrchestratorHereTakesOverAnOpenQuestion(t *testing.T) {
 		wakes int
 	}{
 		"unlinked here":         {gone: unlink, wakes: 1},
+		"a result":              {gone: unlink, after: func(r *remoteRig, id domain.SessionID) { r.report(id, domain.ReportDone, "Need a key: merged") }, wakes: 1},
 		"unlinked there":        {gone: func(r *remoteRig) { r.drop("h_studio", "web-1") }, wakes: 1},
 		"nothing changed":       {gone: func(*remoteRig) {}},
 		"answered since":        {gone: unlink, after: func(r *remoteRig, id domain.SessionID) { r.turn(id, r.now, r.now.Add(time.Second)) }},
-		"a later report counts": {gone: unlink, after: func(r *remoteRig, id domain.SessionID) { r.report(id, domain.ReportDone, "merged") }},
+		"a later report counts": {gone: unlink, after: func(r *remoteRig, id domain.SessionID) { r.report(id, domain.ReportCheckpoint, "found it") }},
 		"ended": {gone: unlink, after: func(r *remoteRig, id domain.SessionID) {
 			rec, _, _ := r.store.GetSession(r.ctx, id)
 			rec.IsTerminated = true
@@ -186,6 +237,37 @@ func TestTheOrchestratorHereTakesOverAnOpenQuestion(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestAReportStaysWithItsOrchestratorWhileNoneRunsHere(t *testing.T) {
+	r, worker := newWorkerForStudio(t, domain.OrchestratorModeV2)
+	router := New(Deps{Mode: r.h.mode, Sink: r.filter.Handle})
+	r.h.AddAnyModeTickHook(NewTakeOver(r.store, r.places, r.coordinator.Exclusive, router.ReportCreated))
+	report := r.report(worker, domain.ReportBlocked, "Need a key")
+	here, there := r.orchestratorID(), r.cards[domain.SessionRef{Place: "h_studio", SessionID: "web-1"}]
+	runsHere := func(runs bool) {
+		t.Helper()
+		rec, _, _ := r.store.GetSession(r.ctx, here)
+		rec.IsTerminated = !runs
+		if err := r.store.UpdateSession(r.ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(state domain.ReportDeliveryState, when string) {
+		t.Helper()
+		r.tick(r.h)
+		if got := r.get(report.ID).DeliveryState; got != state {
+			t.Fatalf("%s the report is %s, want %s", when, got, state)
+		}
+	}
+	runsHere(false)
+	r.drop("h_studio", "web-1")
+	want(domain.ReportAbandoned, "with no orchestrator anywhere")
+	r.sync(there)
+	runsHere(true)
+	want(domain.ReportAbandoned, "with the one on Studio back first")
+	r.drop("h_studio", "web-1")
+	want(domain.ReportPending, "with only the one here")
 }
 
 func TestSleepDoesNotMakeWorkersSilent(t *testing.T) {

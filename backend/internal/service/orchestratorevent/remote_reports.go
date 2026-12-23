@@ -19,6 +19,8 @@ type LinkedProjects interface {
 	ReportHandled(ctx context.Context, project domain.ProjectID, session domain.RemoteSession) error
 	// OrchestratorElsewhere returns the orchestrator in another place that a worker here reports to, or nil.
 	OrchestratorElsewhere(ctx context.Context, worker domain.SessionRecord) (*domain.RemoteSession, error)
+	// ReportFetched says that place has the latest report of a session here.
+	ReportFetched(ctx context.Context, session domain.SessionRecord, report, place string) (bool, error)
 	ProjectChanged(project domain.ProjectID)
 }
 
@@ -169,8 +171,8 @@ func (r *RemoteReports) wakes(ctx context.Context, project domain.ProjectRecord,
 			return false, err
 		}
 		for _, rec := range here {
-			if workingHere(rec) {
-				return false, nil
+			if busy, err := busyHere(ctx, r.remote, rec); err != nil || busy {
+				return false, err
 			}
 		}
 		return true, nil
@@ -182,6 +184,16 @@ func (r *RemoteReports) wakes(ctx context.Context, project domain.ProjectRecord,
 func workingHere(rec domain.SessionRecord) bool {
 	return rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation && rec.RequestedOutput != domain.RequestedOutputRoutine &&
 		(rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning())
+}
+
+// busyHere reports a worker at work that the orchestrator here waits for: not
+// one that reports to an orchestrator in another place.
+func busyHere(ctx context.Context, linked LinkedProjects, rec domain.SessionRecord) (bool, error) {
+	if linked == nil || !workingHere(rec) {
+		return workingHere(rec), nil
+	}
+	orchestrator, err := linked.OrchestratorElsewhere(ctx, rec)
+	return err == nil && orchestrator == nil, err
 }
 
 // DueEventSources lists the due events of several sources.

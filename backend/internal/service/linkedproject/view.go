@@ -200,9 +200,40 @@ func (s *Service) markOldReports(ctx context.Context, link domain.ProjectLink, c
 	return nil
 }
 
+// keepUnheard puts a report that the orchestrator here has not heard back in
+// place of a later note that its worker went silent. The note comes with the
+// next list, so kept asks for one.
+func (s *Service) keepUnheard(ctx context.Context, link domain.ProjectLink, cards []domain.SessionCard) (kept bool, err error) {
+	if !slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
+		return card.LastReport != nil && card.LastReport.State == string(domain.ReportSilent)
+	}) {
+		return false, nil
+	}
+	before, err := s.remoteSessions(ctx, link)
+	if err != nil {
+		return false, err
+	}
+	for i, card := range cards {
+		if card.LastReport == nil || card.LastReport.State != string(domain.ReportSilent) {
+			continue
+		}
+		for _, old := range before {
+			if old.Place != card.Place || old.ID != card.ID || !old.ReportsHere || old.NewReport() == nil {
+				continue
+			}
+			switch domain.ReportState(old.LastReport.State) {
+			case domain.ReportDone, domain.ReportNeedsInput, domain.ReportStuck, domain.ReportBlocked:
+				cards[i].LastReport, kept = old.LastReport, true
+			}
+		}
+	}
+	return kept, nil
+}
+
 // parent is the session that a worker here reports to. orchestrator is the
 // project's running one here: it hears of every worker that has no other parent
-// and that the user did not start themselves.
+// and that the user did not start themselves, also when the worker that started
+// this one moved away.
 func (s *Service) parent(ctx context.Context, rec domain.SessionRecord, orchestrator domain.SessionID, elsewhere []domain.SessionCard) (*domain.SessionRef, error) {
 	if rec.ParentSessionID != "" {
 		parent, found, err := s.d.Store.GetSession(ctx, rec.ParentSessionID)
@@ -211,7 +242,9 @@ func (s *Service) parent(ctx context.Context, rec domain.SessionRecord, orchestr
 		}
 		if found {
 			at, err := s.whereNow(ctx, parent)
-			return &at, err
+			if err != nil || at.Place == s.d.HostID || parent.Kind == domain.KindOrchestrator {
+				return &at, err
+			}
 		}
 	}
 	if rec.CloudOrigin != nil && rec.CloudOrigin.SessionID != "" {

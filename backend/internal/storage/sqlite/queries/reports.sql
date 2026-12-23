@@ -250,11 +250,13 @@ UPDATE reports SET wake_key = sqlc.arg(wake_key)
 WHERE id IN (sqlc.slice(ids));
 
 -- name: ListRetainableReportIDs :many
+-- Delivered reports, and those left to an orchestrator in another place.
 SELECT id FROM reports
-WHERE project_id = sqlc.arg(project_id) AND created_at < sqlc.arg(cutoff) AND delivery_state = 'acknowledged'
+WHERE project_id = sqlc.arg(project_id) AND created_at < sqlc.arg(cutoff)
+  AND (delivery_state = 'acknowledged' OR (delivery_state = 'abandoned' AND target_session_id = ''))
 ORDER BY created_at, id
 LIMIT sqlc.arg(row_limit);
 
 -- name: DeleteReportsByIDs :execrows
 DELETE FROM reports
-WHERE delivery_state = 'acknowledged' AND id IN (sqlc.slice(ids));
+WHERE (delivery_state = 'acknowledged' OR (delivery_state = 'abandoned' AND target_session_id = '')) AND id IN (sqlc.slice(ids));

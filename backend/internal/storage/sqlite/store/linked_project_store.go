@@ -192,12 +192,12 @@ func (s *Store) HasQueuedTurn(ctx context.Context, id domain.SessionID) (bool, e
 	return queued, nil
 }
 
-// ListQuestionsLeftElsewhere lists the reports of running workers that ask for
-// an answer and were left to an orchestrator in another place.
-func (s *Store) ListQuestionsLeftElsewhere(ctx context.Context) ([]domain.ReportRecord, error) {
-	rows, err := s.qr.ListQuestionsLeftElsewhere(ctx)
+// ListReportsLeftElsewhere lists the questions and results of running workers
+// that were left to an orchestrator in another place.
+func (s *Store) ListReportsLeftElsewhere(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListReportsLeftElsewhere(ctx)
 	if err != nil {
-		return nil, errors.Errorf("list questions left to other places: %w", err)
+		return nil, errors.Errorf("list reports left to other places: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }

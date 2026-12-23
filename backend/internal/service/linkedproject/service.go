@@ -67,6 +67,7 @@ type Deps struct {
 type Service struct {
 	d       Deps
 	linked  atomic.Pointer[map[domain.ProjectID]bool]
+	sent    atomic.Pointer[map[domain.ProjectID]sentReports]
 	nudged  chan struct{}
 	changed chan struct{}
 	// handled holds the messages to acknowledge. Only the sync loop uses it.

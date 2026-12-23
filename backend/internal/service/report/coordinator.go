@@ -102,6 +102,8 @@ type Coordinator struct {
 	started  time.Time
 	events   DueEventSource
 	composer WakeComposer
+	// elsewhere is nil without linked projects.
+	elsewhere func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)
 }
 
 // DueEvent is a scheduled wake, such as a follow-up timer, that is due and goes out with the next message.
@@ -179,6 +181,21 @@ func (c *Coordinator) wakeDelivered(ctx context.Context, w Wake, ok bool, target
 // DueEventSource lists a project's scheduled wakes that are due at a time.
 type DueEventSource interface {
 	DueEvents(ctx context.Context, projectID domain.ProjectID, at time.Time) ([]DueEvent, error)
+}
+
+// SetReportsElsewhere tells which workers here report to an orchestrator in another place; no lane waits for those.
+func (c *Coordinator) SetReportsElsewhere(orchestrator func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.elsewhere = orchestrator
+}
+
+func (c *Coordinator) reportsElsewhere(ctx context.Context, worker domain.SessionRecord) (bool, error) {
+	if c.elsewhere == nil || worker.Kind != domain.KindWorker {
+		return false, nil
+	}
+	orchestrator, err := c.elsewhere(ctx, worker)
+	return orchestrator != nil, err
 }
 
 // SetEventSource makes every message to a project's orchestrator carry the wakes due by then.
@@ -586,7 +603,9 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, lane domain.ReportLane, 
 		}
 		if !rec.IsTerminated && (rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
 			if !reporters[rec.ID] {
-				return time.Time{}, false, nil
+				if away, err := c.reportsElsewhere(ctx, rec); err != nil || !away {
+					return time.Time{}, false, err
+				}
 			}
 			continue
 		}

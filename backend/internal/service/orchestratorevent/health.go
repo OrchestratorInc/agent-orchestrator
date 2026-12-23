@@ -556,13 +556,16 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 		}
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
 	}
+	var errs []error
 	working := map[domain.ProjectID]bool{}
 	for _, rec := range t.sessions {
-		if workingHere(rec) {
-			working[rec.ProjectID] = true
+		if len(byProject[rec.ProjectID]) == 0 || working[rec.ProjectID] {
+			continue
 		}
+		busy, err := busyHere(ctx, h.linked, rec)
+		errs = append(errs, err)
+		working[rec.ProjectID] = busy || err != nil
 	}
-	var errs []error
 	for projectID, done := range byProject {
 		last := done[len(done)-1]
 		if !t.orchestrated[projectID] || t.skip[projectID] || working[projectID] || t.now.Sub(last.CreatedAt) < domain.ReportEarlyFlushDebounce {

@@ -63,6 +63,15 @@ type MoveParents interface {
 // SetMoveParents wires what linked projects know into session moves.
 func (s *Service) SetMoveParents(p MoveParents) { s.moveParents = p }
 
+func (s *Service) keepParentFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession domain.SessionID) {
+	if s.moveParents == nil {
+		return
+	}
+	if err := s.moveParents.MovedFromCloud(ctx, rec, string(cloudSession)); err != nil {
+		s.moveLog().WarnContext(ctx, "move: keep who the session reports to", "session", rec.ID, "err", err)
+	}
+}
+
 // MoveExportInput asks this machine to push a session for a move to AO Cloud.
 type MoveExportInput struct {
 	MoveID      string
@@ -367,6 +376,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		return MoveImportOutcome{}, err
 	} else if found {
 		sess, err := s.toSession(ctx, rec)
+		s.keepParentFromCloud(ctx, rec, m.SourceSessionID)
 		// Only a placement recorded after the spawn counts: a crash or a failed
 		// write in between leaves the source's copy in place.
 		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
@@ -481,11 +491,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		warnings = append(warnings, "The conversation could not be placed here, so the session starts from the handoff note.")
 		incomplete = true
 	}
-	if s.moveParents != nil {
-		if err := s.moveParents.MovedFromCloud(ctx, sess.SessionRecord, string(m.SourceSessionID)); err != nil {
-			s.moveLog().WarnContext(ctx, "move: keep who the session reports to", "session", sess.ID, "err", err)
-		}
-	}
+	s.keepParentFromCloud(ctx, sess.SessionRecord, m.SourceSessionID)
 	out := MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete}
 	// A replay reads this; without it the replay reports the conversation
 	// incomplete, which only keeps the source's copy. So a failed write needs no warning.

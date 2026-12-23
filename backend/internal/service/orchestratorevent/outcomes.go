@@ -267,12 +267,14 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 			continue
 		}
 		line := "- " + statusLink(projectID, rec)
-		if rec.StartedByUser {
+		var orchestrator *domain.RemoteSession
+		if o.d.Linked != nil {
+			orchestrator, _ = o.d.Linked.OrchestratorElsewhere(ctx, rec)
+		}
+		if orchestrator != nil {
+			line += fmt.Sprintf(" (reports to %q %s, not to you)", orchestrator.Title, orchestrator.Where())
+		} else if rec.StartedByUser {
 			line += " (started by the user)"
-		} else if o.d.Linked != nil {
-			if orchestrator, err := o.d.Linked.OrchestratorElsewhere(ctx, rec); err == nil && orchestrator != nil {
-				line += " (reports to the orchestrator " + orchestrator.Where() + ", not to you)"
-			}
 		}
 		line += ": " + activityText(rec)
 		if latest, ok, err := o.d.Store.GetLatestReportBySession(ctx, rec.ID); err == nil && ok {

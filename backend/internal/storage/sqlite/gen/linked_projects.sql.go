@@ -219,64 +219,6 @@ func (q *Queries) ListProjectLinks(ctx context.Context) ([]ProjectLink, error) {
 	return items, nil
 }
 
-const listQuestionsLeftElsewhere = `-- name: ListQuestionsLeftElsewhere :many
-SELECT reports.id, reports.session_id, reports.project_id, reports.state, reports.note, reports.message, reports.created_at, reports.delivery_state, reports.available_at, reports.settlement_deadline, reports.repeat_count, reports.claim_token, reports.claimed_at, reports.delivery_attempts, reports.acknowledged_at, reports.last_error, reports.delivery_batch_id, reports.unacknowledged_attempts, reports.target_session_id, reports.delivered_turn_id, reports.filter_decision, reports.filter_reason, reports.follow_up_id, reports.wake_key FROM reports
-JOIN sessions ON sessions.id = reports.session_id
-WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
-  AND reports.state IN ('needs_input', 'stuck', 'blocked')
-  AND sessions.kind = 'worker' AND sessions.is_terminated = 0
-ORDER BY reports.created_at, reports.id
-`
-
-// Reports of running workers that ask for an answer and were left to an orchestrator in another place.
-func (q *Queries) ListQuestionsLeftElsewhere(ctx context.Context) ([]Report, error) {
-	rows, err := q.db.QueryContext(ctx, listQuestionsLeftElsewhere)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Report{}
-	for rows.Next() {
-		var i Report
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.State,
-			&i.Note,
-			&i.Message,
-			&i.CreatedAt,
-			&i.DeliveryState,
-			&i.AvailableAt,
-			&i.SettlementDeadline,
-			&i.RepeatCount,
-			&i.ClaimToken,
-			&i.ClaimedAt,
-			&i.DeliveryAttempts,
-			&i.AcknowledgedAt,
-			&i.LastError,
-			&i.DeliveryBatchID,
-			&i.UnacknowledgedAttempts,
-			&i.TargetSessionID,
-			&i.DeliveredTurnID,
-			&i.FilterDecision,
-			&i.FilterReason,
-			&i.FollowUpID,
-			&i.WakeKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRemoteSessionCards = `-- name: ListRemoteSessionCards :many
 SELECT card FROM remote_session_cards WHERE project_id = ? ORDER BY position
 `
@@ -326,6 +268,64 @@ func (q *Queries) ListRemoteSessionReports(ctx context.Context, projectID domain
 			&i.Text,
 			&i.ReportedAt,
 			&i.HandledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReportsLeftElsewhere = `-- name: ListReportsLeftElsewhere :many
+SELECT reports.id, reports.session_id, reports.project_id, reports.state, reports.note, reports.message, reports.created_at, reports.delivery_state, reports.available_at, reports.settlement_deadline, reports.repeat_count, reports.claim_token, reports.claimed_at, reports.delivery_attempts, reports.acknowledged_at, reports.last_error, reports.delivery_batch_id, reports.unacknowledged_attempts, reports.target_session_id, reports.delivered_turn_id, reports.filter_decision, reports.filter_reason, reports.follow_up_id, reports.wake_key FROM reports
+JOIN sessions ON sessions.id = reports.session_id
+WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
+  AND reports.state IN ('needs_input', 'stuck', 'blocked', 'done')
+  AND sessions.kind = 'worker' AND sessions.is_terminated = 0
+ORDER BY reports.created_at, reports.id
+`
+
+// Questions and results of running workers that were left to an orchestrator in another place.
+func (q *Queries) ListReportsLeftElsewhere(ctx context.Context) ([]Report, error) {
+	rows, err := q.db.QueryContext(ctx, listReportsLeftElsewhere)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Report{}
+	for rows.Next() {
+		var i Report
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.State,
+			&i.Note,
+			&i.Message,
+			&i.CreatedAt,
+			&i.DeliveryState,
+			&i.AvailableAt,
+			&i.SettlementDeadline,
+			&i.RepeatCount,
+			&i.ClaimToken,
+			&i.ClaimedAt,
+			&i.DeliveryAttempts,
+			&i.AcknowledgedAt,
+			&i.LastError,
+			&i.DeliveryBatchID,
+			&i.UnacknowledgedAttempts,
+			&i.TargetSessionID,
+			&i.DeliveredTurnID,
+			&i.FilterDecision,
+			&i.FilterReason,
+			&i.FollowUpID,
+			&i.WakeKey,
 		); err != nil {
 			return nil, err
 		}

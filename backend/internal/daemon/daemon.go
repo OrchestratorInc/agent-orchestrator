@@ -1136,6 +1136,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	remoteReports := orchestratorevent.NewRemoteReports(store, linkedProjects, reportCoordinator, settingsSvc.OrchestratorMode)
 	reportCoordinator.SetEventSource(orchestratorevent.DueEventSources{wakeFilter, remoteReports})
+	reportCoordinator.SetReportsElsewhere(linkedProjects.OrchestratorElsewhere)
 	reportCreated := func(ctx context.Context, rec domain.ReportRecord) {
 		orchestratorEvents.ReportCreated(ctx, rec)
 		linkedProjects.ProjectChanged(rec.ProjectID)

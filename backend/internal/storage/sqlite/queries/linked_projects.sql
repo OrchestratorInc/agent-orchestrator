@@ -60,12 +60,12 @@ SELECT EXISTS (
     WHERE conversations.current_session_id = ? AND conversation_turns.state = 'queued'
 );
 
--- name: ListQuestionsLeftElsewhere :many
--- Reports of running workers that ask for an answer and were left to an orchestrator in another place.
+-- name: ListReportsLeftElsewhere :many
+-- Questions and results of running workers that were left to an orchestrator in another place.
 SELECT reports.* FROM reports
 JOIN sessions ON sessions.id = reports.session_id
 WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
-  AND reports.state IN ('needs_input', 'stuck', 'blocked')
+  AND reports.state IN ('needs_input', 'stuck', 'blocked', 'done')
   AND sessions.kind = 'worker' AND sessions.is_terminated = 0
 ORDER BY reports.created_at, reports.id;
 

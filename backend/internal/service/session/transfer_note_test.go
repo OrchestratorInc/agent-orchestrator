@@ -237,8 +237,11 @@ func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
 	svc.SetMoveParents(links)
 	manifest := importManifest(tip)
 	manifest.SourceSessionID = "s1"
-	out, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest})
-	if err != nil || links.from != string(out.Session.ID)+" was s1" {
-		t.Fatalf("import = %v, kept %q", err, links.from)
+	for _, attempt := range []string{"import", "its retry"} {
+		links.from = ""
+		out, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest})
+		if err != nil || links.from != string(out.Session.ID)+" was s1" {
+			t.Fatalf("%s = %v, kept %q", attempt, err, links.from)
+		}
 	}
 }

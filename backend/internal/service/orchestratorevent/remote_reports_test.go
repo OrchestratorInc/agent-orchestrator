@@ -21,6 +21,18 @@ type remoteRig struct {
 	link   domain.ProjectLink
 	cards  map[domain.SessionRef]domain.SessionCard
 	order  []domain.SessionRef
+	// unfetched is a report of a worker here that its orchestrator's place has not fetched.
+	unfetched bool
+}
+
+// rigPlaces is places without the exchange that tells what the others fetched.
+type rigPlaces struct {
+	*linkedproject.Service
+	r *remoteRig
+}
+
+func (p rigPlaces) ReportFetched(context.Context, domain.SessionRecord, string, string) (bool, error) {
+	return !p.r.unfetched, nil
 }
 
 func newRemoteRig(t *testing.T) *remoteRig {
@@ -194,6 +206,32 @@ func TestDoneHereWaitsForAWorkerElsewhere(t *testing.T) {
 	cloud.Status = "idle"
 	r.sync(cloud)
 	r.wantWakes(1, "all workers are idle")
+}
+
+func TestNoOrchestratorWaitsForAWorkerOfAnother(t *testing.T) {
+	for name, report := range map[string]func(*remoteRig){
+		"done here": func(r *remoteRig) { r.report(r.session(domain.KindWorker), domain.ReportDone, "merged") },
+		"done elsewhere": func(r *remoteRig) {
+			cloud := r.worker(domain.PlaceCloud, "s1")
+			r.sync(cloud)
+			cloud.Status = "idle"
+			r.sync(r.reported(cloud, domain.ReportDone, "merged"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, busy := newWorkerForStudio(t, domain.OrchestratorModeV2)
+			r.coordinator.SetReportsElsewhere(r.places.OrchestratorElsewhere)
+			r.setDoneReports(domain.DoneReportsLog)
+			own := r.session(domain.KindWorker)
+			r.setActivity(own, domain.ActivityActive)
+			r.setActivity(busy, domain.ActivityActive)
+			report(r)
+			r.now = r.now.Add(domain.ReportEarlyFlushDebounce)
+			r.wantWakes(0, "its own worker is at work")
+			r.setActivity(own, domain.ActivityIdle)
+			r.wantWakes(1, "only a worker of the orchestrator on Studio is at work")
+		})
+	}
 }
 
 func TestPausedOrchestratorKeepsRemoteReports(t *testing.T) {

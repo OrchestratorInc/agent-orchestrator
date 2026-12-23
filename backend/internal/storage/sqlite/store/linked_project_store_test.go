@@ -143,7 +143,7 @@ func TestParentElsewhereAndQueuedMessagesOfASession(t *testing.T) {
 	queued(false)
 }
 
-func TestQuestionsLeftToAnotherPlaceCanBeReopenedOnce(t *testing.T) {
+func TestReportsLeftToAnotherPlace(t *testing.T) {
 	s, ctx := newTestStore(t), context.Background()
 	seedProject(t, s, "web")
 	at := time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
@@ -164,13 +164,21 @@ func TestQuestionsLeftToAnotherPlaceCanBeReopenedOnce(t *testing.T) {
 	}
 	add("open", domain.ReportBlocked, domain.ReportAbandoned, nil)
 	add("done", domain.ReportDone, domain.ReportAbandoned, func(_ *domain.SessionRecord, r *domain.ReportRecord) { r.SettlementDeadline = at })
+	add("checkpoint", domain.ReportCheckpoint, domain.ReportAbandoned, nil)
 	add("waits here", domain.ReportBlocked, domain.ReportPending, nil)
 	add("for a session here", domain.ReportBlocked, domain.ReportAbandoned, func(_ *domain.SessionRecord, r *domain.ReportRecord) { r.TargetSessionID = "web-1" })
 	add("ended", domain.ReportBlocked, domain.ReportAbandoned, func(rec *domain.SessionRecord, _ *domain.ReportRecord) { rec.IsTerminated = true })
 	for _, want := range []bool{true, false} {
-		questions, err := s.ListQuestionsLeftElsewhere(ctx)
-		if err != nil || len(questions) != map[bool]int{true: 1, false: 0}[want] || (want && questions[0].ID != "open") {
-			t.Fatalf("questions = %+v, %v", questions, err)
+		reports, err := s.ListReportsLeftElsewhere(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, report := range reports {
+			got[report.ID] = true
+		}
+		if open := map[string]bool{"done": true, "open": true}; (want && !reflect.DeepEqual(got, open)) || (!want && !reflect.DeepEqual(got, map[string]bool{"done": true})) {
+			t.Fatalf("left to another place = %v", got)
 		}
 		if reopened, err := s.ReopenReport(ctx, "open"); err != nil || reopened != want {
 			t.Fatalf("reopened = %v, %v, want %v", reopened, err, want)
@@ -178,5 +186,12 @@ func TestQuestionsLeftToAnotherPlaceCanBeReopenedOnce(t *testing.T) {
 	}
 	if got, _, err := s.GetReport(ctx, "open"); err != nil || got.DeliveryState != domain.ReportPending {
 		t.Fatalf("report = %+v, %v", got, err)
+	}
+	old, err := s.ListRetainableReportIDs(ctx, "web", at.Add(time.Hour), 10)
+	if want := []string{"checkpoint", "done", "ended"}; err != nil || !reflect.DeepEqual(old, want) {
+		t.Fatalf("old reports to delete = %v, %v, want %v", old, err, want)
+	}
+	if n, err := s.DeleteDeliveredReports(ctx, []string{"done", "open", "for a session here"}); err != nil || n != 1 {
+		t.Fatalf("deleted %d, %v, want only the one left to another place", n, err)
 	}
 }

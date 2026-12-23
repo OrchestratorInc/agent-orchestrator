@@ -83,6 +83,13 @@ func (s *SilentElsewhere) check(ctx context.Context, rec domain.SessionRecord, t
 			failed = err
 			return
 		}
+		if found && latest.State != domain.ReportSilent {
+			// The note takes the place of the last report on the card.
+			if fetched, err := s.linked.ReportFetched(ctx, rec, latest.ID, orchestrator.Place); err != nil || !fetched {
+				failed = err
+				return
+			}
+		}
 		note := ""
 		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			if until := latest.WaitingUntil(); !until.IsZero() && !now.Before(until) {

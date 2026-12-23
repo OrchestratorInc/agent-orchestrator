@@ -811,9 +811,19 @@ func TestCardNamesWhoTheSessionReportsTo(t *testing.T) {
 	ids := []string{}
 	for _, card := range c.projects["P"].computer["h_a"].cards {
 		ids = append(ids, card.ID)
-		if card.ID == child && *card.Parent != (domain.SessionRef{Place: "h_b", SessionID: "site-4"}) {
-			t.Fatalf("parent after its move: %+v", card.Parent)
+		if card.ID == child && *card.Parent != (domain.SessionRef{Place: "h_a", SessionID: orchestrator}) {
+			t.Fatalf("parent once the worker that started it moved: %+v, want the orchestrator here", card.Parent)
 		}
+	}
+	c.link("P", "h_b", "site")
+	c.projects["P"].computer["h_b"].cards = []domain.SessionCard{{ID: "site-1", Kind: domain.KindOrchestrator, Place: "h_b"}}
+	a.mustSync()
+	rec, _, err := a.store.GetSession(context.Background(), domain.SessionID(child))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elsewhere, err := a.OrchestratorElsewhere(context.Background(), rec); err != nil || elsewhere != nil {
+		t.Fatalf("its reports go to %+v, %v, want the orchestrator here", elsewhere, err)
 	}
 	slices.Sort(ids)
 	requireEqual(t, "cards after the move", ids, []string{mine, fromCloud, orchestrator, child})
@@ -1108,6 +1118,111 @@ func TestAWorkerThatStartsToReportHereDoesNotRepeatItsOldReport(t *testing.T) {
 	at.at = at.at.Add(time.Minute)
 	studio.cards[0] = card("site-2", "next", nil)
 	requireEqual(t, "and its next report", news(), []string{"next", "after", "not heard yet"})
+}
+
+func TestASilentNoteWaitsForAReportThatNobodyHeard(t *testing.T) {
+	ctx := context.Background()
+	c, at := newCloud(t)
+	a := c.computer("h_a", "web")
+	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	studio := c.projects["P"].computer["h_b"]
+	seen := at.at
+	studio.LastSyncedAt = &seen
+	a.mustSync()
+	report := func(parent string, state domain.ReportState) {
+		t.Helper()
+		at.at = at.at.Add(time.Minute)
+		studio.cards = []domain.SessionCard{{ID: "site-2", Kind: domain.KindWorker, Place: "h_b", Parent: &domain.SessionRef{Place: "h_a", SessionID: parent},
+			LastReport: &domain.SessionCardReport{ID: string(state), State: string(state), Text: "note", At: at.at}}}
+	}
+	sync := func(want domain.ReportState) domain.RemoteSession {
+		t.Helper()
+		a.mustSync()
+		a.mustSync()
+		sessions, err := a.RemoteSessions(ctx, "web")
+		if err != nil || len(sessions) != 1 || sessions[0].LastReport.State != string(want) {
+			t.Fatalf("sessions %+v, %v, want the report %s", sessions, err, want)
+		}
+		return sessions[0]
+	}
+	for _, state := range []domain.ReportState{domain.ReportDone, domain.ReportBlocked, domain.ReportStuck, domain.ReportNeedsInput} {
+		report(string(boss.ID), state)
+		sync(state)
+		report(string(boss.ID), domain.ReportSilent)
+		if err := a.ReportHandled(ctx, "web", sync(state)); err != nil {
+			t.Fatal(err)
+		}
+		if silent := sync(domain.ReportSilent); silent.NewReport() == nil {
+			t.Fatalf("the note after %s is not news", state)
+		}
+	}
+	report(string(boss.ID), domain.ReportCheckpoint)
+	sync(domain.ReportCheckpoint)
+	report(string(boss.ID), domain.ReportSilent)
+	sync(domain.ReportSilent)
+	report("not from here", domain.ReportDone)
+	sync(domain.ReportDone)
+	report("not from here", domain.ReportSilent)
+	sync(domain.ReportSilent)
+}
+
+func TestAReportIsFetchedOnceItsPlaceSynced(t *testing.T) {
+	ctx := context.Background()
+	c, at := newCloud(t)
+	a, b := c.computer("h_a", "web"), c.computer("h_b", "site")
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	worker := a.session("web", nil)
+	report := func(id string) {
+		t.Helper()
+		if _, err := a.store.CreateReport(ctx, domain.ReportRecord{ID: id, SessionID: worker.ID, ProjectID: "web", State: domain.ReportBlocked, Note: id,
+			CreatedAt: at.at, AvailableAt: at.at, RepeatCount: 1, DeliveryState: domain.ReportPending}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync := func(who *computer) {
+		at.at = at.at.Add(time.Minute)
+		who.mustSync()
+	}
+	want := func(when, id string, cloud, studio bool) {
+		t.Helper()
+		for place, want := range map[string]bool{domain.PlaceCloud: cloud, "h_b": studio, "h_gone": false} {
+			if got, err := a.ReportFetched(ctx, worker, id, place); err != nil || got != want {
+				t.Errorf("%s: fetched by %s = %v, %v, want %v", when, place, got, err, want)
+			}
+		}
+	}
+	report("r1")
+	want("before any sync", "r1", false, false)
+	sync(b)
+	sync(a)
+	want("while Studio is away", "r1", true, false)
+	sync(a)
+	want("while Studio is still away", "r1", true, false)
+	sync(b)
+	want("before this computer knows that Studio was there", "r1", true, false)
+	sync(a)
+	want("once Studio was there", "r1", true, true)
+	at.at = at.at.Add(time.Minute)
+	report("r2")
+	want("before the next one is sent", "r2", false, false)
+	a.cloud.err = errors.New("offline")
+	if _, _, err := a.sync(ctx, false); err == nil {
+		t.Fatal("no error while offline")
+	}
+	want("while offline", "r2", false, false)
+	a.cloud.err = nil
+	sync(a)
+	want("once the next one is sent", "r2", true, false)
+	a.Service = New(a.d)
+	want("after a restart", "r2", false, false)
+	sync(a)
+	want("after its first sync", "r2", true, false)
+	sync(b)
+	sync(a)
+	want("once Studio was there again", "r2", true, true)
 }
 
 func TestTwoAccountsThatLinkedOneProject(t *testing.T) {

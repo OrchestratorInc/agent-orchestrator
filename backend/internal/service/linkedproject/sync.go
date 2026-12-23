@@ -36,7 +36,7 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		if err != nil {
 			return asked, 0, err
 		}
-		request, hashes, err := s.request(ctx, links, missing)
+		request, lists, err := s.request(ctx, links, missing)
 		if err != nil {
 			return asked, 0, err
 		}
@@ -53,7 +53,7 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 			return true, after, err
 		}
 		s.handled = s.handled[len(request.Handled):]
-		if missing, err = s.apply(ctx, links, request, hashes, answer); err != nil {
+		if missing, err = s.apply(ctx, links, request, lists, answer); err != nil {
 			return true, 0, err
 		}
 		retry := s.receive(ctx, answer)
@@ -81,15 +81,11 @@ func news(in SyncInput) bool {
 }
 
 // request names every link and carries the session lists that changed, as many
-// as fit. hashes holds the content of each list in it.
-func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missing map[domain.ProjectID]bool) (in SyncInput, hashes map[domain.ProjectID]string, err error) {
-	type list struct {
-		link  domain.ProjectLink
-		cards []domain.SessionCard
-		hash  string
-	}
-	var changed []list
+// as fit. lists holds the ones AO Cloud has when it accepts the request.
+func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missing map[domain.ProjectID]bool) (in SyncInput, lists map[domain.ProjectID]cardList, err error) {
+	var changed []cardList
 	var unchanged []domain.ProjectLink
+	lists = map[domain.ProjectID]cardList{}
 	for _, link := range links {
 		found, err := s.hasProject(ctx, link.ProjectID)
 		if err != nil {
@@ -104,9 +100,10 @@ func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missi
 			return in, nil, err
 		}
 		if hash := cardsHash(cards); hash != link.SentHash {
-			changed = append(changed, list{link: link, cards: cards, hash: hash})
+			changed = append(changed, cardList{link: link, cards: cards, hash: hash})
 		} else {
 			unchanged = append(unchanged, link)
+			lists[link.ProjectID] = cardList{link: link, cards: cards, hash: hash}
 		}
 	}
 	in = SyncInput{Projects: []ProjectInput{}, Features: []string{featureOnlyIfWalled}, Handled: s.handled[:min(len(s.handled), maxHandled)]}
@@ -127,13 +124,13 @@ func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missi
 		return in, nil, err
 	}
 	room := maxRequestBytes - len(body)
-	hashes = map[domain.ProjectID]string{}
+	sent := 0
 	for i, l := range changed {
 		if first+i >= len(in.Projects) {
 			break
 		}
 		cards, size := fit(l.cards, room)
-		if len(cards) < len(l.cards) && len(hashes) > 0 {
+		if len(cards) < len(l.cards) && sent > 0 {
 			continue
 		}
 		revision := max(l.link.SentRevision+1, s.d.Now().UnixMilli())
@@ -141,10 +138,18 @@ func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missi
 			return in, nil, err
 		}
 		in.Projects[first+i].Revision, in.Projects[first+i].Sessions = revision, &cards
-		hashes[l.link.ProjectID] = l.hash
+		l.cards = cards
+		lists[l.link.ProjectID] = l
 		room -= size
+		sent++
 	}
-	return in, hashes, nil
+	return in, lists, nil
+}
+
+type cardList struct {
+	link  domain.ProjectLink
+	cards []domain.SessionCard
+	hash  string
 }
 
 func projectInput(link domain.ProjectLink) ProjectInput {
@@ -158,7 +163,7 @@ func (s *Service) hasProject(ctx context.Context, id domain.ProjectID) (bool, er
 
 // apply stores an answer and returns the projects it links that this computer
 // does not have.
-func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request SyncInput, hashes map[domain.ProjectID]string, answer SyncAnswer) (map[domain.ProjectID]bool, error) {
+func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request SyncInput, lists map[domain.ProjectID]cardList, answer SyncAnswer) (map[domain.ProjectID]bool, error) {
 	known := make(map[domain.ProjectID]domain.ProjectLink, len(links))
 	for _, link := range links {
 		known[link.ProjectID] = link
@@ -185,7 +190,7 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 			behind[p.LocalProjectID] = true
 		}
 	}
-	missing, linked := map[domain.ProjectID]bool{}, map[domain.ProjectID]bool{}
+	missing, linked, sent := map[domain.ProjectID]bool{}, map[domain.ProjectID]bool{}, map[domain.ProjectID]sentReports{}
 	for _, p := range answer.Projects {
 		if p.Status != linkOK || p.ProjectID != follow[p.LocalProjectID] {
 			continue
@@ -202,13 +207,13 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 		if !ok || link.OrgID != p.OrgID || link.CloudProjectID != p.ProjectID {
 			link = domain.ProjectLink{ProjectID: p.LocalProjectID, OrgID: p.OrgID, CloudProjectID: p.ProjectID, LinkedAt: now}
 		}
-		if hash, sent := hashes[p.LocalProjectID]; sent {
-			link.SentHash = hash
-		}
+		link.Computers, link.SyncedAt = receivedComputers(p.Computers), now
 		if behind[p.LocalProjectID] {
 			link.SentRevision, link.SentHash = max(link.SentRevision, p.Revision), ""
+		} else if list, ok := lists[p.LocalProjectID]; ok {
+			link.SentHash = list.hash
+			sent[p.LocalProjectID] = s.nowSent(p.LocalProjectID, list.cards, link.Computers)
 		}
-		link.Computers, link.SyncedAt = receivedComputers(p.Computers), now
 		link.SyncAfter = answer.syncAfter()
 		if p.Sessions != nil {
 			link.Version = p.Version
@@ -216,6 +221,11 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 		cards := s.receivedCards(p.Sessions)
 		if err := s.markOldReports(ctx, link, cards); err != nil {
 			return nil, err
+		}
+		if kept, err := s.keepUnheard(ctx, link, cards); err != nil {
+			return nil, err
+		} else if kept {
+			link.Version = ""
 		}
 		if err := s.d.Store.SaveProjectLink(ctx, link, cards); err != nil {
 			return nil, err
@@ -238,6 +248,7 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 		}
 	}
 	s.linked.Store(&linked)
+	s.sent.Store(&sent)
 	return missing, nil
 }
 
