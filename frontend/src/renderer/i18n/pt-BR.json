@@ -2867,7 +2867,7 @@
 	"shell.restart": "Reiniciar",
 	"shell.remove": "Remover",
 	"shell.removeProjectBody": "Isso interrompe as sessões ativas e remove o projeto da barra lateral, mas mantém a pasta do repositório e o histórico armazenado em disco.",
-	"shell.removeOrchestratorBody": "Isso interrompe os workers ativos e remove o projeto da barra lateral, mas mantém a pasta do repositório e o histórico armazenado em disco.",
+	"shell.removeOrchestratorBody": "Isso interrompe o orquestrador e seus workers ativos e remove o projeto da barra lateral. A pasta do repositório e o histórico permanecem no disco.",
 	"shell.removeProjectLead": "Isso removerá {{name}} do Orchestrator",
 	"shell.removeProjectOpenPrWarning_one": "Este projeto tem {{count}} pull request aberto. A remoção ocultará esse pull request no Orchestrator, mas não o fechará.",
 	"shell.removeProjectOpenPrWarning_many": "Este projeto tem {{count}} pull requests abertos. A remoção ocultará esses pull requests no Orchestrator, mas não os fechará.",

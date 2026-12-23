@@ -2808,7 +2808,7 @@
 	"shell.restart": "再起動",
 	"shell.remove": "削除",
 	"shell.removeProjectBody": "稼働中のセッションを停止し、サイドバーから削除しますが、リポジトリフォルダーと保存済み履歴はディスクに残ります。",
-	"shell.removeOrchestratorBody": "稼働中のワーカーを停止し、サイドバーから削除しますが、リポジトリフォルダーと保存済み履歴はディスクに残ります。",
+	"shell.removeOrchestratorBody": "オーケストレーターと稼働中のワーカーを停止し、プロジェクトをサイドバーから削除します。リポジトリフォルダーと保存済みの履歴はディスクに残ります。",
 	"shell.removeProjectLead": "{{name}} を Orchestrator から削除します",
 	"shell.removeProjectOpenPrWarning_one": "このプロジェクトには未完了のプルリクエストが {{count}} 件あります。プロジェクトを削除すると Orchestrator では表示されなくなりますが、プルリクエストは閉じられません。",
 	"shell.removeProjectOpenPrWarning_other": "このプロジェクトには未完了のプルリクエストが {{count}} 件あります。プロジェクトを削除すると Orchestrator では表示されなくなりますが、プルリクエストは閉じられません。",

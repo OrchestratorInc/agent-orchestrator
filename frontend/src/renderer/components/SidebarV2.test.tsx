@@ -807,7 +807,7 @@ describe("Sessions and orchestrators", () => {
 		expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
 		await user.click(screen.getByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
-		expect(dialog).toHaveTextContent("stops its live workers");
+		expect(dialog).toHaveTextContent("stops the orchestrator and its live workers");
 		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(remove).not.toHaveBeenCalled();
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
