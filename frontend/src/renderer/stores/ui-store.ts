@@ -319,6 +319,7 @@ export type LoginReturn = {
 export type ArchiveModalRequest = {
 	/** The project it starts scoped to; unset shows every project on the host. */
 	projectId?: string;
+	cloudProject?: boolean;
 	hostId?: string;
 	/** Prefills the search. */
 	query?: string;
@@ -443,7 +444,7 @@ export type UiState = {
 	// every request so a repeat press (even for the same project) still re-fires;
 	// the always-mounted NewTaskNavigator consumes it by opening the new chat
 	// page. Selection still lives in the URL — this is a one-shot action.
-	newTaskRequest: { projectId: string; hostId?: string; report?: boolean; nonce: number } | null;
+	newTaskRequest: { projectId: string; hostId?: string; cloudProject?: boolean; report?: boolean; nonce: number } | null;
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
@@ -617,7 +618,7 @@ export type UiState = {
 	showGlobalToast: (title: string, body?: string, style?: GlobalToast["tone"] | GlobalToast["placement"] | GlobalToastOptions) => void;
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
-	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
 	clearNewTaskRequest: () => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
@@ -1775,7 +1776,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set((state) => {
 			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
-			return { newTaskRequest: { projectId, hostId, report: options?.report, nonce: newTaskRequestNonce } };
+			return { newTaskRequest: { projectId, hostId, cloudProject: options?.cloudProject, report: options?.report, nonce: newTaskRequestNonce } };
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
