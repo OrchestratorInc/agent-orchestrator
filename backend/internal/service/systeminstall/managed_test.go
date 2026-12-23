@@ -1126,8 +1126,15 @@ func TestSessionsStartWhileAManagedUpdateDownloads(t *testing.T) {
 		return install.RunInstall(ctx, command, stdout, stderr)
 	})
 	done := make(chan Job, 1)
-	go func() { done <- f.update(t, "1.2.0") }()
-	<-downloading
+	go func() {
+		defer close(done)
+		done <- f.update(t, "1.2.0")
+	}()
+	select {
+	case <-downloading:
+	case job := <-done:
+		t.Fatalf("update ended before its download: %+v", job)
+	}
 
 	if _, ok := f.s.TryBeginHarnessUseNow(domain.HarnessCodex); ok {
 		t.Fatal("background recovery ran during an update")
