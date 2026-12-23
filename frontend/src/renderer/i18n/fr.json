@@ -5179,7 +5179,7 @@
 	"chat.automation.screenshots_one": "{{count}} capture de référence",
 	"chat.automation.screenshots_other": "{{count}} captures de référence",
 	"chat.automation.steered": "Guidé",
-	"chat.steerFilesUnsupported": "Impossible de guider : l’agent de cette session ne peut pas recevoir de fichiers pendant un tour en cours. Le message reste en file d’attente et s’exécutera ensuite avec ses fichiers.",
+	"chat.steerFilesUnsupported": "Impossible de guider : l’agent de cette session ne peut pas recevoir de fichiers pendant un tour en cours. Le message reste en file d’attente avec ses fichiers.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} commentaire de revue</strong> sur <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_many": "<strong>{{count}} commentaires de revue</strong> sur <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_other": "<strong>{{count}} commentaires de revue</strong> sur <pr>#{{number}}</pr>",

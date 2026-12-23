@@ -5033,7 +5033,7 @@
 	"chat.automation.screenshots_one": "{{count}} Referenz-Screenshot",
 	"chat.automation.screenshots_other": "{{count}} Referenz-Screenshots",
 	"chat.automation.steered": "Gesteuert",
-	"chat.steerFilesUnsupported": "Steuern nicht möglich: Der Agent dieser Sitzung kann in einem laufenden Durchgang keine Dateien annehmen. Die Nachricht bleibt in der Warteschlange und wird als Nächstes mit ihren Dateien ausgeführt.",
+	"chat.steerFilesUnsupported": "Steuern nicht möglich: Der Agent dieser Sitzung kann in einem laufenden Durchgang keine Dateien annehmen. Die Nachricht bleibt mit ihren Dateien in der Warteschlange.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} Review-Kommentar</strong> zu <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_other": "<strong>{{count}} Review-Kommentare</strong> zu <pr>#{{number}}</pr>",
 	"chat.automation.failedChecks_one": "{{count}} Check",

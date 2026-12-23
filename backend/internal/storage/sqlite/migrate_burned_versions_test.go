@@ -375,6 +375,7 @@ var shippedMigrations = map[int64]string{
 	20261222063955221: "20261222063955221_orchestrator_prompt_launches.sql",
 	20261222090000782: "20261222090000782_bot_mentions.sql",
 	20261222174512104: "20261222174512104_cloud_offload.sql",
+	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
 	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 }
 

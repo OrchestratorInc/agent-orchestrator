@@ -5033,7 +5033,7 @@
 	"chat.automation.screenshots_one": "참고 스크린샷 {{count}}개",
 	"chat.automation.screenshots_other": "참고 스크린샷 {{count}}개",
 	"chat.automation.steered": "조종됨",
-	"chat.steerFilesUnsupported": "조종하지 못했습니다. 이 세션의 에이전트는 실행 중인 턴에서 파일을 받을 수 없습니다. 메시지는 대기열에 남아 있으며 다음에 파일과 함께 실행됩니다.",
+	"chat.steerFilesUnsupported": "조종하지 못했습니다. 이 세션의 에이전트는 실행 중인 턴에서 파일을 받을 수 없습니다. 메시지는 파일과 함께 대기열에 남아 있습니다.",
 	"chat.automation.reviewComments_one": "<pr>#{{number}}</pr>에 <strong>리뷰 댓글 {{count}}개</strong>",
 	"chat.automation.reviewComments_other": "<pr>#{{number}}</pr>에 <strong>리뷰 댓글 {{count}}개</strong>",
 	"chat.automation.failedChecks_one": "검사 {{count}}개",

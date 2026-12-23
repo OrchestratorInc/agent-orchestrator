@@ -30,6 +30,11 @@ describe("createCloudDesktopProxy", () => {
 				if (req.url.includes("ses-hang")) {
 					return;
 				}
+				if (req.url.includes("ses-busy")) {
+					res.writeHead(429, { "content-type": "application/json", "retry-after": "30" });
+					res.end(JSON.stringify({ code: "RATE_LIMITED" }));
+					return;
+				}
 				res.writeHead(200, {
 					"content-type": "application/json",
 					"access-control-allow-origin": "https://app.example.test",
@@ -238,6 +243,19 @@ describe("createCloudDesktopProxy", () => {
 				ws.once("error", () => resolve(false));
 			});
 			expect(opened).toBe(true);
+		} finally {
+			await proxy.close();
+		}
+	});
+
+	it("exposes Retry-After to the renderer so a 429 waits as long as Orchestrator Cloud asks", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, { rendererOrigin: "app://renderer" });
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-busy");
+			const res = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: "app://renderer" } });
+			expect(res.status).toBe(429);
+			expect(res.headers.get("retry-after")).toBe("30");
+			expect(res.headers.get("access-control-expose-headers")?.split(",").map((name) => name.trim().toLowerCase())).toContain("retry-after");
 		} finally {
 			await proxy.close();
 		}
