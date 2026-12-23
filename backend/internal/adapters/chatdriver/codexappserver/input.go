@@ -345,25 +345,39 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 		return ports.ChatEvent{}, false
 	}
 	params := codexproto.ToolRequestUserInputParams{ThreadID: cmp.Or(p.ThreadID, c.threadID), TurnID: cmp.Or(p.TurnID, p.Item.ID), ItemID: p.Item.ID}
+	parked := &parkedInput{params: params, custom: make(map[string]string)}
+	properties := make(map[string]any)
+	required := make([]string, 0, len(p.Item.Questions))
 	for index, question := range p.Item.Questions {
-		asked := codexproto.ToolRequestUserInputQuestion{ID: fmt.Sprintf("question_%d", index+1), Question: question.Title}
-		for _, option := range question.Options {
-			asked.Options = append(asked.Options, codexproto.ToolRequestUserInputOption{Label: option})
+		title := strings.TrimSpace(question.Title)
+		if title == "" {
+			return ports.ChatEvent{}, false
 		}
-		if len(asked.Options) > 0 {
-			other := true
-			asked.IsOther = &other
+		id := fmt.Sprintf("question_%d", index)
+		asked := codexproto.ToolRequestUserInputQuestion{ID: id, Question: title}
+		property := map[string]any{"type": "string", "title": title, "description": title}
+		if len(question.Options) > 0 {
+			options := make([]any, 0, len(question.Options))
+			for _, option := range question.Options {
+				asked.Options = append(asked.Options, codexproto.ToolRequestUserInputOption{Label: option})
+				options = append(options, map[string]any{"const": option, "title": option})
+			}
+			property["oneOf"] = options
+			custom := id + "_custom"
+			parked.custom[id] = custom
+			properties[custom] = map[string]any{
+				"type": "string", "title": "Other",
+				"_meta": map[string]any{"_askUserQuestionCustomAnswer": map[string]any{"questionId": id, "isCustomAnswer": true}},
+			}
+		} else {
+			required = append(required, id)
 		}
-		params.Questions = append(params.Questions, asked)
+		properties[id] = property
+		parked.params.Questions = append(parked.params.Questions, asked)
 	}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return ports.ChatEvent{}, false
-	}
-	parked, input, err := parseUserInput(raw)
-	if err != nil {
-		c.log.Warn("showing an unsupported Codex question as text", "item_id", p.Item.ID, "error", err)
-		return ports.ChatEvent{}, false
+	input := ports.ChatInputRequest{
+		Mode: ports.ChatInputModeForm, Message: parked.params.Questions[0].Question,
+		Schema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false},
 	}
 	c.mu.Lock()
 	if c.asyncQuestions == nil {
