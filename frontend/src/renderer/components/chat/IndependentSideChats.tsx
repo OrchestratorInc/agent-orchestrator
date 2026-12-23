@@ -583,6 +583,8 @@ export function useIndependentSideChats(
 	const [loadedFor, setLoadedFor] = useState<string>();
 	const [activeId, setActiveId] = useState<string>();
 	const [visible, setVisible] = useState(false);
+	const visibleRef = useRef(visible);
+	visibleRef.current = visible;
 	const [liveSnapshot, setSnapshot] = useState<Snapshot>();
 	const liveSnapshotRef = useRef(liveSnapshot);
 	liveSnapshotRef.current = liveSnapshot;
@@ -751,6 +753,8 @@ export function useIndependentSideChats(
 	const closePlaceholders = useRef(new Set<string>());
 	const queuedCloseSummary = useRef(new Map<string, SideCloseState>());
 	const inventoryKnown = useRef(false);
+	/** When the list last loaded; 0 when it has not, or its newest read failed. */
+	const listLoadedAt = useRef(0);
 	const closeWaiters = useRef(new Map<string, { sideId: string; expectedVersion: number; current: () => boolean; resolve: (state: SideCloseState) => void }>());
 	const loadingOlderRef = useRef(false);
 	const olderGeneration = useRef(0);
@@ -879,6 +883,7 @@ export function useIndependentSideChats(
 		projectClose(emptyCloseProjection(sessionId));
 		queuedCloseSummary.current.clear();
 		inventoryKnown.current = false;
+		listLoadedAt.current = 0;
 		retainedSnapshots.current.clear();
 		localCreates.current.clear();
 		closePlaceholders.current.clear();
@@ -986,9 +991,11 @@ export function useIndependentSideChats(
 			const { data, error: requestError } = await backend.list(sessionId);
 			if (!current()) return;
 			appliedListRequest.current = request;
+			listLoadedAt.current = 0;
 			if (requestError) { if (reportErrors) setListError(apiErrorMessage(requestError)); return; }
 			if (!Array.isArray(data?.sides)) { if (reportErrors) setListError("Could not load side chats."); return; }
 			inventoryKnown.current = true;
+			listLoadedAt.current = Date.now();
 			setListError(undefined);
 			const nextSides = data.sides.filter(side => !closedSidesRef.current.has(side.id)).map((side) => {
 				const label = renamedTitle(sideChatRenameKey(sessionId, side.id), readStartedAt);
@@ -1006,7 +1013,7 @@ export function useIndependentSideChats(
 			if (!sameSides(sidesRef.current, nextSides)) setSides(nextSides);
 			setLoadedFor(sessionId);
 		} catch (cause) {
-			if (current()) { appliedListRequest.current = request; if (reportErrors) setListError(apiErrorMessage(cause)); }
+			if (current()) { appliedListRequest.current = request; listLoadedAt.current = 0; if (reportErrors) setListError(apiErrorMessage(cause)); }
 		}
 	}, [sessionId, enabled, setSides, creationScope, backend]);
 
@@ -1041,13 +1048,12 @@ export function useIndependentSideChats(
 		});
 		void refreshCloseState();
 		void refreshList();
-		let listReadAt = Date.now();
 		const poll = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshCloseState();
-			const quiet = inventoryKnown.current && !activeIdRef.current && !sidesRef.current.some((side) => side.hasWork);
-			if (quiet && Date.now() - listReadAt < (backend.quietListPollMs ?? 0)) return;
-			listReadAt = Date.now();
+			// One side is always selected, so only the panel says whether one is open.
+			const quiet = !visibleRef.current && !sidesRef.current.some((side) => side.hasWork);
+			if (quiet && Date.now() - listLoadedAt.current < (backend.quietListPollMs ?? 0)) return;
 			void refreshList();
 		};
 		const onVisibilityChange = () => {

@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { cloudSideChatBackend } from "../../lib/cloud-side-chats";
 import type { SideCloseRequest } from "../../../shared/side-close";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -247,4 +248,41 @@ describe("side list polling", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+it("reads the side chat list every 2 seconds only while one is open or working, or a read failed", async () => {
+	vi.useFakeTimers();
+	try {
+		const row = (hasWork: boolean) => ({ id: "side", sessionId: "session", label: "Side", manualLabel: false, state: "ready", contextMode: "fresh", hasWork, createdAt: "2026-12-23T00:00:00Z", updatedAt: "2026-12-23T00:00:00Z" });
+		let answer = async () => ({ sideChats: [row(false)] });
+		const listSideChats = vi.fn(() => answer());
+		const client = new Proxy({ listSideChats }, { get: (target, key) => Reflect.get(target, key) ?? (async () => ({ events: [], hasMore: false, nextAfter: 0 })) });
+		const backend = cloudSideChatBackend({ client: client as never, orgId: "org", toMessage: () => ({ text: "" }) });
+		const stage = async () => [];
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, backend));
+		const readsIn = async (milliseconds: number) => {
+			listSideChats.mockClear();
+			await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
+			return listSideChats.mock.calls.length;
+		};
+		await readsIn(1_000);
+		// The idle side is selected by itself; nobody opened it.
+		expect(hook.result.current.activeId).toBe("side");
+		expect(await readsIn(60_000)).toBeLessThanOrEqual(2);
+
+		act(() => hook.result.current.show());
+		expect(await readsIn(20_000)).toBe(10);
+		act(() => hook.result.current.hide());
+		expect(await readsIn(20_000)).toBe(0);
+
+		answer = async () => { throw new Error("offline"); };
+		await readsIn(12_000);
+		expect(await readsIn(10_000)).toBe(5);
+		answer = async () => ({ sideChats: [row(true)] });
+		await readsIn(2_000);
+		expect(await readsIn(20_000)).toBe(10);
+		hook.unmount();
+	} finally {
+		vi.useRealTimers();
+	}
 });

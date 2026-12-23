@@ -3709,7 +3709,7 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 		shownSettings,
 	);
-	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	useEffect(() => { if (sideChatContainer) sideChats.show(); else sideChats.hide(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
 	// The inspector hides its Side chat tab while this surface will not host side
 	// chats, such as when a shared session's role turns to viewer.
