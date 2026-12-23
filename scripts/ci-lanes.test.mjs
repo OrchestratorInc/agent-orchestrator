@@ -91,6 +91,18 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.ok(pickLanes(pr(['frontend/src/renderer/components/projectbots/orchestrator-objectives.ts'])).lanes.includes('go'));
 });
 
+test('editing ci-shard.mjs runs full Go, full Vitest frontend, and config lanes', () => {
+  const shardOnly = pickLanes(pr(['.github/scripts/ci-shard.mjs']));
+  assert.deepEqual(shardOnly.lanes, ['go', 'frontend', 'config']);
+  assert.equal(shardOnly.goCore, 'all');
+  assert.deepEqual(shardOnly.goCoreShards, [0, 1, 2]);
+  assert.equal(shardOnly.goStorage, DEDICATED_STORAGE_PACKAGES.join(' '));
+  assert.equal(shardOnly.vitest, 'all');
+
+  const withRenderer = pickLanes(pr(['.github/scripts/ci-shard.mjs', 'frontend/src/renderer/a.ts']));
+  assert.equal(withRenderer.vitest, 'all');
+});
+
 test('a Grok Bot change runs this check: every published skill matches its manifest hash, or no installed bot can update', () => {
   assert.ok(pickLanes(pr(['integrations/grok-bot/manifest.json'])).lanes.includes('config'));
   const bot = new URL('../integrations/grok-bot/', import.meta.url);

@@ -6,9 +6,9 @@ const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|sha
 const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(cli\/|skillassets\/|adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
 
 export const LANES = {
-  go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/, /^frontend\/src\/renderer\/components\/projectbots\/orchestrator-objectives\.ts$/],
+  go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/, /^\.github\/scripts\/ci-shard\.mjs$/, /^frontend\/src\/renderer\/components\/projectbots\/orchestrator-objectives\.ts$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
-  frontend: [FRONTEND],
+  frontend: [FRONTEND, /^\.github\/scripts\/ci-shard\.mjs$/],
   docs: [/^frontend\/src\/docs\//, DOCS_REFERENCE],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
   cloud: [/^packages\/cloud-client\//, /^contracts\/cloud\//],
@@ -60,7 +60,7 @@ function vitestTarget(lanes, all, files) {
   const related = files
     .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/'))
     .map(file => file.filename.slice('frontend/'.length));
-  if (all || related.length === 0 || related.some(path => /\s/.test(path))) return 'all';
+  if (all || related.length === 0 || files.some(file => file.filename === '.github/scripts/ci-shard.mjs' || file.previous_filename === '.github/scripts/ci-shard.mjs') || related.some(path => /\s/.test(path))) return 'all';
   return related.join(' ');
 }
 
