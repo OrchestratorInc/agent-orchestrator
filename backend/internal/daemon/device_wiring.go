@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"os"
@@ -64,6 +65,10 @@ func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
 				Path:       sess.Metadata.WorkspacePath,
 				LastActive: sess.LastEventAt(),
 				Busy:       !sess.IsTerminated && sess.Activity.State == domain.ActivityActive,
+				Session:    sess.ID,
+				Title:      cmp.Or(sess.TerminalTitle, sess.DisplayName, string(sess.IssueID), string(sess.ID)),
+				Project:    string(sess.ProjectID),
+				Ended:      sess.IsTerminated,
 			})
 		}
 		return out, nil

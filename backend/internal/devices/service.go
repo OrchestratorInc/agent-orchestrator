@@ -222,6 +222,11 @@ type Service struct {
 	background sync.WaitGroup
 	// pairing is the wireless pairing under way or last done, if any.
 	pairing *pairingRun
+	// life ends at Shutdown.
+	life context.Context //nolint:containedctx // work outlives the request that starts it
+	// filesMu lets one thing at a time delete from session folders.
+	filesMu sync.Mutex
+	sizes   folderSizes
 }
 
 // errUnavailable refuses device work while the desktop app's Developer mode is off.
@@ -606,7 +611,7 @@ func New(cfg Config) *Service {
 		// A killed or archived session frees its device within half a minute
 		// even when nobody opens the Device tab or another device.
 		ctx, stop := context.WithCancel(context.Background())
-		s.stopReaper = stop
+		s.stopReaper, s.life = stop, ctx
 		s.reaperDone = make(chan struct{})
 		every := reapEvery
 		startDelay := cfg.ReapStartDelay

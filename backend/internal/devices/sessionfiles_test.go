@@ -1,0 +1,229 @@
+package devices
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// filesLab is a storageLab with one quiet session, no process running from its
+// folders, and nothing blocking a delete.
+func filesLab(t *testing.T) *storageLab {
+	t.Helper()
+	lab := newStorageLab(t)
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-time.Hour), Session: "s-1", Title: "Fix login", Project: "demo"}}
+	running(t, "node /elsewhere/node_modules/.bin/vite\n", nil)
+	return lab
+}
+
+func running(t *testing.T, commands string, err error) {
+	t.Helper()
+	prev := runningCommands
+	runningCommands = func(context.Context) (string, error) { return commands, err }
+	t.Cleanup(func() { runningCommands = prev })
+}
+
+func measured(t *testing.T, svc *Service) []SessionFiles {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		files, measuring, err := svc.sessionFiles(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !measuring {
+			return files
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("never measured")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func deleteFiles(svc *Service, id domain.SessionID) error {
+	return svc.deleteSessionFiles(context.Background(), id)
+}
+
+func TestSessionFilesCountsPackagesAndBuilds(t *testing.T) {
+	lab := filesLab(t)
+	mkfile(t, lab.app("ios", "Pods", "Lib", "lib.a"), "pod")
+	empty := filepath.Join(lab.dataDir, "worktrees", "proj", "s-2")
+	mkfile(t, filepath.Join(empty, "main.go"), "package main")
+	mine := filepath.Join(filepath.Dir(lab.dataDir), "my-project")
+	mkfile(t, filepath.Join(mine, "node_modules", "x"), "x")
+	lab.spaces = append(lab.spaces, WorkspaceInfo{Path: empty, Session: "s-2"}, WorkspaceInfo{Path: mine, Session: "s-3"})
+	svc := lab.service()
+	files := measured(t, svc)
+	if len(files) != 1 {
+		t.Fatalf("listed %+v, want only the session with something to delete", files)
+	}
+	got := files[0]
+	if got.Session != "s-1" || got.Title != "Fix login" || got.Project != "demo" || got.InUse || got.Bytes <= 0 {
+		t.Fatalf("row = %+v", got)
+	}
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{lab.app("node_modules"), filepath.Join(lab.worktree, "node_modules"), lab.app("ios", "Pods"), lab.app("ios", "build"), lab.app("android", "app", "build")} {
+		if exists(gone) {
+			t.Errorf("%s is still there", gone)
+		}
+	}
+	if !exists(lab.app("ios", "Podfile")) || !exists(filepath.Join(mine, "node_modules", "x")) || exists(filepath.Join(svc.sweptDir(), "x")) {
+		t.Error("deleted something else, or left the moved folders")
+	}
+	if left := measured(t, svc); len(left) != 0 {
+		t.Errorf("after the delete listed %+v", left)
+	}
+}
+
+func TestSessionFilesLeavesOutHardLinkedFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports no link count")
+	}
+	lab := filesLab(t)
+	store := filepath.Join(filepath.Dir(lab.dataDir), "store", "big")
+	mkfile(t, store, strings.Repeat("x", 1<<20))
+	before := measured(t, lab.service())[0].Bytes
+	if err := os.Link(store, filepath.Join(lab.worktree, "node_modules", "big")); err != nil {
+		t.Fatal(err)
+	}
+	if after := measured(t, lab.service())[0].Bytes; after != before {
+		t.Fatalf("a file that stays in the store added %d bytes", after-before)
+	}
+}
+
+func TestSessionFilesSharedFolderIsOneLockedRow(t *testing.T) {
+	lab := filesLab(t)
+	lab.spaces = append(lab.spaces, WorkspaceInfo{Path: lab.worktree, LastActive: storageNow.Add(-2 * time.Hour), Busy: true, Session: "s-0"})
+	svc := lab.service()
+	files := measured(t, svc)
+	if len(files) != 1 || files[0].Session != "s-1" || !files[0].InUse {
+		t.Fatalf("listed %+v, want one locked row for the session last active", files)
+	}
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" || !exists(lab.app("node_modules")) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSessionFilesLockedByARunningProcess(t *testing.T) {
+	lab := filesLab(t)
+	resolved, err := filepath.EvalSymlinks(lab.app("node_modules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]func(){
+		"dev server":      func() { running(t, "node "+resolved+"/.bin/expo start\n", nil) },
+		"no process list": func() { running(t, "", errors.New("ps failed")) },
+	} {
+		set()
+		svc := lab.service()
+		if files := measured(t, svc); len(files) != 1 || !files[0].InUse {
+			t.Errorf("%s: listed %+v, want it locked", name, files)
+		}
+		if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// An install under way.
+	running(t, "npm ci\n", nil)
+	svc := lab.service()
+	if err := os.Chtimes(lab.app("node_modules"), storageNow, storageNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" {
+		t.Errorf("while installing: err = %v", err)
+	}
+	if !exists(lab.app("node_modules")) || !exists(lab.app("ios", "build")) {
+		t.Error("deleted folders in use")
+	}
+}
+
+func TestDeleteSessionFilesKeepsCodeAndUntrackedWork(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	lab := filesLab(t)
+	holdsWork = realHoldsWork
+	runGit(t, lab.worktree, "init", "-q")
+	mkfile(t, filepath.Join(lab.worktree, ".gitignore"), "node_modules/\nPods/\n**/ios/build/\n")
+	mkfile(t, lab.app("node_modules", "patched", "index.js"), "mine")
+	runGit(t, lab.worktree, "add", ".gitignore", "packages/mobile/ios/Podfile")
+	runGit(t, lab.worktree, "add", "-f", "packages/mobile/node_modules/patched/index.js")
+	svc := lab.service()
+	status := func() string {
+		out, err := exec.Command("git", "-C", lab.worktree, "status", "--porcelain").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := status()
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(lab.worktree, "node_modules")) || exists(lab.app("ios", "build")) {
+		t.Error("left ignored packages or builds")
+	}
+	// Tracked, and not ignored (android/app/build is in no .gitignore here).
+	if !exists(lab.app("node_modules", "patched", "index.js")) || !exists(lab.app("android", "app", "build")) {
+		t.Error("deleted files git does not ignore")
+	}
+	if after := status(); after != before {
+		t.Errorf("git status changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+func TestDeleteSessionFilesSkipsSymlinkedPackages(t *testing.T) {
+	lab := filesLab(t)
+	shared := filepath.Join(filepath.Dir(lab.dataDir), "main", "node_modules")
+	mkfile(t, filepath.Join(shared, "lib", "index.js"), "shared")
+	linked := filepath.Join(lab.worktree, "packages", "web", "node_modules")
+	mkdir(t, filepath.Dir(linked))
+	if err := os.Symlink(shared, linked); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if err := deleteFiles(lab.service(), "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(linked) || !exists(filepath.Join(shared, "lib", "index.js")) {
+		t.Fatal("followed a symlink out of the session's folder")
+	}
+}
+
+func TestDeleteSessionFilesRefusesASessionThatStartedWorking(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	holdsWork = func(context.Context, string, string) bool { lab.spaces[0].Busy = true; return false }
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" || !exists(lab.app("node_modules")) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := deleteFiles(svc, "s-9"); errorCode(err) != "STORAGE_ITEM_NOT_FOUND" {
+		t.Fatalf("unknown session: err = %v", err)
+	}
+}
+
+func TestDeleteSessionFilesStopsWhenTheRenameFails(t *testing.T) {
+	lab := filesLab(t)
+	prev := renameDir
+	renameDir = func(string, string) error { return errors.New("in use by another process") }
+	t.Cleanup(func() { renameDir = prev })
+	err := deleteFiles(lab.service(), "s-1")
+	var known *apierr.Error
+	if !errors.As(err, &known) || known.Code != "STORAGE_DELETE_FAILED" || !strings.Contains(known.Message, "in use by another process") {
+		t.Fatalf("err = %v", err)
+	}
+	if !exists(lab.app("node_modules", "lib", "android", "build", "x")) {
+		t.Fatal("deleted in place")
+	}
+}

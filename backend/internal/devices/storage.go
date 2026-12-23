@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -22,15 +23,19 @@ import (
 // cache) stay, because they keep every rebuild fast, and nothing outside AO's
 // worktrees is touched: not the user's own projects, not their DerivedData.
 
-// WorkspaceInfo is what the storage sweep needs to know about a session's
-// worktree.
+// WorkspaceInfo is what the storage sweep and the Storage page need to know
+// about a session's worktree.
 type WorkspaceInfo struct {
 	Path string
 	// LastActive is when the session's agent last did something. Zero is
 	// unknown, and an unknown session's worktree is left alone.
 	LastActive time.Time
 	// Busy is an agent at work in it now.
-	Busy bool
+	Busy    bool
+	Session domain.SessionID
+	Title   string
+	Project string
+	Ended   bool
 }
 
 // WorkspaceLister lists the sessions' worktrees, ended sessions included.
@@ -115,6 +120,8 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 	if s.cfg.Workspaces == nil || !Enabled(s.cfg.DataDir) {
 		return swept
 	}
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
 	if len(roots) == 0 {
 		return swept
