@@ -98,6 +98,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	return (
 		<SessionArchiveModal
 			scope={request.scope}
+			workspaces={workspaces}
 			connected={connected}
 			hostId={hostId}
 			initialQuery={request.query}

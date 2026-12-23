@@ -359,7 +359,7 @@ describe("general access", () => {
 	it("shares only the whole project when opened without a session, as Project settings does", async () => {
 		renderDialog({ sessionId: undefined, sessionName: undefined });
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		expect(screen.getByText("Includes every worker, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		// No session to go back to.
 		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
 		expect(await sentence()).toBe("Only members of your workspace and people added above can open this project.");

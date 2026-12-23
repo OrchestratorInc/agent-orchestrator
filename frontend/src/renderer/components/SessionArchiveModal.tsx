@@ -18,7 +18,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useTranslation } from "react-i18next";
 import { Search } from "@/components/app-icons";
-import type { WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { agentLabel } from "../lib/agent-options";
 import {
 	boundedListTarget,
@@ -95,6 +95,7 @@ function searchText(session: WorkspaceSession): string {
  */
 export function SessionArchiveModal({
 	scope,
+	workspaces,
 	connected,
 	hostId,
 	initialQuery,
@@ -110,6 +111,7 @@ export function SessionArchiveModal({
 	sessions,
 }: {
 	scope?: "workers" | "all";
+	workspaces?: readonly WorkspaceSummary[];
 	connected: boolean;
 	hostId?: string;
 	/** The search each request starts from. */
@@ -496,7 +498,7 @@ export function SessionArchiveModal({
 	};
 
 	return (
-		<WorkerLabelContext.Provider value={scope === "workers"}>
+		<WorkerLabelContext.Provider value={scope === "workers" || workspaces || false}>
 			<CommandDialog
 				telemetrySurface="archive_modal"
 				plain

@@ -129,7 +129,7 @@ describe("Project settings › Sharing", () => {
 		wrap(<CloudProjectSharingSettings projectId="proj" cloudOrgId="org" />);
 		const list = await accessList();
 		expect(pane()).toHaveAttribute("data-share-panel", "project");
-		expect(screen.getByText("Includes every worker, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Add people or teams" })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "People with access" })).toBeInTheDocument();
 		expect(within(list).getByText("Everyone in your workspace")).toBeInTheDocument();

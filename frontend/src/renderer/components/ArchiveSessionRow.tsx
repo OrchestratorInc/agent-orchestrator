@@ -52,7 +52,7 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 	showProject: boolean;
 }) {
 	const { t } = useTranslation();
-	const workerLabels = useWorkerLabels();
+	const workerLabels = useWorkerLabels(session);
 	const queryClient = useQueryClient();
 	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
 	const branch = sessionBranchPresentation(session).branch;
@@ -102,7 +102,7 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 									label={t("shell.restoreNamed", { title: session.title })}
 									loading={restoring}
 									onClick={() => actions.restore(session)}
-									tooltip={workerLabels ? t("archiveModal.restore") : restoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+									tooltip={restoring ? t(workerLabels ? "artifacts.history.restoring" : "shell.restoringSession") : t(workerLabels ? "archiveModal.restore" : "shell.restoreSession")}
 								>
 									<RotateCcw className="size-icon-sm" aria-hidden="true" />
 								</RowButton>

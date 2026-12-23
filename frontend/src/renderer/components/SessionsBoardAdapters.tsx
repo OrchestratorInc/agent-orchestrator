@@ -354,7 +354,7 @@ function DesktopSessionCard({
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">
-						{t(workerLabels ? "worker.archive" : termination.isPending ? "shell.archivingSession" : "shell.archiveSession")}
+						{termination.isPending ? t(workerLabels ? "worker.archiving" : "shell.archivingSession") : t(workerLabels ? "worker.archive" : "shell.archiveSession")}
 					</TooltipContent>
 				</Tooltip>
 			}
@@ -835,7 +835,7 @@ export function DeleteArchivedSessionDialog({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const workerLabels = useWorkerLabels();
+	const workerLabels = useWorkerLabels(session);
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -965,7 +965,7 @@ function ArchiveRestoreButton({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{workerLabels ? t("archiveModal.restore") : isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+				{isRestoring ? t(workerLabels ? "artifacts.history.restoring" : "shell.restoringSession") : t(workerLabels ? "archiveModal.restore" : "shell.restoreSession")}
 			</TooltipContent>
 		</Tooltip>
 	);

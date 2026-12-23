@@ -39,6 +39,7 @@ export function useCopyToClipboard() {
 }
 
 export type SessionMenuOptions = {
+	workerLabels?: boolean;
 	/** Absent where the session cannot be archived from here. */
 	onArchive?: () => void;
 	/** Absent where the title is not editable here; the row shows disabled. */
@@ -53,9 +54,10 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
-	const workerLabels = useWorkerLabels();
+	const contextLabels = useWorkerLabels(session);
+	const workerLabels = override ?? contextLabels;
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();

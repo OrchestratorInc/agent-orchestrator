@@ -3121,7 +3121,7 @@ describe("Sidebar", () => {
 
 		const dialog = await screen.findByRole("dialog", { name: "Remove project" });
 		expect(dialog).toHaveTextContent("Project One");
-		expect(dialog).toHaveTextContent("live sessions");
+		expect(dialog).toHaveTextContent("live workers");
 		expect(dialog).toHaveTextContent("repository folder");
 	});
 
