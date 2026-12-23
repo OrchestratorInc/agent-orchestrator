@@ -80,10 +80,10 @@ describe("BotSessionList", () => {
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
-		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Fix login/ }));
 		expect(openInPanel).toHaveBeenCalledWith("w1");
 		expect(readAhead).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
+		await userEvent.click(screen.getByRole("button", { name: /^Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
 		expect(navigate).toHaveBeenCalledTimes(1);
 	});
