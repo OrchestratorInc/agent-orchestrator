@@ -82,14 +82,17 @@ func redactTaskCredentials(text string) string {
 	text = taskUserCredential.ReplaceAllStringFunc(text, func(match string) string {
 		return taskUserCredential.FindStringSubmatch(match)[1] + redactedTaskValue(match)
 	})
-	if end := strings.Index(text, taskUnsureEnd); end >= 0 && strings.Contains(text[end:], `"`) {
-		return text[:end]
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if shown, rest, unsure := strings.Cut(line, taskUnsureEnd); unsure && strings.Contains(rest, `"`) {
+			lines[i] = shown
+		}
 	}
-	return strings.ReplaceAll(text, taskUnsureEnd, "")
+	return strings.ReplaceAll(strings.Join(lines, "\n"), taskUnsureEnd, "")
 }
 
 // taskUnsureEnd follows a redacted value that stopped at an escaped quote, so
-// it may go on: all text after it is dropped if another quote follows. The
+// it may go on: the rest of its line is dropped if that holds a quote. The
 // callers strip control characters, so no input holds it.
 const taskUnsureEnd = "\x00"
 

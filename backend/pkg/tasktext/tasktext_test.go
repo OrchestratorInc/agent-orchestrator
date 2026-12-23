@@ -80,6 +80,8 @@ func TestSanitizeCommand(t *testing.T) {
 		// A match never spans a line break.
 		{"TOKEN=\nnpm run dev", "TOKEN=\nnpm run dev"},
 		{"deploy --api-token\nnpm run dev", "deploy --api-token\nnpm run dev"},
+		{"PASSWORD=\"C:\\dir\\\"\nnpm run dev\necho \"ok\"", "PASSWORD=[redacted]\nnpm run dev\necho \"ok\""},
+		{"PASSWORD=\"a\\\"b c\" x\necho \"ok\"", "PASSWORD=[redacted]\necho \"ok\""},
 		{"api_key=abc APIKEY=def", "api_key=[redacted] APIKEY=[redacted]"},
 		{"curl https://user:pw@example.com\n--github-token secret", "curl https://[redacted]@example.com\n--github-token [redacted]"},
 	} {
