@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
@@ -42,7 +43,7 @@ export const dictationClient = {
 		active = undefined;
 		const started = ++generation;
 		finishRequested = false;
-		const language = dictationForcedLanguage();
+		const savedLanguage = dictationForcedLanguage();
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
 			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
@@ -62,7 +63,7 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(savedLanguage ? { language: savedLanguage } : {}) });
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;
@@ -76,11 +77,22 @@ export const dictationClient = {
 		const preflight = await checkDictationInput();
 		if (started !== generation) return;
 		if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
+		// The engine can change while the microphone is checked, so only open the
+		// stream when it is still the engine whose language capability was read.
+		const latest = await apiClient.GET("/api/v1/dictation");
+		if (started !== generation) return;
+		if (!latest.data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", appI18n.t("dictation.loadFailed"));
+		if (latest.data.selected !== data.selected)
+			throw new AoError("DICTATION_ENGINE_CHANGED", appI18n.t("dictation.engineChanged"));
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
+		base.searchParams.set("model", data.selected);
 		// The daemon passes this to the worker's decoder; absent leaves detection automatic.
+		// An engine that detects its language refuses a forced one, so its saved choice stays out.
+		const language =
+			data.models.find((model) => model.id === data.selected)?.languageControl === false ? undefined : savedLanguage;
 		if (language) base.searchParams.set("language", language);
 		const socket = new WebSocket(base);
 		let stream: MediaStream | undefined;
@@ -200,7 +212,11 @@ export const dictationClient = {
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
-				emit(event);
+				emit(
+					event.type === "error" && event.code === "dictation_engine_changed"
+						? { ...event, message: appI18n.t("dictation.engineChanged") }
+						: event,
+				);
 			} catch {
 				fail("Invalid response from the local speech engine.");
 			}

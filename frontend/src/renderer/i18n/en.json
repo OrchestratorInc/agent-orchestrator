@@ -85,6 +85,7 @@
 	"dictation.languageDescription": "Same as the app leaves recognition automatic. Any other choice forces the recognizer to that language.",
 	"dictation.systemLanguage": "Same as the app",
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
+	"dictation.engineChanged": "The dictation engine changed. Try again.",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",
 	"dictation.modeToggle": "Press to start and stop",

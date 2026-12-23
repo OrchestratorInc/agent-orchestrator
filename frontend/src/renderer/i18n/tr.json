@@ -7789,6 +7789,7 @@
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
 	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
+	"dictation.engineChanged": "Dikte motoru değişti. Tekrar deneyin.",
 	"settings.harness.autoUpdate": "Ajanları otomatik güncelle",
 	"settings.harness.autoUpdateShort": "Otomatik güncelle",
 	"settings.harness.autoUpdateHelp": "Yeni sürümleri çıktıkları anda bu bilgisayara kurar. Açık oturumu olan ajanlar, bu oturumlar bittiğinde güncellenir. İlerleme kenar çubuğunda görünür.",

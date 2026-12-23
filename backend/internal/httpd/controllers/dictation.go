@@ -97,9 +97,13 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return conn.Write(writeCtx, websocket.MessageText, data)
 	}
-	session, err := c.Svc.Open(ctx, r.URL.Query().Get("language"))
+	session, err := c.Svc.Open(ctx, r.URL.Query().Get("language"), r.URL.Query().Get("model"))
 	if err != nil {
-		_ = write(dictation.Event{Type: "error", Message: err.Error()})
+		event := dictation.Event{Type: "error", Message: err.Error()}
+		if coded, ok := err.(interface{ Code() string }); ok {
+			event.Code = coded.Code()
+		}
+		_ = write(event)
 		return
 	}
 	completed := false

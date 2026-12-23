@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
+import { appI18n } from "../i18n";
 import { dictationClient } from "./dictation-client";
 
 const mocks = vi.hoisted(() => ({
@@ -108,6 +109,47 @@ it("leaves the language out when recognition is automatic", async () => {
 	await dictationClient.start();
 	expect(Socket.instances[0].url).not.toContain("language=");
 	await dictationClient.cancel();
+});
+it("leaves a saved language out when the selected engine detects it automatically", async () => {
+	localStorage.setItem("ao.dictation.language", "fr");
+	mocks.get.mockResolvedValue({
+		data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
+	});
+	await dictationClient.start();
+	expect(Socket.instances[0].url).not.toContain("language=");
+	expect(Socket.instances[0].url).toContain("model=phonon-2.5");
+	await dictationClient.cancel();
+});
+it("does not open a stream when the engine changes while the microphone is checked", async () => {
+	localStorage.setItem("ao.dictation.language", "fr");
+	mocks.get
+		.mockResolvedValueOnce({
+			data: { selected: "handy-computer/whisper-small-gguf", models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true }] },
+		})
+		.mockResolvedValueOnce({
+			data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
+		});
+	await expect(dictationClient.start()).rejects.toThrow(appI18n.t("dictation.engineChanged"));
+	expect(Socket.instances).toHaveLength(0);
+});
+it("presents an engine-change error from the stream in the app language", async () => {
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await Socket.instances[0].emit({ type: "error", message: "the selected dictation model changed", code: "dictation_engine_changed" });
+	expect(events.at(-1)).toEqual({
+		type: "error",
+		message: appI18n.t("dictation.engineChanged"),
+		code: "dictation_engine_changed",
+	});
+	off();
+});
+it("reports a failed status recheck as a load failure", async () => {
+	mocks.get
+		.mockResolvedValueOnce({ data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true }] } })
+		.mockResolvedValueOnce({ error: { message: "offline" } });
+	await expect(dictationClient.start()).rejects.toThrow(appI18n.t("dictation.loadFailed"));
+	expect(Socket.instances).toHaveLength(0);
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];

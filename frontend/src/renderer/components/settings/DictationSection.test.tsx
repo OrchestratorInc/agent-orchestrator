@@ -37,6 +37,31 @@ const initial = {
 		{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 156181652 },
 	],
 };
+const multilingual = {
+	...initial,
+	models: [
+		initial.models[0],
+		{ ...initial.models[1], installed: true, languageControl: false },
+		{
+			id: "handy-computer/whisper-small-gguf",
+			name: "Whisper Small",
+			languages: ["fr", "en", "de"],
+			installed: true,
+			available: true,
+			downloadBytes: 100,
+			languageControl: true,
+		},
+		{
+			id: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+			name: "Parakeet v3",
+			languages: ["ja"],
+			installed: true,
+			available: true,
+			downloadBytes: 200,
+			languageControl: true,
+		},
+	],
+};
 beforeEach(() => {
 	vi.clearAllMocks();
 	resetDictationInstall();
@@ -44,6 +69,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	resetDictationInstall();
 });
 async function show() {
@@ -138,6 +164,39 @@ it("says when the selected engine cannot be forced to a language", async () => {
 	});
 	await show();
 	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
+});
+
+it("lists only the selected engine's languages, sorted by display name", async () => {
+	api.GET.mockResolvedValue({ data: { ...multilingual, selected: "handy-computer/whisper-small-gguf" } });
+	await show();
+	await userEvent.click(await screen.findByRole("combobox", { name: "Language" }));
+	const options = await screen.findAllByRole("option");
+	expect(options.map((option) => option.textContent)).toEqual(["Same as the app", "English", "French", "German"]);
+});
+
+it("offers only the automatic choice for an engine that detects its language", async () => {
+	api.GET.mockResolvedValue({ data: { ...multilingual, selected: "phonon-2.5" } });
+	await show();
+	const select = await screen.findByRole("combobox", { name: "Language" });
+	expect(select).toHaveTextContent("Same as the app");
+	await userEvent.click(select);
+	expect(await screen.findAllByRole("option")).toHaveLength(1);
+	expect(screen.getByRole("option", { name: "Same as the app" })).toBeInTheDocument();
+});
+
+it("shows each engine's supported languages in the engine menu", async () => {
+	api.GET.mockResolvedValue({ data: multilingual });
+	await show();
+	await userEvent.click(await screen.findByRole("combobox", { name: "Engine" }));
+	expect(await screen.findByRole("option", { name: "Whisper Small" })).toHaveTextContent("English +2");
+	expect(screen.getByRole("option", { name: "Parakeet v3" })).toHaveTextContent("Japanese");
+});
+
+it("keeps a saved language visible when the selected engine does not list it", async () => {
+	localStorage.setItem("ao.dictation.language", "it");
+	api.GET.mockResolvedValue({ data: { ...multilingual, selected: "handy-computer/whisper-small-gguf" } });
+	await show();
+	expect(await screen.findByRole("combobox", { name: "Language" })).toHaveTextContent("Italian");
 });
 
 it("explains a platform limit and unloads the loaded model", async () => {

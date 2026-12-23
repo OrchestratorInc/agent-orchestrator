@@ -84,6 +84,8 @@ type Event struct {
 	Type    string `json:"type"`
 	Text    string `json:"text"`
 	Message string `json:"message,omitempty"`
+	// Code identifies a failure the client can present in its own language.
+	Code string `json:"code,omitempty"`
 }
 type modelSpec struct {
 	id, name, repo, directory                          string
@@ -136,6 +138,14 @@ func (e InvalidError) Error() string { return string(e) }
 type ConflictError string
 
 func (e ConflictError) Error() string { return string(e) }
+
+// EngineChangedError indicates the caller checked a model that is no longer selected.
+type EngineChangedError struct{}
+
+func (EngineChangedError) Error() string { return "the selected dictation model changed" }
+
+// Code lets the client show a translated message for this refusal.
+func (EngineChangedError) Code() string { return "dictation_engine_changed" }
 
 type tailBuffer struct {
 	mu  sync.Mutex
@@ -551,8 +561,9 @@ func startCommand(language string) string {
 }
 
 // Open reserves the selected worker for one streaming recording. An empty
-// language leaves the engine's own detection in place.
-func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
+// language leaves the engine's own detection in place. A non-empty model must
+// still be the selected one, so a caller cannot start an engine it did not check.
+func (s *Service) Open(ctx context.Context, language, model string) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -574,6 +585,9 @@ func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
 	m, ok := findModel(s.selected)
 	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
 		return nil, ConflictError("dictation is busy")
+	}
+	if model != "" && model != s.selected {
+		return nil, EngineChangedError{}
 	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
