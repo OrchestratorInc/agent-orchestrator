@@ -67,6 +67,7 @@ RULES = {
     "queue.plan": rule("edit, move, and change dependencies of open queue tasks", PRINCIPAL, "planner", "queue.creator"),
     "queue.claim": rule("claim eligible work from the project queue", *TIERS),
     "queue.submit": rule("submit results for claimed work", "queue.owner"),
+    "queue.link_pr": rule("link or unlink a pull request", PRINCIPAL, "planner", "queue.owner"),
     "queue.release": rule("release a queue task", PRINCIPAL, "queue.owner"),
     "queue.archive": rule("archive or restore closed queue work", PRINCIPAL),
     "queue.review": rule("decide a requested queue review", PRINCIPAL, "queue.reviewer"),

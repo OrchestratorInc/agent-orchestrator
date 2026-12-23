@@ -47,6 +47,7 @@ for example revision checks or "a chief may only create workers under itself".
 | `queue.plan` | Edit, move, and change dependencies of open queue tasks | the Principal, any planner, the task creator |
 | `queue.claim` | Claim eligible work from the project queue | any planner, any orchestrator, any chief, any worker, any thread |
 | `queue.submit` | Submit results for claimed work | the current task owner |
+| `queue.link_pr` | Link or unlink a pull request | the Principal, any planner, the current task owner |
 | `queue.release` | Release a queue task | the Principal, the current task owner |
 | `queue.archive` | Archive or restore closed queue work | the Principal |
 | `queue.review` | Decide a requested queue review | the Principal, the requested reviewer |

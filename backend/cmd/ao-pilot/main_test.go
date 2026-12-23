@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/team"
 	"github.com/aoagents/agent-orchestrator/backend/internal/teamcredential"
@@ -135,6 +136,15 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	request(w.Peer, path, `{"action":"dep_remove","task":"T-2","revision":3,"prerequisite":"T-1"}`, planner, 200)
 	request(w.Peer, path, `{"action":"move","task":"T-2","revision":4,"parent":null}`, planner, 200)
 	request(w.Peer, native, `{"action":"claim","task":"T-2"}`, cert, 200)
+	prURL := "https://github.com/owner/repo/pull/42"
+	observed := time.Now().UTC().Format(time.RFC3339Nano)
+	prEvent := `{"action":"sync_pr","url":"` + prURL + `","state":"open","ci":"pending","associated_at":"` + observed + `","observed_at":"` + observed + `"}`
+	request(w.Peer, native, prEvent, cert, 403)
+	request(w.Peer, strings.TrimSuffix(native, "queue")+"prs?label=ao-7", prEvent, planner, 403)
+	request(w.Peer, strings.TrimSuffix(native, "queue")+"prs?label=ao-7", prEvent, cert, 200)
+	if result := request(w.Peer, path, `{"action":"show","task":"T-2"}`, planner, 200); !strings.Contains(result, prURL) || !strings.Contains(result, "pending") {
+		t.Fatalf("desktop did not receive the PR link and CI state: %s", result)
+	}
 	request(w.Peer, native, `{"action":"submit","task":"T-2","revision":6,"result":"Test 1 failed.","evidence":"log1"}`, cert, 200)
 	request(w.Peer, path, `{"action":"review","task":"T-2","revision":7,"approve":false,"body":"Include the test input."}`, planner, 200)
 	if !strings.Contains(request(w.Peer, native, `{"action":"show","task":"T-2"}`, cert, 200), "Include the test input.") {

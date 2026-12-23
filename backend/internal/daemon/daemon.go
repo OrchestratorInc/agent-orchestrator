@@ -819,6 +819,9 @@ func Run(buildVersion string) (retErr error) {
 			return fmt.Errorf("configure project queue: %w", err)
 		}
 	}
+	queuePRContext, stopQueuePRs := context.WithCancel(ctx)
+	queuePRDone := teamSvc.StartPullRequestSync(queuePRContext, store)
+	defer func() { stopQueuePRs(); <-queuePRDone }()
 	var teamCredentials *teamcredential.Credentials
 	if os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != "" {
 		teamCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)

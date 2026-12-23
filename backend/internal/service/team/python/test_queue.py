@@ -7,7 +7,7 @@ import threading
 import unittest
 
 from aoteam.config import ContractError
-from aoteam.queue import QueueError
+from aoteam.queue import QueueError, TaskQueue
 from aoteam.runtime import Team
 
 
@@ -225,6 +225,58 @@ class QueueTests(unittest.TestCase):
         self.run_action("cancel", None, task=task, revision=2, reason="Cancel work")
         self.finish(child)
         self.assertEqual(self.run_action("show", task=task)["task"]["state"], "cancelled")
+
+    def test_pull_request_links_follow_the_claim_at_the_event_time(self):
+        task = self.create()
+        claimed = self.run_action("claim", task=task)["task"]
+        url = "https://github.com/owner/repo/pull/41"
+        payload = dict(action="sync_pr", url=url, state="open", ci="pending",
+                       observed_at="2026-12-21T10:01:00+00:00", associated_at="2026-12-21T10:01:00+00:00")
+        with self.assertRaisesRegex(QueueError, "session daemon"):
+            self.run_action("sync_pr", **{key: value for key, value in payload.items() if key != "action"})
+        with self.store.connect(True) as db:
+            db.execute("UPDATE queue_runs SET started_at='2026-12-21T10:00:00+00:00' WHERE task=?", (task,))
+        sync = TaskQueue(self.store, "alice", "the-closet", "session-alice", pr_sync=True)
+        sync.execute(payload)
+        self.assertEqual(self.run_action("show", task=task)["task"]["pull_requests"], [
+            dict(task_id=task, url=url, number=41, repository="owner/repo", session="session-alice",
+                 host="the-closet", actor="alice", state="open", ci="pending")])
+        sync.execute(payload | {"state": "merged", "ci": "passing", "associated_at": None,
+                                "observed_at": "2026-12-21T10:02:00+00:00"})
+        self.assertEqual(self.run_action("show", task=task)["task"]["state"], "running")
+        submitted = self.run_action("submit", task=task, revision=claimed["revision"], result="Verified")["task"]
+        self.assertEqual(submitted["evidence"], url)
+        newer = self.create()
+        self.run_action("claim", task=newer)
+        sync.execute(payload)
+        self.assertEqual(self.run_action("show", task=newer)["task"]["pull_requests"], [])
+        sync.execute(payload)
+        completed = self.run_action("show", task=task)["task"]
+        self.assertEqual(completed["state"], "done")
+        self.assertEqual(completed["pull_requests"][0]["state"], "merged")
+        self.assertEqual(completed["pull_requests"][0]["ci"], "passing")
+        self.run_action("unlink_pr", task=task, url=url)
+        sync.execute(payload)
+        self.assertEqual(self.run_action("show", task=task)["task"]["pull_requests"], [])
+
+    def test_manual_pull_request_permissions_and_split_parent(self):
+        parent = self.create()
+        row = dict(key="part", title="Check the part", definition=EXECUTION, ste_reviewed=True)
+        task = self.run_action("split", task=parent, revision=1, tasks=[row])["ids"]["part"]
+        url = "https://gitlab.com/owner/group/repo/-/merge_requests/42"
+        with self.assertRaises(QueueError):
+            self.run_action("link_pr", task=task, url=url)
+        self.run_action("link_pr", None, task=task, url=url)
+        with self.store.connect(True) as db:
+            db.execute("UPDATE agents SET tier='planner', role='planner' WHERE id='bob'")
+        self.run_action("unlink_pr", "bob", task=task, url=url)
+        claimed = self.run_action("claim", task=task)["task"]
+        proof = self.run_action("submit", task=task, revision=claimed["revision"], result="Verified",
+                                evidence="Test log", pr=url)["task"]
+        self.assertEqual(proof["evidence"], "Test log\n" + url)
+        self.assertEqual(self.run_action("tree", task=parent)["tasks"][0]["pull_requests"], proof["pull_requests"])
+        with self.assertRaises(ContractError):
+            self.run_action("link_pr", None, task=task, url="https://owner:password@github.com/owner/repo/pull/42")
 
     def test_batch_forward_refs_cycle_path_paging_and_progress(self):
         rows = [dict(key="group", title="Group", summary=True),

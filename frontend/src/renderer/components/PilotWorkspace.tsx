@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { taskSections, type TaskDefinition, canPlan, canSplit, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
@@ -22,6 +22,7 @@ import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
 import { PilotPanes, usePilotPrune, usePilotRouteSync, type PilotTabInfo } from "./PilotPanes";
+import { PilotTaskNavigation, PilotTaskPRs, usePilotTaskTree } from "./PilotTaskLinks";
 import { activeTab, focusedPane, type PilotTab } from "../lib/pilot-layout";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 
@@ -115,9 +116,22 @@ export function filterTasks(tasks: PilotTask[], search: string, state: string): 
 	});
 }
 
-function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
+function TaskRow({ task, actor, plan, archive, busy, archiveAllowed, focusId, focusPath }: {
+	task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void;
+	busy: boolean; archiveAllowed: (id: string) => boolean; focusId?: string; focusPath: Set<string>;
+}) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(Boolean(task.progress));
+	const button = useRef<HTMLButtonElement>(null);
+	const focused = focusId === task.id;
+	const onPath = focusPath.has(task.id);
+	useEffect(() => {
+		if (onPath) setOpen(true);
+		if (focused) {
+			button.current?.scrollIntoView?.({ block: "nearest" });
+			button.current?.focus({ preventScroll: true });
+		}
+	}, [onPath, focused]);
 	const done = task.summary ? !!task.progress?.total && task.progress.done === task.progress.total : task.state === "done";
 	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : Circle;
 	const Chevron = open ? ChevronDown : ChevronRight;
@@ -136,7 +150,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 	</dl>;
 	return <li>
 		<div className="pilot-row-actions">
-		<button className="pilot-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+		<button ref={button} className="pilot-row" aria-current={focused || undefined} aria-expanded={open} onClick={() => setOpen(!open)}>
 			<Chevron width={14} />
 			<Status width={16} className={done ? "pilot-green" : ""} />
 			<span>
@@ -155,9 +169,11 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 		{task.split && task.state === "open" && actor === "principal" &&
 			<button aria-label={t("pilot.split.cancelTitle", { id: task.id })} onClick={() => plan({ cancel: task })}>{t("pilot.split.cancel")}</button>}
 		</div>
+		<PilotTaskPRs task={task} />
 		{open && (task.split ? <details><summary>{t("pilot.split.parent")}</summary>{details}</details> : details)}
 		{open && task.progress && <ul>{task.children?.map(child =>
-			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
+			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed}
+				focusId={focusId} focusPath={focusPath} />)}</ul>}
 	</li>;
 }
 
@@ -188,13 +204,10 @@ function TaskLinks({ task }: { task: PilotTask }) {
 	</>;
 }
 
-function TaskTree({ onNew, available }: { onNew: () => void; available: boolean }) {
+function TaskTree({ onNew, available, focus }: { onNew: () => void; available: boolean; focus?: PilotTask }) {
 	const { project } = useContext(Machines)!;
 	const [graph, setGraph] = useState(false);
-	const { data, isError, isFetching, refetch } = useQuery({
-		queryKey: ["pilot-tree", project], queryFn: () => aoBridge.remotes.taskTree(project),
-		refetchInterval: 10000, retry: false,
-	});
+	const { data, isError, isFetching, refetch } = usePilotTaskTree(project);
 	const [search, setSearch] = useState("");
 	const [state, setState] = useState("");
 	const [archived, setArchived] = useState(false);
@@ -206,6 +219,17 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 	const tasks = [...filterTasks(filterArchive(data?.tasks ?? [], archived), search, state)].reverse();
 	const all = (items: PilotTask[]): PilotTask[] => items.flatMap(task => [task, ...all(task.children ?? [])]);
 	const byId = new Map(all(data?.tasks ?? []).map(task => [task.id, task]));
+	const focusPath = new Set<string>();
+	for (let task = focus && byId.get(focus.id); task; task = task.parent ? byId.get(task.parent) : undefined) {
+		focusPath.add(task.id);
+	}
+	useEffect(() => {
+		if (!focus) return;
+		setSearch("");
+		setState("");
+		setArchived(!!focus.archived_at);
+		setGraph(false);
+	}, [focus]);
 	const archiveAllowed = (id: string) => {
 		const task = byId.get(id);
 		if (!task) return false;
@@ -256,7 +280,9 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		{!data && !isError && <p>Loading shared tasks…</p>}
 		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task =>
+			<TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed}
+				focusId={focus?.id} focusPath={focusPath} />)}</ul>}
 		{target && data && ((target.split || target.cancel) ?
 			<SplitDialog project={project} actor={data.actor} task={(target.split ?? target.cancel)!} cancel={!!target.cancel}
 				close={() => plan(undefined)} saved={saveTask} /> :
@@ -294,6 +320,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 	lastProject.current = project;
 	const reveal = usePilotLayoutStore(state => state.reveal);
 	const [dialog, setDialog] = useState<"add" | "link">();
+	const [taskFocus, setTaskFocus] = useState<{ project: string; task: PilotTask }>();
 	const projects = new Map([[PILOT_PROJECT, "Shared tasks"]]);
 	for (const w of [...local, ...(remote ?? [])]) {
 		if ((!w.hostId || w.hostId === remoteId) && isSharedProject(w.id) && !projects.has(w.id)) projects.set(w.id, w.name);
@@ -334,7 +361,11 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
 		return { title: session?.title || tab.session, projectName, machine, session };
 	};
-	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}>
+	return <PilotTaskNavigation.Provider value={(id, task) => {
+		setTaskFocus({ project: id, task: { ...task } });
+		reveal({ kind: "tasks", project: id });
+	}}>
+	<Machines.Provider value={{ remoteId, online, project, pc: !!pc }}>
 		<ResizablePanelGroup orientation="horizontal" className="pilot-workspace">
 			{sidebarOpen && <ResizablePanel id="agents" minSize="155px" defaultSize="212px" maxSize="330px">
 				<aside className="pilot-rail">
@@ -363,9 +394,11 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					wrap={(tab, content) => <Machines.Provider value={machinesOf(tab.project)}>{content}</Machines.Provider>}
 					renderTasks={tab => {
 						const machines = machinesOf(tab.project);
-						return <TaskTree available={machines.pc || machines.online} onNew={() => newAgent(tab.project)} />;
+						return <TaskTree available={machines.pc || machines.online} onNew={() => newAgent(tab.project)}
+							focus={taskFocus?.project === tab.project ? taskFocus.task : undefined} />;
 					}} />
 			</ResizablePanel>
 		</ResizablePanelGroup>
-	</Machines.Provider>;
+	</Machines.Provider>
+	</PilotTaskNavigation.Provider>;
 }

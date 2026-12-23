@@ -162,6 +162,23 @@ You can brainstorm before assigning any work. When ready, ask the agent to creat
 
 The managed session receives its own authenticated queue identity and uses the [task CLI](task-cli.md). Claiming belongs to the agent. Asking an agent to plan work does not itself claim a task.
 
+## Follow a task's pull requests
+
+Put `Task: T-N` on its own line in the pull request description. Replace T-N with
+the task ID. When a session opens or claims a pull request, its daemon links
+the pull request to the task that the session owned at that time.
+
+The task tree shows the repository, pull request number, state, and CI state.
+Select a pull request to open it. A split parent includes the pull requests of its
+subtasks. In the session or pull request view, select the task ID and title to open the task.
+The desktop shows an unknown state until the daemon has observed the pull request.
+
+The task owner, the principal and planners can add or remove a link with
+`ao task link-pr TASK URL` and `ao task unlink-pr TASK URL`.
+Use `ao task submit TASK --rev N --result TEXT --pr URL` to add a link during submission.
+Submission includes the task's linked pull requests in the evidence.
+When a pull request merges, the link shows the new state. The task keeps its current state.
+
 Click an existing conversation in the sidebar to return to the same native session on its original host. The chat opens as a tab. See [Panes and tabs](#panes-and-tabs) to show tasks and chats side by side.
 
 ## Agent roles

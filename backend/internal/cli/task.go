@@ -183,7 +183,9 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 		command("claim TASK", "Atomically claim a specific task", "claim", id, "request-id"),
 		command("next", "Select and claim the highest-priority eligible task", "next", nil, "request-id"),
 		command("release TASK", "Return owned work to the queue", "release", id, "rev", "reason", "request-id"),
-		command("submit TASK", "Record results and request review if configured", "submit", id, "rev", "result", "evidence", "request-id"),
+		command("submit TASK", "Record results and request review if configured", "submit", id, "rev", "result", "evidence", "pr", "request-id"),
+		command("link-pr TASK URL", "Link a pull request to a task", "link_pr", []string{"task", "url"}, "request-id"),
+		command("unlink-pr TASK URL", "Remove a pull request link", "unlink_pr", []string{"task", "url"}, "request-id"),
 		command("cancel TASK", "Cancel an open task (Principal only)", "cancel", id, "rev", "reason", "request-id"),
 		command("review TASK", "Approve a submission or return it with feedback", "review", id, "rev", "approve", "return", "body", "request-id"),
 		command("post TASK", "Start a task discussion", "post", id, "to", "body", "request-id"),
@@ -196,11 +198,12 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 }
 
 var taskRequired = map[string][]string{
-	"move": {"parent"}, "release": {"reason"}, "cancel": {"reason"}, "submit": {"result", "evidence"},
+	"move": {"parent"}, "release": {"reason"}, "cancel": {"reason"}, "submit": {"result"},
 	"review": {"body"}, "post": {"to", "body"}, "reply": {"body"}, "role_request": {"reason"},
 }
 
 var taskFlagHelp = map[string]string{
+	"pr":               "Pull request URL to link and include in the evidence",
 	"archive":          "Show active, archived or all tasks",
 	"include-archived": "Include archived tasks in the tree",
 	"limit":            "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",

@@ -23,6 +23,16 @@ export const taskSections = {
 export type TaskDefinition = { type: keyof typeof taskSections } & Record<string, string>;
 
 type Progress = { done: number; total: number };
+export type PilotTaskPR = {
+	task_id: string;
+	url: string;
+	number: number;
+	repository: string;
+	session: string | null;
+	host: string;
+	state: "unknown" | "open" | "draft" | "merged" | "closed";
+	ci: "unknown" | "passing" | "failing" | "pending";
+};
 export type PilotTask = {
 	id: string;
 	seq: number;
@@ -53,6 +63,7 @@ export type PilotTask = {
 	progress?: Progress;
 	dependencies?: string[];
 	children?: PilotTask[];
+	pull_requests?: PilotTaskPR[];
 };
 export type PilotTree = { tasks: PilotTask[]; progress: Progress; actor: string };
 export function canPlan(task: PilotTask, actor: string) {
