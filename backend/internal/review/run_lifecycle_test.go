@@ -146,7 +146,7 @@ func (s *lifecycleEngine) restartBeforeBoot(t *testing.T, launcher *fakeLauncher
 // noWorkers stands in for the worker side of the reaper: no sessions.
 type noWorkers struct{}
 
-func (noWorkers) ListAllSessions(context.Context) ([]domain.SessionRecord, error) { return nil, nil }
+func (noWorkers) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) { return nil, nil }
 func (noWorkers) ApplyRuntimeObservation(context.Context, domain.SessionID, ports.RuntimeFacts) error {
 	return nil
 }
