@@ -13,6 +13,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/agent"
 )
@@ -38,6 +39,9 @@ type fakeAgentCatalog struct {
 	ensureCalls     int
 	ensureAgentIDs  []string
 	ensurePurpose   domain.AgentReadinessPurpose
+	efforts         ports.AgentModelEfforts
+	effortModel     string
+	effortCalls     int
 }
 
 func (f *fakeAgentCatalog) CachedReadiness(context.Context) (agentsvc.Readiness, error) {
@@ -92,6 +96,12 @@ func (f *fakeAgentCatalog) RevalidateModels(_ context.Context, agentID, projectI
 	f.modelAgent = agentID
 	f.modelProject = projectID
 	return f.models, f.err
+}
+
+func (f *fakeAgentCatalog) ProbeModelEfforts(_ context.Context, _ string, model string) (ports.AgentModelEfforts, error) {
+	f.effortCalls++
+	f.effortModel = model
+	return f.efforts, f.err
 }
 
 func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error) {
@@ -325,6 +335,55 @@ func TestGetAndRefreshAgentModels(t *testing.T) {
 				t.Fatalf("model call = count:%d revalidate:%d agent:%q project:%q refresh:%v", catalog.modelCalls, catalog.revalidateCalls, catalog.modelAgent, catalog.modelProject, catalog.modelRefresh)
 			}
 		})
+	}
+}
+
+func TestGetAgentModelEfforts(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	catalog := &fakeAgentCatalog{efforts: ports.AgentModelEfforts{
+		Efforts: []string{"low", "high", "max"}, DefaultEffort: "high",
+	}}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: catalog}, httpd.ControlDeps{}))
+	defer srv.Close()
+
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/agents/opencode-v2/models/efforts?model=opencode-go/deepseek-v4.1-flash", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET model efforts = %d, body=%s", status, body)
+	}
+	for _, want := range []string{`"efforts":["low","high","max"]`, `"defaultEffort":"high"`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("body missing %s: %s", want, body)
+		}
+	}
+	if catalog.effortCalls != 1 || catalog.effortModel != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("effort calls=%d model=%q", catalog.effortCalls, catalog.effortModel)
+	}
+	// Effort probes are device-local, so a cloud credential scope is ignored.
+	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/opencode-v2/models/efforts?model=opencode-go/deepseek-v4.1-flash&projectId=@cred:anthropic_api_key", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET model efforts with credential scope = %d, body=%s", status, body)
+	}
+	if catalog.effortCalls != 2 {
+		t.Fatalf("effort calls=%d, want the credential-scoped request to probe the same model", catalog.effortCalls)
+	}
+	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/opencode-v2/models/efforts", "")
+	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"MODEL_REQUIRED"`) {
+		t.Fatalf("missing model = %d, body=%s", status, body)
+	}
+	if catalog.effortCalls != 2 {
+		t.Fatal("missing model reached the catalog")
+	}
+}
+
+func TestGetAgentModelEffortsUnavailableReturnsNotImplemented(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	catalog := &fakeAgentCatalog{err: apierr.NotImplemented("MODEL_EFFORT_PROBE_UNAVAILABLE", "Model effort probing is unavailable")}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: catalog}, httpd.ControlDeps{}))
+	defer srv.Close()
+
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/models/efforts?model=gpt-5", "")
+	if status != http.StatusNotImplemented || !strings.Contains(string(body), `"code":"MODEL_EFFORT_PROBE_UNAVAILABLE"`) {
+		t.Fatalf("GET unavailable model efforts = %d, body=%s", status, body)
 	}
 }
 

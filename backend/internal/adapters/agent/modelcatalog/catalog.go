@@ -301,10 +301,11 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 
 // Discoverer implements the model-discovery port for production daemon wiring.
 type Discoverer struct {
-	CodexModels       CodexModelListFunc
-	ACPOptions        map[string]ACPOptionListFunc
-	ClaudeModels      ClaudeModelListFunc
-	ClaudeFingerprint ClaudeFingerprintFunc
+	CodexModels          CodexModelListFunc
+	ACPOptions           map[string]ACPOptionListFunc
+	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
+	ClaudeModels         ClaudeModelListFunc
+	ClaudeFingerprint    ClaudeFingerprintFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -316,6 +317,11 @@ type CodexModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) 
 // id because each agent reaches that catalog through its own command line, and
 // the value a session accepts is exactly the value the catalog advertised.
 type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
+
+// ACPModelEffortProbeFunc selects one advertised model in a short-lived ACP
+// session and returns the configuration catalog that model exposes. Keyed by
+// harness id like ACPOptionListFunc.
+type ACPModelEffortProbeFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
 // ClaudeModelListFunc obtains the Claude model IDs the configured provider
 // actually serves, in that provider's own ID format. It returns an error
@@ -334,6 +340,33 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 		markConfiguredProviders(ctx, &catalog, request)
 	}
 	return catalog, err
+}
+
+// ProbeModelEfforts probes the reasoning levels of one advertised model. It is
+// separate from catalog discovery so a probe timeout or refusal leaves the
+// model list untouched.
+func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		return ports.AgentModelEfforts{}, errors.New("a model is required to probe its efforts")
+	}
+	probe := d.ACPModelEffortProbes[request.AgentID]
+	if probe == nil || request.CredentialType != "" {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable: %w", request.AgentID, ports.ErrModelEffortProbeUnavailable)
+	}
+	request.Model = model
+	options, err := probe(ctx, request)
+	if err != nil {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe: %w", request.AgentID, err)
+	}
+	efforts, defaultEffort := []string{}, ""
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
+		if efforts == nil {
+			efforts = []string{}
+		}
+	}
+	return ports.AgentModelEfforts{Efforts: efforts, DefaultEffort: defaultEffort}, nil
 }
 
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
@@ -830,6 +863,32 @@ func compareVersions(a, b []int) int {
 	return 0
 }
 
+func acpEffortOption(options []ports.ChatConfigOption) (ports.ChatConfigOption, bool) {
+	for _, option := range options {
+		if option.Type == ports.ChatConfigOptionSelect &&
+			(option.Category == "thought_level" || option.ID == "effort") {
+			return option, true
+		}
+	}
+	return ports.ChatConfigOption{}, false
+}
+
+func acpEffortLevels(option ports.ChatConfigOption) ([]string, string) {
+	var efforts []string
+	for _, choice := range option.Choices {
+		level := strings.TrimSpace(choice.Value)
+		if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+			continue
+		}
+		efforts = append(efforts, level)
+	}
+	defaultEffort := ""
+	if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+		defaultEffort = current
+	}
+	return efforts, defaultEffort
+}
+
 func discoverACPOptionCatalog(
 	ctx context.Context,
 	request ports.AgentModelDiscoveryRequest,
@@ -873,24 +932,8 @@ func discoverACPOptionCatalog(
 	// ACP advertises effort levels for the selected model only, so they stay on it.
 	var efforts []string
 	var defaultEffort string
-	for _, option := range options {
-		if option.Type != ports.ChatConfigOptionSelect ||
-			(option.Category != "thought_level" && option.ID != "effort") {
-			continue
-		}
-		for _, choice := range option.Choices {
-			level := strings.TrimSpace(choice.Value)
-			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
-				continue
-			}
-			efforts = append(efforts, level)
-		}
-		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
-			defaultEffort = current
-		}
-		// A session advertises one effort option for the selected model; a second
-		// one would describe another model or repeat the same choices.
-		break
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
 	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".

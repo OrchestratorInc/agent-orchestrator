@@ -218,6 +218,8 @@ var safeErrorCodes = map[string]struct{}{
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
+	"MODEL_EFFORT_PROBE_FAILED":                 {},
+	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
 	"NOT_IMPLEMENTED":                           {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},

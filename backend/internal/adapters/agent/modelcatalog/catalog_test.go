@@ -1202,6 +1202,60 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 	}
 }
 
+func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
+	var probed string
+	discoverer := Discoverer{ACPModelEffortProbes: map[string]ACPModelEffortProbeFunc{
+		"opencode-v2": func(_ context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			probed = request.Model
+			return []ports.ChatConfigOption{
+				{
+					ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "opencode-go/deepseek-v4.1-flash"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"},
+						{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"},
+					},
+				},
+				{
+					ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "high"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "default", Name: "Default"},
+						{Value: "low", Name: "Low"},
+						{Value: "high", Name: "High"},
+						{Value: "max", Name: "Max"},
+					},
+				},
+			}, nil
+		},
+	}}
+	got, err := discoverer.ProbeModelEfforts(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected non-default model", probed)
+	}
+	if !reflect.DeepEqual(got.Efforts, []string{"low", "high", "max"}) || got.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high max] and high", got.Efforts, got.DefaultEffort)
+	}
+}
+
+func TestProbeModelEffortsUnavailableForUnsupportedHarness(t *testing.T) {
+	discoverer := Discoverer{}
+	for _, request := range []ports.AgentModelDiscoveryRequest{
+		{AgentID: "codex", Model: "gpt-5"},
+		{AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash", CredentialType: "anthropic_api_key"},
+	} {
+		_, err := discoverer.ProbeModelEfforts(context.Background(), request)
+		if !errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			t.Fatalf("%s effort probe error = %v, want ErrModelEffortProbeUnavailable", request.AgentID, err)
+		}
+	}
+}
+
 // Only harnesses whose ACP driver sends Effort may advertise levels. Docker
 // Agent rejects any effort and Hermes, Cline and Devin drop it, so a picker
 // there would offer a choice the launch refuses or ignores.

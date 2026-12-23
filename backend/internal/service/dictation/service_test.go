@@ -244,6 +244,10 @@ func TestLanguageIsValidatedPerEngine(t *testing.T) {
 	if !ok {
 		t.Fatal("missing whisper fixture")
 	}
+	qwen, ok := findModel("handy-computer/Qwen3-ASR-0.6B-gguf")
+	if !ok {
+		t.Fatal("missing Qwen3 fixture")
+	}
 	cases := []struct {
 		name     string
 		model    modelSpec
@@ -255,6 +259,8 @@ func TestLanguageIsValidatedPerEngine(t *testing.T) {
 		{"english phonon cannot force one either", english, "de", "cannot be forced"},
 		{"whisper takes a language", whisper, "de-DE", ""},
 		{"whisper refuses an unknown one", whisper, "xx", "does not support"},
+		{"Qwen3 takes Hindi", qwen, "hi-IN", ""},
+		{"Qwen3 does not cover Bengali", qwen, "bn", "does not support"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
