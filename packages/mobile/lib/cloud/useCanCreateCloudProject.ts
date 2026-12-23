@@ -20,7 +20,3 @@ export function useCloudProjectOffer(): CloudProjectOffer {
 	const offered = cloudAgentsOffered(plan, org?.offering);
 	return offered === undefined ? "pending" : offered ? "yes" : "no";
 }
-
-export function useCanCreateCloudProject(): boolean {
-	return useCloudProjectOffer() === "yes";
-}

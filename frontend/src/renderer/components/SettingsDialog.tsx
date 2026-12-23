@@ -864,7 +864,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
 					</aside>
 					<div className="flex min-w-0 flex-1 flex-col">
-						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-[calc(var(--size-modal-padding)+var(--settings-row-inset))] pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
 							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
@@ -872,6 +872,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div
 							aria-busy={!layer.isBodyReady}
 							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
+							data-project-settings=""
 							data-settings-section={layer.activeSection}
 						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />

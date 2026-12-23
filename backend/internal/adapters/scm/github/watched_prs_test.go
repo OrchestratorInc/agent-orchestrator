@@ -36,6 +36,24 @@ func TestWatchedPRCurrentChecks(t *testing.T) {
 	if got := watchedPR(pr).CI; got != ports.WatchedCIFailed {
 		t.Fatalf("watch after current build finished = %q, want failed", got)
 	}
+	failedRun := func(checks ...any) string {
+		rollup["contexts"] = map[string]any{"nodes": checks}
+		return watchedPR(pr).CIRun
+	}
+	lint, build := actionsCheckRunAt("Go", "lint", "FAILURE", 11, 1, 1), actionsCheckRunAt("Go", "build", "SUCCESS", 12, 1, 1)
+	first := failedRun(lint, build)
+	if again := failedRun(build, lint, actionsCheckRun("", "bot", "SUCCESS", 13)); first == "" || again != first {
+		t.Fatalf("an unrelated check changed the failed run: %q, then %q", first, again)
+	}
+	relint, rebuild := actionsCheckRunAt("Go", "lint", "FAILURE", 21, 1, 2), actionsCheckRunAt("Go", "build", "", 22, 1, 2)
+	rebuild["status"] = "IN_PROGRESS"
+	if got := failedRun(lint, build, relint, rebuild); got != "" {
+		t.Fatalf("unfinished rerun = %q, want none", got)
+	}
+	rebuild["status"], rebuild["conclusion"] = "COMPLETED", "SUCCESS"
+	if got := failedRun(lint, build, relint, rebuild); got == "" || got == first {
+		t.Fatalf("rerun that failed again = %q, first run %q", got, first)
+	}
 	// A head commit without any check has no rollup; a PR read without its commits says nothing about CI.
 	bare := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": nil}}}}}
 	if got := watchedPR(bare).CI; got != ports.WatchedCINone {
