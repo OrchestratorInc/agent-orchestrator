@@ -3045,12 +3045,48 @@ func (s *Service) relayChatTurn(
 		if err != nil {
 			return "", err
 		}
-		turn, err := controller.Send(ctx, msg)
+		turn, err := s.deliverRelay(ctx, controller, msg, options)
 		release()
 		if err != nil {
 			return "", err
 		}
 		return turn.ID, nil
+	}
+}
+
+// deliverRelay hands a relayed message to a live controller.
+//
+// A message that an agent sends (`ao send`), or that a user writes through
+// `ao send`, joins a running turn in the same way as a message that the user
+// types in the composer: the agent gets it during the turn. Without this, such a
+// message waited above the composer until the turn ended, and a long turn held
+// it for a long time. If the harness cannot take guidance in a running turn, or
+// the turn cannot take it now, the message stays queued and the controller
+// delivers it when the turn ends. Lifecycle nudges and other system relays
+// always queue: they must not interrupt a turn.
+func (s *Service) deliverRelay(
+	ctx context.Context,
+	controller *Controller,
+	msg ports.ChatUserMessage,
+	options ports.MessageDeliveryOptions,
+) (domain.ConversationTurn, error) {
+	if options.SenderSessionID == "" && !options.AuthoredByUser {
+		return controller.Send(ctx, msg)
+	}
+	if msg.ClientMessageID == "" {
+		// SteerOrSend needs a handle that makes a retry safe.
+		msg.ClientMessageID = s.newID()
+	}
+	result, err := controller.SteerOrSend(ctx, msg, false)
+	switch {
+	case err == nil && result.Steered:
+		return domain.ConversationTurn{ID: result.Steer.ProviderTurnID}, nil
+	case err == nil:
+		return result.Turn, nil
+	case errors.Is(err, ErrSteerUnsupported), errors.Is(err, ErrTurnNotSteerable), errors.Is(err, ErrSteerContentUnsupported):
+		return controller.Send(ctx, msg)
+	default:
+		return domain.ConversationTurn{}, err
 	}
 }
 

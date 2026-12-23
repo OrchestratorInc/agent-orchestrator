@@ -662,7 +662,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 					>
 						{count} Queued {count === 1 ? "Message" : "Messages"}
 					</span>
-					{editingTurnId ? " · editing" : ""}
+					{editingTurnId ? " · editing" : " · Waiting for the turn to end"}
 				</span>
 			</Pressable>
 			{count > 0 ? (
