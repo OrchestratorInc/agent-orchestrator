@@ -10,11 +10,7 @@ import (
 )
 
 const taskRedactedNamePattern = `(?:[A-Z_][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIAL)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIAL|AUTHORIZATION)`
-
-// The rest of a double-quoted value holding an escaped quote. If its end is
-// really the next value's opening quote ("C:\dir\" TOKEN="x"), that goes too.
-const taskEscapedQuoteTail = `(?:\\[^"]|[^"\\])*\\"(?:\\[\s\S]|[^"\\])*"(?:[^\s;&|"'][^"]*")?`
-const taskRedactedValuePattern = `(?:"` + taskEscapedQuoteTail + `|"[^"]*"|\\"(?:\\[^"]|[^"\\])*\\?"|'[^']*'|[^\s;&|"']+)`
+const taskRedactedValuePattern = `(?:"[^"]*"|'[^']*'|[^\s;&|"']+)`
 
 // Matches stay on one line: a command keeps its line breaks, and a bare
 // TOKEN= must not swallow the next line. Descriptions are already one line.
@@ -24,7 +20,7 @@ var taskCredentialFlag = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secr
 var taskBasicOrTokenCredential = regexp.MustCompile(`(?i)(\bAuthorization[ \t]*:[ \t]*(?:Basic|token)[ \t]+)[A-Za-z0-9._~+/=-]+`)
 var taskBearerCredential = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+`)
 var taskURLCredential = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]+@`)
-var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+|=))(?:"[^"\\]*:` + taskEscapedQuoteTail + `|"[^"]*:[^"]*"|'[^']*:[^']*'|[^\s;&|"']*:[^\s;&|"']*)`)
+var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+|=))(?:"[^"]*:[^"]*"|'[^']*:[^']*'|[^\s;&|"']*:[^\s;&|"']*)`)
 
 // SanitizeDescription bounds untrusted provider labels for compact UI and
 // tooltips. Redaction covers obvious credential forms, not arbitrary secrets.
@@ -69,7 +65,7 @@ func redactTaskCredentials(text string) string {
 		case "--sort-key", "--primary-key", "--bypass", "--monkey":
 			return match
 		}
-		return parts[1] + parts[2] + "[redacted]"
+		return parts[1] + parts[2] + redactedTaskValue(match)
 	})
 	text = taskCredentialAssignment.ReplaceAllStringFunc(text, func(match string) string {
 		name := taskCredentialAssignment.FindStringSubmatch(match)[1]
@@ -78,10 +74,30 @@ func redactTaskCredentials(text string) string {
 		if strings.HasPrefix(name, "--") && !strings.EqualFold(name, "--authorization") {
 			return match
 		}
-		return name + "=[redacted]"
+		return name + "=" + redactedTaskValue(match)
 	})
 	text = taskBasicOrTokenCredential.ReplaceAllString(text, "${1}[redacted]")
 	text = taskBearerCredential.ReplaceAllString(text, "Bearer [redacted]")
 	text = taskURLCredential.ReplaceAllString(text, "${1}[redacted]@")
-	return taskUserCredential.ReplaceAllString(text, "${1}[redacted]")
+	text = taskUserCredential.ReplaceAllStringFunc(text, func(match string) string {
+		return taskUserCredential.FindStringSubmatch(match)[1] + redactedTaskValue(match)
+	})
+	if end := strings.Index(text, taskUnsureEnd); end >= 0 && strings.Contains(text[end:], `"`) {
+		return text[:end]
+	}
+	return strings.ReplaceAll(text, taskUnsureEnd, "")
+}
+
+// taskUnsureEnd follows a redacted value that stopped at an escaped quote, so
+// it may go on: all text after it is dropped if another quote follows. The
+// callers strip control characters, so no input holds it.
+const taskUnsureEnd = "\x00"
+
+func redactedTaskValue(match string) string {
+	value := strings.TrimSuffix(match, `"`)
+	backslashes := len(value) - len(strings.TrimRight(value, `\`))
+	if backslashes%2 == 1 || strings.Contains(match, taskUnsureEnd) {
+		return "[redacted]" + taskUnsureEnd
+	}
+	return "[redacted]"
 }
