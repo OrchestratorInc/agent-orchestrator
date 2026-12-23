@@ -80,6 +80,7 @@ func (m *Manager) withCatalogDefaultModel(ctx context.Context, cfg ports.SpawnCo
 	return cfg
 }
 
+// OpenCodeDefaultModel returns the OpenCode 2 catalog default offered in Project Settings.
 func (m *Manager) OpenCodeDefaultModel(ctx context.Context, projectID domain.ProjectID) string {
 	if m.modelCatalog == nil {
 		return ""

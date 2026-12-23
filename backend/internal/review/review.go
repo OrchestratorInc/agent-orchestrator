@@ -466,8 +466,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		config = mergeReviewerAgentConfig(config, overrideConfig)
 		hasConfigOverride = config != resolvedConfig
 	}
+	var catalogModel string
 	if harness == domain.ReviewerOpenCodeV2 && config.Model == "" && !config.DefaultModel && config.Mode == "" && e.openCodeDefaultModel != nil {
-		config.Model = e.openCodeDefaultModel(ctx, worker.ProjectID)
+		catalogModel = e.openCodeDefaultModel(ctx, worker.ProjectID)
+		config.Model = catalogModel
 	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
@@ -656,7 +658,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// replaced anyway (config override, new checkout, outdated launch policy)
 	// gets a fresh reviewer on config.Model, so there is no serving model to keep.
 	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
-	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
+	modelChanged := (servingKnown || (hasReview && catalogModel != "")) && servingModel != strings.TrimSpace(config.Model)
 	keepServingReviewer := modelChanged && hadRunningReviewer && !replaceSurface
 	runModel := config.Model
 	if keepServingReviewer {

@@ -2315,9 +2315,11 @@ func TestTriggerRunsTheCatalogDefaultForAnUnconfiguredOpenCodeReviewer(t *testin
 		project domain.ReviewerConfig
 		saved   domain.AgentConfig
 		request domain.AgentConfig
+		legacy  bool
 		want    string
 	}{
 		{name: "empty project", project: emptyReviewer, want: catalogModel},
+		{name: "replace pane with unknown model", project: emptyReviewer, legacy: true, want: catalogModel},
 		{name: "project pin", project: pinnedReviewer, want: "project/model"},
 		{name: "session pin", project: pinnedReviewer, saved: domain.AgentConfig{Model: "session/model"}, want: "session/model"},
 		{name: "request pin", project: pinnedReviewer, request: domain.AgentConfig{Model: "request/model"}, want: "request/model"},
@@ -2327,20 +2329,29 @@ func TestTriggerRunsTheCatalogDefaultForAnUnconfiguredOpenCodeReviewer(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			worker := liveWorker()
 			worker.ReviewerConfig = tc.saved
+			store := &fakeStore{}
 			launcher := &fakeLauncher{}
+			if tc.legacy {
+				store.review = &domain.Review{ID: "rev-1", SessionID: worker.ID, Harness: domain.ReviewerOpenCodeV2,
+					ReviewerHandleID: "review-mer-1", AgentSessionID: "legacy-session", ReviewerLaunchID: "legacy-launch"}
+				launcher.alive = true
+			}
 			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{tc.project}}}
-			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
 			eng.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return catalogModel }
 			source := domain.ReviewTriggerAuto
 			if !tc.request.IsZero() {
 				source = domain.ReviewTriggerManual
 			}
-			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Config: tc.request, Source: source})
+			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: tc.project.Harness, Config: tc.request, Source: source})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !result.Created || launcher.gotSpec.AgentConfig.Model != tc.want {
 				t.Fatalf("review created = %v, launch model = %q, want a new review with %q", result.Created, launcher.gotSpec.AgentConfig.Model, tc.want)
+			}
+			if tc.legacy && (!launcher.spawned || launcher.notified || launcher.gotSpec.AgentSessionID != "") {
+				t.Fatal("review must start a fresh OpenCode session when the old pane's model is unknown")
 			}
 		})
 	}
