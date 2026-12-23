@@ -2003,7 +2003,8 @@ why. The flow is: the startup dependency dialog (only when git, tmux or a
 coding agent is missing, before onboarding), Your tools (the GitHub CLI and
 coding agents), how agents finish their work (defaults for the projects added
 next, beside a preview of the orchestrator chat starting its workers), the
-optional AO Cloud sign-in, then the real app with Add Project
+optional AO Cloud sign-in, what keeps agents going (four short animations: phone,
+accounts, switching agents, cloud), then the real app with Add Project
 open: adding a project lands on its orchestrator's chat, where the person
 sends the first message. There is no guided tour; the last three steps only
 measure whether the app gets people there on its own.
@@ -2018,10 +2019,11 @@ GitHub CLI is signed in and `ao_cloud_user_id` when signed in to AO Cloud.
 ### Steps
 
 The funnel to read is the pages and then the app: `tools` → `sign_in` →
-`tour_project` → `tour_orchestrator` → `first_task`. `work_defaults` (10) is
+`showcase` → `tour_project` → `tour_orchestrator` → `first_task`. `work_defaults` (10) is
 not sent since its page was removed: the default agent is picked on `tools`,
-and review and auto-fix start on. `sign_in` (2) moved to the last page when the
-welcome page was removed, so it is out of flow order too. The `tour_*`
+and review and auto-fix start on. `sign_in` (2) moved after `tools` when the
+welcome page was removed, and `showcase` (12) was added after it, so both are
+out of flow order too. Skip setup ends the run on `tools`, without `showcase`. The `tour_*`
 names are from the guided tour that used to cover those steps, but the steps
 now complete on different signals (below), so they do not read the same across
 versions: every event the unguided funnel sends for `tour_project`,
@@ -2058,6 +2060,7 @@ Every step is identified by `step` and its position in the flow,
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
 | 10 | `work_defaults` | Not sent since the page was removed. It was what new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
 | 11 | `intro_chat` | Not sent since the first-run onboarding chat was removed (new installs land on New session) |
+| 12 | `showcase` | The last page: answering from a phone, moving to another account at a usage limit, switching agents, and cloud and remote machines |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
@@ -2084,7 +2087,7 @@ was known. Its `time_on_step_ms` runs from when it opened.
 | `ao.onboarding.started` | Onboarding opens for the first time on this installation, or a replay starts | `step`, `step_index`, `run_kind` |
 | `ao.onboarding.resumed` | Onboarding opens on a later launch after the app was quit mid-flow | `step`, `step_index`, `run_kind`, `away_ms`, `away_bucket`, `launch_count` |
 | `ao.onboarding.abandoned` | The window closes mid-flow. At most once per launch. Sent at once with `sendBeacon` | `step` (the page showing), `step_index`, `run_kind`, `duration_ms`, `duration_bucket`, `launch_count` |
-| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `sign_in` or `tools`; `work_defaults` or `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
+| `ao.onboarding.completed` | Onboarding ends. Once per run | `step` (the last page shown: `showcase` or `tools`; `sign_in`, `work_defaults` or `welcome` on older runs), `step_index`, `run_kind`, `outcome`, `duration_ms`, `duration_bucket`, `launch_count`, `resumed`, `back_count`, `auto_skipped_count` |
 | `ao.onboarding.activated` | The first chat message delivered after a first run finished, within 7 days. Once per installation | `milestone`, `time_since_completed_ms`, `time_bucket`, `during_tour` |
 
 PostHog sends its queue from its own `pagehide` handler before the app's run,

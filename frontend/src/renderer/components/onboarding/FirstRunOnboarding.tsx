@@ -92,21 +92,23 @@ import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
 import { SchematicPhoneScreen, SchematicScene } from "./OnboardingSchematic";
+import { ShowcaseList, ShowcaseStage, useShowcase, type Showcase } from "./OnboardingShowcase";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-// Two pages: the tools a worker needs (GitHub CLI and a coding agent, and the
-// agent new projects run on), then the optional AO Cloud account. Tools is
+// Three pages: the tools a worker needs (GitHub CLI and a coding agent, and the
+// agent new projects run on), the optional AO Cloud account, then what keeps
+// agents going. Tools is
 // always shown, so the default agent and chat import are seen; Sign in is
 // passed over when already signed in. How
 // agents finish their work (review, auto-fix) starts on and is explained where
 // it applies, the first time a chat opens a PR (PRSettingsHint). Then the real
 // app takes over with Add Project open: no tour, the app has to make the first
 // project and task obvious on its own (FirstTaskFunnel only measures whether it does).
-const STEPS = ["tools", "signin"] as const;
+const STEPS = ["tools", "signin", "showcase"] as const;
 type Step = (typeof STEPS)[number];
 // Where a step stored by an earlier flow resumes. Sign in came second there,
 // before Tools, so a run stored on it resumes on Tools: resuming on Sign in,
-// now last, would finish setup without Tools or the defaults.
+// now after it, would pass over Tools and the defaults.
 const LEGACY_STEPS: Record<string, Step> = {
 	welcome: "tools",
 	signin: "tools",
@@ -119,7 +121,7 @@ const LEGACY_STEPS: Record<string, Step> = {
 	defaults: "tools",
 };
 /** Each page's step in the onboarding funnel (onboarding-steps.ts). */
-const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools" };
+const FUNNEL_STEP: Record<Step, OnboardingStep> = { signin: "sign_in", tools: "tools", showcase: "showcase" };
 // Resume on the same page after a relaunch mid-setup (per-viewer convenience).
 // A new key for this page order; the earlier flows' key is read through LEGACY_STEPS.
 const STEP_STORAGE_KEY = "ao.firstRun.page";
@@ -486,7 +488,6 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		const next = STEPS.slice(index + 1).find((candidate) => !skips(candidate));
 		skipOnboardingStep(FUNNEL_STEP[step], "already_done");
 		setOpening(false);
-		// Sign in is last: opening on it, already signed in, setup is over.
 		if (next) setStep(next, { byPerson: false });
 		else onFinish();
 	});
@@ -505,6 +506,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		return missing.join(",") || undefined;
 	};
 	useOnboardingStep("sign_in", step === "signin" && !opening, { autoComplete: false });
+	useOnboardingStep("showcase", step === "showcase" && !opening, { autoComplete: false });
 	const toolsViewed = () => ({ missing: toolsMissing(), agents_ready: readyAgentCount });
 	// Tools' view carries what it found missing, so it waits for the checks
 	// behind that (a resumed run can open straight onto it), or TOOLS_VIEW_WAIT_MS.
@@ -530,6 +532,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 		const chosen = readProjectDefaults();
 		return { agents_ready: readyAgentCount, gh_ready: ghReady, orchestrator_agent: chosen?.orchestratorAgent, worker_agent: chosen?.workerAgent };
 	}
+	const showcase = useShowcase();
 	const toolAgents = useToolAgents();
 	// Kept by the flow, so the preview's agent follows the choice on Tools.
 	const [chosenAgent, chooseAgent] = useState(readStoredDefaultAgent);
@@ -581,6 +584,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 							transition={FADE}
 						>
 							{step === "signin" ? <SignInStep onNext={() => goNext()} onSkip={() => goNext({ skipped: true })} /> : null}
+							{step === "showcase" ? <ShowcaseStep showcase={showcase} onNext={() => goNext()} /> : null}
 							{step === "tools" ? (
 								<ToolsStep
 									onNext={() => goNext()}
@@ -605,13 +609,13 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 				</div>
 				{wide ? (
 					<div className="flex min-h-0 min-w-0 flex-1">
-						{/* Beside the phone, the window drops transparency so both devices show
-						    the theme in the same colours. */}
-						<PreviewStage
-							frameWidth={rowWidth - COPY_WIDTH}
-						>
-							{scene}
-						</PreviewStage>
+						{step === "showcase" ? <ShowcaseStage showcase={showcase} /> : (
+							<PreviewStage
+								frameWidth={rowWidth - COPY_WIDTH}
+							>
+								{scene}
+							</PreviewStage>
+						)}
 					</div>
 				) : null}
 			</div>
@@ -1123,6 +1127,18 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 						</NextButton>
 					</>
 				)}
+			</StepAction>
+		</StepSplit>
+	);
+}
+
+function ShowcaseStep({ showcase, onNext }: { showcase: Showcase; onNext: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<StepSplit title={t("firstRun.showcaseTitle")} body={t("firstRun.showcaseBody")}>
+			<ShowcaseList showcase={showcase} />
+			<StepAction>
+				<NextButton onClick={onNext}>{t("firstRun.continue")}</NextButton>
 			</StepAction>
 		</StepSplit>
 	);

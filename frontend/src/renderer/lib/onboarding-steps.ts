@@ -7,8 +7,7 @@
  * - dependencies: the blocking startup dialog for git, tmux or a coding agent
  * - welcome: the first page and its story (not sent since the welcome page
  *   was removed; the flow opens on tools, or the first page with something to do)
- * - sign_in: the optional AO Cloud account page (the last page since the
- *   welcome page was removed)
+ * - sign_in: the optional AO Cloud account page
  * - tools: Your tools, the GitHub CLI and the coding agents
  * - github_auth: signing the GitHub CLI in, on Your tools
  * - import_chats: importing earlier chats (not reachable since #7767)
@@ -21,6 +20,8 @@
  * - intro_chat: the chat-first onboarding chat, between the last page and the
  *   first project (not sent since the chat was removed; new installs land on
  *   New session)
+ * - showcase: the last page: answering from a phone, moving account at a
+ *   limit, switching agents, and cloud and remote machines
  */
 export const ONBOARDING_STEPS = [
 	"dependencies",
@@ -35,6 +36,7 @@ export const ONBOARDING_STEPS = [
 	"finish",
 	"work_defaults",
 	"intro_chat",
+	"showcase",
 ] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 

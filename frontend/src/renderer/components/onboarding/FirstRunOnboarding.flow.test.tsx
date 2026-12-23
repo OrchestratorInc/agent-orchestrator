@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as agentAuth from "../../hooks/useAgentAuth";
 import * as readiness from "../../hooks/useAgentReadinessQuery";
@@ -282,6 +282,9 @@ describe("FirstRunOnboarding flow", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(await pageTitle()).toHaveTextContent("Do more with an account");
 		fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+		expect(await pageTitle()).toHaveTextContent("Keep your agents going");
+		expect(markSeen).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await waitFor(() => expect(markSeen).toHaveBeenCalled());
 		expect(JSON.parse(window.localStorage.getItem("ao.projectDefaults") ?? "null")).toMatchObject({
 			review: true,
@@ -304,10 +307,20 @@ describe("FirstRunOnboarding flow", () => {
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 	});
 
-	it("finishes when it opens on Sign in already signed in", async () => {
+	it("passes over Sign in to the last page when it opens there already signed in", async () => {
 		window.localStorage.setItem("ao.firstRun.page", "signin");
 		mocks.cloudStatus = "authenticated";
 		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Keep your agents going");
+		expect(markSeen).not.toHaveBeenCalled();
+	});
+
+	it("skips setup from Tools without showing the last page", async () => {
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+		const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog", { name: "Skip setup?" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Skip setup" }));
 		await waitFor(() => expect(markSeen).toHaveBeenCalled());
 		expect(screen.queryByTestId("first-run-onboarding")).toBeNull();
 	});
