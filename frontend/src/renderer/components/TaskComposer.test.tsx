@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -107,10 +107,11 @@ vi.mock("../lib/api-client", () => ({
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
+	apiErrorDetails: () => undefined,
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
+	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: () => ({ GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete }),
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
@@ -5846,6 +5847,153 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate).toHaveBeenCalledTimes(2);
 		expect(delegate.mock.calls[0][0].body.mode).toBeUndefined();
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
+	});
+});
+
+describe("Chat launch with an agent too old for Chat", () => {
+	it("asks to update the agent to the version Chat needs and starts that update", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		let jobStatus = "running";
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") {
+				return { data: { jobs: [jobStatus === "failed"
+					? { target: "copilot", status: "failed", error: "npm exited with code 1", startedAt: "2026-12-20T10:00:00Z" }
+					: { target: "copilot", status: "failed", error: "an earlier run failed", startedAt: "2026-12-20T09:00:00Z" }] } };
+			}
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		const install = vi.fn(async (_options: unknown) => ({ data: { target: "copilot", status: "running", startedAt: "2026-12-20T10:00:00Z" } }));
+		h.post.mockImplementation(async (path: string, options) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93", installedVersion: "1.0.80" } } };
+			if (path === "/api/v1/agents/{agent}/install") return install(options);
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		await screen.findByText("Update GitHub Copilot to version v1.0.93 to use Chat.");
+		fireEvent.click(screen.getByRole("button", { name: "Update" }));
+		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
+		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByText("an earlier run failed")).not.toBeInTheDocument();
+		jobStatus = "failed";
+		await screen.findByText("npm exited with code 1", undefined, { timeout: 3000 });
+	});
+
+	it.each([
+		["lost the run", () => ({ data: { jobs: [] } })],
+		["stopped answering", () => ({ error: { message: "daemon unavailable" } })],
+	])("calls an update interrupted when the daemon %s and offers Update again", async (_case, readJobs) => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		const jobReads = vi.fn(readJobs);
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") return jobReads();
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } };
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "copilot", status: "waiting_for_idle", startedAt: "2026-12-20T10:00:00Z" } };
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
+		await waitFor(() => expect(jobReads).toHaveBeenCalled());
+		expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
+		try {
+			await screen.findByText("The GitHub Copilot update stopped before it finished. Update again to retry.", undefined, { timeout: 3000 });
+			expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("keeps watching an update while the window is hidden and polling pauses", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		const jobReads = vi.fn(() => ({ data: { jobs: [{ target: "copilot", status: "running", startedAt: "2026-12-20T10:00:00Z" }] } }));
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") return jobReads();
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } };
+			if (path === "/api/v1/agents/{agent}/install") return { data: { target: "copilot", status: "waiting_for_idle", startedAt: "2026-12-20T10:00:00Z" } };
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(jobReads).toHaveBeenCalled());
+		act(() => focusManager.setFocused(false));
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 1_500));
+			expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+			const reads = jobReads.mock.calls.length;
+			act(() => focusManager.setFocused(true));
+			await waitFor(() => expect(jobReads.mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 });
+			expect(screen.getByText("Updating GitHub Copilot. Start the task again once it finishes.")).toBeInTheDocument();
+		} finally {
+			clock.mockRestore();
+			focusManager.setFocused(undefined);
+		}
+	});
+
+	it("keeps a newer launch's result when an earlier update finishes late", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		let finishInstall!: (value: unknown) => void;
+		const delegate = vi.fn()
+			.mockResolvedValueOnce({ error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } })
+			.mockResolvedValueOnce({ error: { code: "INTERNAL", message: "The second launch failed." } });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return delegate();
+			if (path === "/api/v1/agents/{agent}/install") return new Promise((resolve) => { finishInstall = resolve; });
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(finishInstall).toEqual(expect.any(Function)));
+		fireEvent.click(startTask());
+		await screen.findByText("The second launch failed.");
+		await act(async () => { finishInstall({ data: { target: "copilot", status: "running" } }); });
+		expect(screen.getByText("The second launch failed.")).toBeInTheDocument();
+		expect(screen.queryByText("Updating GitHub Copilot. Start the task again once it finishes.")).not.toBeInTheDocument();
 	});
 });
 

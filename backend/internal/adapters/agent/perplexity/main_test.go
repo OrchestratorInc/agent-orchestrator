@@ -1,0 +1,50 @@
+package perplexity
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const fakeDirEnv = "AO_FAKE_PERPLEXITY_DIR"
+
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(fakeDirEnv); dir != "" {
+		os.Exit(runFakePerplexity(dir, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func runFakePerplexity(dir string, args []string) int {
+	call := strings.Join(args, " ")
+	if f, err := os.OpenFile(filepath.Join(dir, "calls.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // test-only path
+		_, _ = fmt.Fprintln(f, call)
+		_ = f.Close()
+	}
+	known, _ := os.ReadFile(filepath.Join(dir, "known-session")) //nolint:gosec // test-only path
+	switch {
+	case call == "--version":
+		fmt.Println("perplexity 2026.12.23.1797984783+5211dfa")
+	case os.Getenv(homeEnv) == "offline":
+		fmt.Println(`{"error":"Couldn't reach Perplexity. Check your network connection.","code":"runtime_failed"}`)
+		return 1
+	case os.Getenv(homeEnv) == "refused":
+		fmt.Println(`{"error":"stop was refused","code":"confirmation_required"}`)
+		return 5
+	case call == "account status --json":
+		if os.Getenv(homeEnv) == "signed-out" {
+			fmt.Println(`{"signed_in":false,"email":null,"capabilities":{"plan":null}}`)
+			return 3
+		}
+		fmt.Println(`{"signed_in":true,"email":"dev@example.test","capabilities":{"plan":{"tier":"pro"}}}`)
+	case len(args) > 3 && args[1] == "session":
+		if args[3] != string(known) {
+			fmt.Printf(`{"error":"session %s: this account has no such session","code":"invalid_arguments"}`+"\n", args[3])
+			return 2
+		}
+		fmt.Printf(`{"id":%q,"status":"completed"}`+"\n", args[3])
+	}
+	return 0
+}
