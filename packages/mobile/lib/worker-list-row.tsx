@@ -4,6 +4,7 @@ import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from 
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
+import { OrchestratorFace } from "./orchestrator/OrchestratorFace";
 import { haptics } from "./haptics";
 import { sessionHostId } from "./hostedRows";
 import { boardOrderAt, workerRowPresentation, workerUnread } from "./agentsView";
@@ -42,6 +43,7 @@ export const WorkerListRow = memo(
 	hostId,
 	rowKey,
 	projectName,
+	ownerLook,
 	machine,
 	unreachable = false,
 	isRenaming,
@@ -63,6 +65,8 @@ export const WorkerListRow = memo(
 	hostId?: string;
 	rowKey?: string;
 	projectName?: string;
+	/** The look of the V2 orchestrator that started it; `projectName` then reads "by {name}". */
+	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	/**
 	 * The row's machine can't be reached, so what it shows is the last thing
@@ -281,6 +285,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					nextStep={session.nextStep}
 					harness={session.harness}
+					ownerLook={ownerLook}
 					machine={machine}
 					unreachable={unreachable}
 					isRenaming
@@ -301,6 +306,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					nextStep={session.nextStep}
 					harness={session.harness}
+					ownerLook={ownerLook}
 					machine={machine}
 					unreachable={unreachable}
 					access={access}
@@ -318,6 +324,7 @@ export const WorkerListRow = memo(
 		prev.nowBucket === next.nowBucket &&
 		prev.rowKey === next.rowKey &&
 		prev.projectName === next.projectName &&
+		prev.ownerLook === next.ownerLook &&
 		prev.hostId === next.hostId &&
 		prev.machine?.name === next.machine?.name &&
 		prev.machine?.appearance.symbol === next.machine?.appearance.symbol &&
@@ -390,6 +397,7 @@ function WorkerRowContents({
 	trailing,
 	nextStep,
 	harness,
+	ownerLook,
 	machine,
 	unreachable = false,
 	access,
@@ -414,6 +422,7 @@ function WorkerRowContents({
 	/** What happens next to the worker's PR work while its agent is not working. */
 	nextStep?: DashboardSession["nextStep"];
 	harness: DashboardSession["harness"];
+	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
 	access?: { role?: "viewer" | "editor"; via?: string };
@@ -499,6 +508,7 @@ function WorkerRowContents({
 			</View>
 			<View style={styles.subtitle}>
 				<AgentLogo harness={harness} size={12} />
+				{ownerLook ? <OrchestratorFace look={ownerLook} size={14} /> : null}
 				{/* Shrinks after the machine, before the pill. */}
 				<Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>
 				{/* The pull request right after its project: number, glyph and colour. */}

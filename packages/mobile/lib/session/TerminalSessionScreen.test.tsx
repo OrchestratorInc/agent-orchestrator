@@ -34,7 +34,7 @@ const fixtures = vi.hoisted(() => {
 		freshInterfaceSwitch: interfaceSwitch,
 		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
-		navigation: { setOptions: vi.fn() },
+		navigation: { setOptions: vi.fn(), addListener: () => () => {}, getState: () => undefined },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 		alert: vi.fn(),
 		backOr: vi.fn(),
@@ -79,6 +79,7 @@ vi.mock("expo-router", async () => {
 		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
+		useRoute: () => ({ key: "terminal" }),
 		useRouter: () => fixtures.router,
 	};
 });
@@ -121,16 +122,21 @@ vi.mock("../mux", () => ({
 	},
 }));
 vi.mock("../native-header-items", () => ({ glassHeaderControl: () => ({}) }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+vi.mock("../store", () => {
+	const currentApp = () => ({
 		sessions: fixtures.sessions,
 		orchestrators: [],
 		restore: fixtures.restore,
 		refresh: fixtures.refresh,
 		setWorkerRead: fixtures.setWorkerRead,
 		config: fixtures.config,
-	}),
-}));
+	});
+	return {
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle", partial: "", mode: "hold", error: undefined }) }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });

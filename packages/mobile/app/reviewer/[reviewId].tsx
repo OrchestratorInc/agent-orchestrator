@@ -31,6 +31,7 @@ function ReviewerConversationContent() {
 	const { reviewId = "", sessionId = "", title, hostId: routeHostId } = useLocalSearchParams<{ reviewId: string; sessionId?: string; title?: string; hostId?: string }>();
 	const workerSessionId = sessionId.trim();
 	const navigation = useNavigation();
+	// Read via useApp() so reviewer chat requests queue ahead of selector-driven covered chats on resume.
 	const { config, machine, currentHostId, waitForConnection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const styles = useThemedStyles(makeStyles);

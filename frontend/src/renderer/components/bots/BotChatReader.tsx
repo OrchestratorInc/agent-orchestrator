@@ -1,4 +1,4 @@
-import { type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, memo } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
@@ -7,7 +7,7 @@ import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, HideTurnChanges, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -48,7 +48,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
@@ -76,6 +76,7 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
+			<HideTurnChanges.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
@@ -109,11 +110,12 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 					</HideLiveStartup.Provider>
 				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>
+			</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
-}
+});
 
 function keepInPlace(event: DragEvent<HTMLDivElement>) {
 	const from = event.target instanceof Element ? event.target : (event.target as Node).parentElement;

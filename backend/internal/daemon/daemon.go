@@ -716,6 +716,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
+		ACPModelEffortProbes: map[string]modelcatalog.ACPModelEffortProbeFunc{
+			"opencode": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodeacp.ProbeModelConfigOptions(probeCtx, request, log)
+			},
+			"opencode-v2": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodev2acp.ProbeModelConfigOptions(probeCtx, request, log)
+			},
+		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
 			"opencode": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return opencodeacp.DiscoverConfigOptions(listCtx, request, log)
@@ -1655,7 +1663,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// for a notification the desktop is already showing.
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
-			WithAttention(desktopAttention)
+			WithAttention(desktopAttention).
+			WithOrchestrators(pushOrchestrators{sessions: store, settings: settingsSvc, identities: projectSvc}).
+			WithPullRequests(store)
 		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()

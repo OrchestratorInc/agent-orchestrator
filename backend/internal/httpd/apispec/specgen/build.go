@@ -746,6 +746,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListCatalogModelsResponse":        "ListCatalogModelsResponse",
 	"ControllersRecordAgentSignInResponse":        "RecordAgentSignInResponse",
 	"PortsAgentModelCatalog":                      "AgentModelsResponse",
+	"PortsAgentModelEfforts":                      "AgentModelEffortsResponse",
 	"PortsAgentModelInfo":                         "AgentModelInfo",
 	"ControllersListNotificationsQuery":           "ListNotificationsQuery",
 	"ControllersNotificationStreamQuery":          "NotificationStreamQuery",
@@ -3875,6 +3876,18 @@ func agentOperations() []operation {
 			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.AgentModelsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/models/efforts", id: "getAgentModelEfforts", tag: "agents",
+			summary:    "Probe the reasoning levels one advertised model offers, without rediscovering the model list",
+			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentModelEffortsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AgentModelEffortsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

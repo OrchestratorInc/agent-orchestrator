@@ -4,9 +4,9 @@
  *
  * Until the divider is dragged, both wrappers are `display: contents`, so the
  * sections stay rows of the sidebar's grid and share its height exactly as
- * they always have. Once dragged, the Orchestrators section takes at most the
- * chosen height (a short list still takes only its own rows) and Sessions
- * takes the rest; each scrolls inside its own scroller. The CSS clamp in
+ * they always have. Once dragged, the Orchestrators section takes the
+ * chosen height up to half the space. Sessions takes the rest. Each scrolls
+ * inside its own scroller. The CSS clamp in
  * `styles.css` (`.sidebar-sections-split`) keeps both at least a header and
  * about one row tall when the window shrinks.
  *
@@ -52,19 +52,13 @@ function applySplit(split: HTMLElement, height: number | null) {
 	split.style.setProperty(HEIGHT_VAR, `${height}px`);
 }
 
-/**
- * The Orchestrators section's height now and the most it can take: every row
- * showing, with Sessions keeping its minimum below it.
- */
 function measureOrchestrators(split: HTMLElement | null) {
 	const section = orchestratorsSection(split);
-	if (!section) return null;
-	const rect = section.getBoundingClientRect();
-	const scroller = section.querySelector<HTMLElement>("[data-sidebar-section-scroller]");
-	const natural = rect.height + (scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0);
 	const container = split?.closest<HTMLElement>(".sidebar-sections-container");
-	const room = container ? container.getBoundingClientRect().bottom - rect.top - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX : natural;
-	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, Math.min(natural, room)) };
+	if (!section || !container) return null;
+	const rect = section.getBoundingClientRect();
+	const room = (container.getBoundingClientRect().height - SECTION_GAP_PX) / 2;
+	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, room) };
 }
 
 function clampHeight(height: number, max: number) {

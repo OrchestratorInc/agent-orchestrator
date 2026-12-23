@@ -1290,7 +1290,10 @@ describe("SessionsBoard", () => {
 
 	it("opens over any page from a request, without a board or navigation", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: twoProjectsWithArchives(),
+			data: [
+				...twoProjectsWithArchives(),
+				{ ...workspaceWithSessions([terminatedSession({ id: "cloud-worker", title: "dead cloud worker" })]), kind: "cloud" },
+			],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1310,13 +1313,14 @@ describe("SessionsBoard", () => {
 		document.body.append(opener);
 
 		// What the sidebar's menu and Cmd+K do.
-		act(() => useUiStore.getState().openArchive({ projectId: "p1", query: "dead", returnFocus: opener }));
+		act(() => useUiStore.getState().openArchive({ projectId: "p1", cloudProject: false, query: "dead", returnFocus: opener }));
 
 		const archive = await screen.findByRole("dialog", { name: "Archived sessions" });
 		const search = within(archive).getByRole("combobox");
 		expect(search).toHaveValue("dead");
 		expect(await within(archive).findByText("dead worker")).toBeInTheDocument();
 		expect(within(archive).queryByText("p2 worker")).not.toBeInTheDocument();
+		expect(within(archive).queryByText("dead cloud worker")).not.toBeInTheDocument();
 		expect(search).toHaveFocus();
 
 		await userEvent.keyboard("{Escape}");

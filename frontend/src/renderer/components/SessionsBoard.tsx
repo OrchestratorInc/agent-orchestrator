@@ -77,9 +77,10 @@ type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
 	projectId?: string;
 	hostId?: string;
+	cloudScope?: boolean;
 };
 
-export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
+export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -98,8 +99,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const workspaces = useMemo(() => {
 		if (hostId) return remoteProjectQuery.data ? [remoteProjectQuery.data] : [];
 		const all = localWorkspaceQuery.data ?? [];
-		return projectId ? all.filter((candidate) => candidate.id === projectId) : all;
-	}, [hostId, projectId, localWorkspaceQuery.data, remoteProjectQuery.data]);
+		return projectId ? all.filter((candidate) => candidate.id === projectId
+			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
+	}, [hostId, projectId, cloudScope, localWorkspaceQuery.data, remoteProjectQuery.data]);
 	const workspace = projectId ? workspaces[0] : undefined;
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
@@ -491,7 +493,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
 						data-testid="board-archive-button"
 						// The shell's archive modal, the same one the sidebar and Cmd+K open.
-						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, returnFocus: event.currentTarget })}
+						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, cloudProject: cloudScope, returnFocus: event.currentTarget })}
 						// The xs button at 30px (no Button size is 30).
 						className="h-7.5 gap-1 px-2 text-xs"
 						size="none"

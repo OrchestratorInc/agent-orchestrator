@@ -7,7 +7,7 @@ import { ArtifactSaveBusyError, canSaveArtifacts, saveArtifactToDevice } from ".
 import { userFacingError } from "./connectionError";
 import { haptics } from "./haptics";
 import { Feather, type FeatherIconName } from "./icons";
-import { useApp } from "./store";
+import { useAppSnapshot } from "./store";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { space, type } from "./tokens";
@@ -57,7 +57,8 @@ function actionLabel(action: ArtifactMenuAction, artifact: SessionArtifact): str
  * Download reports through `toast`, which callers show with a `ToastHost`.
  */
 export function useArtifactActions(sessionId: string, backend: ArtifactsBackend | null, onDeleted?: (artifact: SessionArtifact) => void) {
-	const { refresh } = useApp();
+	const getAppState = useAppSnapshot();
+	const refresh = useCallback(() => getAppState().refresh(), [getAppState]);
 	const [open, setOpen] = useState<OpenMenu | null>(null);
 	const toast = useToast();
 	const { show: showToast, hide: hideToast } = toast;

@@ -14556,7 +14556,7 @@ func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	}
 	offered = true
 	pointer := m.aoSkillPointer(false)
-	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open"} {
+	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
 		}
