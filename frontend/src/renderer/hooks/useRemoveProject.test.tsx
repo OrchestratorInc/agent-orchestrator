@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useUiStore } from "../stores/ui-store";
 import { applyOptimisticProjectRemovals, clearOptimisticProjectRemoval, isOptimisticallyRemovedProject } from "./optimistic-project-removals";
-import { isRemoveTarget, useRemoveProject } from "./useRemoveProject";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "./useRemoveProject";
 import { cloudProjectsQueryKey, remoteProjectsQueryKey, remoteSessionsQueryKey, remoteWorkspaceQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 const project = (id: string, name: string, extra: Partial<WorkspaceSummary> = {}): WorkspaceSummary => ({
@@ -183,6 +183,11 @@ describe("useRemoveProject", () => {
 
 		await waitFor(() => expect(toasts()[0]).toMatchObject({ title: "Could not remove doomed", tone: "error" }));
 		expect(localIds(queryClient)).toEqual(["proj-1", "proj-2", "proj-3"]);
+
+		act(() => resetRemovalForAddedProject("proj-2", "box-a"));
+		expect(toasts()[0]?.action?.label).toBe("Retry");
+		act(() => resetRemovalForAddedProject("proj-2"));
+		expect(toasts()).toHaveLength(0);
 	});
 
 	it("stays removed when the request failed but the teardown finished anyway", async () => {

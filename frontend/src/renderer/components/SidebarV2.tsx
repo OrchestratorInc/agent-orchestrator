@@ -3144,7 +3144,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const bot = project.identity;
 	const activeWorker = workers?.find((entry) => entry.session.id === activeSessionId);
 	const navigate = useNavigate();
-	const openBoard = () => void navigate(projectNavigateTarget(project.id, project.hostId));
+	const openBoard = () => void navigate(project.hostId
+		? projectNavigateTarget(project.id, project.hostId)
+		: { to: "/projects/$projectId", params: { projectId: project.id }, search: { cloud: project.kind === CLOUD_PROJECT_KIND } });
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
 	const queryClient = useQueryClient();

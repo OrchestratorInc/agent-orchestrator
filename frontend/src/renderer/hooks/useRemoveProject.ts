@@ -32,6 +32,18 @@ import {
 /** How long the error toast for a failed removal stays, so there is time to press Retry. */
 export const PROJECT_REMOVE_ERROR_TOAST_MS = 12_000;
 
+function removalToastKey(projectId: string, hostId?: string, cloud = false) {
+	return `project-remove:${cloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
+}
+
+export function resetRemovalForAddedProject(projectId: string, hostId?: string) {
+	clearOptimisticProjectRemoval(projectId, hostId);
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	const key = removalToastKey(projectId, hostId);
+	const stale = globalToasts.find((toast) => toast.dedupeKey === key);
+	if (stale) dismissGlobalToast(stale.nonce);
+}
+
 type RemoveTarget = {
 	workspace: WorkspaceSummary;
 	cloud: boolean;
@@ -165,7 +177,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			cloud: isCloud,
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
 		};
-		const toastKey = `project-remove:${isCloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
+		const toastKey = removalToastKey(projectId, hostId, isCloud);
 		const showFailure = (message: string) => showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
 			tone: "error",
 			dismissible: true,
