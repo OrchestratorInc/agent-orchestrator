@@ -1064,7 +1064,7 @@ describe("Sessions view menu (group by, density)", () => {
 		}
 	});
 
-	it("renders latest message preview without static Idle, shows missed assistant count, and moves active orchestrators to the top immediately", () => {
+	it("shows the latest message or falls back to activity, shows missed assistant count, and moves active orchestrators to the top immediately", () => {
 		const olderOrch: WorkspaceSession = { ...session, id: "proj-0-orchestrator", workspaceId: "proj-0", kind: "orchestrator", status: "idle", updatedAt: "2026-06-01T10:00:00Z", lastInteractionAt: "2026-06-01T10:00:00Z" };
 		const newerOrch: WorkspaceSession = { ...session, id: "proj-1-orchestrator", workspaceId: "proj-1", kind: "orchestrator", status: "idle", updatedAt: "2026-06-02T12:00:00Z", lastInteractionAt: "2026-06-02T12:00:00Z" };
 		const proj0: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [olderOrch] };
@@ -1084,7 +1084,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("PR #42 is ready for review");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("2");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("text-foreground");
-		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-orchestrator-detail]')).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-orchestrator-detail]')).toHaveTextContent("Idle");
 		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-unread-count]')).toBeNull();
 		expect(document.querySelector('[data-orchestrator-row="proj-0"]')).toHaveClass("text-muted-foreground");
 

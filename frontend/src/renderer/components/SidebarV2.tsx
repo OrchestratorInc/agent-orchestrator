@@ -3175,17 +3175,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			: indicator
 				? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 				: t("activity.idle");
-	const detailText = busy
-		? t("shell.activityWorking")
-		: !orchestrator
-			? t("shell.orchestratorNotStarted")
-			: lastMessage?.text
-				? lastMessage.text
-				: lastMessage?.attachmentsOnly
-					? t("chat.unsent.attachmentsOnly")
-					: indicator
-						? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
-						: null;
+	const detailText = busy || !orchestrator
+		? activity
+		: lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly ? t("chat.unsent.attachmentsOnly") : activity);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
@@ -3214,7 +3206,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		hideRow: () => onRemove(rowKey),
 		onRemove: () => onRemoveProject(project),
 	});
-	const actionPosition = detailText ? "top-1.5" : "inset-y-0 my-auto";
 	const restingMarkClass = cn(
 		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
 		menuOpen && "invisible",
@@ -3280,23 +3271,21 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							>
 								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
 								<span className="z-[1] flex min-w-0 flex-col">
-									<span className={cn("flex min-w-0 items-center gap-1.5", detailText && "pb-4")}>
+									<span className="flex min-w-0 items-center gap-1.5 pb-4">
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 										{cloud ? <CloudMark /> : null}
 									</span>
-									{detailText ? (
-										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
-											{detailText}
-										</span>
-									) : null}
+									<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
+										{detailText}
+									</span>
 								</span>
 							</Pressable>
 							{workers?.length ? (
 								<Button
 									aria-expanded={expanded}
 									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
-									className={cn("relative z-[1] size-5 shrink-0", detailText && "mb-4")}
+									className="relative z-[1] mb-4 size-5 shrink-0"
 									onClick={() => {
 										preview.hide();
 										toggleWorkers(rowKey);
@@ -3311,7 +3300,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							{!project.standaloneAgent ? (
 								<Button
 									aria-label={t("shell.openProjectDashboard", { name: bot.name })}
-									className={cn("absolute right-8 z-[1] size-5", actionPosition, ROW_ACTION_BUTTON_CLASS)}
+									className={cn("absolute right-8 top-1.5 z-[1] size-5", ROW_ACTION_BUTTON_CLASS)}
 									onClick={openBoard}
 									size="none"
 									title={t("shell.openDashboard")}
@@ -3322,10 +3311,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</Button>
 							) : null}
 							<span
-								className={cn(
-									"pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end",
-									!detailText && "justify-center",
-								)}
+								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end"
 								data-orchestrator-meta=""
 							>
 								{pinned ? (
@@ -3366,8 +3352,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<Button
 										aria-label={t("shell.orchestratorActions", { name: bot.name })}
 										className={cn(
-											"absolute right-1.5 z-[1] size-5 opacity-0",
-											actionPosition,
+											"absolute right-1.5 top-1.5 z-[1] size-5 opacity-0",
 											showRowActions && "group-hover/orch-row:opacity-100 focus-visible:opacity-100",
 											menuOpen && "opacity-100",
 											ROW_ACTION_BUTTON_CLASS,
