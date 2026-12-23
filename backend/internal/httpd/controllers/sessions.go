@@ -2843,6 +2843,9 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if fromHere {
+			err = c.suggestPlace(r, in, err)
+		}
 		writeAttachmentWriteError(w, r, err)
 		return
 	}

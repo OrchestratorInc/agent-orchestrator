@@ -19,7 +19,7 @@ ao send [flags]
 |---|---|---|
 | `--message string` | Message body | Required unless `--recover-only` |
 | `--session string` | Session id | Required |
-| `--place string` | Where the session runs: `here`, `cloud`, or a computer of a linked project by name or id | Wherever a session with this id runs |
+| `--place string` | Where the session runs: `here`, `cloud`, or a computer of a linked project by name or id | Here, else wherever it runs |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
@@ -67,8 +67,10 @@ agent, and `[via ao send]` otherwise.
 
 A linked project (see [project.md](project.md)) also has sessions in Cloud and
 on the user's other computers; `ao session ls --everywhere` lists them. `ao
-send` reaches them by the same session id. When several places have that id,
-the command sends nothing and names the `--place` choices.
+send` reaches them by the same session id. Every computer numbers its own
+sessions, so an id can exist in several places. One that runs here is meant
+first. When the same linked project also runs one elsewhere, the command sends
+nothing and names the `--place` choices.
 
 The result says `delivered`, or `waiting` when that computer is asleep: the
 message then waits for it up to 24 hours and arrives once, so don't send it

@@ -822,6 +822,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	agentSvc = agentsvc.NewWithDeps(agentDeps)
 
 	persistentHostsReconciled := make(chan struct{})
+	sessionsReconciled := make(chan struct{})
 	reviewerChatsRecovered := make(chan struct{})
 	reviewers, err := reviewer.NewResolver()
 	if err != nil {
@@ -1201,7 +1202,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	linkedProjects.OnCards(healthLoop.Poke)
 	healthDone := healthLoop.Start(ctx)
 	unsubscribeLinkedProjects := cdcPipe.Broadcaster.Subscribe(linkedProjects.Observe)
-	linkedProjectsDone := linkedProjects.Start(ctx)
+	linkedProjectsDone := linkedProjects.Start(ctx, sessionsReconciled)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
@@ -1982,7 +1983,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}, log)
 			}()
 		}
-		done := make(chan struct{})
+		done := sessionsReconciled
 		startupReconcileDone = done
 		go func() {
 			defer sentryobs.RecoverBackground()

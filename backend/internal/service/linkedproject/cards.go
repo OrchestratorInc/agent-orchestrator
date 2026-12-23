@@ -197,6 +197,10 @@ func (s *Service) receivedCards(cards []domain.SessionCard) []domain.SessionCard
 		if !validName(card.ID) || !validName(card.Place) || card.Place == s.d.HostID {
 			continue
 		}
+		card.Kind = domain.SessionKind(received(string(card.Kind), maxName))
+		if card.Parent != nil && (!validName(card.Parent.Place) || !validName(card.Parent.SessionID)) {
+			card.Parent = nil
+		}
 		card.Title = received(card.Title, maxTitle)
 		card.Harness = received(card.Harness, maxName)
 		card.Status = received(card.Status, maxName)
@@ -210,6 +214,7 @@ func (s *Service) receivedCards(cards []domain.SessionCard) []domain.SessionCard
 		}
 		card.PullRequests = prs
 		if card.LastReport != nil {
+			card.LastReport.ID = received(card.LastReport.ID, maxName)
 			card.LastReport.State = received(card.LastReport.State, maxName)
 			card.LastReport.Text = clip(domain.SanitizeControlChars(card.LastReport.Text), maxReportText)
 		}
@@ -229,7 +234,11 @@ func validName(id string) bool { return id != "" && received(id, maxName) == id 
 func receivedComputers(computers []domain.ProjectComputer) []domain.ProjectComputer {
 	out := make([]domain.ProjectComputer, 0, len(computers))
 	for _, computer := range computers {
+		if !validName(computer.HostID) {
+			continue
+		}
 		computer.Label = received(computer.Label, maxName)
+		computer.LocalProjectID = received(computer.LocalProjectID, maxName)
 		out = append(out, computer)
 	}
 	return out

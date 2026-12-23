@@ -18,6 +18,7 @@ import (
 type LinkedProjectService interface {
 	List(ctx context.Context, project domain.ProjectID) ([]linkedproject.Project, error)
 	Send(ctx context.Context, out linkedproject.Outgoing) (*linkedproject.Sent, error)
+	Suggest(ctx context.Context, id string, refused error) error
 	Running(ctx context.Context, project domain.ProjectID) (int, error)
 	Nudge()
 }
@@ -95,4 +96,13 @@ func (c *SessionsController) sentElsewhere(w http.ResponseWriter, r *http.Reques
 		OK: true, SessionID: sessionID(r), Message: message, Place: sent.Place, PlaceName: sent.PlaceName, State: sent.State,
 	})
 	return true
+}
+
+// suggestPlace adds to a refused send without a place where else its session id
+// runs.
+func (c *SessionsController) suggestPlace(r *http.Request, in SendSessionMessageRequest, refused error) error {
+	if c.Places == nil || in.Place != "" || access.CallerFrom(r.Context()).Grant != nil {
+		return refused
+	}
+	return c.Places.Suggest(r.Context(), string(sessionID(r)), refused)
 }

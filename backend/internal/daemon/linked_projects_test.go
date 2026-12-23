@@ -7,13 +7,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
@@ -71,6 +75,12 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 		{http.StatusNotFound, `{"code":"PROJECT_COMPUTERS_DISABLED","message":"off"}`, true, ""},
 		{http.StatusNotFound, "404 page not found", true, ""},
 		{http.StatusForbidden, `{"code":"COMPUTER_ACCESS_OFF","message":"off"}`, false, "COMPUTER_ACCESS_OFF"},
+		{http.StatusUnauthorized, `{"code":"unauthorized","message":"Invalid host credential."}`, false, "COMPUTER_SIGN_IN_REFUSED"},
+		{http.StatusRequestEntityTooLarge, `{"code":"request_too_large","message":"too large"}`, false, "request_too_large"},
+		{http.StatusRequestEntityTooLarge, "<html>", false, "REQUEST_TOO_LARGE"},
+		{http.StatusUnprocessableEntity, `{"code":"validation_error","message":"bad card"}`, false, "validation_error"},
+		{http.StatusForbidden, "<html>", false, "CLOUD_REFUSED"},
+		{http.StatusRequestTimeout, "", false, ""},
 		{http.StatusBadGateway, "<html>", false, ""},
 	} {
 		status, answer = tc.status, tc.answer
@@ -89,13 +99,66 @@ func (f placeSenderFunc) SendWithClientMessageID(context.Context, domain.Session
 	return f()
 }
 
-func TestDeliverPlaceMessageSaysWhenNoSessionRuns(t *testing.T) {
-	for err, ended := range map[error]bool{
-		nil: false, sessionmanager.ErrNotFound: true, sessionmanager.ErrTerminated: true, errors.New("busy"): false,
+func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
+	unknown := errors.New("write to the terminal: broken pipe")
+	for err, want := range map[error]error{
+		nil:                                             nil,
+		sessionmanager.ErrNotFound:                      linkedproject.ErrSessionEnded,
+		sessionmanager.ErrTerminated:                    linkedproject.ErrSessionEnded,
+		sessionmanager.ErrAgentExited:                   linkedproject.ErrAgentExited,
+		chatsvc.ErrNoController:                         linkedproject.ErrAgentExited,
+		sessionmanager.ErrAwaitingDecision:              linkedproject.ErrNotYet,
+		sessionmanager.ErrComposerBusy:                  linkedproject.ErrNotYet,
+		sessionmanager.ErrStartupPending:                linkedproject.ErrNotYet,
+		sessionmanager.ErrOperationInProgress:           linkedproject.ErrNotYet,
+		sessionmanager.ErrInterfaceTransitionInProgress: linkedproject.ErrNotYet,
+		chatsvc.ErrControllerHandoff:                    linkedproject.ErrNotYet,
+		ports.ErrDeliveryUnconfirmed:                    ports.ErrDeliveryUnconfirmed,
+		unknown:                                         unknown,
 	} {
-		got := deliverPlaceMessage(placeSenderFunc(func() error { return err }))(context.Background(), "web-1", "hi", "m1")
-		if errors.Is(got, linkedproject.ErrSessionEnded) != ended || (got == nil) != (err == nil) {
-			t.Errorf("%v: %v", err, got)
+		sent := err
+		if err != nil {
+			sent = errors.Errorf("send web-1: %w", err)
+		}
+		got := deliverPlaceMessage(placeSenderFunc(func() error { return sent }))(context.Background(), "web-1", "hi", "m1")
+		if !errors.Is(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("%v: %v, want %v", err, got, want)
+		}
+		for _, meaning := range []error{linkedproject.ErrSessionEnded, linkedproject.ErrAgentExited, linkedproject.ErrNotYet} {
+			if errors.Is(got, meaning) != errors.Is(want, meaning) {
+				t.Errorf("%v also means %v", err, meaning)
+			}
+		}
+	}
+}
+
+func TestAMessageThatAOCloudRefusedIsNotSentAgain(t *testing.T) {
+	path := mobilebridge.Path(t.TempDir())
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	store := sqlitetest.MustOpen(t)
+	ctx := context.Background()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "web", Path: "/repo/web", RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	link := domain.ProjectLink{ProjectID: "web", OrgID: "org", CloudProjectID: "P", LinkedAt: time.Now(), SyncedAt: time.Now()}
+	if err := store.SaveProjectLink(ctx, link, []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}}); err != nil {
+		t.Fatal(err)
+	}
+	calls, status := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	places := linkedproject.New(linkedproject.Deps{Store: store, HostID: "h_test",
+		Cloud: cloudProjects{client: srv.Client(), controlPlaneURL: srv.URL, hostID: "h_test", statePath: path}})
+	for code, want := range map[int]int{401: 1, 403: 1, 404: 1, 409: 1, 413: 1, 422: 1, 429: 1, 500: 2, 503: 2} {
+		calls, status = 0, code
+		_, err := places.Send(ctx, linkedproject.Outgoing{To: "s1", Text: "hi"})
+		if refusal := (*apierr.Error)(nil); !errors.As(err, &refusal) || (want == 1) == (refusal.Code == "CLOUD_UNREACHABLE") || calls != want {
+			t.Errorf("HTTP %d: %v after %d calls, want %d", code, err, calls, want)
 		}
 	}
 }

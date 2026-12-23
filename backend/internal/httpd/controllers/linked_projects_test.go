@@ -15,8 +15,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
 )
@@ -39,6 +41,10 @@ func (f *fakeLinkedProjects) List(_ context.Context, project domain.ProjectID) (
 func (f *fakeLinkedProjects) Send(_ context.Context, out linkedproject.Outgoing) (*linkedproject.Sent, error) {
 	f.out = append(f.out, out)
 	return f.sent, f.err
+}
+
+func (f *fakeLinkedProjects) Suggest(_ context.Context, id string, refused error) error {
+	return errors.Join(apierr.Conflict("SESSION_TERMINATED", "try Studio for "+id, nil), refused)
 }
 
 func (f *fakeLinkedProjects) Running(_ context.Context, project domain.ProjectID) (int, error) {
@@ -109,6 +115,25 @@ func TestSendWithAPlaceReachesOtherPlacesOnlyWhenTheSessionIsThere(t *testing.T)
 				t.Errorf("sent here = %q, want %v", sessions.sent, tc.here)
 			}
 		})
+	}
+}
+
+func TestARefusedSendNamesTheOtherPlacesToAnAgentHere(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"message":"hi","senderSessionId":"web-2"}`:                true,
+		`{"message":"hi","senderName":"ao send"}`:                   true,
+		`{"message":"hi","senderSessionId":"web-2","place":"here"}`: false,
+		`{"message":"hi","userAuthored":true}`:                      false,
+	} {
+		sessions := newFakeSessionService()
+		sessions.sendErr = apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
+		for _, places := range []controllers.LinkedProjectService{&fakeLinkedProjects{}, nil} {
+			srv := linkedProjectsServer(t, httpd.APIDeps{Sessions: sessions, LinkedProjects: places})
+			answer, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/send", body)
+			if status != http.StatusConflict || strings.Contains(string(answer), "try Studio for ao-1") != (want && places != nil) {
+				t.Errorf("%s: %d %s", body, status, answer)
+			}
+		}
 	}
 }
 

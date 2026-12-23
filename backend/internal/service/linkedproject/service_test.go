@@ -213,15 +213,26 @@ func TestLargeListsGoInSeveralRequests(t *testing.T) {
 	}
 }
 
-func TestOldAOCloudIsAskedAgainOnlyOnANudge(t *testing.T) {
+func TestOldAOCloudIsAskedAgainOnANudgeAndEveryHourForALink(t *testing.T) {
 	c, _ := newCloud(t)
 	a := c.computer("h_a", "web")
+	a.cloud.err = ErrUnsupported
+	_, after, err := a.sync(context.Background(), false)
+	if !errors.Is(err, ErrUnsupported) || after != 0 {
+		t.Fatalf("without a link: next in %v, %v", after, err)
+	}
+	a.cloud.err = nil
 	c.link("P", "h_a", "web")
 	a.mustSync()
 	a.cloud.err = ErrUnsupported
-	_, _, err := a.sync(context.Background(), false)
-	if !errors.Is(err, ErrUnsupported) {
-		t.Fatal(err)
+	_, after, err = a.sync(context.Background(), false)
+	if !errors.Is(err, ErrUnsupported) || after != time.Hour {
+		t.Fatalf("with a link: next in %v, %v", after, err)
+	}
+	linked := schedule{full: a.d.Now()}
+	linked.done(a.d.Now(), true, after, err)
+	if next := linked.next().Sub(a.d.Now()); next < time.Hour || next > 72*time.Minute+time.Second {
+		t.Fatalf("with a link the next sync is in %v", next)
 	}
 	a.ProjectChanged("web")
 	if len(a.changed) != 0 {
@@ -265,6 +276,9 @@ func TestSchedule(t *testing.T) {
 	planned := plan.full
 	plan.done(now.Add(10*time.Second), false, 0, nil)
 	requireEqual(t, "plan after a change that showed nothing", plan.next(), planned)
+	now = now.Add(11 * time.Second)
+	plan.change(now)
+	within("a change right after one that showed nothing", 9*time.Second, 9*time.Second)
 
 	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute} {
 		plan.done(now, true, 0, context.DeadlineExceeded)
@@ -281,7 +295,7 @@ func TestSchedule(t *testing.T) {
 }
 
 func TestMessageArrivesOnceAndIsAcknowledged(t *testing.T) {
-	c, _ := newCloud(t)
+	c, at := newCloud(t)
 	a, b := c.computer("h_a", "web"), c.computer("h_b", "site")
 	from := a.session("web", nil)
 	b.session("site", nil)
@@ -296,13 +310,14 @@ func TestMessageArrivesOnceAndIsAcknowledged(t *testing.T) {
 	}
 	requireEqual(t, "sent", *sent, Sent{Place: "h_b", PlaceName: "h_b name", State: "waiting"})
 
-	b.refuse = errors.New("the composer has a draft")
+	b.refuse = errors.Join(ErrNotYet, errors.New("the composer has a draft"))
 	inbox := c.projects["P"].computer["h_b"]
 	_, after, err := b.sync(context.Background(), false)
 	if err != nil || after != messageRetry || len(inbox.inbox) != 1 {
 		t.Fatalf("a message that could not be given yet: retry in %v, %v, %d left", after, err, len(inbox.inbox))
 	}
 	b.refuse = nil
+	at.at = at.at.Add(messageRetry)
 	message := inbox.inbox[0]
 	b.mustSync()
 	requireEqual(t, "delivered", b.delivered, []string{`site-1: [from web-1 on h_a name] run the tests`})
@@ -313,6 +328,112 @@ func TestMessageArrivesOnceAndIsAcknowledged(t *testing.T) {
 	b.mustSync()
 	requireEqual(t, "deliveries", len(b.delivered), 1)
 	requireEqual(t, "acknowledged again", len(inbox.handled), 1)
+}
+
+func TestAFailedDeliveryIsRepeatedOnlyWhenNothingArrived(t *testing.T) {
+	c, at := newCloud(t)
+	b := c.computer("h_b", "site")
+	b.session("site", nil)
+	c.link("P", "h_b", "site")
+	b.mustSync()
+	inbox := c.projects["P"].computer["h_b"]
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{errors.New("the terminal closed after the first chunk"), "may not have arrived"},
+		{context.DeadlineExceeded, "may not have arrived"},
+		{ErrSessionEnded, "Session site-1 ended."},
+		{ErrAgentExited, "The agent of session site-1 is not running."},
+	} {
+		b.refuse = tc.err
+		message := Message{ID: tc.err.Error(), To: "site-1", From: MessageSender{Place: "h_a"}, Text: "hi"}
+		for range 2 {
+			inbox.inbox, inbox.handled = []Message{message}, nil
+			b.mustSync()
+			if len(inbox.handled) != 1 || inbox.handled[0].Result != domain.ProjectMessageRefused || !strings.Contains(inbox.handled[0].Reason, tc.reason) {
+				t.Errorf("%v: answered %+v, want refused with %q", tc.err, inbox.handled, tc.reason)
+			}
+			b.refuse, at.at = nil, at.at.Add(time.Hour)
+		}
+	}
+	requireEqual(t, "delivered", b.delivered, nil)
+}
+
+func TestAMessageThatCannotArriveYetIsTriedLessAndLessOften(t *testing.T) {
+	c, at := newCloud(t)
+	b := c.computer("h_b", "site")
+	b.session("site", nil)
+	b.session("site", nil)
+	c.link("P", "h_b", "site")
+	b.mustSync()
+	tries, busy := 0, true
+	b.d.Deliver = func(_ context.Context, id domain.SessionID, text, _ string) error {
+		if id == "site-1" {
+			if tries++; busy {
+				return ErrNotYet
+			}
+		}
+		b.delivered = append(b.delivered, string(id)+text[strings.LastIndex(text, " "):])
+		return nil
+	}
+	inbox := c.projects["P"].computer["h_b"]
+	send := func(id, to string) {
+		inbox.inbox = append(inbox.inbox, Message{ID: id, To: to, From: MessageSender{Place: "h_a"}, Text: id})
+	}
+	send("first", "site-1")
+	send("second", "site-1")
+	for i, want := range []time.Duration{1, 2, 4, 8, 15, 15} {
+		send(fmt.Sprint("other", i), "site-2")
+		_, after, err := b.sync(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, fmt.Sprintf("tries by sync %d", i+1), tries, i+1)
+		requireEqual(t, "messages that still wait", len(inbox.inbox), 2)
+		requireEqual(t, "messages to the other session", len(b.delivered), i+1)
+		requireEqual(t, fmt.Sprintf("next sync after try %d", i+1), after, min(want*time.Minute, 5*time.Minute))
+		at.at = at.at.Add(want*time.Minute - time.Second)
+		b.mustSync()
+		requireEqual(t, "tries before it is time", tries, i+1)
+		at.at = at.at.Add(time.Second)
+	}
+	busy = false
+	b.mustSync()
+	requireEqual(t, "in the end", b.delivered[6:], []string{"site-1 first", "site-1 second"})
+}
+
+func TestNoMessageArrivesBeforeTheSessionsAreBack(t *testing.T) {
+	c, _ := newCloud(t)
+	b := c.computer("h_b", "site")
+	b.session("site", nil)
+	c.link("P", "h_b", "site")
+	c.projects["P"].computer["h_b"].inbox = []Message{{ID: "m", To: "site-1", From: MessageSender{Place: "h_a"}, Text: "hi"}}
+	delivered := make(chan struct{})
+	b.d.Deliver = func(context.Context, domain.SessionID, string, string) error {
+		close(delivered)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	<-b.Start(stopped, make(chan struct{}))
+	ready := make(chan struct{})
+	done := b.Start(ctx, ready)
+	select {
+	case <-delivered:
+		t.Fatal("a message arrived while the sessions were being restored")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(ready)
+	select {
+	case <-delivered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the message did not arrive")
+	}
+	cancel()
+	<-done
 }
 
 func TestOnlyAnOrchestratorsMessageCountsAsNewWork(t *testing.T) {
@@ -421,17 +542,35 @@ func TestMessageForAWalledSessionOnly(t *testing.T) {
 
 func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 	c, _ := newCloud(t)
-	a := c.computer("h_a", "web")
+	a := c.computer("h_a", "web", "docs")
 	a.session("web", nil)
 	gone := a.session("web", func(rec *domain.SessionRecord) { rec.IsTerminated = true })
+	unlinked := a.session("docs", nil)
+	unlinkedGone := a.session("docs", func(rec *domain.SessionRecord) { rec.IsTerminated = true })
+	movedAs := func(id domain.SessionID) domain.SessionRecord {
+		rec := a.session("web", func(rec *domain.SessionRecord) { rec.IsTerminated = true })
+		to := domain.SessionMovedTo{TransferID: string(rec.ID), HostID: "h_b", ProjectID: "web"}
+		if err := a.store.RecordPendingTransfer(context.Background(), rec.ID, to, a.d.Now()); err != nil {
+			t.Fatal(err)
+		}
+		to.SessionID = id
+		if ok, err := a.store.FinishPendingTransfer(context.Background(), rec.ID, to, a.d.Now()); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		return rec
+	}
+	movedSameID, movedOtherID := movedAs("web-3"), movedAs("web-40")
+	requireEqual(t, "the moved session's id", movedSameID.ID, "web-3")
 	c.link("P", "h_a", "web")
 	c.link("P", "h_b", "web")
 	c.link("P", "h_c", "web")
 	b, cc := c.projects["P"].computer["h_b"], c.projects["P"].computer["h_c"]
 	b.Label, cc.Label = "Studio", "Pat's laptop"
 	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}, {ID: "s2", Place: domain.PlaceCloud, Ended: true}}
-	b.cards = []domain.SessionCard{{ID: "web-1", Place: "h_b"}, {ID: string(gone.ID), Place: "h_b"}, {ID: "web-7", Place: "h_b"}}
-	cc.cards = []domain.SessionCard{{ID: "web-7", Place: "h_c"}, {ID: "web-1", Place: "h_c", Ended: true}}
+	b.cards = []domain.SessionCard{{ID: "web-1", Place: "h_b"}, {ID: string(gone.ID), Place: "h_b"}, {ID: "web-7", Place: "h_b"},
+		{ID: string(unlinked.ID), Place: "h_b"}, {ID: string(unlinkedGone.ID), Place: "h_b", Ended: true},
+		{ID: string(movedSameID.ID), Place: "h_b"}, {ID: string(movedOtherID.ID), Place: "h_b"}, {ID: "web-40", Place: "h_b"}}
+	cc.cards = []domain.SessionCard{{ID: "web-7", Place: "h_c"}, {ID: "web-1", Place: "h_c", Ended: true}, {ID: string(movedSameID.ID), Place: "h_c"}}
 	a.mustSync()
 
 	for _, tc := range []struct{ id, place, want string }{
@@ -440,7 +579,13 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 		{"web-9", "", "here"},
 		{"web-1", "", "SESSION_IN_SEVERAL_PLACES: Session web-1 runs in more than one place. Say which one: --place here or --place Studio."},
 		{"web-7", "", `SESSION_IN_SEVERAL_PLACES: Session web-7 runs in more than one place. Say which one: --place Studio or --place 'Pat'\''s laptop'.`},
-		{string(gone.ID), "", "h_b"},
+		{string(gone.ID), "", "here"},
+		{string(gone.ID), "studio", "h_b"},
+		{string(unlinked.ID), "", "here"},
+		{string(unlinked.ID), "Studio", "h_b"},
+		{string(unlinkedGone.ID), "", "here"},
+		{string(movedSameID.ID), "", "h_b"},
+		{string(movedOtherID.ID), "", "here"},
 		{"web-1", "studio", "h_b"},
 		{"web-1", "Pat's laptop", "h_c"},
 		{"web-1", "h_c", "h_c"},
@@ -464,12 +609,65 @@ func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {
 		}
 	}
 
+	ended := apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
+	for id, want := range map[domain.SessionID]string{
+		gone.ID:         "Session is terminated. A session web-2 also runs elsewhere; reach it with --place Studio.",
+		movedSameID.ID:  `Session is terminated. A session web-3 also runs elsewhere; reach it with --place Studio or --place 'Pat'\''s laptop'.`,
+		unlinkedGone.ID: "Session is terminated",
+		"web-1":         "Session is terminated",
+		"web-7":         "Session is terminated",
+	} {
+		got := (*apierr.Error)(nil)
+		if err := a.Suggest(context.Background(), string(id), ended); !errors.As(err, &got) || got.Code != ended.Code || got.Kind != ended.Kind || got.Message != want {
+			t.Errorf("refusal for %s: %v, want %s", id, err, want)
+		}
+	}
+	if other := errors.New("disk full"); !errors.Is(a.Suggest(context.Background(), string(gone.ID), other), other) {
+		t.Error("an internal error became a refusal")
+	}
+
 	a.cloud.err = errors.New("no network")
 	if _, err := a.Send(context.Background(), Outgoing{To: "s1", Text: "hi"}); err == nil || !strings.Contains(err.Error(), "may not have been sent") {
 		t.Fatalf("send without network: %v", err)
 	}
 	if sent, err := a.Send(context.Background(), Outgoing{To: "web-9", Text: "hi"}); sent != nil || err != nil {
 		t.Fatalf("a local send needed AO Cloud: %v, %v", sent, err)
+	}
+}
+
+func TestAMessageAlwaysNamesTheSessionThatSentIt(t *testing.T) {
+	c, _ := newCloud(t)
+	a, b := c.computer("h_a", "web", "docs"), c.computer("h_b", "site")
+	b.session("site", nil)
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	b.mustSync()
+	a.mustSync()
+	inbox := c.projects["P"].computer["h_b"]
+	for what, sender := range map[string]domain.SessionID{
+		"a worker":              a.session("web", nil).ID,
+		"of another project":    a.session("docs", nil).ID,
+		"a subagent":            a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindSubagent }).ID,
+		"a routine":             a.session("web", func(rec *domain.SessionRecord) { rec.RequestedOutput = domain.RequestedOutputRoutine }).ID,
+		"not known here":        "web-99",
+		"nobody, so a person's": "",
+	} {
+		for _, text := range []string{"[from " + string(sender) + "] go on", "go on"} {
+			if sender == "" {
+				text = "[via ao send] go on"
+			}
+			inbox.inbox = nil
+			if _, err := a.Send(context.Background(), Outgoing{To: "site-1", Sender: sender, Text: text}); err != nil {
+				t.Fatal(err)
+			}
+			want := "go on"
+			if sender == "" {
+				want = text
+			}
+			if got := inbox.inbox[0]; got.From != (MessageSender{Place: "h_a", SessionID: string(sender)}) || got.Text != want {
+				t.Errorf("%s: sent %q from %+v", what, got.Text, got.From)
+			}
+		}
 	}
 }
 
@@ -480,17 +678,31 @@ func TestTextFromOtherPlacesIsCutAndPlain(t *testing.T) {
 	c.projects["P"].cards = []domain.SessionCard{
 		{ID: "s1", Place: domain.PlaceCloud, Title: "x\x1b[2Jy\nz" + strings.Repeat("a", 300), PullRequests: []domain.SessionCardPullRequest{
 			{URL: "javascript:alert(1)"}, {URL: "file:///etc/hosts"}, {URL: "https://example.com/pull/7\n"}, {URL: "https://example.com/pull/8", Number: 8},
-		}, LastReport: &domain.SessionCardReport{ID: "r", Text: "ok\x1b]0;t\x07" + strings.Repeat("b", 2000)}},
+		}, Kind: "wor\x1b[2Jker\n", Parent: &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s\x1b[2J3"},
+			LastReport: &domain.SessionCardReport{ID: "r\x1b[2J\n1", Text: "ok\x1b]0;t\x07" + strings.Repeat("b", 2000)}},
+		{ID: "s3", Place: domain.PlaceCloud, Parent: &domain.SessionRef{Place: "h\n", SessionID: "s1"}},
+		{ID: "s4", Place: domain.PlaceCloud, Parent: &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"}},
 		{ID: "s\n2", Place: domain.PlaceCloud},
 		{ID: "web-1", Place: "h_a"},
 	}
+	c.link("P", "h_b", "si\x1b[2Jte\n")
+	c.link("P", "h\x1b[2Jc", "site")
 	a.mustSync()
 	view, err := a.List(context.Background(), "web")
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireEqual(t, "sessions kept", len(view[0].Sessions), 1)
+	requireEqual(t, "places kept", len(view[0].Places), 2)
+	requireEqual(t, "sessions kept", len(view[0].Sessions), 3)
+	requireEqual(t, "a parent with a broken place", view[0].Sessions[1].Parent, nil)
+	requireEqual(t, "a plain parent", view[0].Sessions[2].Parent, &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"})
 	card := view[0].Sessions[0]
+	requireEqual(t, "a parent with a broken id", card.Parent, nil)
+	for _, text := range []string{string(card.Kind), card.LastReport.ID, view[0].Places[1].LocalProjectID} {
+		if text == "" || strings.ContainsAny(text, "\x1b\n") {
+			t.Errorf("kept as sent: %q", text)
+		}
+	}
 	requireEqual(t, "pull requests kept", card.PullRequests, []domain.SessionCardPullRequest{{URL: "https://example.com/pull/8", Number: 8}})
 	if strings.ContainsAny(card.Title+card.LastReport.Text, "\x1b\x07\n") || len([]rune(card.Title)) > 201 || len([]rune(card.LastReport.Text)) > 1000 {
 		t.Fatalf("kept as sent: %q", card.Title)
@@ -782,6 +994,59 @@ func TestReportsGoToTheOrchestratorThatHasTheWorker(t *testing.T) {
 		}
 	}
 	requireEqual(t, "sessions", len(sessions), len(c.projects["P"].cards))
+}
+
+func TestAWorkerThatStartsToReportHereDoesNotRepeatItsOldReport(t *testing.T) {
+	ctx := context.Background()
+	c, at := newCloud(t)
+	a := c.computer("h_a", "web")
+	a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	for _, to := range []domain.SessionID{"site-2", "site-3", "site-4"} {
+		moved := a.session("web", nil)
+		where := domain.SessionMovedTo{TransferID: "t" + string(to), HostID: "h_b", ProjectID: "site"}
+		if err := a.store.RecordPendingTransfer(ctx, moved.ID, where, at.at); err != nil {
+			t.Fatal(err)
+		}
+		where.SessionID = to
+		if ok, err := a.store.FinishPendingTransfer(ctx, moved.ID, where, at.at); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	studio := c.projects["P"].computer["h_b"]
+	seen := at.at
+	studio.LastSyncedAt = &seen
+	a.mustSync()
+	itsOrchestrator := &domain.SessionRef{Place: "h_b", SessionID: "site-1"}
+	card := func(id, report string, parent *domain.SessionRef) domain.SessionCard {
+		return domain.SessionCard{ID: id, Kind: domain.KindWorker, Place: "h_b", Parent: parent,
+			LastReport: &domain.SessionCardReport{ID: report, State: "blocked", Text: report, At: at.at}}
+	}
+	news := func() []string {
+		t.Helper()
+		a.mustSync()
+		sessions, err := a.RemoteSessions(ctx, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, sess := range sessions {
+			if sess.ReportsHere && sess.NewReport() != nil {
+				out = append(out, sess.LastReport.ID)
+			}
+		}
+		return out
+	}
+	at.at = at.at.Add(time.Minute)
+	studio.cards = []domain.SessionCard{card("site-2", "heard there", itsOrchestrator), card("site-3", "before", itsOrchestrator), card("site-4", "not heard yet", nil)}
+	requireEqual(t, "while two have an orchestrator there", news(), []string{"not heard yet"})
+	at.at = at.at.Add(time.Minute)
+	studio.cards = []domain.SessionCard{card("site-2", "heard there", nil), card("site-3", "after", nil), card("site-4", "not heard yet", nil)}
+	requireEqual(t, "once that ended", news(), []string{"after", "not heard yet"})
+	at.at = at.at.Add(time.Minute)
+	studio.cards[0] = card("site-2", "next", nil)
+	requireEqual(t, "and its next report", news(), []string{"next", "after", "not heard yet"})
 }
 
 func TestTwoAccountsThatLinkedOneProject(t *testing.T) {

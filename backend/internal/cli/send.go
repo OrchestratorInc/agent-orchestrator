@@ -88,9 +88,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"already in before the message does not count. With --json as well, the\n" +
 			"result includes the agent's reply.\n\n" +
 			"A session that a linked project runs in Cloud or on another of your\n" +
-			"computers gets the message too. --place names the place when several have\n" +
-			"a session with this id. A computer that is asleep gets it when it wakes,\n" +
-			"for up to 24 hours. --steer and --wait reach only sessions here.",
+			"computers gets the message too, unless a session here has the same id.\n" +
+			"--place names the place. A computer that is asleep gets the message when it\n" +
+			"wakes, for up to 24 hours. --steer and --wait reach only sessions here.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
@@ -112,7 +112,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
-	cmd.Flags().StringVar(&opts.place, "place", "", "Where the session runs: here, cloud, or a computer of a linked project by name or id (default: wherever it is)")
+	cmd.Flags().StringVar(&opts.place, "place", "", "Where the session runs: here, cloud, or a computer of a linked project by name or id (default: here, else wherever it runs)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")

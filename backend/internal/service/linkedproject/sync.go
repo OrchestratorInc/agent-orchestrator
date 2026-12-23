@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -30,7 +31,6 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		return true, 0, nil
 	}
 	missing := map[domain.ProjectID]bool{}
-	retryMessages := false
 	for round := range maxRounds {
 		links, err := s.d.Store.ProjectLinks(ctx)
 		if err != nil {
@@ -47,20 +47,21 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		answer, err := s.d.Cloud.Sync(ctx, request)
 		if err != nil {
 			s.linked.Store(nil)
-			return true, 0, err
+			if errors.Is(err, ErrUnsupported) && len(links) > 0 {
+				after = unsupportedRetry
+			}
+			return true, after, err
 		}
 		s.handled = s.handled[len(request.Handled):]
 		if missing, err = s.apply(ctx, links, request, hashes, answer); err != nil {
 			return true, 0, err
 		}
-		if s.receive(ctx, answer) {
-			retryMessages = true
-		}
+		retry := s.receive(ctx, answer)
 		after = 0
 		if len(*s.linked.Load()) > 0 {
 			after = answer.syncAfter()
-			if retryMessages {
-				after = min(after, messageRetry)
+			if retry > 0 {
+				after = min(after, retry)
 			}
 		}
 	}
@@ -212,7 +213,11 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 		if p.Sessions != nil {
 			link.Version = p.Version
 		}
-		if err := s.d.Store.SaveProjectLink(ctx, link, s.receivedCards(p.Sessions)); err != nil {
+		cards := s.receivedCards(p.Sessions)
+		if err := s.markOldReports(ctx, link, cards); err != nil {
+			return nil, err
+		}
+		if err := s.d.Store.SaveProjectLink(ctx, link, cards); err != nil {
 			return nil, err
 		}
 		linked[p.LocalProjectID] = true

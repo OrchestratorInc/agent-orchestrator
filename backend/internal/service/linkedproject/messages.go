@@ -25,13 +25,35 @@ const (
 	messageIDPrefix = "place-message:"
 )
 
-// ErrSessionEnded is a Deliver that found no running session.
-var ErrSessionEnded = errors.New("session ended")
+// Why a Deliver gave the session nothing. After any other error the message may
+// have arrived.
+var (
+	// ErrSessionEnded found no running session.
+	ErrSessionEnded = errors.New("session ended")
+	// ErrAgentExited found a session whose agent does not run.
+	ErrAgentExited = errors.New("agent exited")
+	// ErrNotYet found a session that cannot take a message now.
+	ErrNotYet = errors.New("session cannot take a message now")
+)
+
+// messageWait is a message that a session could not take yet.
+type messageWait struct {
+	tries int
+	until time.Time
+}
 
 // receive delivers the messages of an answer, each at most once, and queues
-// what to tell AO Cloud about them. again is true when one has to wait here;
-// later ones for the same session wait behind it.
-func (s *Service) receive(ctx context.Context, answer SyncAnswer) (again bool) {
+// what to tell AO Cloud about them. retry is when to look again at those that
+// have to wait here, zero without any; later ones for the same session wait
+// behind them.
+func (s *Service) receive(ctx context.Context, answer SyncAnswer) (retry time.Duration) {
+	waits := map[string]messageWait{}
+	hold := func(id string, wait messageWait) {
+		waits[id] = wait
+		if left := wait.until.Sub(s.d.Now()); retry == 0 || left < retry {
+			retry = max(left, time.Second)
+		}
+	}
 	for _, p := range answer.Projects {
 		if p.Status != linkOK {
 			continue
@@ -41,10 +63,17 @@ func (s *Service) receive(ctx context.Context, answer SyncAnswer) (again bool) {
 			if held[m.To] {
 				continue
 			}
+			wait := s.waits[m.ID]
+			if s.d.Now().Before(wait.until) {
+				held[m.To] = true
+				hold(m.ID, wait)
+				continue
+			}
 			result, reason, err := s.receiveOne(ctx, p, m)
 			if err != nil {
 				s.d.Logger.Warn("linked projects: deliver message", "message", m.ID, "session", m.To, "err", err)
-				held[m.To], again = true, true
+				held[m.To] = true
+				hold(m.ID, messageWait{tries: wait.tries + 1, until: s.d.Now().Add(min(messageRetry<<min(wait.tries, 10), maxMessageRetry))})
 				continue
 			}
 			done := HandledMessage{ID: m.ID, Result: result, Reason: clip(reason, 200)}
@@ -53,7 +82,8 @@ func (s *Service) receive(ctx context.Context, answer SyncAnswer) (again bool) {
 			}
 		}
 	}
-	return again
+	s.waits = waits
+	return retry
 }
 
 func (s *Service) receiveOne(ctx context.Context, p ProjectAnswer, m Message) (domain.ProjectMessageResult, string, error) {
@@ -68,13 +98,7 @@ func (s *Service) receiveOne(ctx context.Context, p ProjectAnswer, m Message) (d
 		result, reason = domain.ProjectMessageRefused, "That computer stopped while it delivered the message, so it may not have arrived."
 	default:
 		if reason, err = s.refusal(ctx, p.LocalProjectID, m); err == nil && reason == "" {
-			err = s.deliver(ctx, p, m)
-		}
-		switch {
-		case errors.Is(err, ErrSessionEnded):
-			reason, err = "Session "+m.To+" ended.", nil
-		case errors.Is(err, context.DeadlineExceeded):
-			reason, err = "Delivery took too long, so the message may not have arrived.", nil
+			reason, err = s.deliver(ctx, p, m)
 		}
 		if err != nil {
 			return "", "", errors.Join(err, s.d.Store.ReleaseProjectMessage(context.WithoutCancel(ctx), m.ID))
@@ -118,7 +142,9 @@ func shown(rec domain.SessionRecord) bool {
 	return rec.Kind != domain.KindSubagent && !rec.IsTaskPreparation && rec.RequestedOutput != domain.RequestedOutputRoutine
 }
 
-func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) error {
+// deliver gives the session the message, or says why it did not. An error means
+// that the session got nothing and can be tried again.
+func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) (refused string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	defer cancel()
 	sender := placeName(m.From.Place, p.Computers)
@@ -130,8 +156,17 @@ func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) error
 	}
 	text := "[from " + strings.NewReplacer("[", "(", "]", ")").Replace(received(sender, 300)) + "] " + domain.SanitizeControlChars(m.Text)
 	now := s.d.Now()
-	if err := s.d.Deliver(ctx, domain.SessionID(m.To), text, messageIDPrefix+m.ID); err != nil && !errors.Is(err, ports.ErrDeliveryUnconfirmed) {
-		return err
+	switch err := s.d.Deliver(ctx, domain.SessionID(m.To), text, messageIDPrefix+m.ID); {
+	case err == nil, errors.Is(err, ports.ErrDeliveryUnconfirmed):
+	case errors.Is(err, ErrNotYet):
+		return "", err
+	case errors.Is(err, ErrSessionEnded):
+		return "Session " + m.To + " ended.", nil
+	case errors.Is(err, ErrAgentExited):
+		return "The agent of session " + m.To + " is not running.", nil
+	default:
+		s.d.Logger.Warn("linked projects: deliver message", "message", m.ID, "session", m.To, "err", err)
+		return "Delivery did not finish, so the message may not have arrived.", nil
 	}
 	cards, err := s.d.Store.RemoteSessionCards(ctx, p.LocalProjectID)
 	if err == nil && slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
@@ -143,7 +178,7 @@ func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) error
 	if err != nil {
 		s.d.Logger.Warn("linked projects: record new work", "message", m.ID, "session", m.To, "err", err)
 	}
-	return nil
+	return "", nil
 }
 
 // Outgoing is a message for a session named by an id, wherever it runs.
@@ -152,7 +187,8 @@ type Outgoing struct {
 	// Place is where the session runs: "cloud", a computer's name or id,
 	// PlaceHere, or empty when only one place has it.
 	Place string
-	// Sender is the session here that sends it, empty when none does.
+	// Sender is the session here that sends it, of any project, empty when a
+	// person does.
 	Sender domain.SessionID
 	Text   string
 }
@@ -177,13 +213,8 @@ func (s *Service) Send(ctx context.Context, out Outgoing) (*Sent, error) {
 		Text:           out.Text, IdempotencyKey: uuid.NewString(),
 	}
 	if out.Sender != "" {
-		rec, found, err := s.d.Store.GetSession(ctx, out.Sender)
-		if err != nil {
-			return nil, err
-		}
-		if found && rec.ProjectID == target.link.ProjectID && shown(rec) {
-			in.From, in.Text = out.Sender, strings.TrimPrefix(out.Text, "[from "+string(out.Sender)+"] ")
-		}
+		// Without From it would count as the person's own.
+		in.From, in.Text = out.Sender, strings.TrimPrefix(out.Text, "[from "+string(out.Sender)+"] ")
 	}
 	receipt, err := s.d.Cloud.Send(ctx, in)
 	if err != nil && !errors.As(err, new(*apierr.Error)) {
@@ -211,16 +242,82 @@ func (s *Service) resolve(ctx context.Context, id, place string) (*remoteSession
 	if strings.EqualFold(place, PlaceHere) || place == s.d.HostID {
 		return nil, nil
 	}
-	links, err := s.d.Store.ProjectLinks(ctx)
+	found, known, err := s.remoteNamed(ctx, id, place)
 	if err != nil {
 		return nil, err
 	}
-	var found []remoteSession
-	known := place == ""
+	if !known {
+		return nil, apierr.NotFound("PLACE_NOT_FOUND", fmt.Sprintf("No linked project has a place called %q. `ao session ls --everywhere` shows the places.", place))
+	}
+	if place != "" && len(found) == 0 {
+		return nil, apierr.NotFound("SESSION_NOT_FOUND", fmt.Sprintf("There is no session %s in %s.", id, place))
+	}
+	if place != "" {
+		return choose(id, found, false)
+	}
+	here, isHere, err := s.d.Store.GetSession(ctx, domain.SessionID(id))
+	if err != nil {
+		return nil, err
+	}
+	if !isHere {
+		return choose(id, found, false)
+	}
+	if here.IsTerminated {
+		at, err := s.whereNow(ctx, here)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range found {
+			if r.card.Place == at.Place && r.card.ID == at.SessionID {
+				return &r, nil
+			}
+		}
+		return nil, nil
+	}
+	// Every computer numbers its sessions, so another project's says nothing.
+	found = slices.DeleteFunc(live(found), func(r remoteSession) bool { return r.link.ProjectID != here.ProjectID })
+	if len(found) == 0 {
+		return nil, nil
+	}
+	return choose(id, found, true)
+}
+
+// Suggest adds to the refusal of a send to an ended session here where else a
+// session with its id runs.
+func (s *Service) Suggest(ctx context.Context, id string, err error) error {
+	refusal := (*apierr.Error)(nil)
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	here, isHere, readErr := s.d.Store.GetSession(ctx, domain.SessionID(id))
+	if readErr != nil || !isHere || !here.IsTerminated {
+		return err
+	}
+	found, _, readErr := s.remoteNamed(ctx, id, "")
+	if readErr != nil {
+		return err
+	}
+	if found = live(found); len(found) == 0 {
+		return err
+	}
+	places, flags := placeFlags(found, false)
+	return apierr.New(refusal.Kind, refusal.Code,
+		fmt.Sprintf("%s. A session %s also runs elsewhere; reach it with %s.", strings.TrimSuffix(refusal.Message, "."), id, strings.Join(flags, " or ")),
+		map[string]any{"places": places})
+}
+
+// remoteNamed lists the sessions in other places with an id, in every place or
+// the one named. known is false when no linked project has that place.
+func (s *Service) remoteNamed(ctx context.Context, id, place string) (found []remoteSession, known bool, err error) {
+	links, err := s.d.Store.ProjectLinks(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	known = place == ""
 	for _, link := range links {
 		cards, err := s.d.Store.RemoteSessionCards(ctx, link.ProjectID)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		known = known || strings.EqualFold(place, domain.PlaceCloud) ||
 			slices.ContainsFunc(link.Computers, func(c domain.ProjectComputer) bool { return names(place, c.HostID, c.Label) })
@@ -230,45 +327,41 @@ func (s *Service) resolve(ctx context.Context, id, place string) (*remoteSession
 			}
 		}
 	}
-	if !known {
-		return nil, apierr.NotFound("PLACE_NOT_FOUND", fmt.Sprintf("No linked project has a place called %q. `ao session ls --everywhere` shows the places.", place))
-	}
-	if place != "" && len(found) == 0 {
-		return nil, apierr.NotFound("SESSION_NOT_FOUND", fmt.Sprintf("There is no session %s in %s.", id, place))
-	}
-	here, isHere, err := s.d.Store.GetSession(ctx, domain.SessionID(id))
-	if err != nil {
-		return nil, err
-	}
-	return choose(id, found, place == "" && isHere, here.IsTerminated)
+	return found, known, nil
 }
 
-// choose picks the one live session among those with an id. An ended one stands
-// back for a live one, and this computer's goes first when all have ended.
-func choose(id string, found []remoteSession, here, hereEnded bool) (*remoteSession, error) {
-	live := slices.DeleteFunc(slices.Clone(found), func(r remoteSession) bool { return r.card.Ended })
-	liveHere := here && !hereEnded
-	switch {
-	case len(live) == 0 && here, len(found) == 0:
+func live(found []remoteSession) []remoteSession {
+	return slices.DeleteFunc(slices.Clone(found), func(r remoteSession) bool { return r.card.Ended })
+}
+
+// choose picks the one session among those with an id, a live one before any
+// that ended. here says that one of this computer's is meant as much.
+func choose(id string, found []remoteSession, here bool) (*remoteSession, error) {
+	if len(found) == 0 {
 		return nil, nil
-	case len(live) == 1 && !liveHere:
-		return &live[0], nil
-	case len(live) == 0 && len(found) == 1:
+	}
+	if running := live(found); len(running) > 0 {
+		found = running
+	}
+	if len(found) == 1 && !here {
 		return &found[0], nil
-	case len(live) == 0:
-		live = found
 	}
-	places, flags := []string{}, []string{}
-	if liveHere {
-		places, flags = append(places, PlaceHere), append(flags, "--place "+PlaceHere)
-	}
-	for _, r := range live {
-		place := flagValue(r)
-		places, flags = append(places, place), append(flags, "--place "+shellQuote(place))
-	}
+	places, flags := placeFlags(found, here)
 	return nil, apierr.Conflict("SESSION_IN_SEVERAL_PLACES",
 		fmt.Sprintf("Session %s runs in more than one place. Say which one: %s.", id, strings.Join(flags, " or ")),
 		map[string]any{"places": places})
+}
+
+// placeFlags names the places of the sessions, and how to write each for the CLI.
+func placeFlags(found []remoteSession, here bool) (places, flags []string) {
+	if here {
+		places, flags = append(places, PlaceHere), append(flags, "--place "+PlaceHere)
+	}
+	for _, r := range found {
+		place := flagValue(r)
+		places, flags = append(places, place), append(flags, "--place "+shellQuote(place))
+	}
+	return places, flags
 }
 
 // flagValue names a place so that --place finds it again.

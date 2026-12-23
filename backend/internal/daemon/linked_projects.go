@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -83,21 +85,38 @@ func (c cloudProjects) post(ctx context.Context, route string, in, out any) erro
 		Message string `json:"message"`
 	}
 	_ = json.NewDecoder(answer).Decode(&refusal)
-	kinds := map[int]apierr.Kind{
-		http.StatusBadRequest:      apierr.KindInvalid,
-		http.StatusForbidden:       apierr.KindForbidden,
-		http.StatusNotFound:        apierr.KindNotFound,
-		http.StatusConflict:        apierr.KindConflict,
-		http.StatusTooManyRequests: apierr.KindTooManyRequests,
+	return cloudRefusal(response.StatusCode, refusal.Code, domain.SanitizeControlChars(refusal.Message))
+}
+
+// cloudRefusal is AO Cloud's answer to a request it did not take. Anything but
+// an *apierr.Error may succeed when it is sent again.
+func cloudRefusal(status int, code, message string) error {
+	if status/100 != 4 || status == http.StatusRequestTimeout {
+		return errors.Errorf("control plane returned %d %s", status, code)
 	}
-	kind, known := kinds[response.StatusCode]
-	if known && refusal.Code == "" && response.StatusCode == http.StatusNotFound {
-		refusal.Code, refusal.Message = "PROJECT_COMPUTERS_DISABLED", "AO Cloud does not link projects to computers yet."
+	kind := apierr.KindConflict
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		kind = apierr.KindInvalid
+	case http.StatusForbidden:
+		kind = apierr.KindForbidden
+	case http.StatusNotFound:
+		kind = apierr.KindNotFound
+	case http.StatusTooManyRequests:
+		kind = apierr.KindTooManyRequests
 	}
-	if !known || refusal.Code == "" {
-		return errors.Errorf("control plane returned %d %s", response.StatusCode, refusal.Code)
+	switch {
+	case status == http.StatusUnauthorized:
+		code, message = "COMPUTER_SIGN_IN_REFUSED", "AO Cloud does not accept this computer's sign-in any more. Sign in again with `ao login`."
+	case code != "":
+	case status == http.StatusNotFound:
+		code, message = "PROJECT_COMPUTERS_DISABLED", "AO Cloud does not link projects to computers yet."
+	case status == http.StatusRequestEntityTooLarge:
+		code, message = "REQUEST_TOO_LARGE", "This is too large for AO Cloud."
+	default:
+		code, message = "CLOUD_REFUSED", fmt.Sprintf("AO Cloud refused the request (HTTP %d).", status)
 	}
-	return apierr.New(kind, refusal.Code, domain.SanitizeControlChars(refusal.Message), nil)
+	return apierr.New(kind, code, message, nil)
 }
 
 type placeMessageSender interface {
@@ -109,9 +128,27 @@ type placeMessageSender interface {
 func deliverPlaceMessage(sessions placeMessageSender) func(context.Context, domain.SessionID, string, string) error {
 	return func(ctx context.Context, id domain.SessionID, text, messageID string) error {
 		err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
-		if errors.Is(err, sessionmanager.ErrNotFound) || errors.Is(err, sessionmanager.ErrTerminated) {
-			return errors.Join(linkedproject.ErrSessionEnded, err)
+		for _, before := range placeMessageRefusals {
+			if errors.Is(err, before.err) {
+				return errors.Join(before.means, err)
+			}
 		}
 		return err
 	}
+}
+
+// placeMessageRefusals are the errors that come before a session is given
+// anything.
+var placeMessageRefusals = []struct{ err, means error }{
+	{sessionmanager.ErrNotFound, linkedproject.ErrSessionEnded},
+	{sessionmanager.ErrTerminated, linkedproject.ErrSessionEnded},
+	{sessionmanager.ErrAgentExited, linkedproject.ErrAgentExited},
+	{chatsvc.ErrNoController, linkedproject.ErrAgentExited},
+	{chatsvc.ErrNotProvisioning, linkedproject.ErrAgentExited},
+	{sessionmanager.ErrAwaitingDecision, linkedproject.ErrNotYet},
+	{sessionmanager.ErrComposerBusy, linkedproject.ErrNotYet},
+	{sessionmanager.ErrStartupPending, linkedproject.ErrNotYet},
+	{sessionmanager.ErrOperationInProgress, linkedproject.ErrNotYet},
+	{sessionmanager.ErrInterfaceTransitionInProgress, linkedproject.ErrNotYet},
+	{chatsvc.ErrControllerHandoff, linkedproject.ErrNotYet},
 }

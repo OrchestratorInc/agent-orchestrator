@@ -56,8 +56,8 @@ type Deps struct {
 	Cloud    ControlPlane
 	// HostID is this computer's place.
 	HostID string
-	// Deliver gives a session a message from an agent. The same message id
-	// again must not start a second turn.
+	// Deliver gives a session a message from an agent. Its error says whether
+	// the session got it: see ErrNotYet.
 	Deliver func(ctx context.Context, id domain.SessionID, text, messageID string) error
 	Now     func() time.Time
 	Logger  *slog.Logger
@@ -71,6 +71,8 @@ type Service struct {
 	changed chan struct{}
 	// handled holds the messages to acknowledge. Only the sync loop uses it.
 	handled []HandledMessage
+	// waits holds the messages no session could take yet. Only the sync loop uses it.
+	waits   map[string]messageWait
 	onCards func()
 }
 
@@ -90,10 +92,14 @@ const (
 	nudgeGap  = 2 * time.Second
 	changeGap = 10 * time.Second
 	// accountCheck spaces looks at the saved account link. It makes no request.
-	accountCheck     = 30 * time.Second
-	messageRetry     = time.Minute
-	firstRetry       = 30 * time.Second
-	maxRetry         = 30 * time.Minute
+	accountCheck    = 30 * time.Second
+	messageRetry    = time.Minute
+	maxMessageRetry = 15 * time.Minute
+	firstRetry      = 30 * time.Second
+	maxRetry        = 30 * time.Minute
+	// unsupportedRetry spaces the questions of a computer with a link while AO
+	// Cloud does not offer them.
+	unsupportedRetry = time.Hour
 	defaultSyncAfter = 5 * time.Minute
 	keepMessageIDs   = 7 * 24 * time.Hour
 )
@@ -122,12 +128,17 @@ func signal(ch chan struct{}) {
 	}
 }
 
-// Start runs the sync loop until ctx ends.
-func (s *Service) Start(ctx context.Context) <-chan struct{} {
+// Start runs the sync loop until ctx ends. It waits for ready: until the
+// sessions of the last run are back, none can take a message.
+func (s *Service) Start(ctx context.Context, ready <-chan struct{}) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.run(ctx)
+		select {
+		case <-ready:
+			s.run(ctx)
+		case <-ctx.Done():
+		}
 	}()
 	return done
 }
@@ -204,17 +215,15 @@ func (p *schedule) changesOnly(now time.Time) bool { return p.full.IsZero() || n
 
 // done plans the next sync: after the given time, not at all when that is zero,
 // or later and later while AO Cloud cannot be reached. A sync that had nothing
-// to ask leaves the plan as it was.
+// to ask leaves the next full one as planned.
 func (p *schedule) done(now time.Time, asked bool, after time.Duration, err error) {
-	p.changed = time.Time{}
+	p.last, p.changed = now, time.Time{}
 	if !asked && err == nil {
 		return
 	}
-	p.last, p.full = now, time.Time{}
+	p.full = time.Time{}
 	switch {
-	case errors.Is(err, ErrUnsupported):
-		p.failures = 0
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrUnsupported):
 		p.full = now.Add(jitter(min(firstRetry<<min(p.failures, 10), maxRetry)))
 		p.failures++
 	default:

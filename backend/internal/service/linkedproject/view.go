@@ -125,7 +125,7 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 	if err != nil {
 		return nil, err
 	}
-	var movedAway map[domain.SessionRef]bool
+	reportsHere := s.reportsHere(link.ProjectID)
 	places := s.places(link)
 	out := make([]domain.RemoteSession, 0, len(cards))
 	for _, card := range cards {
@@ -139,23 +139,65 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 		if last, ok := handled[ref]; ok {
 			row.Handled = &last
 		}
-		switch {
-		case card.Kind != domain.KindWorker:
-		case card.Parent != nil:
-			if row.ReportsHere, err = s.orchestrates(ctx, link.ProjectID, *card.Parent); err != nil {
-				return nil, err
-			}
-		default:
-			if movedAway == nil {
-				if movedAway, err = s.movedAway(ctx, link.ProjectID); err != nil {
-					return nil, err
-				}
-			}
-			row.ReportsHere = movedAway[ref]
+		if row.ReportsHere, err = reportsHere(ctx, card); err != nil {
+			return nil, err
 		}
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// reportsHere tells which of a project's sessions in other places report to
+// its orchestrator here.
+func (s *Service) reportsHere(project domain.ProjectID) func(context.Context, domain.SessionCard) (bool, error) {
+	var movedAway map[domain.SessionRef]bool
+	return func(ctx context.Context, card domain.SessionCard) (here bool, err error) {
+		switch {
+		case card.Kind != domain.KindWorker:
+			return false, nil
+		case card.Parent != nil:
+			return s.orchestrates(ctx, project, *card.Parent)
+		}
+		if movedAway == nil {
+			if movedAway, err = s.movedAway(ctx, project); err != nil {
+				return false, err
+			}
+		}
+		return movedAway[domain.SessionRef{Place: card.Place, SessionID: card.ID}], nil
+	}
+}
+
+// markOldReports counts as dealt with what a session had reported before cards
+// makes it one that reports here: the orchestrator it left heard that.
+func (s *Service) markOldReports(ctx context.Context, link domain.ProjectLink, cards []domain.SessionCard) error {
+	if len(cards) == 0 {
+		return nil
+	}
+	before, err := s.d.Store.RemoteSessionCards(ctx, link.ProjectID)
+	if err != nil {
+		return err
+	}
+	reportsHere := s.reportsHere(link.ProjectID)
+	for _, card := range cards {
+		i := slices.IndexFunc(before, func(old domain.SessionCard) bool { return old.Place == card.Place && old.ID == card.ID })
+		if i < 0 || card.LastReport == nil || before[i].LastReport == nil || before[i].LastReport.ID != card.LastReport.ID {
+			continue
+		}
+		did, err := reportsHere(ctx, before[i])
+		if err != nil {
+			return err
+		}
+		does, err := reportsHere(ctx, card)
+		if err != nil {
+			return err
+		}
+		if does && !did {
+			if err := s.d.Store.SetHandledRemoteReport(ctx, link.ProjectID, card, s.d.Now().UTC()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // parent is the session that a worker here reports to. orchestrator is the
