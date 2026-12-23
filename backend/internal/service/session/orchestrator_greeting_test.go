@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -184,9 +183,7 @@ func TestOrchestratorGreetingQuotesTheHelloTheChatShowsWhenItCannotReply(t *test
 		project.Config.Identity = &identity
 		got := orchestratorGreetingPrompt(project)
 		line := got[strings.LastIndex(got, "\n")+1:]
-		quoted, ok := strings.CutPrefix(line, orchestratorv2.GreetingFallbackLead)
-		var hello string
-		if !ok || json.Unmarshal([]byte(quoted), &hello) != nil || hello != tc.want {
+		if hello, ok := strings.CutPrefix(line, orchestratorv2.GreetingFallbackLead); !ok || hello != tc.want {
 			t.Errorf("last line = %q, want the fallback hello %q", line, tc.want)
 		}
 	}

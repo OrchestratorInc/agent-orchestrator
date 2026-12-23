@@ -1,7 +1,6 @@
 package orchestratorv2
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -10,8 +9,8 @@ import (
 // Every app hides the note by it.
 const GreetingMessagePrefix = "orchestrator-greeting:"
 
-// GreetingFallbackLead starts the note's last line, which quotes the hello the app shows while the orchestrator cannot reply,
-// for example at its agent account's usage limit. The quote is a JSON string.
+// GreetingFallbackLead starts the note's last line; the rest of the line is the hello the app shows while the
+// orchestrator cannot reply, for example at its agent account's usage limit.
 const GreetingFallbackLead = "If you cannot reply yet, Orchestrator shows the user this hello for you: "
 
 // GreetingInput is what a new orchestrator knows about itself when it opens its chat.
@@ -75,7 +74,7 @@ func Greeting(in GreetingInput) string {
 
 // fallbackGreeting is the hello an orchestrator's chat shows, without a model, while its greeting turn cannot run.
 func fallbackGreeting(in GreetingInput, name, objective string) string {
-	text := fmt.Sprintf("Hi, I'm %s.", name)
+	text := fmt.Sprintf("Hi, I'm %s.", strings.Join(strings.Fields(name), " "))
 	if objective != "" {
 		text += " My objective: " + strings.TrimRight(strings.Join(strings.Fields(objective), " "), ".") + "."
 	}
@@ -86,8 +85,7 @@ func fallbackGreeting(in GreetingInput, name, objective string) string {
 }
 
 func writeFallback(b *strings.Builder, in GreetingInput, name, objective string) {
-	quoted, _ := json.Marshal(fallbackGreeting(in, name, objective))
-	b.WriteString("\n\n" + GreetingFallbackLead + string(quoted))
+	b.WriteString("\n\n" + GreetingFallbackLead + fallbackGreeting(in, name, objective))
 }
 
 // StartupSummary has a returning orchestrator tell the user what they will get from it, after reading its schedule and

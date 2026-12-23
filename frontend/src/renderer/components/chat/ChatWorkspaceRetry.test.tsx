@@ -544,7 +544,7 @@ describe("ChatWorkspace retry", () => {
 		const at = new Date().toISOString();
 		const note = (id: string, turnId: string, clientMessageId: string): ConversationItem => ({
 			kind: "message", id, turnId, sequence: id === "note-1" ? 1 : 3, revision: 1, role: "user", origin: "automation", clientMessageId, streaming: false, createdAt: at,
-			text: "The user just made you in Orchestrator.\n\nIf you cannot reply yet, Orchestrator shows the user this hello for you: " + JSON.stringify(hello),
+			text: "The user just made you in Orchestrator.\n\nIf you cannot reply yet, Orchestrator shows the user this hello for you: " + hello,
 		});
 		const reply = (turnId: string): ConversationItem => ({
 			kind: "message", id: `reply-${turnId}`, turnId, sequence: 4, revision: 1, role: "assistant", origin: "provider", streaming: false, createdAt: at,

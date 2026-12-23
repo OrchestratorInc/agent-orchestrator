@@ -5,7 +5,7 @@
  */
 const ORCHESTRATOR_GREETING_PREFIX = "orchestrator-greeting:";
 
-/** Starts the note's last line, which quotes, as JSON, the hello to show while the orchestrator cannot reply (orchestratorv2.GreetingFallbackLead). */
+/** Starts the note's last line; the rest of it is the hello to show while the orchestrator cannot reply (orchestratorv2.GreetingFallbackLead). */
 const FALLBACK_LEAD = "If you cannot reply yet, Orchestrator shows the user this hello for you: ";
 
 /** Whether a message is the hidden note that asks a new orchestrator to greet. */
@@ -16,11 +16,5 @@ export function isOrchestratorGreetingNote(message: { clientMessageId?: string; 
 /** The hello a greeting note quotes for when its turn cannot run, if it has one. */
 export function orchestratorFallbackGreeting(note: string): string | undefined {
 	const line = note.slice(note.lastIndexOf("\n") + 1);
-	if (!line.startsWith(FALLBACK_LEAD)) return undefined;
-	try {
-		const hello: unknown = JSON.parse(line.slice(FALLBACK_LEAD.length));
-		return typeof hello === "string" && hello.trim() ? hello : undefined;
-	} catch {
-		return undefined;
-	}
+	return line.startsWith(FALLBACK_LEAD) ? line.slice(FALLBACK_LEAD.length).trim() || undefined : undefined;
 }
