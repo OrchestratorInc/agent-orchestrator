@@ -170,6 +170,9 @@ jobs:
       - name: Typecheck project
         run: npm run typecheck
 
+      - name: Type-aware lint
+        run: npm run lint:types
+
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
 
