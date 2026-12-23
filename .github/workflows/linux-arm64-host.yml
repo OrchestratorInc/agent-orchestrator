@@ -177,6 +177,15 @@ jobs:
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
         run: node scripts/verify-release-telemetry.mjs --daemon-only
+      # From this workflow's own commit: inputs.ref may predate the checker.
+      - name: Check out ABI checker
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: abi-tools
+          sparse-checkout: frontend/scripts/check-linux-abi.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Smoke-test host package
         run: |
           set -euo pipefail
@@ -196,9 +205,7 @@ jobs:
           "$resources/daemon/ao" hosts --help >/dev/null
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
-          if [ -f ./scripts/check-linux-abi.mjs ]; then
-            node ./scripts/check-linux-abi.mjs "$resources"
-          fi
+          node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
       # The one-line installer (scripts/install.sh) against this package, in a throwaway HOME.
       - name: Test install.sh with this package
         working-directory: ${{ github.workspace }}

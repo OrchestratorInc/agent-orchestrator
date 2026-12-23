@@ -353,18 +353,27 @@ jobs:
           jq -n --arg f "$name" --arg h "$hash" \
             '{($f): $h}' > "dist-artifact/$PLATFORM.digest.json"
           echo "$PLATFORM: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
+      # From this workflow's own commit: inputs.ref may predate the checker.
+      - name: Check out ABI checker
+        if: matrix.platform == 'linux-x64'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: abi-tools
+          sparse-checkout: frontend/scripts/check-linux-abi.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Verify Linux ELF ABI ceiling
         if: matrix.platform == 'linux-x64'
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f scripts/check-linux-abi.mjs ]; then exit 0; fi
           work=abi-extract
           rm -rf "$work" && mkdir -p "$work"
           trap 'rm -rf "$work"' EXIT
           chmod +x dist-artifact/agent-orchestrator-linux-x64.AppImage
           (cd "$work" && ../dist-artifact/agent-orchestrator-linux-x64.AppImage --appimage-extract > /dev/null)
-          node scripts/check-linux-abi.mjs "$work/squashfs-root"
+          node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$work/squashfs-root"
       # The receipt tool comes from this workflow's own pinned commit, never from
       # inputs.ref: a release candidate built from an older stable source ref
       # predates the tool and must still get receipts.

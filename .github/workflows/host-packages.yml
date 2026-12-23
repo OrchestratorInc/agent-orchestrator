@@ -176,6 +176,16 @@ jobs:
           else
             bash -euo pipefail -c "$build_cmd"
           fi
+      # From this workflow's own commit: inputs.ref may predate the checker.
+      - name: Check out ABI checker
+        if: matrix.target == 'linux-x64'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: abi-tools
+          sparse-checkout: frontend/scripts/check-linux-abi.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Smoke-test host package
         env:
           TARGET: ${{ matrix.target }}
@@ -199,8 +209,8 @@ jobs:
           fi
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
-          if [ "$TARGET" = "linux-x64" ] && [ -f ./scripts/check-linux-abi.mjs ]; then
-            node ./scripts/check-linux-abi.mjs "$resources"
+          if [ "$TARGET" = "linux-x64" ]; then
+            node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
           fi
       # The one-line installer against the package just built: fresh install,
       # re-run (upgrade path), daemon start and stop, all in a throwaway HOME.

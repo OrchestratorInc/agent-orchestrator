@@ -35,6 +35,15 @@ function findReleaseMutationViolations(workflows: WorkflowSource[]) {
   });
 }
 
+// A release built from an older ref must not skip the check because that ref lacks the script.
+function expectAbiCheckFromWorkflowCommit(workflow: string) {
+  expect(workflow).toMatch(
+    /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: abi-tools\n\s+sparse-checkout: frontend\/scripts\/check-linux-abi\.mjs/,
+  );
+  expect(workflow).toContain("node ../abi-tools/frontend/scripts/check-linux-abi.mjs");
+  expect(workflow).not.toMatch(/-f (?:\.\/)?scripts\/check-linux-abi\.mjs/);
+}
+
 describe("desktop release workflows", () => {
   const workflowsDirectory = path.join(repositoryRoot, ".github", "workflows");
   const artifactBuilder = path.join(workflowsDirectory, "build-artifacts.yml");
@@ -190,7 +199,7 @@ run: |
     expect(host).toContain("workflow_call:");
     expect(host).toContain("runs-on: ubuntu-24.04-arm");
     expect(host).toContain("FROM ubuntu:22.04@sha256:");
-    expect(host).toContain("scripts/check-linux-abi.mjs");
+    expectAbiCheckFromWorkflowCommit(host);
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     expect(host).not.toContain("${{ secrets.");
     // setup-self-hosted.sh downloads this exact asset name.
@@ -213,7 +222,7 @@ run: |
       expect(host).toContain(`- os: ${os}\n            target: ${target}`);
     }
     expect(host).toContain("FROM ubuntu:22.04@sha256:");
-    expect(host).toContain("scripts/check-linux-abi.mjs");
+    expectAbiCheckFromWorkflowCommit(host);
     // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
     expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
     expect(host).toContain("name: digest-${{ matrix.target }}-host");
@@ -249,6 +258,6 @@ run: |
     const builder = await readFile(artifactBuilder, "utf8");
     expect(builder).toContain('{"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}');
     expect(builder).toContain("FROM ubuntu:22.04@sha256:");
-    expect(builder).toContain("scripts/check-linux-abi.mjs");
+    expectAbiCheckFromWorkflowCommit(builder);
   });
 });
