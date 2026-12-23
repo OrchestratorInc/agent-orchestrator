@@ -1,17 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { CloudCpError, type CloudCpAccountDeletionOrganization, type CloudCpAccountDeletionPreview } from "../../lib/cloud-cp";
 import { deleteCloudAccount, getAccountDeletionPreview } from "../../lib/cloud-profile";
 import { useCloudSession } from "../../lib/cloud-session";
 import { useUiStore } from "../../stores/ui-store";
+import { AppLink } from "../AppLink";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+
+const GITHUB_INSTALLATIONS_URL = "https://github.com/settings/installations";
 
 function names(orgs: CloudCpAccountDeletionOrganization[]): string {
 	return orgs.map((org) => org.displayName).join(", ");
@@ -76,11 +79,27 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-stays">
 				<li>{t("profile.delete.staysMessages")}</li>
 				<li>{t("profile.delete.staysPrompts")}</li>
+				<li>{t("profile.delete.staysPullRequests")}</li>
 				<li>{t("profile.delete.staysGitHub")}</li>
 				<li>{t("profile.delete.staysTyped")}</li>
 				<li>{t("profile.delete.staysAgents")}</li>
 			</ul>
 			<p>{t("profile.delete.kept")}</p>
+			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-kept">
+				<li>{t("profile.delete.keptRecord")}</li>
+				<li>{t("profile.delete.keptFingerprints")}</li>
+				<li>{t("profile.delete.keptGitHubId")}</li>
+				<li>{t("profile.delete.keptPayments")}</li>
+				<li>{t("profile.delete.keptEmails")}</li>
+				<li>{t("profile.delete.keptLogs")}</li>
+			</ul>
+			<p data-testid="account-deletion-github-app">
+				<Trans
+					t={t}
+					i18nKey="profile.delete.gitHubApp"
+					components={{ settings: <AppLink href={GITHUB_INSTALLATIONS_URL} systemBrowser noHoverPreview className="text-(--color-text-markdown-link) hover:underline" /> }}
+				/>
+			</p>
 		</div>
 	);
 }

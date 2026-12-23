@@ -173,11 +173,23 @@ describe("ProfilePage", () => {
 		expect(stays.map((item) => item.textContent)).toEqual([
 			"Messages you sent in teammates' sessions, by “Deleted user”",
 			"Prompts you saved in a shared project, without your name",
-			"Your GitHub username on a GitHub connection an organization shares",
+			"Pull requests from your sessions that a teammate took over, without your name",
+			"Your GitHub username on a GitHub connection or repository address an organization shares",
 			"Your name where teammates typed it",
 			"What agents already received or wrote",
 		]);
 		expect(dialog).toHaveTextContent("Beyond that, we keep only what we must");
+		const kept = within(within(dialog).getByTestId("account-deletion-kept")).getAllByRole("listitem");
+		expect(kept.map((item) => item.textContent)).toEqual([
+			"An anonymous record of the deletion, and of what the account did and used",
+			"Fingerprints of your email, sign-in, and GitHub account, so a free trial is once per person and the deleted account stays deleted",
+			"Your GitHub account's ID number on records of past access",
+			"The payment records our payment provider must keep for tax law",
+			"Our email provider's log of the emails we sent you, until it expires",
+			"Backups and logs, which expire within 90 days",
+		]);
+		expect(within(dialog).getByTestId("account-deletion-github-app")).toHaveTextContent("The Orchestrator GitHub App stays installed on GitHub until you uninstall it there");
+		expect(within(dialog).getByRole("link", { name: "Settings > Applications > Installed GitHub Apps" })).toHaveAttribute("href", "https://github.com/settings/installations");
 
 		const confirm = within(dialog).getByRole("button", { name: "Delete account" });
 		expect(confirm).toBeDisabled();
