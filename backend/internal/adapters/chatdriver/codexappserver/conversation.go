@@ -652,7 +652,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
 	c.recordTurnReply(resp.Turn.ID)
-	c.closeAsyncQuestions()
+	if msg.Origin == domain.MessageOriginHuman {
+		c.closeAsyncQuestions()
+	}
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
 }
 
