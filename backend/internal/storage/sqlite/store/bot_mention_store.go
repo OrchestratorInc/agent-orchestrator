@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -72,6 +73,21 @@ func (s *Store) MarkBotReplyShared(ctx context.Context, m domain.BotMention) err
 	return s.qw.MarkBotReplyShared(ctx, gen.MarkBotReplySharedParams{
 		OriginSessionID: m.OriginSessionID, ClientMessageID: m.ClientMessageID, TargetProjectID: m.TargetProjectID,
 	})
+}
+
+// TurnFinalText returns what a turn ended by saying, whatever state it ended in.
+func (s *Store) TurnFinalText(ctx context.Context, turnID string) (string, error) {
+	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	if err != nil {
+		return "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
+	}
+	var parts []string
+	for _, text := range texts {
+		if text = strings.TrimSpace(text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // BotMentionTurn returns the id of the turn that answers a delivered mention,

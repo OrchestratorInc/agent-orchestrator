@@ -188,8 +188,9 @@ func TestMentionIsDeliveredOnceAndAnsweredOnce(t *testing.T) {
 
 func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 	for name, end := range map[string]func(*testing.T, *fixture){
-		"turn failed":  func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateFailed, "") },
-		"turn stopped": func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateInterrupted, "") },
+		"turn failed":                  func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateFailed, "") },
+		"turn stopped":                 func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateInterrupted, "") },
+		"turn recovered with no reply": func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateRecovered, "") },
 		"bot removed": func(t *testing.T, f *fixture) {
 			_, err := f.store.ArchiveProject(context.Background(), "web", f.now)
 			must(t, err)
@@ -485,6 +486,17 @@ func TestAnOldMentionIsCheckedLessOftenAndThenGivenUp(t *testing.T) {
 	f.now = f.now.Add(7 * 24 * time.Hour)
 	f.service.RunPending(ctx)
 	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}
+
+func TestARecoveredTurnStillGivesItsAnswer(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	f.chat.finish(f.target, domain.TurnStateRecovered, "Found it before the restart.")
+	f.service.RunPending(ctx)
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyAnswered || f.chat.replies[0].Text != "Found it before the restart." {
 		t.Fatalf("replies = %+v", f.chat.replies)
 	}
 }

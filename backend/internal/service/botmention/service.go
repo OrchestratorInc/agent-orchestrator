@@ -47,6 +47,7 @@ type Store interface {
 	BotMentionTurn(context.Context, domain.SessionID, string) (string, bool, error)
 	TurnByID(context.Context, string) (domain.ConversationTurn, error)
 	WakeTurnReply(context.Context, string) (domain.TurnState, string, error)
+	TurnFinalText(context.Context, string) (string, error)
 }
 
 // Chat delivers to an orchestrator's chat and shows its answer.
@@ -366,9 +367,17 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 		return err
 	}
 	switch state {
-	case domain.TurnStateCompleted, domain.TurnStateRecovered:
+	case domain.TurnStateCompleted:
 		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReply{Status: domain.BotReplyAnswered,
 			Text: orElse(text, m.TargetName+" finished without a written reply. Open its chat to see what it did.")})
+	case domain.TurnStateRecovered:
+		if text, err = s.store.TurnFinalText(ctx, turnID); err != nil {
+			return err
+		}
+		if strings.TrimSpace(text) == "" {
+			return s.fail(ctx, m, m.TargetName+"'s turn was cut short before it answered. Open its chat to see what it did.")
+		}
+		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReply{Status: domain.BotReplyAnswered, Text: text})
 	case domain.TurnStateFailed:
 		turn, err := s.store.TurnByID(ctx, turnID)
 		if err != nil {
