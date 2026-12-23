@@ -3391,7 +3391,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{removeDialog}
 		{expanded && workers?.length ? (
 			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
-				<SidebarMenuSub className={cn(FLAT_LIST_CLASS, "pl-8", dragging && "invisible")}>
+				<SidebarMenuSub className={cn(FLAT_LIST_CLASS, "-mt-1.5 pl-8", dragging && "invisible")}>
 					{workers.map((entry) => (
 						<ListSessionRow
 							active={entry === activeWorker}
