@@ -32,7 +32,7 @@ func (s *Store) ListTurnSpans(ctx context.Context, ids []domain.SessionID, since
 	}
 	spans := make([]domain.TurnSpan, 0, len(chat)+len(terminal))
 	for _, row := range chat {
-		spans = append(spans, domain.TurnSpan{SessionID: domain.SessionID(row.SessionID), StartedAt: timeFromNull(row.StartedAt), EndedAt: timeFromNull(row.CompletedAt)})
+		spans = append(spans, domain.TurnSpan{SessionID: row.SessionID, StartedAt: timeFromNull(row.StartedAt), EndedAt: timeFromNull(row.CompletedAt)})
 	}
 	for _, row := range terminal {
 		spans = append(spans, domain.TurnSpan{SessionID: domain.SessionID(row.SessionID), StartedAt: row.RequestedAt, EndedAt: timeFromNull(row.RespondedAt)})
