@@ -155,16 +155,22 @@ function unwrapInterpreter(words: Word[]): string | null {
 	for (let i = 0; i < rest.length; i++) {
 		const word = rest[i].text;
 		if (!interpreter.option.test(word)) return null;
-		if (interpreter === INTERPRETERS.cmd && /^\/[ck]./i.test(word)) {
+		const attached = interpreter === INTERPRETERS.cmd && /^\/[ck]./i.test(word);
+		if (attached || interpreter.command.test(word)) {
+			if (attached && !/^\/[ck]/i.test(rest[i].raw)) return null;
 			const payload = rest.slice(i + 1);
-			return payload.length
-				? [rest[i].raw.slice(2), ...payload.map((next) => next.raw)].join(" ")
-				: word.slice(2);
-		}
-		if (interpreter.command.test(word)) {
-			const payload = rest.slice(i + 1);
-			if (!payload.length) return null;
-			return payload.length === 1 ? payload[0].text : payload.map((next) => next.raw).join(" ");
+			if (attached) payload.unshift({ ...rest[i], text: word.slice(2), raw: rest[i].raw.slice(2) });
+			const commandWords: Word[] = [];
+			for (let j = 0; j < payload.length; j++) {
+				const redirect = payload[j].quoted ? null : REDIRECT.exec(payload[j].text);
+				if (redirect) {
+					if (!redirect[3]) j++;
+					continue;
+				}
+				commandWords.push(payload[j]);
+			}
+			if (!commandWords.length) return null;
+			return commandWords.length === 1 ? commandWords[0].text : commandWords.map((next) => next.raw).join(" ");
 		}
 		if (interpreter.takesValue?.test(word)) i++;
 	}
