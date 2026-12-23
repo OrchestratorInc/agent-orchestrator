@@ -2823,7 +2823,7 @@ describe("SessionInspector PR section", () => {
     }
     expect(
       screen.getByRole("button", {
-        name: "Sends CI failures and merge conflicts to the worker for this session's PRs.",
+        name: "Tells the worker about CI failures and merge conflicts on its PRs.",
       }),
     ).toBeInTheDocument();
 

@@ -44,6 +44,7 @@ import {
 	type PullRequestFacts,
 	type SessionArtifact,
 	toAgentProvider,
+	isWorkerTarget,
 	toKanbanColumn,
 	toProjectKind,
 	toSessionActivity,
@@ -1587,19 +1588,18 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 	});
 }
 
-/**
- * The kind of project a remote session belongs to. It reads the same host list
- * as useWorkspaceSession, from the same moment, so it adds no request.
- */
-export function useRemoteSessionProjectKind(sessionId: string, hostId?: string): WorkspaceSummary["kind"] {
-	const selectKind = useMemo(
-		() => (workspaces: WorkspaceSummary[]) => workspaces.find((workspace) => workspace.sessions.some((session) => session.id === sessionId))?.kind,
+export function useRemoteSessionProject(sessionId: string, hostId?: string) {
+	const selectProject = useMemo(
+		() => (workspaces: WorkspaceSummary[]) => {
+			const project = workspaces.find((workspace) => workspace.sessions.some((session) => session.id === sessionId));
+			return project && { kind: project.kind, workerLabels: isWorkerTarget(project.sessions.find((session) => session.id === sessionId), workspaces) };
+		},
 		[sessionId],
 	);
 	return useQuery({
 		queryKey: remoteWorkspaceQueryKey(hostId ?? ""),
 		queryFn: () => fetchRemoteWorkspaces(hostId ?? ""),
-		select: selectKind,
+		select: selectProject,
 		enabled: Boolean(hostId && sessionId),
 	}).data;
 }

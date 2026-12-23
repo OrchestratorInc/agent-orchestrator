@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import type { UiSurface } from "../lib/ui-surfaces";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -300,6 +301,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange?: (view: InspectorView) => void;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 	const hostId = hostIdProp ?? session?.hostId;
@@ -1157,7 +1159,7 @@ export const SessionInspector = memo(function SessionInspector({
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
 				subagentsView={dockedSet.has("subagents") ? undefined : panelNodes.subagents}
 				activeView={view}
-				ariaLabel={t("inspector.aria")}
+				ariaLabel={t(workerLabels ? "worker.details" : "inspector.aria")}
 				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
 				pullRequestsView={session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={(url) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url))} prs={sidebarPRs} session={session} /> : undefined}
 				browserPoppedOut={browserPoppedOut}
@@ -1773,6 +1775,7 @@ function canStopTurn(session: WorkspaceSession): boolean {
 
 function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
@@ -1867,7 +1870,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 					session={session}
 					trigger={
 						<Button
-							aria-label={t("inspector.archive")}
+							aria-label={t(workerLabels ? "worker.archive" : "inspector.archive")}
 							size="icon-sm"
 							variant="quiet"
 							onClick={() => {
@@ -1898,7 +1901,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 
 	if (isStandaloneSession) {
 		return (
-			<Section title={t("inspector.sessionControls")}>
+			<Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 				{interruptAction}
 				{terminateAction}
 			</Section>
@@ -1906,11 +1909,11 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	}
 
 	if (!policies) {
-		return <Section title={t("inspector.sessionControls")}>{interruptAction}</Section>;
+		return <Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>{interruptAction}</Section>;
 	}
 
 	return (
-		<Section title={t("inspector.sessionControls")}>
+		<Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
@@ -1920,9 +1923,9 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			) : ownMergePolicy ? (
 				<>
 					<InspectorPolicyRow
-						ariaLabel={t("inspector.terminateOnMerge")}
+						ariaLabel={t(workerLabels ? "inspector.terminateOnMergeShort" : "inspector.terminateOnMerge")}
 						checked={Boolean(session.terminateOnPrMerge)}
-						description={t("inspector.terminateOnMergeDescription")}
+						description={t(workerLabels ? "worker.mergeHint" : "inspector.terminateOnMergeDescription")}
 						disabled={policy.isPending}
 						id={`merge-policy-${sessionUiKey(session.id, hostId)}`}
 						label={t("inspector.terminateOnMergeShort")}

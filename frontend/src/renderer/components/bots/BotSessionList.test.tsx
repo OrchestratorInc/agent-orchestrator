@@ -131,7 +131,7 @@ describe("BotSessionList", () => {
 		view.unmount();
 
 		show([session({})], onlyPrs);
-		expect(screen.getByText("No sessions match these filters")).toBeInTheDocument();
+		expect(screen.getByText("No workers match these filters")).toBeInTheDocument();
 	});
 
 	it("is newest first until another order is picked in View", () => {
@@ -157,6 +157,6 @@ describe("BotSessionList", () => {
 
 	it("says when there are none", () => {
 		show([]);
-		expect(screen.getByText("No sessions yet.")).toBeInTheDocument();
+		expect(screen.getByText("No workers yet.")).toBeInTheDocument();
 	});
 });
