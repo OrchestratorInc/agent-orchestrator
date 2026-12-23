@@ -321,6 +321,7 @@ func TestTemporaryCaptureLeavesNothing(t *testing.T) {
 	f := newFixture(t)
 	session := filepath.Join(filepath.Dir(f.src), "a: session")
 	g(t, f.src, "worktree", "add", "-q", "-b", "feat/session", session)
+	g(t, session, "push", "-q", "origin", "feat/session")
 	writeFile(t, filepath.Join(session, "a.txt"), "new work\n", 0o644)
 	stored := func() string {
 		t.Helper()
