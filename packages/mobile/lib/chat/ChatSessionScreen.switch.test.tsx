@@ -128,7 +128,7 @@ vi.mock("../ThemeProvider", () => {
 	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
 vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
-vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }) }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }), useShownOrchestratorModes: () => () => "v1" }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),

@@ -108,7 +108,7 @@ import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
-import { useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { failedSendBanner } from "./pendingSend";
