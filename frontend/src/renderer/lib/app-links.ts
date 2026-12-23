@@ -27,6 +27,8 @@ const PREFIX = "ao://";
 
 /** Settings pages by the name a link uses: each page id, its kebab-case form, and the name the page shows. */
 const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
+	profile: "profile",
+	account: "profile",
 	general: "general",
 	agents: "harness",
 	harness: "harness",

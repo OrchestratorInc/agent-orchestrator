@@ -90,7 +90,9 @@ function useSettingsLayer(
 	const offering = useCloudOffering();
 	const { customCoder, selfServeBilling } = offering;
 	// Signed out, Upgrade still lists the plans, each with a sign-in.
-	const signedOut = useCloudSession().status === "unauthenticated";
+	const { configured, status: cloudStatus } = useCloudSession();
+	const signedOut = cloudStatus === "unauthenticated";
+	const signedIn = configured && cloudStatus === "authenticated";
 	const apiKeys = offering.features?.includes(SERVICE_KEYS_FEATURE) === true;
 	const secrets = offering.features?.includes(SECRETS_FEATURE) === true;
 	// Compute connections are for the org's owners and admins; a role the
@@ -125,7 +127,7 @@ function useSettingsLayer(
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -177,7 +179,9 @@ function useSettingsLayer(
 		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
 		: orchestratorMode === "v2");
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
-	const activeSection = globalHistory.current;
+	// A page that stops being offered while open (Profile, on signing out) shows General.
+	const activeItem = globalSettingsItem(globalHistory.current, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets });
+	const activeSection = activeItem.id;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
 	const [focusAgentId, setFocusAgentId] = useState<string>();
 	const [harnessView, setHarnessView] = useState<"local" | "cloud">();
@@ -245,7 +249,7 @@ function useSettingsLayer(
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets }).label(t);
+		: activeItem.label(t);
 
 	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
@@ -300,12 +304,12 @@ function useSettingsLayer(
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -378,7 +382,7 @@ function useSettingsLayer(
 	};
 	const search = (query: string): SettingsSearchResult[] => {
 		const pages = globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon }));
-		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
+		return searchSettings(t, query, pages, { developerMode, diagnostics, signedIn, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
 			const page = pages.find((entry) => entry.id === hit.section);
 			return page ? [{ ...hit, pageLabel: page.label, icon: page.icon }] : [];
 		});
@@ -482,7 +486,7 @@ function useSettingsLayer(
 				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} signedIn={signedIn} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }

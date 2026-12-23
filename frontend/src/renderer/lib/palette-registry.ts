@@ -102,6 +102,11 @@ const SECTION_KEYWORDS: Partial<Record<GlobalSettingsSection, string[]>> = {
 // Each label must match a row (or page) the settings UI shows: the palette
 // lands on the row whose visible label it names.
 const SETTINGS_ENTRIES: SettingsEntry[] = [
+	{ id: "profile", section: "profile", label: "profile.title", keywords: ["account", "email"] },
+	{ id: "profile-picture", section: "profile", label: "profile.picture", keywords: ["avatar", "photo"] },
+	{ id: "display-name", section: "profile", label: "profile.displayName", keywords: ["my name", "rename"] },
+	{ id: "data-retention", section: "profile", label: "settings.dataRetention.label", keywords: ["data retention", "cloud sessions", "purge"] },
+	{ id: "delete-account", section: "profile", label: "profile.delete.label", keywords: ["close account", "remove account"] },
 	{ id: "general", section: "general", label: "settings.general", keywords: ["preferences"] },
 	{ id: "appearance", section: "general", label: "settings.appearance", keywords: ["look", "visual"] },
 	{ id: "theme", section: "general", label: "settings.theme", keywords: ["dark mode", "light mode", "system"] },
@@ -247,11 +252,12 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; signedIn?: boolean; mac?: boolean; windows?: boolean; notificationsEnabled?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, signedIn = false, mac = false, windows = false, notificationsEnabled = true }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
+	if (entry.section === "profile" && !signedIn) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
 	if (entry.when === "notWindows") return !windows;

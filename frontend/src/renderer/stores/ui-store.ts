@@ -55,6 +55,7 @@ export function useBotPanelOpen(botId: string): boolean {
 }
 
 export type GlobalSettingsSection =
+	| "profile"
 	| "general"
 	| "harness"
 	| "connectors"

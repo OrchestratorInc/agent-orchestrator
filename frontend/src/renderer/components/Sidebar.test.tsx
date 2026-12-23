@@ -814,7 +814,7 @@ describe("Sidebar", () => {
 		expect(menu).not.toHaveTextContent("Ada Park");
 		expect(menu).not.toHaveTextContent("ada@example.com");
 		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "profile" });
 
 		await user.click(account);
 		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));

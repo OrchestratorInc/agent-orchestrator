@@ -53,13 +53,13 @@ export function ProfilePage() {
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<User className="size-icon-sm" aria-hidden="true" />}>{t("profile.title")}</PageTopbarTitle>} />
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<ProfileBody />
+				<ProfileBody className="mx-auto max-w-2xl gap-8 px-6 py-6" />
 			</div>
 		</div>
 	);
 }
 
-function ProfileBody() {
+export function ProfileBody({ className }: { className?: string }) {
 	const { t } = useTranslation();
 	const { cloudEnabled } = useCloudGate();
 	const { configured, status, signIn } = useCloudSession();
@@ -93,7 +93,7 @@ function ProfileBody() {
 	}
 	// Retention is its own setting, there on a control plane without profiles too.
 	return (
-		<div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-6" data-testid="profile-page">
+		<div className={cn("flex w-full flex-col", className)} data-testid="profile-page">
 			{account}
 			<DataRetentionSection />
 			{profile.data ? <DangerZoneSection /> : null}

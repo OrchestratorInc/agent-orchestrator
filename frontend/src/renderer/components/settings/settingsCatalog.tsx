@@ -1,8 +1,9 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, User, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { ProfileBody } from "../profile/ProfilePage";
 import { ApiKeysSection } from "./ApiKeysSection";
 import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
@@ -76,6 +77,8 @@ type CatalogContext = {
 	selfServeBilling: boolean;
 	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
 	signedOut?: boolean;
+	/** Signed in to AO Cloud: gates the Profile page. */
+	signedIn?: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -112,6 +115,13 @@ export type SettingsCatalogItem = {
 };
 
 const globalSettingsCatalog: SettingsCatalogItem[] = [
+	{
+		id: "profile",
+		icon: User,
+		label: (t) => t("profile.title"),
+		visible: ({ cloudEnabled, signedIn }) => cloudEnabled && signedIn === true,
+		render: () => <ProfileBody className="gap-(--size-settings-section-gap)" />,
+	},
 	{
 		id: "general",
 		icon: Settings2,
@@ -276,7 +286,8 @@ export function visibleGlobalSettings(context: CatalogContext): SettingsCatalogI
 }
 
 export function globalSettingsItem(section: GlobalSettingsSection, context: CatalogContext): SettingsCatalogItem {
-	return visibleGlobalSettings(context).find((item) => item.id === section) ?? globalSettingsCatalog[0];
+	const items = visibleGlobalSettings(context);
+	return items.find((item) => item.id === section) ?? items.find((item) => item.id === "general")!;
 }
 
 export function globalSettingsItemsFor(section: GlobalSettingsSection | "all", context: CatalogContext): SettingsCatalogItem[] {

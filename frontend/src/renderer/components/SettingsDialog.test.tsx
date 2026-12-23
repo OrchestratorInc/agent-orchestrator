@@ -148,8 +148,9 @@ vi.mock("../hooks/useTeams", async (importOriginal) => ({
 		return { isPending: false, error: null, data: [] };
 	},
 }));
+const cloudSession = vi.hoisted(() => ({ configured: true, status: "unauthenticated", session: null }));
 vi.mock("../lib/cloud-session", () => ({
-	useCloudSession: () => ({ status: "unauthenticated", session: null }),
+	useCloudSession: () => ({ ...cloudSession }),
 }));
 
 describe("SettingsDialog", () => {
@@ -166,6 +167,7 @@ describe("SettingsDialog", () => {
 		cloudProjectsState.refetch.mockReset();
 		localWorkspacesState.ids = [];
 		teamsGate.cloudEnabled = false;
+		cloudSession.status = "unauthenticated";
 		teamsGate.teams = true;
 		teamsGate.myTeamsAsked = [];
 	});
@@ -759,6 +761,23 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
+	});
+
+	it("lists Profile first while signed in to Cloud, and shows General once signed out of it", async () => {
+		teamsGate.cloudEnabled = true;
+		cloudSession.status = "authenticated";
+		useUiStore.getState().openGlobalSettings("general");
+		const { rerender } = renderSettingsDialog();
+		const profile = await screen.findByRole("button", { name: "Profile" });
+		expect(profile.compareDocumentPosition(screen.getByRole("button", { name: "General" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		await userEvent.click(profile);
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("profile");
+
+		cloudSession.status = "unauthenticated";
+		rerender(settingsTree());
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("general");
+		expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 	});
 
 	it("lists Connectors only in Developer mode", () => {

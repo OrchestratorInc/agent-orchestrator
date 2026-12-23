@@ -47,6 +47,7 @@ describe("planAppLink", () => {
 
 	it("maps section names to pages", () => {
 		expect(planAppLink(parseAppLink("ao://settings/Agents")!)).toEqual({ open: "settings", section: "harness" });
+		expect(planAppLink(parseAppLink("ao://settings/profile")!)).toEqual({ open: "settings", section: "profile" });
 		expect(planAppLink(parseAppLink("ao://settings/computer-use#x")!)).toEqual({ open: "settings", section: "computerUse", anchor: "x" });
 		expect(planAppLink(parseAppLink("ao://settings/secrets")!)).toEqual({ open: "settings", section: "secrets" });
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/environment")!, exists)).toEqual({ open: "projectSettings", projectId: "app", section: "environment" });

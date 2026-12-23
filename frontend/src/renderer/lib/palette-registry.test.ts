@@ -84,6 +84,14 @@ describe("palette registry", () => {
 		expect(developerMac).not.toContain("setting:side-chats");
 	});
 
+	it("lists the Profile page and its rows only while signed in to Cloud", () => {
+		const signedOut = buildSettingsCommands(t, { developerMode: true, diagnostics: true });
+		const signedIn = buildSettingsCommands(t, { developerMode: false, diagnostics: false, signedIn: true });
+		expect(signedOut.filter((item) => item.action?.kind === "open-settings-section" && item.action.section === "profile")).toEqual([]);
+		expect(filterCommands(signedIn, "profile")[0]?.action).toEqual({ kind: "open-settings-section", section: "profile" });
+		expect(filterCommands(signedIn, "delete account")[0]?.action).toEqual({ kind: "open-settings-section", section: "profile", focus: "Delete account" });
+	});
+
 	it("lists only rows the settings pages still show", () => {
 		const ids = buildSettingsCommands(t, { developerMode: true, diagnostics: true, mac: true }).map((item) => item.id);
 		// Closed-lid keep awake is part of Keep this Mac awake.

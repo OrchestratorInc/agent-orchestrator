@@ -1,5 +1,4 @@
 import { User } from "@/components/app-icons";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
@@ -49,14 +48,10 @@ export function PlanBadge({ plan }: { plan: string }) {
 	);
 }
 
-/** Opens the Profile page, closing Settings when it is open over it. */
+/** Opens Settings on its Profile page. */
 export function useOpenProfile() {
-	const navigate = useNavigate();
-	const leaveSettings = useUiStore((state) => state.leaveSettings);
-	return () => {
-		leaveSettings();
-		void navigate({ to: "/profile" });
-	};
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	return () => openGlobalSettings("profile");
 }
 
 /**
