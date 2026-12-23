@@ -126,14 +126,14 @@ export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabl
 			}}
 		/>
 	);
-	const connect = source.signedIn && !source.loading && !source.error && (cloud || !source.connected || source.awaiting.length > 0);
+	const connect = source.signedIn && !source.pending && !source.error && (cloud || !source.connected || source.awaiting.length > 0);
 	return (
 		<>
 			{open && (!cloud || repos.length > LONG_REPO_LIST) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
 			{open && source.loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading GitHub repos" /></View> : null}
 			{rows.map(row)}
-			{open && query.trim() && !rows.length && !source.loading ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}
-			{open && cloud && source.connected && !source.loading && !repos.length && !source.awaiting.length ? <Text style={styles.note}>No repos to add</Text> : null}
+			{open && query.trim() && !rows.length && !source.pending ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}
+			{open && cloud && source.connected && !source.pending && !repos.length && !source.awaiting.length ? <Text style={styles.note}>No repos to add</Text> : null}
 			{[...new Set(rows.flatMap((pick) => problem(pick) ?? []))].map((note) => <Text key={note} style={styles.note}>{note}</Text>)}
 			{open && source.error ? (
 				<>
