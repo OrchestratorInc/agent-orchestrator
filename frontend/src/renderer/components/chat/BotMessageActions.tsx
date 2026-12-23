@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { useTranslation } from "react-i18next";
 import { Smile, Undo2, X } from "@/components/app-icons";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
-import type { ConversationSnapshot, ConversationMessage } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot, ConversationMessage } from "../../types/conversation";
 import { markdownPreviewLines } from "./AsideMarker";
 import type { ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { Pressable } from "../ui/pressable";
@@ -84,27 +84,31 @@ export function reactionKey(messageId: string, revision: number, start: number) 
 	return JSON.stringify([messageId, revision, start]);
 }
 
-export function botTranscript(source: ConversationSnapshot, echoes?: ConversationLocalEcho[]) {
+export function botReactionOf(item: ConversationItem) {
+	if (item.kind === "activity" && item.detail?.event === "steer") {
+		const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
+		if (ref?.id) return { id: ref.id, text: item.detail.text ?? item.summary, messageId: ref.messageId, revision: ref.revision, start: ref.snapshot?.sourceRange?.start };
+	}
+	if (item.kind !== "message" || item.role !== "user") return;
+	const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
+	if (ref?.annotationId) return { id: ref.annotationId, text: item.text, messageId: ref.sourceMessageId, revision: ref.sourceRevision, start: ref.snapshot?.sourceRange?.start };
+}
+
+export function botTranscript(source: ConversationSnapshot, echoes: ConversationLocalEcho[] | undefined, carriesReports: (item: ConversationItem) => boolean) {
 	const reactions = new Map<string, BotReaction>();
 	function recordReaction(id: string, text: string, messageId?: string, revision = 0, start?: number) {
-		const emoji = REACTIONS.find(value => text.startsWith(value));
+		const firstLine = text.replace(/^Ultracode:\r?\n/, "").split("\n", 1)[0]?.trim();
+		const emoji = REACTIONS.find(value => value === firstLine);
 		if (emoji && messageId && start !== undefined) {
 			reactions.set(reactionKey(messageId, revision, start), { id, emoji });
 		}
 	}
 
 	const items = source.items.filter(item => {
-		if (item.kind === "activity" && item.detail?.event === "steer") {
-			const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
-			if (!ref?.id) return true;
-			recordReaction(ref.id, item.detail.text ?? item.summary, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
-			return false;
-		}
-		if (item.kind !== "message" || item.role !== "user") return true;
-		const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
-		if (!ref?.annotationId) return true;
-		recordReaction(ref.annotationId, item.text, ref.sourceMessageId, ref.sourceRevision, ref.snapshot?.sourceRange?.start);
-		return false;
+		const reaction = botReactionOf(item);
+		if (!reaction) return true;
+		recordReaction(reaction.id, reaction.text, reaction.messageId, reaction.revision, reaction.start);
+		return carriesReports(item);
 	});
 	const localEchos = echoes?.filter(echo => {
 		const ref = echo.excerpts?.find(block => block.id?.startsWith(REACTION_PREFIX));

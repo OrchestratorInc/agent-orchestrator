@@ -2293,7 +2293,7 @@ describe("ChatWorkspace timeline", () => {
 				{ kind: "message", id: "answer", turnId, sequence: 1, revision: 2, role: "assistant", origin: "provider", text, streaming: false, createdAt },
 				{
 					kind: "message", id: "reaction", turnId, sequence: 2, revision: 0, role: "user", origin: "human",
-					text: "😂\n\n<ao-worker-reports>\nTask finished.\n</ao-worker-reports>",
+					text: "Ultracode:\n😂\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[needs_input] [Release](ao://sessions/proj/release)\nShip today? 👍\n</ao-worker-reports>",
 					content: [{ ...excerpt, annotationId: "bot-reaction:123" }], streaming: false, createdAt,
 				},
 				{
@@ -2306,11 +2306,12 @@ describe("ChatWorkspace timeline", () => {
 		const chat = (
 			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
 				<BubbleReplies.Provider value>
-					<ChatWorkspace snapshot={snapshot} excerptsEnabled onSend={onSend} />
+					<ChatWorkspace sessionRole="orchestrator" snapshot={snapshot} excerptsEnabled onSend={onSend} />
 				</BubbleReplies.Provider>
 			</ChatBotIdentity.Provider>
 		);
 		const { unmount } = render(chat);
+		expect(screen.getByTestId("worker-reports")).toHaveTextContent("1 needs you");
 		expect(screen.getByText("😂").closest("[data-bubble-row]")).toHaveTextContent("Ready");
 		expect(document.querySelectorAll("[data-bubble-user]")).toHaveLength(1);
 		expect(screen.getByText("👍").closest("[data-bubble-user]")).toBeInTheDocument();

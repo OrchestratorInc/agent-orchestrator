@@ -203,7 +203,7 @@ import {
 	FirstNewMessage,
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
-import { BotMessageAction, BotReactions, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
+import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -1223,9 +1223,9 @@ function ChatWorkspaceContent({
 }) {
 	const bot = Boolean(useContext(ChatBotIdentity));
 	const { snapshot, localEchos, reactionEntries } = useMemo(() => bot
-		? botTranscript(sourceSnapshot, sourceEchos)
+		? botTranscript(sourceSnapshot, sourceEchos, item => sessionRole === "orchestrator" && piggybackedUpdates(item).length > 0)
 		: { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] },
-		[bot, sourceSnapshot, sourceEchos],
+		[bot, sourceSnapshot, sourceEchos, sessionRole],
 	);
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
@@ -8396,6 +8396,7 @@ const TurnGroup = memo(function TurnGroup({
 		const waiting = (item.kind === "message" ? item.role === "user" : isSteer(item))
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
+		if (botReactionOf(item)) return waiting.length ? reportsLine(`${run.key}:waiting`, waiting) : [];
 		if (waiting.length === 0) return renderRun(run);
 		return [renderRun(run), reportsLine(`${run.key}:waiting`, waiting)];
 	};
