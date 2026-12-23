@@ -16,7 +16,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
-	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
+	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss, addListener: () => ({ remove: () => {} }) }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: fixtures.fontScale }),
 }));
@@ -186,8 +186,10 @@ describe("SpawnComposer", () => {
 			const later = baseProps({ prompt: "One\nTwo\nThree\nFour", disabled: true });
 			await update(later);
 			expect(editorHost(root).props).toMatchObject({ text: "One\nTwo\nThree\nFour", sendBlocked: true });
+			// The editor's last change can land just before its Start, ahead of the page's render.
+			editorHost(root).props.editor.onChange("One\nTwo");
 			editorHost(root).props.editor.onSend();
-			expect(later.onSpawn).toHaveBeenCalledOnce();
+			expect(later.onSpawn).toHaveBeenCalledExactlyOnceWith("One\nTwo");
 			expect(props.onSpawn).not.toHaveBeenCalled();
 			await act(async () => editorHost(root).props.onDismissed());
 			expect(editorHost(root)).toBeUndefined();
@@ -224,6 +226,16 @@ describe("SpawnComposer", () => {
 		expect(button.props.accessibilityLabel).toBe("Start task");
 		await act(async () => button.props.onPress());
 		expect(props.onSpawn).toHaveBeenCalledOnce();
+	});
+
+	it("starts with what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
+		const props = baseProps({ prompt: "Is there a way for it to" });
+		const field = () => renderer!.root.findByType("TextInput" as never).props;
+		const native = { isFocused: () => true, blur: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+		await act(async () => { renderer = create(<SpawnComposer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+		await act(async () => primary(renderer!.root).props.onPress());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+		expect(props.onSpawn).toHaveBeenCalledExactlyOnceWith("Is there a way for it ");
 	});
 
 	it("holds the disc with a spinner while the task starts", async () => {

@@ -1,7 +1,9 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
 import { resolveArtifactReference } from "./artifactPageInliner";
-import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
+import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
+import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
@@ -108,6 +110,13 @@ export type DashboardSession = {
 	 * read it through `eventAtOf`, which falls back.
 	 */
 	lastEventAt?: string;
+	/** When a person or the project's orchestrator last messaged the worker: the board's order, as on desktop. */
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	/** When the agent last finished a turn; read state from the daemon, absent on older ones. */
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	pr?: DashboardPR | null;
 	prs?: DashboardPR[];
 	metadata?: Record<string, string>;
@@ -306,6 +315,11 @@ type WireSession = {
 	createdAt?: string;
 	updatedAt?: string;
 	lastEventAt?: string;
+	lastInteractionAt?: string | null;
+	lastUserMessageAt?: string | null;
+	replyAt?: string | null;
+	readAt?: string | null;
+	unread?: boolean;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -398,6 +412,11 @@ function mapSession(s: WireSession): DashboardSession {
 		createdAt: s.createdAt ?? "",
 		lastActivityAt: activityLastAt(s.activity) ?? s.updatedAt ?? s.createdAt ?? "",
 		lastEventAt: s.lastEventAt || undefined,
+		lastInteractionAt: s.lastInteractionAt || null,
+		lastUserMessageAt: s.lastUserMessageAt || null,
+		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		pr: prs[0] ?? null,
 		prs,
 		previewUrl: s.previewUrl ?? null,
@@ -1042,6 +1061,23 @@ export async function getArtifactSize(cfg: ServerConfig, sessionId: string, path
 	}
 }
 
+/**
+ * The machine's stamp for an artifact (its ETag: size and modified time), which
+ * changes whenever the file does: for a file the session does not list, whose
+ * version the list would give. One byte is asked for, as getArtifactSize does.
+ */
+export async function getArtifactStamp(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string | undefined> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	try {
+		const res = await req(cfg, route, { ...init, headers: { Range: "bytes=0-0" } });
+		return res.headers.get("etag")?.trim() || undefined;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 416) return undefined;
+		throw cause;
+	}
+}
+
 /** The URL the app reads one artifact's bytes from, with the Bearer header (see artifactFilesPath). */
 export function artifactBytesUrl(cfg: ServerConfig, sessionId: string, path: string): string | undefined {
 	const route = artifactFilesPath(sessionId, path);
@@ -1195,9 +1231,24 @@ function artifactVersionsPath(sessionId: string): string {
 
 /** One file's kept versions, newest first; the first is current. Only reads. */
 export async function listArtifactVersions(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersionSummary[]> {
+	return (await listArtifactVersionHistory(cfg, sessionId, path, init)).versions;
+}
+
+/** The versions, and whether this daemon keeps versions of media files too. */
+export async function listArtifactVersionHistory(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<{ versions: ArtifactVersionSummary[]; media: boolean }> {
 	const res = await req(cfg, `${artifactVersionsPath(sessionId)}?path=${encodeURIComponent(path)}`, init);
-	const data = await res.json();
-	return parseVersionSummaries(data?.versions);
+	return parseVersionHistory(await res.json());
+}
+
+/**
+ * A kept version's bytes, for a media file's player or image, on a daemon that
+ * keeps media versions: the preview route reads `artifactVersion`, as the
+ * desktop's History preview loads it.
+ */
+export function artifactSavedVersionSource(cfg: ServerConfig, sessionId: string, path: string, version: number): { uri: string; headers: Record<string, string> } | undefined {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	return { uri: `${httpBase(cfg)}${route}&artifactVersion=${version}`, headers: authHeaders(cfg) };
 }
 
 /**
@@ -1282,6 +1333,8 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
+	/** Cloud starts a session on the default row itself when none is sent. */
+	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {
@@ -1554,6 +1607,8 @@ export async function markAllNotificationsRead(cfg: ServerConfig, ids?: string[]
 // 8s poll. Shape mirrors SessionPRSummary in
 // backend/internal/httpd/controllers/dto.go.
 
+export type { PRCheck, PRCheckStatus };
+export type PRMergeQueueEntry = PRMergeQueueFacts;
 export type PRFailingCheck = { name: string; status?: string; conclusion?: string; url?: string };
 export type PRConflictFile = { path: string; url?: string };
 export type PRReviewCommentLink = {
@@ -1606,7 +1661,12 @@ export type SessionPRSummary = {
 	additions: number;
 	deletions: number;
 	changedFiles: number;
-	ci: { state: "unknown" | "pending" | "passing" | "failing"; failingChecks: PRFailingCheck[] };
+	ci: {
+		state: "unknown" | "pending" | "passing" | "failing";
+		failingChecks: PRFailingCheck[];
+		/** Every check on the head commit, once details load; absent from Cloud, which lists only failures. */
+		checks?: PRCheck[];
+	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
 		hasUnresolvedHumanComments: boolean;
@@ -1629,14 +1689,55 @@ export type SessionPRSummary = {
 		conflictFiles?: PRConflictFile[];
 	};
 	updatedAt?: string;
+	/** Its place in the base branch's merge queue, while it waits there. */
+	mergeQueue?: PRMergeQueueEntry | null;
+	/** The base branch merges through a queue: merging adds the PR to it. */
+	mergeQueueRequired?: boolean;
+	/** The PR's body as the forge has it, markdown; cut short when descriptionTruncated. */
+	description?: string;
+	descriptionTruncated?: boolean;
+	createdAt?: string;
+	commitCount?: number;
 };
 
-/** Squash-merges a session PR the way desktop does, fenced to the head commit on screen. */
-export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void> {
-	if (!pr.headSha) throw new Error(`PR #${pr.number} has no head commit yet; refresh and try again.`);
-	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
+export type PRMergeMethod = "squash" | "merge" | "rebase";
+
+/**
+ * Merges a session PR the way desktop does, fenced to the head commit on
+ * screen: squash unless told otherwise. A PR whose repository needs a merge
+ * queue joins it instead, and `queued` says so. allowNoChecks lets the daemon
+ * merge a PR nothing checks, which the page only offers once it has settled.
+ */
+export async function mergeSessionPR(cfg: ServerConfig, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">, options: { method?: PRMergeMethod } = {}): Promise<{ queued: boolean }> {
+	if (!pr.headSha) throw new AoError("PR_HEAD_UNKNOWN", `PR #${pr.number} has no head commit yet; refresh and try again.`);
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/merge`, {
 		method: "POST",
-		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha }),
+		body: JSON.stringify({ prUrl: pr.url, expectedHeadSha: pr.headSha, method: options.method ?? "squash", allowNoChecks: true }),
+	});
+	const data = await res.json().catch(() => undefined);
+	return { queued: Boolean(data?.queue) };
+}
+
+export type PRStateAction = "close" | "reopen" | "ready" | "draft";
+
+/** Closes, reopens, marks ready or converts to draft, as desktop's state menu does. */
+/** The state the change left the PR in, as the daemon says: reopening a closed draft leaves a draft. */
+export async function changePRState(cfg: ServerConfig, pr: { number: number; url: string }, action: PRStateAction): Promise<PRChangedState | undefined> {
+	const res = await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/state`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, action }),
+	});
+	const state: unknown = (await res.json().catch(() => undefined))?.state;
+	return state === "open" || state === "draft" || state === "closed" ? state : undefined;
+}
+
+export type PRChangedState = "open" | "draft" | "closed";
+
+/** Takes the PR out of its base branch's merge queue. */
+export async function dequeuePR(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/dequeue`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
 	});
 }
 
@@ -1836,6 +1937,16 @@ export async function pinSession(cfg: ServerConfig, id: string): Promise<void> {
 
 export async function unpinSession(cfg: ServerConfig, id: string): Promise<void> {
 	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
+}
+
+/** Reads a session up to the reply the app showed; a newer reply stays unread. */
+export async function markSessionRead(cfg: ServerConfig, id: string, upTo: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ upTo }) });
+}
+
+/** Marks a session's last reply unread again. */
+export async function markSessionUnread(cfg: ServerConfig, id: string): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ unread: true }) });
 }
 
 /** Automatically launch a review whenever this session's PR head changes. */
@@ -2067,17 +2178,3 @@ export async function pingServer(cfg: ServerConfig): Promise<number> {
 // Derived status helpers live in sessionStatus.ts so pure modules can import
 // them; re-exported here because call sites reach for them via api.
 export { attentionOf, isTerminalStatus, sessionTitle } from "./sessionStatus";
-
-// Project ids carry a generated hash suffix (`my-app_98d163a851`), which is
-// wider than a phone card. Middle-truncate: a plain tail-cut would drop the hash
-// and make two projects sharing a base name render identically, so keep the head
-// (the readable part) AND the tail (the part that disambiguates).
-const MAX_LABEL = 20;
-
-export function shortLabel(value: string, max = MAX_LABEL): string {
-	if (value.length <= max) return value;
-	const keep = max - 1; // room for the ellipsis
-	const head = Math.ceil(keep / 2);
-	const tail = Math.floor(keep / 2);
-	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
-}

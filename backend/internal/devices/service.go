@@ -68,13 +68,18 @@ type Status struct {
 	Error     string
 	Platforms []ports.DevicePlatformAvailability
 	Devices   []ports.DeviceInfo
-	Leases    []Lease
+	// MadeFor names the session a device was made for, by device id.
+	MadeFor map[string]domain.SessionID
+	Leases  []Lease
 }
 
-// OpenRequest narrows what a session wants; both fields are optional.
+// OpenRequest narrows what a session wants; every field is optional.
 type OpenRequest struct {
 	Platform ports.DevicePlatform
 	DeviceID string
+	// Own asks for a device made for this session, Model for one of that model.
+	Own   bool
+	Model string
 }
 
 // SessionInfo is what the service needs to know about a session.
@@ -109,7 +114,11 @@ type Config struct {
 	// DerivedDataDir is Xcode's DerivedData folder; empty is Xcode's default,
 	// on macOS only.
 	DerivedDataDir string
-	Now            func() time.Time
+	ReapStartDelay time.Duration
+	// DiskSpace reads the free and total bytes of the disk a path is on; nil
+	// reads the OS.
+	DiskSpace func(path string) (free, total int64, err error)
+	Now       func() time.Time
 }
 
 // Service is the device service.
@@ -137,6 +146,11 @@ type Service struct {
 	// and nobody did, retireParked powers it off, so a simulator AO started
 	// does not run on for nobody.
 	parked map[string]parkedDevice
+	// made is the record of devices made for sessions (made.go), and makeMu
+	// keeps finding, making and deleting them one at a time. makeMu is taken
+	// before mu.
+	made   []madeRecord
+	makeMu sync.Mutex
 	// listed caches the provider's device list for LiveLease, which viewers
 	// poll every couple of seconds.
 	listed   []ports.DeviceInfo
@@ -574,8 +588,11 @@ func New(cfg Config) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.DiskSpace == nil {
+		cfg.DiskSpace = diskSpace
+	}
 	leases, owned, ownedBoot, parked := loadLeases(cfg.DataDir, cfg.Now())
-	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked}
+	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked, made: loadMade(cfg.DataDir, cfg.Now(), cfg.Log)}
 	s.forgetOrphansLocked()
 	// When each device was last used is not saved: a restart (an app update)
 	// counts as a look, so it does not put every device in use to sleep. Not
@@ -592,9 +609,10 @@ func New(cfg Config) *Service {
 		s.stopReaper = stop
 		s.reaperDone = make(chan struct{})
 		every := reapEvery
+		startDelay := cfg.ReapStartDelay
 		go func() {
 			defer close(s.reaperDone)
-			s.reap(ctx, every)
+			s.reap(ctx, every, startDelay)
 		}()
 		if cfg.Workspaces != nil {
 			s.background.Add(1)
@@ -604,16 +622,22 @@ func New(cfg Config) *Service {
 	return s
 }
 
-func (s *Service) reap(ctx context.Context, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
+func (s *Service) reap(ctx context.Context, every, startDelay time.Duration) {
+	firstWait := every
+	if startDelay > 0 {
+		firstWait += startDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
+			timer.Reset(every)
 			pass, cancel := context.WithTimeout(ctx, every)
 			s.pruneEnded(pass)
+			s.noteMadeSessions(pass)
 			cancel()
 			suspend, cancel := context.WithTimeout(ctx, retireTimeout)
 			s.suspendIdle(suspend)
@@ -956,10 +980,15 @@ func (s *Service) Status(ctx context.Context) Status {
 	s.mu.Lock()
 	out := Status{Available: s.Available(), Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
 	s.mu.Unlock()
-	out.Platforms = s.cfg.Provider.Platforms(ctx)
+	_, makes := s.cfg.Provider.(ports.DeviceMaker)
+	out.Platforms = slices.Clone(s.cfg.Provider.Platforms(ctx))
+	for i := range out.Platforms {
+		out.Platforms[i].CanCreate = makes && out.Platforms[i].Available
+	}
 	if out.State == SetupReady {
 		if devices, err := s.cfg.Provider.List(ctx); err == nil {
 			out.Devices = onePerPhone(devices, out.Leases)
+			out.MadeFor = s.madeForSessions(out.Devices)
 		} else {
 			out.Error = err.Error()
 		}
@@ -1098,18 +1127,10 @@ func (s *Service) awaitReady(ctx context.Context) error {
 	return nil
 }
 
-// Open leases a device to a session, booting it when needed. A session holds
-// one device per platform: opening the other platform adds a lease, and
-// reopening returns the existing lease of that platform unless the request
-// names a different device. With no platform named, it reopens the session's
-// only device; with two it asks which.
-func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest) (Lease, error) {
-	return s.open(ctx, id, req, nil)
-}
-
-// open is Open, and when expect is set, a wake of that lease only: if the
-// session no longer holds it (released meanwhile), it fails rather than open
-// another device the caller did not ask for.
+// open is Open for the devices there are: it makes none. When expect is set,
+// it is a wake of that lease only: if the session no longer holds it (released
+// meanwhile), it fails rather than open another device the caller did not ask
+// for.
 func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest, expect *Lease) (Lease, error) {
 	if err := s.awaitReady(ctx); err != nil {
 		return Lease{}, err
@@ -1316,6 +1337,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		if !s.releaseIfGone(ctx, sl, existing) {
 			return Lease{}, apierr.Unavailable("DEVICE_BOOT_FAILED", err.Error())
 		}
+		s.mu.Lock()
+		made := slices.ContainsFunc(s.made, func(r madeRecord) bool { return r.Session == id && r.key() == deviceKey(existing.Device) })
+		s.mu.Unlock()
+		if made {
+			return Lease{}, apierr.NotFound(codeDeviceGone, "This session's "+existing.Device.Name+" was deleted. Run `ao device open` for a new one.")
+		}
 	}
 	var workspace string
 	if s.cfg.Sessions != nil {
@@ -1332,26 +1359,20 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	// idle devices are shut down: a running one costs nothing more, a new
 	// boot its platform's weight. A pick that fails (the named device is
 	// taken) says why below, so it does not count as a full machine.
-	// No emulator tools, but a phone needs only adb: a named one that is
-	// listed opens (or says what it needs) on its own platform, whatever the
-	// project would have picked and whatever else is missing.
-	if req.DeviceID != "" && slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
-		return !a.Available && a.Phones && (req.Platform == "" || a.Platform == req.Platform)
-	}) {
-		if listed, err := s.cfg.Provider.List(ctx); err == nil {
-			if phone, ok := namedPhone(listed, req.Platform, req.DeviceID); ok {
-				if a := availability(in.Local, phone); !a.Available && a.Phones {
-					in.Requested, in.Local = phone, phonesUsable(in.Local, phone)
-				}
-			}
-		}
-	}
 	platform := pickPlatform(in)
 	in.LocalSlotFree = true
 	var roomErr error
 	var devices []ports.DeviceInfo
 	var listGen uint64
-	if availability(in.Local, platform).Available {
+	hasNamedWithoutPlatform := req.DeviceID != "" && req.Platform == ""
+	projectPlatformAvailable := availability(in.Local, platform).Available
+	shouldList := projectPlatformAvailable
+	if !shouldList && req.DeviceID != "" {
+		shouldList = slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
+			return (a.Available || a.Phones) && (req.Platform == "" || a.Platform == req.Platform)
+		})
+	}
+	if shouldList {
 		s.mu.Lock()
 		listGen = s.bootGen
 		s.mu.Unlock()
@@ -1363,7 +1384,33 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Lock()
 		s.forgetStoppedLocked(devices, listGen)
 		s.forgetRebootedLocked(devices, listGen)
-		if candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id); err == nil {
+		candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id)
+		if err != nil {
+			if !projectPlatformAvailable {
+				apiErr := (*apierr.Error)(nil)
+				errors.As(err, &apiErr)
+				if hasNamedWithoutPlatform {
+					s.mu.Unlock()
+					if apiErr != nil && apiErr.Code == "DEVICE_NOT_FOUND" {
+						if reason := availability(in.Local, platform).Reason; reason != "" {
+							return Lease{}, apierr.NotFound(apiErr.Code, apiErr.Message+" "+platformLabel(platform)+": "+reason)
+						}
+					}
+					return Lease{}, err
+				}
+				if req.DeviceID != "" && (apiErr == nil || apiErr.Code != "DEVICE_NOT_FOUND") {
+					s.mu.Unlock()
+					return Lease{}, err
+				}
+			}
+		} else {
+			if hasNamedWithoutPlatform && candidate.Platform != "" {
+				platform = candidate.Platform
+				in.Requested = candidate.Platform
+			}
+			if candidate.Physical && !availability(in.Local, candidate.Platform).Available {
+				in.Local = phonesUsable(in.Local, candidate.Platform)
+			}
 			candidateSlot := slot{session: id, platform: candidate.Platform}
 			_, roomErr = s.planRoomLocked(candidateSlot, candidate, s.leasePtrLocked(candidateSlot), devices)
 			if apiErr := (*apierr.Error)(nil); errors.As(roomErr, &apiErr) {
@@ -1466,11 +1513,11 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.mu.Lock()
 	if owner, clash := s.ownerOfLocked(key); clash && owner != sl {
 		s.mu.Unlock()
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" was just taken by session "+string(owner.session)+".", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" was just taken by session "+string(owner.session)+".", nil)
 	}
 	if s.releasing[key] > 0 {
 		s.mu.Unlock()
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" is being released by another session. Try again in a moment.", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" is being released by another session. Try again in a moment.", nil)
 	}
 	previous, hadPrevious := s.leases[sl]
 	// Bound under s.mu, after the checks, like a reopen's rebind: the two
@@ -1609,6 +1656,10 @@ func (s *Service) pickLocked(devices []ports.DeviceInfo, platform, requested por
 	for key := range s.booting {
 		busy[key] = true
 	}
+	if wantID == "" {
+		kept := s.keptLocked(id)
+		devices = slices.DeleteFunc(slices.Clone(devices), func(d ports.DeviceInfo) bool { return kept[deviceKey(d)] })
+	}
 	return pickDevice(devices, platform, wantID, taken, s.owned, busy)
 }
 
@@ -1627,7 +1678,7 @@ func (s *Service) confirmReopen(ctx context.Context, sl slot, existing Lease, de
 		return Lease{}, apierr.Conflict("DEVICE_LEASE_CHANGED", "This session's device was released while it was starting. Open it again.", nil)
 	}
 	if owner, clash := s.ownerOfLocked(deviceKey(device)); (clash && owner != sl) || s.releasing[deviceKey(device)] > 0 {
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", device.Name+" is in use by another session.", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, device.Name+" is in use by another session.", nil)
 	}
 	if device.ID != existing.Device.ID {
 		// A restarted emulator runs under a new serial: the agent's command is
@@ -1729,17 +1780,6 @@ func (s *Service) ownerOfLocked(key string) (slot, bool) {
 	return slot{}, false
 }
 
-// namedPhone is the platform of the connected phone id names in devices, as
-// pickDevice matches a name; platform, when set, limits the search to it.
-func namedPhone(devices []ports.DeviceInfo, platform ports.DevicePlatform, id string) (ports.DevicePlatform, bool) {
-	for _, d := range devices {
-		if d.Physical && (platform == "" || d.Platform == platform) && (d.ID == id || d.Name == id) {
-			return d.Platform, true
-		}
-	}
-	return "", false
-}
-
 // phonesUsable is platforms with platform available, for opening a phone on a
 // machine whose emulator tools are missing.
 func phonesUsable(platforms []ports.DevicePlatformAvailability, platform ports.DevicePlatform) []ports.DevicePlatformAvailability {
@@ -1766,10 +1806,10 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 				continue
 			}
 			if owner, ok := taken[deviceKey(d)]; ok {
-				return ports.DeviceInfo{}, apierr.Conflict("DEVICE_IN_USE", d.Name+" is in use by session "+string(owner)+".", nil)
+				return ports.DeviceInfo{}, apierr.Conflict(codeDeviceInUse, d.Name+" is in use by session "+string(owner)+".", nil)
 			}
 			if busy[deviceKey(d)] {
-				return ports.DeviceInfo{}, apierr.Conflict("DEVICE_IN_USE", d.Name+" is busy with another session (starting or being released). Try again in a moment.", nil)
+				return ports.DeviceInfo{}, apierr.Conflict(codeDeviceInUse, d.Name+" is busy with another session (starting or being released). Try again in a moment.", nil)
 			}
 			if d.Physical && (d.Problem != "" || !d.Booted) {
 				return ports.DeviceInfo{}, phoneNotReady(d)
@@ -1806,6 +1846,7 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 			}
 		}
 	}
+	var details map[string]any
 	hint := "Create an iOS Simulator in Xcode (Window → Devices and Simulators)."
 	if platform == ports.DevicePlatformAndroid {
 		hint = "Create a virtual device in Android Studio's Device Manager."
@@ -1813,13 +1854,15 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 		for _, d := range devices {
 			if d.Platform == platform && d.Physical && d.Problem == "" && d.Booted {
 				if _, ok := taken[deviceKey(d)]; !ok {
-					hint = "Or use the connected " + d.Name + ": `ao device open --device " + d.ID + "`. " + hint
+					phone := "Or use the connected " + d.Name + ": `ao device open --device " + d.ID + "`."
+					details = map[string]any{"connectedPhone": phone}
+					hint = phone + " " + hint
 					break
 				}
 			}
 		}
 	}
-	return ports.DeviceInfo{}, apierr.Conflict("NO_FREE_DEVICE", "No free "+platformLabel(platform)+" device. "+hint, nil)
+	return ports.DeviceInfo{}, apierr.Conflict(codeNoFreeDevice, "No free "+platformLabel(platform)+" device. "+hint, details)
 }
 
 // Lease returns the session's lease of platform; with none named, its only

@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useArtifactFrameEscape } from "./artifact-escape";
+import { heldByEscapeSurface, SAME_ESCAPE_MS, useArtifactFrameEscape } from "./artifact-escape";
 import { aoBridge } from "./bridge";
 
 let escape: (() => void) | undefined;
@@ -49,6 +49,20 @@ describe("useArtifactFrameEscape", () => {
 		focusFrameIn(container, "webview");
 		act(() => escape?.());
 		expect(onEscape).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts a page as held for its own report of a press main dispatched, after the surface closed on it", () => {
+		const container = document.createElement("div");
+		document.body.append(container);
+		const view = render(<Surface active container={() => container} onEscape={() => view.rerender(<Surface active={false} container={() => container} onEscape={vi.fn()} />)} />);
+		const page = focusFrameIn(container);
+		expect(heldByEscapeSurface(page)).toBe(true);
+		const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+		act(() => escape?.());
+		// The surface closed on that press: nothing holds the page, but the page's report is the same press.
+		expect(heldByEscapeSurface(page)).toBe(true);
+		now.mockReturnValue(1000 + SAME_ESCAPE_MS);
+		expect(heldByEscapeSurface(page)).toBe(false);
 	});
 
 	it("lets a layer over the page, such as a menu opened while focus stayed in it, take Escape first", () => {

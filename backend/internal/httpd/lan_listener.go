@@ -101,6 +101,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/side-chats/launch",
 	"/api/v1/system/install",
 	"/api/v1/computer-use",
+	"/api/v1/dictation",
 	"/api/v1/settings/computer-use",
 	"/api/v1/settings/claude-in-chrome",
 	"/api/v1/agents/codex/accounts",
@@ -109,6 +110,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/agents/codex/marketplaces",
 	"/oauth/mcp",
 	"/mcp/s",
+	"/mcp/side",
 	"/api/v1/connectors/import",
 }
 

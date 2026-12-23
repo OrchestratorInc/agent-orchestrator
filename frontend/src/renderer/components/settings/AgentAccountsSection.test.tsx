@@ -153,7 +153,7 @@ it("shows a removal in progress until it finishes", async () => {
 	const dialog = await screen.findByRole("dialog");
 	await user.click(within(dialog).getByRole("button", { name: "Remove account" }));
 
-	expect(within(dialog).getByRole("button", { name: "Removing…" })).toBeDisabled();
+	expect(within(dialog).getByRole("button", { name: "Removing", busy: true })).toBeDisabled();
 	finish({ data: { accounts: [device] } });
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });

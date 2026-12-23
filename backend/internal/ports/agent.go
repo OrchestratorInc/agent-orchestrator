@@ -26,6 +26,9 @@ var (
 	// ErrAgentVersionTooOld means the provider rejected the selected model
 	// because the installed agent CLI predates it; updating the CLI fixes it.
 	ErrAgentVersionTooOld = errors.New("agent CLI is too old for the selected model")
+	// ErrModelEffortProbeUnavailable means the agent cannot probe one model's
+	// advertised reasoning levels (for example a harness without an ACP probe).
+	ErrModelEffortProbeUnavailable = errors.New("model effort probe unavailable")
 )
 
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
@@ -597,6 +600,20 @@ type AgentModelCatalogScopeCache interface {
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
 }
 
+// AgentModelEfforts are the reasoning levels an ACP session advertised for the
+// model it selected. Empty Efforts is a known answer that the model takes no
+// effort setting.
+type AgentModelEfforts struct {
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+}
+
+// AgentModelEffortProber optionally probes the reasoning levels of one model
+// selected in task setup without rediscovering the model list.
+type AgentModelEffortProber interface {
+	ProbeModelEfforts(ctx context.Context, request AgentModelDiscoveryRequest) (AgentModelEfforts, error)
+}
+
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
 // discovery attempt. Args remain owned by the concrete discovery adapter.
 type AgentModelDiscoveryRequest struct {
@@ -604,6 +621,9 @@ type AgentModelDiscoveryRequest struct {
 	Binary     string
 	WorkingDir string
 	Env        map[string]string
+	// Model names one advertised model for an effort probe; ordinary catalog
+	// discovery leaves it empty.
+	Model string
 	// CredentialType names a cloud credential kind (e.g. "anthropic_api_key")
 	// when discovery must reflect the models a *cloud* session's pushed
 	// credential can run rather than the local machine's own auth. Adapters that
@@ -994,6 +1014,7 @@ type WorkspaceHookConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	WorkspacePath    string
+	ChatMode         bool
 	// Restore fields are empty for fresh launches. NativeSessionID is the exact
 	// selected identity after imported-session preparation, never a guessed id;
 	// ImportConfigDir is set only while that identity is an import's.

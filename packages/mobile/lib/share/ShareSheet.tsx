@@ -1,6 +1,7 @@
+import { Image } from "expo-image";
 import { isCloudHost } from "../cloud/mapping";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
+import { BackHandler, Image as RNImage, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type TextInputInstance, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -31,7 +32,7 @@ import { MAX_SPAWN_ATTACHMENTS, photoPickerAttachment, type PickedSpawnAttachmen
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import { statusVisual, type Theme } from "../theme";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { duration, fontScaleCap, gutter, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { useProjectAvatars } from "../useProjectAvatars";
 import { WorkerRowBody, workerRowLabel } from "../worker-list-row";
@@ -93,6 +94,7 @@ const THUMB = 64;
  */
 export function ShareSheet({ share, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onClosed }: Props) {
 	const t = useTheme();
+	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
 	const { height: screenH } = useWindowDimensions();
@@ -104,8 +106,20 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const drag = useSharedValue(0);
 	const morph = useSharedValue(0);
 	const fromY = useSharedValue(0);
+	const rise = useSharedValue(0);
 
 	const [query, setQuery] = useState("");
+	const [searching, setSearching] = useState(false);
+	const searchField = useRef<TextInputInstance>(null);
+	useEffect(() => {
+		rise.value = withSpring(searching ? 1 : 0, MORPH);
+	}, [rise, searching]);
+	const endSearch = useCallback(() => {
+		setSearching(false);
+		setQuery("");
+		searchField.current?.blur();
+		Keyboard.dismiss();
+	}, []);
 	const [picked, setPicked] = useState<ShareTarget | null>(null);
 	const [composing, setComposing] = useState(false);
 	const [opening] = useState(() => addToDraft({ text: "", files: [] }, share));
@@ -195,14 +209,14 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	}, [orchestrators]);
 
 	// ---- picking: the row's place on screen is where the header starts ----
-	const sheetTopAtPick = screenH - pickH;
 	const startCompose = useCallback((target: ShareTarget, key: string) => {
 		if (picked || closing.current) return;
 		haptics.select();
 		setPicked(target);
 		setError(null);
-		const begin = (rowY: number) => {
-			fromY.value = rowY - sheetTopAtPick - HEADER_TOP;
+		const begin = (rowY?: number) => {
+			const sheetTop = screenH - (pickH + (fullH - pickH) * Math.max(morph.value, rise.value));
+			fromY.value = rowY === undefined ? 0 : rowY - sheetTop - HEADER_TOP;
 			setComposing(true);
 			morph.value = withSpring(1, MORPH);
 			setTimeout(() => inputRef.current?.focus(), FOCUS_AFTER_MS);
@@ -211,7 +225,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		// The check shows on the row for a beat before it lifts away.
 		setTimeout(() => {
 			if (row) row.measureInWindow((_x, y) => begin(y));
-			else begin(sheetTopAtPick + HEADER_TOP);
+			else begin();
 		}, 110);
 		const contextKey = `${target.hostId}:${targetSessionId(target)}`;
 		const generation = ++pickGeneration.current;
@@ -220,7 +234,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			(loaded) => { if (current()) setContext({ key: contextKey, ...loaded }); },
 			() => { if (current()) setContext({ key: contextKey, lastReply: "", takesImages: false }); },
 		);
-	}, [picked, fromY, morph, sheetTopAtPick, loadContext]);
+	}, [picked, fromY, morph, rise, screenH, pickH, fullH, loadContext]);
 
 	// Defined here, on the JS side: a worklet may only hand scheduleOnRN a
 	// function it was given, never one it builds itself.
@@ -253,11 +267,12 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
 			if (composing) backToList();
+			else if (searching) endSearch();
 			else close();
 			return true;
 		});
 		return () => subscription.remove();
-	}, [composing, backToList, close]);
+	}, [composing, searching, backToList, endSearch, close]);
 
 	const send = useCallback(async () => {
 		if (!picked || sending) return;
@@ -329,10 +344,11 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	// ---- motion ----
 	const backdropStyle = useAnimatedStyle(() => ({ opacity: enter.value * interpolate(drag.value, [0, pickH], [1, 0.2], "clamp") }));
 	const sheetStyle = useAnimatedStyle(() => {
-		const height = interpolate(morph.value, [0, 1], [pickH, fullH]);
+		const height = interpolate(Math.max(morph.value, rise.value), [0, 1], [pickH, fullH]);
 		return { height, transform: [{ translateY: (1 - enter.value) * (height + insets.bottom) + drag.value }] };
 	});
 	const pickStyle = useAnimatedStyle(() => ({
+		paddingBottom: Math.max(-keyboard.height.value, 0),
 		opacity: interpolate(morph.value, [0, 0.45], [1, 0], "clamp"),
 		transform: [{ translateY: morph.value * 28 }, { scale: 1 - morph.value * 0.03 }],
 	}));
@@ -374,20 +390,38 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 						</View>
 					</GestureDetector>
 					<SharedStrip share={{ text, files }} styles={styles} t={t} />
-					<View style={styles.search}>
-						<AppSymbol name="search" size={iconSize.sm} color={t.textFaint} />
-						<TextInput
-							value={query}
-							onChangeText={setQuery}
-							placeholder="Search"
-							placeholderTextColor={t.textFaint}
-							{...textSelectionColors(t)}
-							autoCorrect={false}
-							returnKeyType="search"
-							style={styles.searchInput}
-						/>
+					<View style={styles.searchBar}>
+						<View style={styles.search}>
+							<AppSymbol name="search" size={iconSize.sm} color={t.textFaint} />
+							<TextInput
+								ref={searchField}
+								value={query}
+								onChangeText={setQuery}
+								onFocus={() => setSearching(true)}
+								placeholder="Search"
+								placeholderTextColor={t.textFaint}
+								{...textSelectionColors(t)}
+								keyboardAppearance={scheme}
+								autoCapitalize="none"
+								autoCorrect={false}
+								spellCheck={false}
+								clearButtonMode="while-editing"
+								returnKeyType="search"
+								accessibilityLabel="Search"
+								style={styles.searchInput}
+							/>
+						</View>
+						{searching ? (
+							<Pressable onPress={endSearch} hitSlop={space.sm} accessibilityRole="button">
+								<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.cancel}>Cancel</Text>
+							</Pressable>
+						) : null}
 					</View>
-					<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + space.lg }}>
+					<ScrollView
+						keyboardShouldPersistTaps="handled"
+						keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+						contentContainerStyle={{ paddingBottom: insets.bottom + space.lg }}
+					>
 						<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sharedStrip} contentContainerStyle={styles.strip}>
 							<NewTaskSquare onPress={() => {
 								const draft = { text, files: [...files] };
@@ -601,7 +635,7 @@ function useImageRatio(uri: string | undefined, fallback: number): number {
 	useEffect(() => {
 		if (!uri) return;
 		let live = true;
-		Image.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
+		RNImage.getSize(uri, (width, height) => { if (live && width > 0 && height > 0) setRatio(width / height); }, () => undefined);
 		return () => { live = false; };
 	}, [uri]);
 	return ratio;
@@ -633,7 +667,7 @@ function FileThumb({ file, styles, t }: { file: PickedSpawnAttachment; styles: S
 	const ratio = useImageRatio(image ? file.previewUri : undefined, 0.5);
 	if (image) {
 		const width = Math.round(Math.min(Math.max(THUMB * ratio, THUMB * 0.4), THUMB * 2));
-		return <Image source={{ uri: file.previewUri }} resizeMode="cover" style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
+		return <Image source={{ uri: file.previewUri }} contentFit="cover" cachePolicy="memory" recyclingKey={file.previewUri} style={[styles.thumb, { width, height: THUMB }]} accessibilityLabel={file.name} />;
 	}
 	return (
 		<View style={[styles.thumb, styles.fileThumb, { width: THUMB, height: THUMB }]} accessibilityLabel={file.name}>
@@ -671,8 +705,10 @@ const makeStyles = (t: Theme) =>
 		thumb: { borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgElevated },
 		fileThumb: { alignItems: "center", justifyContent: "center", gap: 2 },
 		fileExt: { ...type.caption2, color: t.textTertiary },
-		search: { flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: gutter, marginBottom: space.sm, paddingHorizontal: space.md, height: 38, borderRadius: radius.md, backgroundColor: t.bgElevated },
+		searchBar: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: gutter, marginBottom: space.sm },
+		search: { flex: 1, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, height: 38, borderRadius: radius.md, backgroundColor: t.bgElevated },
 		searchInput: { flex: 1, ...type.body, color: t.textPrimary, paddingVertical: 0 },
+		cancel: { ...type.body, color: t.textPrimary },
 		strip: { paddingHorizontal: gutter - space.sm, paddingTop: space.sm, paddingBottom: space.md },
 		tile: { width: 76, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
 		newSquare: { width: 52, height: 52, borderRadius: radius.md, borderCurve: "continuous", borderWidth: 1.5, borderStyle: "dashed", borderColor: t.borderStrong, alignItems: "center", justifyContent: "center" },

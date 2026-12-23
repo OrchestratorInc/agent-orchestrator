@@ -8,7 +8,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
 import { type BotOps, BotOpsProvider, type BotView, type ProjectRoutine } from "./bot-ops";
 
-const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [], orchestrator: true };
+const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [] };
 
 function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boolean) => void): BotOps {
 	return {
@@ -19,9 +19,10 @@ function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boole
 	};
 }
 
+// lastResult "missed" is a run an older version recorded past its catch-up window; the API now always reports catchUp "next".
 const dance: ProjectRoutine = {
 	id: "rt_dance", name: "Dance reminder", schedule: "30 18 * * *", scheduleText: "Every day at 6:30 pm",
-	instruction: "Tell me it's time to dance", runAs: "orchestrator", onlyIfChanged: false, catchUp: "2h",
+	instruction: "Tell me it's time to dance", runAs: "orchestrator", onlyIfChanged: false, catchUp: "next",
 	nextRunAt: "2026-12-15T13:00:00Z", lastResult: "missed", missedCount: 1, paused: false,
 };
 
@@ -68,6 +69,21 @@ describe("BotPanel routines", () => {
 		expect(toggle).not.toBeChecked();
 		fireEvent.click(toggle);
 		expect(setPaused).toHaveBeenCalledWith("rt_dance", false);
+	});
+
+	it("keeps every routine with a pause still saving disabled, not only the latest", () => {
+		const walk = { ...dance, id: "rt_walk", name: "Walk reminder" };
+		const rest = { ...dance, id: "rt_rest", name: "Rest reminder" };
+		const base = ops([dance, walk, rest], vi.fn());
+		render(
+			<TooltipProvider>
+				<BotOpsProvider ops={{ ...base, routines: { ...base.routines!, pausing: ["rt_dance", "rt_walk"] } }}><BotPanel bot={bot} /></BotOpsProvider>
+			</TooltipProvider>,
+		);
+		const [first, second, third] = screen.getAllByRole("switch");
+		expect(first).toBeDisabled();
+		expect(second).toBeDisabled();
+		expect(third).not.toBeDisabled();
 	});
 
 	it("hides the switch where routines can't be changed", () => {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -322,24 +323,19 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		}
 	}
 	if cfg.FreshBranch && !cfg.RequireNewBranch {
-		requested := cfg.Branch
-		for suffix := 2; ; suffix++ {
-			exists, err := w.branchNameTaken(ctx, repo, cfg.Branch, true)
-			if err != nil {
-				return ports.WorkspaceInfo{}, err
-			}
-			if !exists {
-				break
-			}
-			if suffix > 100 {
-				return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
-			}
-			cfg.Branch = fmt.Sprintf("%s-%d", requested, suffix)
+		if cfg.Branch, err = w.unusedBranch(ctx, repo, cfg.Branch); err != nil {
+			return ports.WorkspaceInfo{}, err
 		}
 	}
 	path, err := w.managedPath(cfg)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
+	}
+	source := repo
+	if root := box.Root(path); root != "" {
+		if repo, err = w.openWalledRepo(ctx, source, root, &cfg); err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
 	}
 	if info, ok, err := w.existingWorktree(ctx, repo, path, cfg); err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -402,7 +398,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		baseSHA = seedSHA
 	}
 	w.deleteOrphanedFileSnapshots(ctx, repo)
-	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+	return ports.WorkspaceInfo{Path: path, Branch: cfg.Branch, BaseSHA: baseSHA, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
 }
 
 // rollbackPreparedAdd cleans only the exact registered worktree, without
@@ -538,36 +534,18 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	// fallback remains available after it expires.
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
-	for i := range repos {
+	resolveErrs := make([]error, len(repos))
+	inParallel(len(repos), func(i int) {
 		if i == 0 && cfg.StartRef != "" {
 			repos[i].seedRef, repos[i].baseRef = cfg.StartRef, cfg.StartRef
-			continue
+			return
 		}
-		if i == 0 {
-			refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repos[i].repoPath, repos[i].baseBranch, repos[i].baseRef == "")
-			if err != nil {
-				return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
-			}
-			repos[i].seedRef = refs.seedRef
-			repos[i].baseRef = refs.baseRef
-			continue
-		}
-		if repos[i].baseRef != "" {
-			repos[i].seedRef = repos[i].baseRef
-			requestedRef := "origin/" + branch
-			if exists, err := w.refExists(ctx, repos[i].repoPath, requestedRef); err != nil {
-				return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repos[i].name, err)
-			} else if exists {
-				repos[i].seedRef = requestedRef
-			}
-			continue
-		}
-		refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repos[i].repoPath, branch, repos[i].baseBranch, true)
+		resolveErrs[i] = w.resolveWorkspaceProjectBase(ctx, remoteCtx, &repos[i], i == 0, branch)
+	})
+	for _, err := range resolveErrs {
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
+			return ports.WorkspaceProjectInfo{}, err
 		}
-		repos[i].seedRef = refs.seedRef
-		repos[i].baseRef = refs.baseRef
 	}
 	created := make([]workspaceProjectRepo, 0, len(repos))
 	touched := make([]ports.WorkspaceRepoInfo, 0, len(repos))
@@ -585,56 +563,153 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		return ports.WorkspaceProjectInfo{}, cause
 	}
-	for repoIndex, repo := range repos {
-		creationSHA := ""
-		if cfg.FreshBranch {
-			localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
-			if err != nil {
-				return fail(err)
+	added := make([]workspaceProjectAdd, len(repos))
+	for _, wave := range workspaceProjectWaves(repos) {
+		inParallel(len(wave), func(n int) {
+			i := wave[n]
+			_, recovered := existing[i]
+			added[i] = w.addWorkspaceProjectRepo(ctx, cfg, repos[i], branch, recovered)
+		})
+		var failure error
+		for _, i := range wave {
+			if added[i].touched {
+				touched = append(touched, added[i].info)
 			}
-			if localBranch {
-				// A recovered branch may already contain user commits. Only a SHA
-				// durably captured by its original creation can authorize deletion.
-				creationSHA = ""
-			} else {
-				creationSHA, err = w.revParse(ctx, repo.repoPath, repo.seedRef)
-				if err != nil {
-					return fail(err)
+			if added[i].created {
+				created = append(created, repos[i])
+			}
+			if failure == nil {
+				failure = added[i].err
+			}
+		}
+		out.Worktrees = out.Worktrees[:0]
+		for i, add := range added {
+			if add.done {
+				info := add.info
+				info.BaseSHA = add.baseSHA
+				out.Worktrees = append(out.Worktrees, info)
+				if repos[i].name == domain.RootWorkspaceRepoName {
+					rootSHA := add.baseSHA
+					if cfg.FreshBranch {
+						rootSHA = info.CreationSHA
+					}
+					out.Root = ports.WorkspaceInfo{Path: info.Path, Branch: branch, BaseSHA: rootSHA, BaseRef: info.BaseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
 				}
 			}
 		}
-		info := ports.WorkspaceRepoInfo{
-			RepoName: repo.name, RepoPath: repo.repoPath, Path: repo.outputPath,
-			Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
-			SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
-		}
-		baseSHA, err := w.revParse(ctx, repo.repoPath, repo.baseRef)
-		if err == nil {
-			info.BaseSHA = baseSHA
-			if _, ok := existing[repoIndex]; !ok {
-				if cfg.FreshBranch {
-					touched = append(touched, info)
-				}
-				baseSHA, err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
-				if err == nil {
-					created = append(created, repo)
-				}
-			}
-		}
-		if err != nil {
-			return fail(err)
-		}
-		info.BaseSHA = baseSHA
-		out.Worktrees = append(out.Worktrees, info)
-		if repo.name == domain.RootWorkspaceRepoName {
-			rootSHA := baseSHA
-			if cfg.FreshBranch {
-				rootSHA = creationSHA
-			}
-			out.Root = ports.WorkspaceInfo{Path: repo.outputPath, Branch: branch, BaseSHA: rootSHA, BaseRef: repo.baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}
+		if failure != nil {
+			return fail(failure)
 		}
 	}
 	return out, nil
+}
+
+type workspaceProjectAdd struct {
+	info    ports.WorkspaceRepoInfo
+	baseSHA string
+	touched bool
+	created bool
+	done    bool
+	err     error
+}
+
+func (w *Workspace) addWorkspaceProjectRepo(ctx context.Context, cfg ports.WorkspaceProjectConfig, repo workspaceProjectRepo, branch string, recovered bool) workspaceProjectAdd {
+	creationSHA := ""
+	if cfg.FreshBranch {
+		localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
+		if err != nil {
+			return workspaceProjectAdd{err: err}
+		}
+		// A recovered branch may already contain user commits. Only a SHA
+		// durably captured by its original creation can authorize deletion.
+		if !localBranch {
+			creationSHA, err = w.revParse(ctx, repo.repoPath, repo.seedRef)
+			if err != nil {
+				return workspaceProjectAdd{err: err}
+			}
+		}
+	}
+	add := workspaceProjectAdd{info: ports.WorkspaceRepoInfo{
+		RepoName: repo.name, RepoPath: repo.repoPath, Path: repo.outputPath,
+		Branch: branch, CreationSHA: creationSHA, BaseRef: repo.baseRef,
+		SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
+	}}
+	add.baseSHA, add.err = w.revParse(ctx, repo.repoPath, repo.baseRef)
+	if add.err != nil {
+		return add
+	}
+	add.info.BaseSHA = add.baseSHA
+	if !recovered {
+		add.touched = cfg.FreshBranch
+		add.baseSHA, add.err = w.createWorkspaceProjectRepo(ctx, repo, branch, cfg.RequireNewBranch)
+		if add.err != nil {
+			return add
+		}
+		add.created = true
+	}
+	add.done = true
+	return add
+}
+
+// workspaceProjectWaves groups repos by nesting depth: a repo's folder must
+// exist before one nested inside it is added.
+func workspaceProjectWaves(repos []workspaceProjectRepo) [][]int {
+	var waves [][]int
+	for i, repo := range repos {
+		depth := 0
+		for _, other := range repos {
+			if strings.HasPrefix(repo.outputPath, other.outputPath+string(filepath.Separator)) {
+				depth++
+			}
+		}
+		for len(waves) <= depth {
+			waves = append(waves, nil)
+		}
+		waves[depth] = append(waves[depth], i)
+	}
+	return waves
+}
+
+const maxParallelRepoGit = 4
+
+func inParallel(count int, work func(int)) {
+	var group sync.WaitGroup
+	slots := make(chan struct{}, maxParallelRepoGit)
+	for i := range count {
+		slots <- struct{}{}
+		group.Go(func() {
+			defer func() { <-slots }()
+			work(i)
+		})
+	}
+	group.Wait()
+}
+
+func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, repo *workspaceProjectRepo, root bool, branch string) error {
+	if root {
+		refs, err := w.resolveWorkspaceRootRefs(ctx, remoteCtx, repo.repoPath, repo.baseBranch, repo.baseRef == "")
+		if err != nil {
+			return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
+		}
+		repo.seedRef, repo.baseRef = refs.seedRef, refs.baseRef
+		return nil
+	}
+	if repo.baseRef != "" {
+		repo.seedRef = repo.baseRef
+		requestedRef := "origin/" + branch
+		if exists, err := w.refExists(ctx, repo.repoPath, requestedRef); err != nil {
+			return errors.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repo.name, err)
+		} else if exists {
+			repo.seedRef = requestedRef
+		}
+		return nil
+	}
+	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo.repoPath, branch, repo.baseBranch, true)
+	if err != nil {
+		return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
+	}
+	repo.seedRef, repo.baseRef = refs.seedRef, refs.baseRef
+	return nil
 }
 
 func (w *Workspace) rollbackWorkspaceProjectPreparation(ctx context.Context, out ports.WorkspaceProjectInfo, touched []ports.WorkspaceRepoInfo, cause error) (ports.WorkspaceProjectInfo, error) {
@@ -1425,6 +1500,10 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
+	source := repo
+	if root := box.Root(path); root != "" {
+		repo = box.Repo(root)
+	}
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -1445,7 +1524,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			if branch == "" {
 				branch = cfg.Branch
 			}
-			return ports.WorkspaceInfo{Path: path, Branch: branch, BaseRef: cfg.BaseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+			return ports.WorkspaceInfo{Path: path, Branch: branch, BaseRef: cfg.BaseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
 		}
 		// The registration outlived its directory (issue #2775: a session's git
 		// worktree registration and DB row survived a deletion that removed only
@@ -1478,14 +1557,50 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 			return ports.WorkspaceInfo{}, err
 		}
 	}
+	next, fresh := w.startAfterMerge(ctx, repo, recreateBranch, cfg)
+	if fresh {
+		recreateBranch, cfg.BaseRef = next.Branch, next.BaseRef
+	}
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, false)
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: repo}, nil
+	return ports.WorkspaceInfo{Path: path, Branch: recreateBranch, BaseRef: baseRef, BaseSHA: next.BaseSHA, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RepoPath: source}, nil
+}
+
+// startAfterMerge returns a new branch and the up-to-date base to start it from
+// when a merged pull request already brought all of branch into that base.
+func (w *Workspace) startAfterMerge(ctx context.Context, repo, branch string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool) {
+	contains := func(commit, in string) bool {
+		_, err := w.run(ctx, w.binary, "-C", repo, "merge-base", "--is-ancestor", commit, in)
+		return err == nil
+	}
+	for head, landed := range cfg.MergedHeads {
+		if _, err := w.run(ctx, w.binary, "-C", repo, "cat-file", "-e", head+"^{commit}"); err != nil {
+			fetchCtx, cancel := context.WithTimeout(ctx, defaultBranchResolutionBudget)
+			_, _ = w.run(fetchCtx, w.binary, "-C", repo, "fetch", "--quiet", "origin", head)
+			cancel()
+		}
+		if !contains("refs/heads/"+branch, head) {
+			continue
+		}
+		// Resolved for the new name: an old branch on the remote stands in for a missing base.
+		unused, err := w.unusedBranch(ctx, repo, cfg.Branch)
+		if err != nil {
+			continue
+		}
+		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, unused, cfg.BaseBranch)
+		if err != nil || !contains(landed, refs.baseRef) {
+			continue
+		}
+		if sha, err := w.revParse(ctx, repo, refs.baseRef); err == nil {
+			return ports.WorkspaceInfo{Branch: unused, BaseRef: refs.baseRef, BaseSHA: sha}, true
+		}
+	}
+	return ports.WorkspaceInfo{}, false
 }
 
 func (w *Workspace) existingWorktree(ctx context.Context, repo, path string, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, bool, error) {
@@ -1902,6 +2017,20 @@ func (w *Workspace) workspaceProjectBranchFree(ctx context.Context, repos []work
 		}
 	}
 	return true, nil
+}
+
+func (w *Workspace) unusedBranch(ctx context.Context, repo, requested string) (string, error) {
+	branch := requested
+	for suffix := 2; ; suffix++ {
+		taken, err := w.branchNameTaken(ctx, repo, branch, true)
+		if err != nil || !taken {
+			return branch, err
+		}
+		if suffix > 100 {
+			return "", errors.Errorf("gitworktree: no unused branch for %q", requested)
+		}
+		branch = fmt.Sprintf("%s-%d", requested, suffix)
+	}
 }
 
 func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, includeRemotes bool) (bool, error) {
@@ -2376,6 +2505,9 @@ func (w *Workspace) repoPath(project domain.ProjectID) (string, error) {
 }
 
 func (w *Workspace) repoPathForInfo(info ports.WorkspaceInfo) (string, error) {
+	if root := box.Root(info.Path); root != "" {
+		return box.Repo(root), nil
+	}
 	if info.RepoPath != "" {
 		repo, err := physicalAbs(info.RepoPath)
 		if err != nil {
@@ -2541,6 +2673,8 @@ func (w *Workspace) managedPath(cfg ports.WorkspaceConfig) (string, error) {
 	if cfg.Kind == domain.KindOrchestrator {
 		prefix := resolvedSessionPrefix(cfg)
 		path = filepath.Join(w.managedRoot, string(cfg.ProjectID), "orchestrator", prefix+"-orchestrator")
+	} else if cfg.Walled {
+		path = filepath.Join(w.managedRoot, box.Dir, string(cfg.ProjectID), string(cfg.SessionID))
 	} else {
 		path = filepath.Join(w.managedRoot, string(cfg.ProjectID), string(cfg.SessionID))
 	}

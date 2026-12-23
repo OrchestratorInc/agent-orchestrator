@@ -43,8 +43,8 @@ func (r *promptRestarter) restarted() []domain.SessionID {
 	return append([]domain.SessionID(nil), r.calls...)
 }
 
-func modeSetting(mode *domain.OrchestratorMode) func(context.Context) domain.OrchestratorMode {
-	return func(context.Context) domain.OrchestratorMode { return *mode }
+func modeSetting(mode *domain.OrchestratorMode) func(context.Context) (domain.OrchestratorMode, error) {
+	return func(context.Context) (domain.OrchestratorMode, error) { return *mode, nil }
 }
 
 func seedV2Orchestrator(store *fakeStore, state domain.ActivityState) {
@@ -93,13 +93,13 @@ func TestOrchestratorPromptV2CarriesTheIdentity(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Your Role: Orchestrator", "You are Release Bot, an orchestrator", "## Your Identity", "```yaml\n",
-		"objective: Land the checkout PRs.", "## Where You Work", "## Your Rules\nCoordinate through workers.",
+		"## Your Objective\n\nLand the checkout PRs.", "ao orchestrator set-objective-rules mer", "## Where You Work", "## Your Rules\nCoordinate through workers.",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V2 prompt is missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{"## Orchestrator Agent Role", "## Project Context", "Project-Specific Orchestrator Rules", "for project "} {
+	for _, unwanted := range []string{"## Orchestrator Agent Role", "## Project Context", "Project-Specific Orchestrator Rules", "for project ", "objective: Land"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("V2 prompt has V1 text %q", unwanted)
 		}
@@ -117,8 +117,57 @@ func TestOrchestratorPromptV2CarriesTheIdentity(t *testing.T) {
 	if got, err := os.ReadFile(objectiveFile); err != nil || string(got) != "Land the checkout PRs.\n" {
 		t.Errorf("OBJECTIVE.md = %q, %v", got, err)
 	}
-	if !strings.Contains(prompt, strings.TrimRight(string(data), "\n")) || !strings.Contains(prompt, path) {
-		t.Errorf("prompt should carry orchestrator.yaml and its path %s", path)
+	if !strings.Contains(string(data), "objective: Land the checkout PRs.") || !strings.Contains(prompt, path) {
+		t.Errorf("orchestrator.yaml should carry the objective and the prompt its path %s:\n%s", path, data)
+	}
+}
+
+func TestOrchestratorPromptV2CarriesTheObjectiveRules(t *testing.T) {
+	mgr, store, _ := newChatManager(t, &recordingLauncher{})
+	seedV2Orchestrator(store, domain.ActivityIdle)
+	mode := domain.OrchestratorModeV2
+	mgr.SetOrchestratorMode(modeSetting(&mode))
+	ctx := context.Background()
+	build := func(change func(*domain.OrchestratorIdentity)) (prompt, key string) {
+		t.Helper()
+		change(store.projects["mer"].Config.Identity)
+		prompt, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err = mgr.currentOrchestratorPromptKey(ctx, chatTestProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt, key
+	}
+
+	const write = "Write 3 to 7 short rules"
+	none, noneKey := build(func(*domain.OrchestratorIdentity) {})
+	if !strings.Contains(none, "You have no rules for this objective yet") || !strings.Contains(none, write) {
+		t.Errorf("an objective without rules should ask for them:\n%s", none)
+	}
+	ruled, ruledKey := build(func(i *domain.OrchestratorIdentity) { i.ObjectiveRules = "- Check the queue each morning." })
+	if strings.Count(ruled, "- Check the queue each morning.") != 1 || strings.Contains(ruled, write) || ruledKey == noneKey {
+		t.Errorf("saved rules should be in the prompt once and change its key:\n%s", ruled)
+	}
+	if strings.Contains(ruled, "### PR Watch") {
+		t.Errorf("an orchestrator whose objective needs no PR watch was given it:\n%s", ruled)
+	}
+	watching, watchingKey := build(func(i *domain.OrchestratorIdentity) { i.PRWatch = true })
+	if !strings.Contains(watching, "### PR Watch") || !strings.Contains(watching, "ao follow-up watch --pr") || watchingKey == ruledKey {
+		t.Errorf("an attached PR watch should be in the prompt and change its key:\n%s", watching)
+	}
+	if !strings.Contains(watching, "at most 5 different PRs") || !strings.Contains(watching, "--pr-watch-limit") || !strings.Contains(watching, "Never raise it on your own") {
+		t.Errorf("the PR watch section should state the default limit and how the user raises it:\n%s", watching)
+	}
+	raised, raisedKey := build(func(i *domain.OrchestratorIdentity) { i.PRWatch, i.PRWatchLimit = true, 12 })
+	if !strings.Contains(raised, "at most 12 different PRs") || raisedKey == watchingKey {
+		t.Errorf("a raised limit should be in the prompt and change its key:\n%s", raised)
+	}
+	stale, staleKey := build(func(i *domain.OrchestratorIdentity) { i.SetObjective("Ship the payments page.") })
+	if strings.Contains(stale, "Check the queue each morning") || !strings.Contains(stale, "--morning-brief on") || !strings.Contains(stale, write) || staleKey == ruledKey {
+		t.Errorf("a changed objective should ask to rewrite its rules:\n%s", stale)
 	}
 }
 
