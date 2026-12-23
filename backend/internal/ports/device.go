@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
@@ -86,6 +87,9 @@ type DevicePlatformAvailability struct {
 	// the emulator tools are not, so a named phone opens while no emulator
 	// boots (Reason says what is missing for those).
 	Phones bool
+	// CanCreate is set by the device service when it can also make a new
+	// simulator or emulator of the platform for a session.
+	CanCreate bool
 }
 
 // DeviceHubEndpoint is where the stream server that fronts a provider's
@@ -256,3 +260,82 @@ type DeviceButtonPresser interface {
 // ErrDeviceButtonUnsupported means the provider leaves this button to the
 // stream socket.
 var ErrDeviceButtonUnsupported = errors.New("device button is not handled by the provider")
+
+// DeviceSpec is a simulator or emulator a DeviceMaker can make here: the
+// model, and the installed OS image to run on it.
+type DeviceSpec struct {
+	Platform DevicePlatform
+	// Model is its name ("iPhone 17 Pro"), ModelID the tool's own id for it.
+	Model   string
+	ModelID string
+	Image   string
+	Version string
+}
+
+// DeviceModelPlatform is the platform a model runs, told by its name.
+func DeviceModelPlatform(model string) DevicePlatform {
+	model = strings.ToLower(strings.TrimSpace(model))
+	for _, apple := range []string{"iphone", "ipad", "ipod"} {
+		if strings.HasPrefix(model, apple) {
+			return DevicePlatformIOS
+		}
+	}
+	return DevicePlatformAndroid
+}
+
+// MadeDevice is a simulator or emulator a DeviceMaker made, as recorded to
+// recognise it later. ID is the simulator UDID or the AVD name.
+type MadeDevice struct {
+	Platform DevicePlatform `json:"platform"`
+	ID       string         `json:"id"`
+	Name     string         `json:"name"`
+	Model    string         `json:"model"`
+	ModelID  string         `json:"modelId,omitempty"`
+	Version  string         `json:"version,omitempty"`
+	// Token is also written into an emulator's folder: unlike a UDID, an AVD
+	// name can be used again for a device someone else makes.
+	Token string `json:"token,omitempty"`
+}
+
+// MadeDeviceState is how a made device stands now.
+type MadeDeviceState struct {
+	Present bool
+	// Ours is false when the device under that id is not the one made: another
+	// emulator with its name, or one its user renamed to keep.
+	Ours   bool
+	Booted bool
+	UsedAt time.Time
+}
+
+// The codes of a DeviceMakeError.
+const (
+	DeviceModelUnknown   = "DEVICE_MODEL_UNKNOWN"
+	DeviceRuntimeMissing = "DEVICE_RUNTIME_MISSING"
+)
+
+// DeviceMakeError is why a device cannot be made here, in words for its user.
+type DeviceMakeError struct {
+	Code    string
+	Message string
+}
+
+func (e *DeviceMakeError) Error() string { return e.Message }
+
+// DeviceMaker is implemented by a provider that can make simulators and
+// emulators, and delete the ones it made.
+type DeviceMaker interface {
+	// ResolveModel finds the model by name, or a regular recent phone when
+	// model is empty. It fails with a DeviceMakeError when this machine cannot
+	// run one.
+	ResolveModel(ctx context.Context, platform DevicePlatform, model string) (DeviceSpec, error)
+	// DeviceStorageDir is the folder a made device's data goes in. It may not
+	// exist yet.
+	DeviceStorageDir(platform DevicePlatform) string
+	// MakeDevice makes a device named for owner, switched off.
+	MakeDevice(ctx context.Context, spec DeviceSpec, owner string) (MadeDevice, error)
+	// InspectMade fails when it cannot tell; Present false means it is gone.
+	InspectMade(ctx context.Context, made MadeDevice) (MadeDeviceState, error)
+	// DeleteMade deletes the device and its data. It checks for itself that the
+	// device is there, is the one made and is off, and refuses otherwise.
+	DeleteMade(ctx context.Context, made MadeDevice) error
+}

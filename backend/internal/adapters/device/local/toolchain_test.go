@@ -1202,15 +1202,28 @@ func TestBootRecordsTheEmulatorProcess(t *testing.T) {
 	t.Cleanup(hub.Close)
 	p := New(Config{DataDir: t.TempDir()})
 	p.hub = &hubProcess{origin: hub.URL, token: "tok", done: make(chan struct{})}
-	p.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+	asked := 0
+	p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if name == "ps" {
 			return []byte(emulatorPS), nil
 		}
-		return nil, errors.New("not here")
+		if strings.Join(args, " ") != "-s emulator-5556 shell getprop sys.boot_completed" {
+			return nil, errors.New("not here")
+		}
+		switch asked++; asked {
+		case 1:
+			return []byte("adb: device offline"), errors.New("exit status 1")
+		case 2:
+			return []byte("\n"), nil
+		}
+		return []byte("1\r\n"), nil
 	}
 	got, err := p.Boot(context.Background(), ports.DeviceInfo{ID: "pixel", Name: "pixel", Platform: ports.DevicePlatformAndroid})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if asked != 3 {
+		t.Fatalf("Boot returned after asking %d times, want it to wait until Android had started", asked)
 	}
 	if got.ID != "emulator-5556" || got.BootID != "pid:102 Wed Dec 2 10:00:01 2026" {
 		t.Fatalf("Boot = %+v, want emulator-5556 on the hub's new emulator process", got)

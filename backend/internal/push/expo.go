@@ -22,13 +22,14 @@ const (
 
 // Message is one Expo push message targeting a single device token.
 type Message struct {
-	To        string         `json:"to"`
-	Title     string         `json:"title"`
-	Body      string         `json:"body"`
-	Data      map[string]any `json:"data,omitempty"`
-	Sound     string         `json:"sound,omitempty"`
-	Priority  string         `json:"priority,omitempty"`
-	ChannelID string         `json:"channelId,omitempty"`
+	To             string         `json:"to"`
+	Title          string         `json:"title"`
+	Body           string         `json:"body"`
+	Data           map[string]any `json:"data,omitempty"`
+	Sound          string         `json:"sound,omitempty"`
+	Priority       string         `json:"priority,omitempty"`
+	ChannelID      string         `json:"channelId,omitempty"`
+	MutableContent bool           `json:"mutableContent,omitempty"`
 }
 
 // Ticket is Expo's synchronous per-message result. Status is "ok" or "error";

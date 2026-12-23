@@ -31299,6 +31299,10 @@ components:
       properties:
         available:
           type: boolean
+        canCreate:
+          description: Set when opening with own can make a new simulator or emulator
+            of this platform.
+          type: boolean
         phones:
           description: 'Set when only connected phones can be used: adb is installed
             but the emulator tools are not.'
@@ -31360,6 +31364,10 @@ components:
         id:
           description: Simulator UDID, emulator serial (AVD name while stopped) or
             phone serial.
+          type: string
+        madeFor:
+          description: 'In the device list: the session Orchestrator made this simulator
+            or emulator for. Opening with own answers that session with it.'
           type: string
         name:
           type: string
@@ -33841,6 +33849,14 @@ components:
         deviceId:
           description: Simulator UDID, emulator serial, or device name.
           type: string
+        model:
+          description: Like own, for one of this model, such as iPhone 17 Pro or Pixel
+            9.
+          type: string
+        own:
+          description: Open a simulator or emulator made for this session, making
+            it if there is none.
+          type: boolean
         platform:
           enum:
           - ios
@@ -35036,14 +35052,17 @@ components:
           description: Human-friendly device label.
           type: string
         hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
+          description: This phone's label for the host; shown in OS push notifications.
           type: string
         installId:
           description: 'Stable per-install device id, keying the registry so a rotated
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        onlyHost:
+          description: This phone is paired with no other host, so its push notifications
+            leave the host's name out.
+          type: boolean
         platform:
           description: Device platform.
           enum:

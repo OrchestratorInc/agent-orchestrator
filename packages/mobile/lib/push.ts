@@ -13,7 +13,7 @@ import { configForEndpoint } from "./connect";
 import { probeEndpoint } from "./connectRuntime";
 import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
-import { findHost, type HostMetadata } from "./hosts";
+import { findHost, loadHosts, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
 import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
@@ -354,6 +354,7 @@ async function registerForPushNow(
 			platform: Platform.OS,
 			deviceName: Device.deviceName ?? undefined,
 			hostName,
+			onlyHost: (await loadHosts()).length === 1,
 		});
 	} catch (e) {
 		const httpStatus = e instanceof ApiError ? e.status : undefined;

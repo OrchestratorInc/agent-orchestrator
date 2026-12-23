@@ -204,6 +204,16 @@ func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
 	return out
 }
 
+// Identity is one active project's orchestrator as List and Get report it.
+func (m *Service) Identity(ctx context.Context, id domain.ProjectID) (IdentityView, bool, error) {
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return IdentityView{}, false, errors.Errorf("list projects: %w", err)
+	}
+	view, ok := m.identities(projects)[string(id)]
+	return view, ok, nil
+}
+
 // identities is the package's identities, with each one marked when its
 // orchestrator's agent cannot run in Chat.
 func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityView {
