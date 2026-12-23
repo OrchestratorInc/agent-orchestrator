@@ -35,6 +35,8 @@ function deletionError(error: unknown, t: TFunction): string {
 			return t("profile.delete.reauthenticate");
 		case "provider_unavailable":
 			return t("profile.delete.failed");
+		case undefined:
+			break;
 	}
 	if (error.status === 404 || error.status === 405 || error.status === 501) return t("profile.delete.unavailable");
 	// Only this answer says nothing was deleted; any other may have lost a deletion that went through.
