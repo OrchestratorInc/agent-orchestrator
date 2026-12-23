@@ -881,13 +881,17 @@ type submoduleCheckout struct {
 // each submodule's relative core.worktree and recursive git commands cannot
 // enter them. Discovering here, at probe time, covers a submodule that a
 // background writer populated after the pre-flight check.
-func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) ([]submoduleCheckout, error) {
+func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath, originalPath string) ([]submoduleCheckout, error) {
+	if originalPath == "" {
+		originalPath = movedPath
+	}
 	type dir struct {
 		abs     string
+		orig    string
 		display string
 		gitdir  string
 	}
-	queue := []dir{{abs: movedPath}}
+	queue := []dir{{abs: movedPath, orig: originalPath}}
 	seen := make(map[string]struct{})
 	var submodules []submoduleCheckout
 	for len(queue) > 0 {
@@ -932,7 +936,8 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 			if rel, err := filepath.Rel(movedPath, worktree); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return nil, errors.Errorf("gitworktree: submodule path %q escapes worktree %q", subPath, movedPath)
 			}
-			gitdir, populated, err := submoduleGitdir(worktree)
+			origWorktree := filepath.Join(current.orig, filepath.FromSlash(subPath))
+			gitdir, populated, err := submoduleGitdir(movedPath, originalPath, worktree, origWorktree)
 			if err != nil {
 				return nil, errors.Errorf("gitworktree: resolve submodule %q in %q: %w", subPath, current.abs, err)
 			}
@@ -949,7 +954,7 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 				path:        subPath,
 				gitdir:      gitdir,
 			})
-			queue = append(queue, dir{abs: worktree, display: display, gitdir: gitdir})
+			queue = append(queue, dir{abs: worktree, orig: origWorktree, display: display, gitdir: gitdir})
 		}
 	}
 	return submodules, nil
@@ -1007,9 +1012,11 @@ func (w *Workspace) submodulePaths(ctx context.Context, gitmodules string) ([]st
 }
 
 // submoduleGitdir resolves a populated submodule's git directory from its .git
-// entry, preserving relative targets so the moved checkout still resolves.
-func submoduleGitdir(worktree string) (string, bool, error) {
-	dotGit := filepath.Join(worktree, ".git")
+// entry, resolving relative targets against the original worktree path so
+// worktrees moved to a different directory depth (such as orchestrator
+// worktrees under .discarded) still find their gitdir.
+func submoduleGitdir(movedRoot, originalRoot, movedWorktree, originalWorktree string) (string, bool, error) {
+	dotGit := filepath.Join(movedWorktree, ".git")
 	info, err := os.Lstat(dotGit)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1029,7 +1036,17 @@ func submoduleGitdir(worktree string) (string, bool, error) {
 		return "", false, errors.New("malformed .git file")
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(worktree, target)
+		base := originalWorktree
+		if base == "" {
+			base = movedWorktree
+		}
+		resolved := filepath.Clean(filepath.Join(base, target))
+		if originalRoot != "" && movedRoot != "" {
+			if rel, err := filepath.Rel(originalRoot, resolved); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return filepath.Clean(filepath.Join(movedRoot, rel)), true, nil
+			}
+		}
+		return resolved, true, nil
 	}
 	return filepath.Clean(target), true, nil
 }

@@ -184,7 +184,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
 	if registered {
-		submodules, err := w.populatedSubmodules(ctx, discarded)
+		submodules, err := w.populatedSubmodules(ctx, discarded, path)
 		if err != nil {
 			w.undiscard(discarded, path)
 			return false, nil //nolint:nilerr // inconclusive submodule discovery falls back to git worktree remove

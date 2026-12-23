@@ -1280,7 +1280,7 @@ func TestPopulatedSubmodulesDiscoversNestedAndNewCheckouts(t *testing.T) {
 		},
 	}
 
-	got, err := ws.populatedSubmodules(context.Background(), root)
+	got, err := ws.populatedSubmodules(context.Background(), root, root)
 	if err != nil {
 		t.Fatalf("populatedSubmodules: %v", err)
 	}
@@ -1424,7 +1424,7 @@ func TestPopulatedSubmodulesDiscoversUndeclaredGitlinks(t *testing.T) {
 			return nil, nil
 		},
 	}
-	got, err := ws.populatedSubmodules(context.Background(), root)
+	got, err := ws.populatedSubmodules(context.Background(), root, root)
 	if err != nil {
 		t.Fatalf("populatedSubmodules: %v", err)
 	}

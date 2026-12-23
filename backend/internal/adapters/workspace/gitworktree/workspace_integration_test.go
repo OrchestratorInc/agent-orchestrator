@@ -792,7 +792,7 @@ func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testi
 		t.Fatal("discard did not move the worktree")
 	}
 	defer ws.undiscard(discarded, info.Path)
-	submodules, err := ws.populatedSubmodules(ctx, discarded)
+	submodules, err := ws.populatedSubmodules(ctx, discarded, info.Path)
 	if err != nil {
 		t.Fatalf("populatedSubmodules: %v", err)
 	}
