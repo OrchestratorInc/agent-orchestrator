@@ -158,14 +158,14 @@ func TestParsePerplexityEvents(t *testing.T) {
 {"type":"item.completed","item":{"id":"k/user","kind":"user_message","text":"hi"}}
 {"type":"item.started","item":{"id":"k/s1","kind":"step","title":"Running ls","status":"pending"}}
 {"type":"item.completed","item":{"id":"k/s1","kind":"step","title":"Running ls","status":"failed"}}
-{"type":"item.started","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Ban"}}
+{"type":"item.started","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Apple"}}
 {"type":"item.completed","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Banana"}}
 {"type":"interaction.requested","kind":"questions","questions":[{"prompt":"Which one?","options":[{"label":"Blue","description":"Calm"},{"label":"Red"}]}]}
 {"type":"error","error":"the session asked a question","code":"interaction_required"}`
 	if err := Parse(strings.NewReader(stream), FormatPerplexityEvents, sink); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tool:k/s1:Running ls", "done:k/s1:failed:", "text:- Ban", "text:ana", "text:\n\nWhich one?\n- Blue: Calm\n- Red"}
+	want := []string{"tool:k/s1:Running ls", "done:k/s1:failed:", "text:- Banana", "text:\n\nWhich one?\n- Blue: Calm\n- Red"}
 	if !reflect.DeepEqual(sink.events, want) || sink.nativeID != "93e8326d-08bb-4c33-97c5-5488b5f9881d" || sink.failure != "" {
 		t.Fatalf("events = %q, id = %q, failure = %q", sink.events, sink.nativeID, sink.failure)
 	}

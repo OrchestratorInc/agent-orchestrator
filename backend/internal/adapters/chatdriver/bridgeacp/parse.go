@@ -84,7 +84,7 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 			}
 		})
 	case FormatPerplexityEvents:
-		p := &perplexityParser{sink: sink, answers: map[string]string{}}
+		p := &perplexityParser{sink: sink}
 		return scanLines(r, func(line string) {
 			var event perplexityEvent
 			if json.Unmarshal([]byte(line), &event) == nil {
@@ -517,10 +517,9 @@ type perplexityEvent struct {
 }
 
 type perplexityParser struct {
-	sink    Sink
-	answers map[string]string
-	wrote   bool
-	asked   bool
+	sink  Sink
+	wrote bool
+	asked bool
 }
 
 func (p *perplexityParser) event(event perplexityEvent) {
@@ -552,7 +551,10 @@ func (p *perplexityParser) item(event perplexityEvent) {
 			p.sink.ToolFinished(item.ID, "", item.Status == "failed")
 		}
 	case "answer_markdown":
-		p.answer(item.ID, item.Markdown, event.Type == "item.completed")
+		// Text sent to Chat cannot be taken back, and only item.completed holds the final form.
+		if event.Type == "item.completed" && item.Markdown != "" {
+			p.text(item.Markdown)
+		}
 	case "note":
 		if event.Type == "item.completed" {
 			p.sink.Thought(firstNonEmpty(item.Markdown, item.Text))
@@ -560,25 +562,8 @@ func (p *perplexityParser) item(event perplexityEvent) {
 	}
 }
 
-// answer turns an item's growing markdown into deltas; a rewritten answer is sent whole once it completes.
-func (p *perplexityParser) answer(id, markdown string, completed bool) {
-	sent := p.answers[id]
-	delta, grew := strings.CutPrefix(markdown, sent)
-	if !grew {
-		if !completed {
-			return
-		}
-		delta, sent = markdown, ""
-	}
-	if delta == "" {
-		return
-	}
-	p.answers[id] = markdown
-	p.text(delta, sent == "")
-}
-
-func (p *perplexityParser) text(text string, newBlock bool) {
-	if newBlock && p.wrote {
+func (p *perplexityParser) text(text string) {
+	if p.wrote {
 		text = "\n\n" + text
 	}
 	p.wrote = true
@@ -603,7 +588,7 @@ func (p *perplexityParser) question(event perplexityEvent) {
 			}
 		}
 	}
-	p.text(b.String(), true)
+	p.text(b.String())
 }
 
 func perplexityError(raw json.RawMessage) (code, message string) {
