@@ -14,7 +14,7 @@ import (
 var files embed.FS
 
 // Case is one set of numbers and what `ao budget` says about them. Times in
-// the text are UTC.
+// the text are UTC. A case with a billing.json takes its plan from there.
 type Case struct {
 	Name      string
 	Readings  orchestratorbudget.Readings
@@ -42,6 +42,13 @@ func Cases(t testing.TB) []Case {
 		c := Case{Name: dir.Name(), JSON: read("budget.json"), LocalText: read("local.txt"), CloudText: read("cloud.txt")}
 		if err := json.Unmarshal([]byte(read("readings.json")), &c.Readings); err != nil {
 			t.Fatalf("%s: %v", c.Name, err)
+		}
+		if billing, err := files.ReadFile("testdata/" + dir.Name() + "/billing.json"); err == nil {
+			plan, err := orchestratorbudget.PlanFromBilling(billing, c.Readings.At)
+			if err != nil {
+				t.Fatalf("%s: %v", c.Name, err)
+			}
+			c.Readings.Cloud.Plan = &plan
 		}
 		cases[i] = c
 	}

@@ -276,6 +276,11 @@ func TestCloudPrefersTheCallersReadAndSaysWhyItIsUnknown(t *testing.T) {
 	if got := (&fake{report: signedIn(nil), reported: now}).budget(t, domain.BudgetRequest{}); got.Cloud.FreeMinutesLeft == nil || *got.Cloud.FreeMinutesLeft != 12 {
 		t.Errorf("free minutes an older app reports = %+v", got.Cloud)
 	}
+	onPlan := signedIn(nil)
+	onPlan.Signals.Entitled = ptr(true)
+	if got := (&fake{report: onPlan, reported: now}).budget(t, domain.BudgetRequest{}); got.Cloud.FreeMinutesLeft != nil {
+		t.Errorf("an older app on a paid plan has %d free minutes, want none", *got.Cloud.FreeMinutesLeft)
+	}
 }
 
 func TestSessionsCombineTokensTurnsReportsAndProcesses(t *testing.T) {

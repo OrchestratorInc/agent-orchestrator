@@ -30,7 +30,10 @@ func (s *Service) cloud(req domain.BudgetRequest, in *orchestratorbudget.Reading
 		}
 		read = report.Billing
 		if in.Cloud.Plan = plan(read); in.Cloud.Plan == nil {
-			in.Cloud.Status, in.Cloud.ReadAt, in.Cloud.FreeMinutesLeft = orchestratorbudget.CloudNotReported, &reportedAt, report.Signals.FreeCloudMinutesLeft
+			in.Cloud.Status, in.Cloud.ReadAt = orchestratorbudget.CloudNotReported, &reportedAt
+			if entitled := report.Signals.Entitled; entitled == nil || !*entitled {
+				in.Cloud.FreeMinutesLeft = report.Signals.FreeCloudMinutesLeft
+			}
 			return
 		}
 		if in.At.Sub(reportedAt) > cloudsuggest.ReportFreshFor {
