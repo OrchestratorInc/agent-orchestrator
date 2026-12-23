@@ -544,6 +544,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "model-b", mode: "", effort: "max" } }));
 	});
 
+	it("locks the agent, model and effort once it is made, as a retry keeps the agent it was made with", async () => {
+		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		addRepos.mockRejectedValueOnce(new Error("repo failed"));
+		renderOnboarding();
+		await next();
+		await next();
+		expect(picker().parentElement).not.toHaveAttribute("inert");
+		await next();
+		expect(await screen.findByText("repo failed")).toBeInTheDocument();
+		expect(picker().parentElement).toHaveAttribute("inert");
+	});
+
 	it("lists the agents of the machine picked, keeps each machine's pick, and makes it there with that agent", async () => {
 		boxes();
 		state.agents.local = [readyAgent("claude-code", "Claude Code")];

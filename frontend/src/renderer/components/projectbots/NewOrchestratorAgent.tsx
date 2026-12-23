@@ -99,7 +99,7 @@ export function useNewOrchestratorAgent({ cloud, hostId, cloudOrgId, disabled }:
 	let element: ReactNode = null;
 	if (pick.harness) {
 		element = (
-			<div className="flex shrink-0 items-center" data-new-orchestrator-agent={pick.harness}>
+			<div className="flex shrink-0 items-center" inert={disabled} data-new-orchestrator-agent={pick.harness}>
 				<AgentModelField
 					key={`${machine}:${pick.harness}`}
 					role="orchestrator"
