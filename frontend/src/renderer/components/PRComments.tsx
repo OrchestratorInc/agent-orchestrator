@@ -96,6 +96,7 @@ function replyQuote(author: string, body: string): string {
 
 const githubAppIds = new Map([
 	["github-actions", 15368],
+	["github-advanced-security", 57789],
 	["orchestrator-inc", 4562411],
 ]);
 
