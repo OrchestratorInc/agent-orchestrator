@@ -185,6 +185,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
 		if (!current()) return;
 		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
+		for (const hostId of retries.current.keys()) if (!savedHostUrls.current.has(hostId)) retries.current.delete(hostId);
 		setListed(true);
 		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
 			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
