@@ -155,6 +155,12 @@ function unwrapInterpreter(words: Word[]): string | null {
 	for (let i = 0; i < rest.length; i++) {
 		const word = rest[i].text;
 		if (!interpreter.option.test(word)) return null;
+		if (interpreter === INTERPRETERS.cmd && /^\/[ck]./i.test(word)) {
+			const payload = rest.slice(i + 1);
+			return payload.length
+				? [rest[i].raw.slice(2), ...payload.map((next) => next.raw)].join(" ")
+				: word.slice(2);
+		}
 		if (interpreter.command.test(word)) {
 			const payload = rest.slice(i + 1);
 			if (!payload.length) return null;
