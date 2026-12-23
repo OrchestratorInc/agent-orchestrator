@@ -93,6 +93,12 @@ func TestSanitizeDescriptionStrict(t *testing.T) {
 		{`env "TOKEN=abc def" run`, `env "TOKEN=[redacted]`},
 		{`printf '"' ; TOKEN="abc"" def" run`, `printf '"' ; TOKEN=[redacted]`},
 		{`set "PASSWORD=abc" def ghi"`, `set "PASSWORD=[redacted]`},
+		{`docker run --env="TOKEN=abc def" image`, `docker run --env="TOKEN=[redacted]`},
+		{`docker run --env=TOKEN=abc --password def image`, `docker run --env=TOKEN=[redacted]`},
+		{`list --sort-key "name" --env=MODE=dev`, `list --sort-key "name" --env=MODE=dev`},
+		{`TOKEN="abc def; API_KEY=xyz`, `TOKEN=[redacted]`},
+		{`deploy --api-key "abc def; API_KEY=xyz`, `deploy --api-key [redacted]`},
+		{`curl -u "user:pa ss; API_KEY=xyz`, `curl -u [redacted]`},
 	} {
 		if got := SanitizeDescriptionStrict(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

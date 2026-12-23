@@ -16,6 +16,9 @@ const taskRedactedValuePattern = `(?:"[^"]*"|'[^']*'|[^\s;&|"']+)`
 // TOKEN= must not swallow the next line. Descriptions are already one line.
 var taskWindowsSetCredential = regexp.MustCompile(`(?i)(\bset[ \t]+")(` + taskRedactedNamePattern + `)[ \t]*=[ \t]*[^"\n]*(")`)
 var taskCredentialAssignment = regexp.MustCompile(`(?i)(--[a-z0-9_-]+|\b` + taskRedactedNamePattern + `)[ \t]*=[ \t]*(?:(?:Bearer|Basic|token)[ \t]+)?` + taskRedactedValuePattern)
+var taskAssignmentStart = regexp.MustCompile(`(?i)(?:--[a-z0-9_-]+|\b` + taskRedactedNamePattern + `)[ \t]*=[ \t]*`)
+var taskUnclosedFlagValue = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secret|password|passwd|pass|pwd|credential|authorization))([ \t]*=[ \t]*|[ \t]+)["']`)
+var taskUnclosedUserValue = regexp.MustCompile(`(?i)(?:^|\s)(?:-u|--user)([ \t]+|=)(?:"[^"]*:|'[^']*:)`)
 var taskCredentialFlag = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secret|password|passwd|pass|pwd|credential)\b)([ \t]*=[ \t]*|[ \t]+)` + taskRedactedValuePattern)
 var taskBasicOrTokenCredential = regexp.MustCompile(`(?i)(\bAuthorization[ \t]*:[ \t]*(?:Basic|token)[ \t]+)[A-Za-z0-9._~+/=-]+`)
 var taskBearerCredential = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+`)
@@ -29,17 +32,49 @@ func SanitizeDescription(text string) string {
 }
 
 // SanitizeDescriptionStrict is SanitizeDescription for text that leaves the
-// machine. Quoting can hide where a secret ends, so any quoting in the text
-// drops everything after the first hidden value.
+// machine. It also hides a credential the shared rules miss, inside a flag's
+// value or an unclosed quote. Quoting can hide where a secret ends, so any
+// quoting in the text drops everything after the first hidden value.
 func SanitizeDescriptionStrict(text string) string {
 	text = descriptionLine(text)
 	shown := redactTaskCredentials(text)
+	if at := missedCredential(shown); at < len(shown) {
+		shown = shown[:at] + "[redacted]"
+	}
 	if strings.ContainsAny(text, "\"'`\\(") {
 		if before, _, hidden := strings.Cut(shown, "[redacted]"); hidden {
 			shown = before + "[redacted]"
 		}
 	}
 	return shortenDescription(shown)
+}
+
+// missedCredential is where the first credential value still in redacted text
+// starts, or the length of the text.
+func missedCredential(text string) int {
+	first := len(text)
+	for _, at := range taskAssignmentStart.FindAllStringIndex(text, -1) {
+		if !strings.HasPrefix(text[at[0]:], "--") && !strings.HasPrefix(text[at[1]:], "[redacted]") {
+			first = min(first, at[1])
+		}
+	}
+	for _, at := range taskUnclosedFlagValue.FindAllStringSubmatchIndex(text, -1) {
+		if !exemptTaskFlag(text[at[2]:at[3]]) {
+			first = min(first, at[5])
+		}
+	}
+	if at := taskUnclosedUserValue.FindStringSubmatchIndex(text); at != nil {
+		first = min(first, at[3])
+	}
+	return first
+}
+
+func exemptTaskFlag(name string) bool {
+	switch strings.ToLower(name) {
+	case "--sort-key", "--primary-key", "--bypass", "--monkey":
+		return true
+	}
+	return false
 }
 
 func descriptionLine(text string) string {
@@ -82,8 +117,7 @@ func redactTaskCredentials(text string) string {
 	text = taskWindowsSetCredential.ReplaceAllString(text, "$1$2=[redacted]$3")
 	text = taskCredentialFlag.ReplaceAllStringFunc(text, func(match string) string {
 		parts := taskCredentialFlag.FindStringSubmatch(match)
-		switch strings.ToLower(parts[1]) {
-		case "--sort-key", "--primary-key", "--bypass", "--monkey":
+		if exemptTaskFlag(parts[1]) {
 			return match
 		}
 		return parts[1] + parts[2] + "[redacted]"
