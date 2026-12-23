@@ -4,12 +4,13 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
+import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
 import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
 /**
  * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
@@ -46,6 +47,29 @@ export function useProjectOrchestratorBot(workspace: WorkspaceSummary): Workspac
 	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 }
 
+export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
+	const parents = new Map<string, string>();
+	for (const project of projects) {
+		if (!isProjectBotWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session)) {
+				parents.set(sessionUiKey(session.id, project.hostId), sessionUiKey(project.id, project.hostId));
+			}
+		}
+	}
+	const owners = new Map<string, string>();
+	for (const project of projects) {
+		if (isScratchpadWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (!session.parentSessionId || isOrchestratorSession(session) || isArchivedSession(session)) continue;
+			const hostId = session.hostId ?? project.hostId;
+			const owner = parents.get(sessionUiKey(session.parentSessionId, hostId));
+			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
+		}
+	}
+	return owners;
+}
+
 /** Whether the orchestrator view of this project is the page showing. */
 export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" | "hostId">, enabled: boolean): boolean {
 	return useRouterState({
@@ -68,12 +92,13 @@ export function sidebarOrchestrators(
 		ReturnType<typeof useSidebarViewStore.getState>,
 		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
 	>,
+	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
 	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
+	const projectIds = orchestratorProjectIds ?? [...new Set([...recentOrchestratorProjectIds(bots, orchestratorActivityAt), ...workerOwners.values()])];
 	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
 	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];

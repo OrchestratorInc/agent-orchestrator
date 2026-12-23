@@ -521,7 +521,7 @@ describe("Sessions view menu (group by, density)", () => {
 			(node) => node.getAttribute("aria-label"),
 		);
 
-	it("lists every session in one recency list with Group by None", async () => {
+	it("lists project and standalone sessions by recency with Group by None", async () => {
 		const user = userEvent.setup();
 		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -534,6 +534,28 @@ describe("Sessions view menu (group by, density)", () => {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
+
+	it("nests delegated workers under their orchestrator and keeps manual sessions in Sessions", async () => {
+		const user = userEvent.setup();
+		const parent: WorkspaceSession = { ...session, id: "owner", kind: "orchestrator", title: "Plan" };
+		const worker = { ...session, id: "delegated", title: "Build release", parentSessionId: parent.id };
+		useSidebarViewStore.setState({ groupBy: "none", orchestratorProjectIds: null });
+		renderSidebar({ workspaces: [{ ...botProject("Nova"), sessions: [parent, worker, ...project.sessions] }, adhoc] });
+
+		expect(flatTitles()).toEqual(["Open baby", "Open fix login"]);
+		const toggle = screen.getByRole("button", { name: /Workers · Nova/ });
+		await user.click(toggle);
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: worker.id },
+		});
+		await user.click(toggle);
+		expect(within(section).queryByRole("button", { name: "Open Build release" })).toBeNull();
+		await user.click(within(section).getByRole("button", { name: "Open Nova board" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
@@ -807,7 +829,7 @@ describe("Sessions view menu (group by, density)", () => {
 	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and removes rows via context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
-		const nova: WorkspaceSummary = { ...workspace, identity };
+		const nova: WorkspaceSummary = { ...workspace, identity, sessions: [{ ...session, isTerminated: true, status: "terminated" }] };
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "plain"] });
 		renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
@@ -828,6 +850,9 @@ describe("Sessions view menu (group by, density)", () => {
 
 		await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
 		expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
+		for (const name of ["New task", "Open orchestrator", "Open board", "Archived sessions, 1", "Copy path", "Remove orchestrator"]) {
+			expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+		}
 		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
 		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["plain"]);
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();

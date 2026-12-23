@@ -56,6 +56,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	type ComponentProps,
 	type CSSProperties,
 	type DragEvent as ReactDragEvent,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -118,7 +119,6 @@ import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } fr
 import {
 	ContextMenu,
 	ContextMenuContent,
-	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -199,11 +199,11 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
-import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
@@ -978,9 +978,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
 	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const workerOwners = useMemo(() => sidebarWorkerOwners([...workspaces, ...remoteWorkspaces]), [workspaces, remoteWorkspaces]);
 	const listedBots = useMemo(
-		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }),
-		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds],
+		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }, workerOwners),
+		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, workerOwners],
 	);
 	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
@@ -1117,29 +1118,34 @@ export const SidebarV2 = memo(function SidebarV2({
 		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
-	// Group by None lists every listed worker in one recency-ordered
-	// list: projectless agents, each project's, and remote hosts'. Pins lead.
-	const listEntries = useMemo((): SidebarListEntry[] => {
-		if (groupBy === "projects") return [];
+	const { listEntries, workersByProject } = useMemo(() => {
+		const workersByProject = new Map<string, SidebarListEntry[]>();
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		const scratchpads = new Set(ownScratchpadWorkspaces(workspaces));
 		const entries: SidebarListEntry[] = [];
 		const seen = new Set<string>();
 		const add = (workspace: WorkspaceSummary, routeOf: (session: WorkspaceSession) => string) => {
 			for (const session of workerSessions(workspace.sessions)) {
-				if (session.isTerminated === true) continue;
+				if (isArchivedSession(session)) continue;
 				const hostId = session.hostId ?? workspace.hostId;
 				const key = sessionUiKey(session.id, hostId);
 				if (seen.has(key)) continue;
 				seen.add(key);
-				entries.push({
+				const owner = workerOwners.get(key);
+				const entry: SidebarListEntry = {
 					key,
 					session,
 					routeProjectId: routeOf(session),
 					hostId,
 					hostLabel: hostId ? (hostLabels.get(hostId) ?? hostId) : undefined,
 					cloud: Boolean(session.cloud),
-				});
+				};
+				if (!owner) entries.push(entry);
+				else {
+					const workers = workersByProject.get(owner);
+					if (workers) workers.push(entry);
+					else workersByProject.set(owner, [entry]);
+				}
 			}
 		};
 		for (const workspace of workspaces) {
@@ -1149,17 +1155,34 @@ export const SidebarV2 = memo(function SidebarV2({
 				: () => workspace.id);
 		}
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
-		return entries.sort(compareListEntries);
-	}, [groupBy, remoteHosts, remoteWorkspaces, workspaces]);
-	// Publish the order shown so keyboard navigation walks the rows on screen.
-	useEffect(() => {
-		if (groupBy === "projects") return;
-		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, listEntries.map((entry) => entry.key));
-		return () => useSidebarOrderStore.getState().clearSessionOrder(FLAT_SESSION_ORDER_KEY);
-	}, [groupBy, listEntries]);
+		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
+		return { listEntries: entries.sort(compareListEntries), workersByProject };
+	}, [remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
+	const [expandedBots, setExpandedBots] = useState<ReadonlySet<string>>(() => new Set());
+	const toggleWorkers = useCallback((key: string) => {
+		setExpandedBots((current) => {
+			const next = new Set(current);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return next;
+		});
+	}, []);
+	const activeOwner = activeListKey ? workerOwners.get(activeListKey) : undefined;
+	useEffect(() => {
+		if (activeOwner) setExpandedBots((current) => current.has(activeOwner) ? current : new Set(current).add(activeOwner));
+	}, [activeOwner, activeListKey]);
+	useEffect(() => {
+		if (groupBy === "projects") return;
+		const order = listedBots.flatMap((project) => {
+			const key = sessionUiKey(project.id, project.hostId);
+			return expandedBots.has(key) ? workersByProject.get(key)?.map((entry) => entry.key) ?? [] : [];
+		});
+		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, order.concat(listEntries.map((entry) => entry.key)));
+		return () => useSidebarOrderStore.getState().clearSessionOrder(FLAT_SESSION_ORDER_KEY);
+	}, [expandedBots, groupBy, listedBots, listEntries, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1438,6 +1461,13 @@ export const SidebarV2 = memo(function SidebarV2({
 						<SidebarSectionsSplit
 							orchestrators={!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
+								expandedBots={expandedBots}
+								toggleWorkers={toggleWorkers}
+								workersByProject={workersByProject}
+								onOpenEntry={openListEntry}
+								onRemoveProject={(project) => project.hostId
+									? onRemoveRemoteProject(project.hostId, project.id)
+									: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND)}
 								activeSessionId={selection.activeSessionId}
 								onOpenSettings={(projectId, cloudOrgId, hostId) =>
 									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
@@ -1781,6 +1811,193 @@ function projectItemPropsEqual(previous: ProjectItemProps, next: ProjectItemProp
 		a.goSettings === b.goSettings && projectSelectionKey(previous.workspace, a) === projectSelectionKey(next.workspace, b);
 }
 
+function useProjectRowMenu({
+	workspace, v2Bot, hasOrchestrator, busy, isProjectRestarting, openOrchestrator, openBoard,
+	openSettings, isPinned, togglePinned, leaveOrgId, hideRow, onRemove,
+}: {
+	workspace: WorkspaceSummary;
+	v2Bot: boolean;
+	hasOrchestrator: boolean;
+	busy: boolean;
+	isProjectRestarting: boolean;
+	openOrchestrator: () => void;
+	openBoard: () => void;
+	openSettings: () => void;
+	isPinned: boolean;
+	togglePinned?: () => void;
+	leaveOrgId?: string;
+	hideRow?: () => void;
+	onRemove: () => void;
+}) {
+	const { t } = useTranslation();
+	const [confirmOpen, setConfirmOpen] = useState(false);
+	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
+	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
+	const isAgent = workspace.standaloneAgent === true;
+	const copyToClipboard = useCopyToClipboard();
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const openPullRequestCount = confirmOpen ? new Set(
+		workspace.sessions.flatMap((session) => openPRs(session).map((pr) => pr.url)),
+	).size : 0;
+	// The shell's archive modal opens over the current page, scoped to this
+	// project; nothing navigates. A store action, so the row takes no new prop.
+	// Closing it returns focus to the ⋮ trigger or the right-clicked row.
+	const openArchive = () => useUiStore.getState().openArchive({
+		projectId: workspace.id,
+		hostId: workspace.hostId,
+		returnFocus: menuFocusReturnTarget(),
+	});
+	// The ⋮ button and right-click show these same rows. Built only while a menu
+	// is open, so the archive count costs a closed row nothing.
+	const buildMenuEntries = (): MenuEntry[] => {
+		// The project's archived sessions: every project row has the entry, the
+		// Scratchpad's is its own section's row. A noun, not "Archive", so it never
+		// reads as archiving the project. Hidden while empty, as the board's button
+		// and the Cmd+K command are.
+		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
+		return [
+			// A new task in someone else's agent is a dead end: it takes no session but its own.
+			...(!isAgent && !workspace.shared
+				? [{
+					kind: "item" as const,
+					id: "new-task",
+					icon: <Plus aria-hidden="true" />,
+					label: t("shell.newTask"),
+					disabled: isProjectRestarting,
+					onSelect: () => requestNewTask(workspace.id, workspace.hostId),
+					accelerator: "n",
+				}]
+				: []),
+			...(!isStandalone && !isAgent && (!workspace.shared || hasOrchestrator)
+				? [{
+					kind: "item" as const,
+					id: "orchestrator",
+					icon: <OrchestratorIcon aria-hidden="true" />,
+					label: hasOrchestrator || v2Bot ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"),
+					disabled: busy,
+					onSelect: () => void openOrchestrator(),
+					accelerator: "o",
+				}]
+				: []),
+			...(!isStandalone && !isAgent
+				? [{
+					kind: "item" as const,
+					id: "board",
+					icon: <LayoutGrid aria-hidden="true" />,
+					label: t("shell.openDashboard"),
+					onSelect: openBoard,
+					accelerator: "d",
+				}]
+				: []),
+			...(archivedCount > 0
+				? [{
+					kind: "item" as const,
+					id: "archive",
+					icon: <Archive aria-hidden="true" />,
+					label: t("shell.archivedSessions"),
+					count: archivedCount,
+					ariaLabel: t("shell.archivedSessionsAria", { count: archivedCount }),
+					onSelect: openArchive,
+				}]
+				: []),
+			{ kind: "separator", id: "path-sep" },
+			// A remote host's path names a folder on that machine, not this one.
+			...(workspace.path && !workspace.hostId
+				? [{
+					kind: "item" as const,
+					id: "copy-path",
+					icon: <Copy aria-hidden="true" />,
+					label: t("editor.copyPath"),
+					onSelect: () => copyToClipboard(workspace.path),
+					accelerator: "c",
+				}]
+				: []),
+			{ kind: "separator", id: "project-sep" },
+			...(togglePinned
+				? [{
+					kind: "item" as const,
+					id: "pin",
+					icon: isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
+					label: isPinned ? t("shell.unpinProject") : t("shell.pinProject"),
+					onSelect: togglePinned,
+					accelerator: "p",
+				}]
+				: []),
+			...(hideRow ? [{ kind: "item" as const, id: "hide", label: t("shell.removeFromList"), onSelect: hideRow }] : []),
+			...(!isStandalone && !isAgent
+				? [
+					{
+						kind: "item" as const,
+						id: "settings",
+						icon: <Settings aria-hidden="true" />,
+						label: v2Bot ? t("shell.orchestratorSettings") : t("shell.projectSettings"),
+						onSelect: openSettings,
+						accelerator: "s",
+					},
+					// A project shared from another organization is its organization's to delete.
+					...(workspace.shared ? [] : [{
+						kind: "item" as const,
+						id: "remove",
+						icon: <Trash2 aria-hidden="true" />,
+						// A Cloud project is deleted for good; a local one only leaves the sidebar.
+						label: isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle"),
+						destructive: true,
+						onSelect: () => setConfirmOpen(true),
+					}]),
+				]
+				: []),
+			// Like removing a project, leaving one takes no menu letter.
+			...(leaveOrgId
+				? [{
+					kind: "item" as const,
+					id: "leave",
+					icon: <LogOut aria-hidden="true" />,
+					label: t("share.leaveProject"),
+					destructive: true,
+					onSelect: () => useUiStore.getState().openLeaveShare({
+						kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
+					}),
+				}]
+				: []),
+		];
+	};
+
+	// Removal is optimistic: the row, its sessions and its pin leave at once,
+	// and the shell reports the outcome with a toast.
+	const handleConfirmRemove = () => {
+		setConfirmOpen(false);
+		onRemove();
+	};
+
+	const removeDialog = (
+		<ConfirmDialog
+			open={confirmOpen}
+			onOpenChange={setConfirmOpen}
+			title={isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle")}
+			description={
+				<>
+					<p className="text-sm font-medium text-foreground">
+						{isCloudProject
+							? t("shell.deleteCloudProjectLead", { name: workspace.name })
+							: t("shell.removeProjectLead", { name: workspace.name })}
+					</p>
+					{/* The lead already says a Cloud project is deleted for good. */}
+					{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
+					{openPullRequestCount > 0 ? (
+						<p className="mt-2 text-xs font-medium text-error">
+							{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
+						</p>
+					) : null}
+				</>
+			}
+			confirmLabel={isCloudProject ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
+			destructive
+			onConfirm={handleConfirmRemove}
+		/>
+	);
+	return { buildMenuEntries, removeDialog };
+}
+
 /** Builds a menu's rows when the open menu mounts them. */
 function LazyMenuEntries({ build }: { build: () => MenuEntry[] }) {
 	return <MenuEntries entries={build()} />;
@@ -1831,7 +2048,6 @@ const ProjectItem = memo(function ProjectItem({
 		));
 
 	const queryClient = useQueryClient();
-	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [isSpawning, setIsSpawning] = useState(false);
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
@@ -2132,149 +2348,29 @@ const ProjectItem = memo(function ProjectItem({
 		}
 	};
 
-	const removeProject = () => setConfirmOpen(true);
-	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
 	// A project another organization shared as a whole can be left; sessions
 	// shared on their own are left one at a time from their own menus.
 	const leaveSupported = useLeaveShareSupported();
 	const leaveOrgId = workspace.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
-	const copyToClipboard = useCopyToClipboard();
 	// Pins are a local list preference; remote host rows and the Scratchpad
 	// have their own sections and are not pinnable.
 	const canPin = !isStandalone && !workspace.hostId;
 	const isPinned = useSidebarOrderStore((state) => canPin && state.pinnedProjectIds.includes(workspace.id));
 	const setProjectPinned = useSidebarOrderStore((state) => state.setProjectPinned);
-	const openPullRequestCount = new Set(
-		workspace.sessions.flatMap((session) => openPRs(session).map((pr) => pr.url)),
-	).size;
-	// The shell's archive modal opens over the current page, scoped to this
-	// project; nothing navigates. A store action, so the row takes no new prop.
-	// Closing it returns focus to the ⋮ trigger or the right-clicked row.
-	const openArchive = () => useUiStore.getState().openArchive({
-		projectId: workspace.id,
-		hostId: workspace.hostId,
-		returnFocus: menuFocusReturnTarget(),
+	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
+		workspace,
+		v2Bot: Boolean(v2Bot),
+		hasOrchestrator: Boolean(orchestrator),
+		busy: isSpawning || isProjectProvisioning || isProjectRestarting,
+		isProjectRestarting,
+		openOrchestrator,
+		openBoard: () => selection.goProject(workspace.id),
+		openSettings: () => selection.goSettings(workspace.id, workspace.cloudOrgId),
+		isPinned,
+		togglePinned: canPin ? () => setProjectPinned(workspace.id, !isPinned) : undefined,
+		leaveOrgId,
+		onRemove: () => onRemoveProject(workspace.id, workspace.kind === CLOUD_PROJECT_KIND),
 	});
-	// The ⋮ button and right-click show these same rows. Built only while a menu
-	// is open, so the archive count costs a closed row nothing.
-	const buildMenuEntries = (): MenuEntry[] => {
-		// The project's archived sessions: every project row has the entry, the
-		// Scratchpad's is its own section's row. A noun, not "Archive", so it never
-		// reads as archiving the project. Hidden while empty, as the board's button
-		// and the Cmd+K command are.
-		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
-		return [
-			// A new task in someone else's agent is a dead end: it takes no session but its own.
-			...(!isAgent && !workspace.shared
-				? [{
-					kind: "item" as const,
-					id: "new-task",
-					icon: <Plus aria-hidden="true" />,
-					label: t("shell.newTask"),
-					disabled: isProjectRestarting,
-					onSelect: () => requestNewTask(workspace.id, workspace.hostId),
-					accelerator: "n",
-				}]
-				: []),
-			...(!isStandalone && !isAgent && (!workspace.shared || orchestrator)
-				? [{
-					kind: "item" as const,
-					id: "orchestrator",
-					icon: <OrchestratorIcon aria-hidden="true" />,
-					label: orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"),
-					disabled: isSpawning || isProjectProvisioning || isProjectRestarting,
-					onSelect: () => void openOrchestrator(),
-					accelerator: "o",
-				}]
-				: []),
-			...(!isStandalone && !isAgent
-				? [{
-					kind: "item" as const,
-					id: "board",
-					icon: <LayoutGrid aria-hidden="true" />,
-					label: t("shell.openDashboard"),
-					onSelect: () => selection.goProject(workspace.id),
-					accelerator: "d",
-				}]
-				: []),
-			...(archivedCount > 0
-				? [{
-					kind: "item" as const,
-					id: "archive",
-					icon: <Archive aria-hidden="true" />,
-					label: t("shell.archivedSessions"),
-					count: archivedCount,
-					ariaLabel: t("shell.archivedSessionsAria", { count: archivedCount }),
-					onSelect: openArchive,
-				}]
-				: []),
-			{ kind: "separator", id: "path-sep" },
-			// A remote host's path names a folder on that machine, not this one.
-			...(workspace.path && !workspace.hostId
-				? [{
-					kind: "item" as const,
-					id: "copy-path",
-					icon: <Copy aria-hidden="true" />,
-					label: t("editor.copyPath"),
-					onSelect: () => copyToClipboard(workspace.path),
-					accelerator: "c",
-				}]
-				: []),
-			{ kind: "separator", id: "project-sep" },
-			...(canPin
-				? [{
-					kind: "item" as const,
-					id: "pin",
-					icon: isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-					label: isPinned ? t("shell.unpinProject") : t("shell.pinProject"),
-					onSelect: () => setProjectPinned(workspace.id, !isPinned),
-					accelerator: "p",
-				}]
-				: []),
-			...(!isStandalone && !isAgent
-				? [
-					{
-						kind: "item" as const,
-						id: "settings",
-						icon: <Settings aria-hidden="true" />,
-						label: v2Bot ? t("shell.orchestratorSettings") : t("shell.projectSettings"),
-						onSelect: () => selection.goSettings(workspace.id, workspace.cloudOrgId),
-						accelerator: "s",
-					},
-					// A project shared from another organization is its organization's to delete.
-					...(workspace.shared ? [] : [{
-						kind: "item" as const,
-						id: "remove",
-						icon: <Trash2 aria-hidden="true" />,
-						// A Cloud project is deleted for good; a local one only leaves the sidebar.
-						label: isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle"),
-						destructive: true,
-						onSelect: removeProject,
-					}]),
-				]
-				: []),
-			// Like removing a project, leaving one takes no menu letter.
-			...(leaveOrgId
-				? [{
-					kind: "item" as const,
-					id: "leave",
-					icon: <LogOut aria-hidden="true" />,
-					label: t("share.leaveProject"),
-					destructive: true,
-					onSelect: () => useUiStore.getState().openLeaveShare({
-						kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
-					}),
-				}]
-				: []),
-		];
-	};
-
-	// Removal is optimistic: the row, its sessions and its pin leave at once,
-	// and the shell reports the outcome with a toast.
-	const handleConfirmRemove = () => {
-		setConfirmOpen(false);
-		onRemoveProject(workspace.id, workspace.kind === CLOUD_PROJECT_KIND);
-	};
 
 	const showPinAction = isPinned;
 	const showNewAgentAction = isStandalone;
@@ -2599,30 +2695,7 @@ const ProjectItem = memo(function ProjectItem({
 							) : null}
 						</div>
 					)}
-					<ConfirmDialog
-						open={confirmOpen}
-						onOpenChange={setConfirmOpen}
-						title={isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle")}
-						description={
-							<>
-								<p className="text-sm font-medium text-foreground">
-									{isCloudProject
-										? t("shell.deleteCloudProjectLead", { name: workspace.name })
-										: t("shell.removeProjectLead", { name: workspace.name })}
-								</p>
-								{/* The lead already says a Cloud project is deleted for good. */}
-								{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
-								{openPullRequestCount > 0 ? (
-									<p className="mt-2 text-xs font-medium text-error">
-										{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
-									</p>
-								) : null}
-							</>
-						}
-						confirmLabel={isCloudProject ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
-						destructive
-						onConfirm={handleConfirmRemove}
-					/>
+					{removeDialog}
 				</li>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48">
@@ -2648,12 +2721,22 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 }
 
 function OrchestratorsSection({
+	expandedBots,
+	toggleWorkers,
+	workersByProject,
+	onOpenEntry,
+	onRemoveProject,
 	listed,
 	remoteProjects,
 	selection,
 	activeSessionId,
 	onOpenSettings,
 }: {
+	expandedBots: ReadonlySet<string>;
+	toggleWorkers: (key: string) => void;
+	workersByProject: Map<string, SidebarListEntry[]>;
+	onOpenEntry: (entry: SidebarListEntry) => void;
+	onRemoveProject: (project: BotWorkspace) => void;
 	listed: readonly BotWorkspace[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
@@ -2786,6 +2869,11 @@ function OrchestratorsSection({
 								const key = sessionUiKey(project.id, project.hostId);
 								return (
 									<SortableOrchestratorListRow
+										expanded={expandedBots.has(key)}
+										toggleWorkers={toggleWorkers}
+										workers={workersByProject.get(key)}
+										onOpenEntry={onOpenEntry}
+										onRemoveProject={onRemoveProject}
 										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
 										consumeDragClick={dragClickGuard.consumeClick}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
@@ -2971,32 +3059,10 @@ function SessionsSectionHeader({
 }
 
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
-	project,
-	activeSessionId,
-	optimisticActivityAt,
-	onActivity,
-	onOpenSettings,
-	onRemove,
-	pinned,
-	onPinnedChange,
-	consumeDragClick,
-	listIsDragging,
 	dropTransitionDisabled,
-	hostLabel,
-}: {
-	project: BotWorkspace;
-	hostLabel?: string;
-	activeSessionId?: string;
-	optimisticActivityAt?: number;
-	onActivity: (projectKey: string, at: number) => void;
-	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
-	onRemove: (projectId: string) => void;
-	pinned: boolean;
-	onPinnedChange: (projectKey: string, pinned: boolean) => void;
-	consumeDragClick: (id: string) => boolean;
-	listIsDragging: boolean;
-	dropTransitionDisabled: boolean;
-}) {
+	...row
+}: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { dropTransitionDisabled: boolean }) {
+	const { project } = row;
 	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
 		id: sessionUiKey(project.id, project.hostId),
 	});
@@ -3004,22 +3070,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
 		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
 	);
-	return (
-		<OrchestratorListRow
-			activeSessionId={activeSessionId}
-			consumeDragClick={consumeDragClick}
-			hostLabel={hostLabel}
-			listIsDragging={listIsDragging}
-			onActivity={onActivity}
-			onOpenSettings={onOpenSettings}
-			onPinnedChange={onPinnedChange}
-			onRemove={onRemove}
-			optimisticActivityAt={optimisticActivityAt}
-			pinned={pinned}
-			project={project}
-			reorder={reorder}
-		/>
-	);
+	return <OrchestratorListRow {...row} reorder={reorder} />;
 });
 
 /** One Orchestrators row: the project's icon and name, opening its orchestrator. */
@@ -3029,6 +3080,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	optimisticActivityAt,
 	onActivity,
 	onOpenSettings,
+	expanded,
+	toggleWorkers,
+	workers,
+	onOpenEntry,
+	onRemoveProject,
 	onRemove,
 	pinned,
 	onPinnedChange,
@@ -3045,6 +3101,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
+	expanded: boolean;
+	toggleWorkers: (key: string) => void;
+	workers?: SidebarListEntry[];
+	onOpenEntry: (entry: SidebarListEntry) => void;
+	onRemoveProject: (project: BotWorkspace) => void;
 	onRemove: (projectId: string) => void;
 	pinned: boolean;
 	onPinnedChange: (projectKey: string, pinned: boolean) => void;
@@ -3063,6 +3124,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		hostId: project.hostId,
 	});
 	const bot = project.identity;
+	const activeWorker = workers?.find((entry) => entry.session.id === activeSessionId);
+	const navigate = useNavigate();
+	const openBoard = () => void navigate(projectNavigateTarget(project.id, project.hostId));
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
 	const queryClient = useQueryClient();
@@ -3134,14 +3198,27 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		},
 		[setPreviewRow, setSortableNode],
 	);
-	const pinLabel = pinned ? t("shell.unpinProject") : t("shell.pinProject");
-	const togglePinned = () => onPinnedChange(rowKey, !pinned);
+	const { buildMenuEntries, removeDialog } = useProjectRowMenu({
+		workspace: project,
+		v2Bot: true,
+		hasOrchestrator: Boolean(orchestrator),
+		busy,
+		isProjectRestarting: action.isProjectRestarting,
+		openOrchestrator: openBotView,
+		openBoard,
+		openSettings: () => onOpenSettings(project.id, project.cloudOrgId, project.hostId),
+		isPinned: pinned,
+		togglePinned: () => onPinnedChange(rowKey, !pinned),
+		hideRow: () => onRemove(rowKey),
+		onRemove: () => onRemoveProject(project),
+	});
 	const restingMarkClass = cn(
 		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
 		menuOpen && "invisible",
 	);
 
 	return (
+		<>
 		<ContextMenu
 			onOpenChange={(open) => {
 				setContextMenuOpen(open);
@@ -3156,7 +3233,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						<div
 							className={cn(
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
-								"group/orch-row flex h-12 items-center rounded-lg",
+								"group/orch-row flex h-12 items-center rounded-lg pr-16",
 								DETAILED_ROW_REACH_CLASS,
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
@@ -3176,7 +3253,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								aria-current={active ? "page" : undefined}
 								aria-label={`${t("shell.openOrchestrator")} · ${[bot.name, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ")}`}
 								className={cn(
-									"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+									"flex h-full min-w-0 items-center gap-2.5 rounded-lg pl-2.5 text-left text-sm outline-hidden after:absolute after:inset-0 after:z-[1] after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-sidebar-ring",
 									reorder?.isDragging && "!cursor-grabbing",
 								)}
 								data-orchestrator-open=""
@@ -3198,20 +3275,49 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								ref={reorder?.setActivatorNodeRef}
 								type="button"
 							>
-								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1]" />
-								<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-									<span className="flex min-w-0 items-center gap-1.5">
+								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
+								<span className="z-[1] flex min-w-0 flex-col">
+									<span className={cn("flex min-w-0 items-center gap-1.5", detailText && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 										{cloud ? <CloudMark /> : null}
 									</span>
 									{detailText ? (
-										<span className={cn("truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
+										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
 											{detailText}
 										</span>
 									) : null}
 								</span>
 							</Pressable>
+							{workers?.length ? (
+								<Button
+									aria-expanded={expanded}
+									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
+									className={cn("relative z-[1] size-5 shrink-0", detailText && "mb-4")}
+									onClick={() => {
+										preview.hide();
+										toggleWorkers(rowKey);
+									}}
+									size="none"
+									type="button"
+									variant="quiet"
+								>
+									<ChevronDown aria-hidden="true" className={cn("size-icon-xs", !expanded && "-rotate-90")} />
+								</Button>
+							) : null}
+							{!project.standaloneAgent ? (
+								<Button
+									aria-label={t("shell.openProjectDashboard", { name: bot.name })}
+									className={cn("absolute right-9 top-1 z-[1] size-5", ROW_ACTION_BUTTON_CLASS)}
+									onClick={openBoard}
+									size="none"
+									title={t("shell.openDashboard")}
+									type="button"
+									variant="quiet"
+								>
+									<LayoutGrid aria-hidden="true" />
+								</Button>
+							) : null}
 							<span
 								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5"
 								data-orchestrator-meta=""
@@ -3267,14 +3373,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 										<MoreHorizontal aria-hidden="true" />
 									</Button>
 								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end" className="min-w-40">
-									<DropdownMenuItem onSelect={togglePinned}>{pinLabel}</DropdownMenuItem>
-									{!project.standaloneAgent ? (
-										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
-											{t("shell.orchestratorSettings")}
-										</DropdownMenuItem>
-									) : null}
-									<DropdownMenuItem onSelect={() => onRemove(rowKey)}>{t("shell.removeFromList")}</DropdownMenuItem>
+								<DropdownMenuContent align="end" className="min-w-44">
+									<MenuKitContext.Provider value={dropdownMenuKit}>
+										<LazyMenuEntries build={buildMenuEntries} />
+									</MenuKitContext.Provider>
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</div>
@@ -3302,17 +3404,28 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
-				<ContextMenuContent className="min-w-40">
-					<ContextMenuItem onSelect={togglePinned}>{pinLabel}</ContextMenuItem>
-					{!project.standaloneAgent ? (
-						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
-							{t("shell.orchestratorSettings")}
-						</ContextMenuItem>
-					) : null}
-					<ContextMenuItem onSelect={() => onRemove(rowKey)}>{t("shell.removeFromList")}</ContextMenuItem>
+				<ContextMenuContent className="w-48">
+					<LazyMenuEntries build={buildMenuEntries} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
+		{removeDialog}
+		{expanded && workers?.length ? (
+			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
+				<SidebarMenuSub className={cn(FLAT_LIST_CLASS, "pl-8", dragging && "invisible")}>
+					{workers.map((entry) => (
+						<ListSessionRow
+							active={entry === activeWorker}
+							entry={entry}
+							key={entry.key}
+							onKilled={(session) => { if (session.id === activeSessionId) openBotView(); }}
+							onOpenEntry={onOpenEntry}
+						/>
+					))}
+				</SidebarMenuSub>
+			</SessionRowDisplayContext.Provider>
+		) : null}
+		</>
 	);
 });
 
@@ -3596,7 +3709,8 @@ type SessionRowDisplay = {
 	/** The row's project, where the list does not already group by it. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
 };
-const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
+const compactWorkerDisplay: SessionRowDisplay = { detailed: false };
+const SessionRowDisplayContext = createContext<SessionRowDisplay>(compactWorkerDisplay);
 
 function SidebarStripButton({
 	label,
@@ -3854,7 +3968,6 @@ function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary 
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
 
-/** Group by None: every listed worker by recency. */
 function SessionListView({
 	entries,
 	activeKey,
