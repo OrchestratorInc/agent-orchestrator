@@ -82,10 +82,8 @@ type Timer = ReturnType<typeof setTimeout>;
 /** How many paced queries are remembered before those nothing observes are let go. */
 const SWEEP_AT = 32;
 
-interface Paced {
-	base: number;
-	options: CloudPollOptions;
-}
+/** One view's pace for a query: none for a view that shows it without polling. */
+type Pace = { base: CloudPollBase; options: CloudPollOptions };
 
 interface Ticker {
 	baseMs: number;
@@ -113,7 +111,11 @@ function lastReadAt(query: PacedQuery): number {
 export function createCloudPacer({ presence = appPresence, random = Math.random }: { presence?: PresenceSource; random?: () => number } = {}): CloudPacer {
 	// Apps differ here, so two apps whose reads finished at the same moment still wait differently.
 	const salt = String(random());
-	const paced = new Map<PacedQuery, Paced>();
+	// Every query some view asked a pace for, even if that view does not poll it:
+	// another view of the same query may, and each computes its own timer.
+	const paced = new Set<PacedQuery>();
+	/** While a query's views compute their timers again (onPresence), the pace each asks for. */
+	let asked: { query: PacedQuery; paces: Pace[] } | undefined;
 	const tickers = new Map<string, Ticker>();
 	let seen: PresenceLevel | undefined;
 
@@ -152,15 +154,21 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 		if (next === previous) return;
 		const back = cameBack(previous, next);
 		const now = Date.now();
-		for (const [query, { base, options }] of [...paced]) {
+		for (const query of [...paced]) {
 			if (query.observers.length === 0) {
 				paced.delete(query);
 				continue;
 			}
 			// Each observer computes its timer again for the new level; this starts no read.
-			for (const observer of [...query.observers]) observer.setOptions(observer.options);
-			const due = cloudPollMs(next, base, options);
-			if (back && due !== undefined && query.isActive() && now - lastReadAt(query) >= due) void query.fetch().catch(() => undefined);
+			const paces: Pace[] = [];
+			asked = { query, paces };
+			try {
+				for (const observer of [...query.observers]) observer.setOptions(observer.options);
+			} finally {
+				asked = undefined;
+			}
+			const waits = paces.map(({ base, options }) => cloudPollMs(next, base, options)).filter((ms) => ms !== undefined);
+			if (back && waits.length > 0 && query.isActive() && now - lastReadAt(query) >= Math.min(...waits)) void query.fetch().catch(() => undefined);
 		}
 		for (const ticker of tickers.values()) {
 			const due = cloudPollMs(next, ticker.baseMs, ticker.options);
@@ -181,9 +189,9 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 		poll(query, base, options = {}) {
 			listen();
 			// A query nothing observes any more is let go, so the cache can drop it.
-			if (paced.size >= SWEEP_AT) for (const known of [...paced.keys()]) if (known.observers.length === 0) paced.delete(known);
-			if (typeof base === "number" && Number.isFinite(base) && base > 0) paced.set(query, { base, options });
-			else paced.delete(query);
+			if (paced.size >= SWEEP_AT) for (const known of [...paced]) if (known.observers.length === 0) paced.delete(known);
+			paced.add(query);
+			if (asked?.query === query) asked.paces.push({ base, options });
 			// The same until the query is read again, so the observers' re-arming while a read runs keeps the wait.
 			const unit = unitOf(`${salt}|${query.queryHash}|${query.state.dataUpdatedAt}|${query.state.errorUpdatedAt}`);
 			return cloudPollMs(presence.level(), base, options, unit) ?? false;

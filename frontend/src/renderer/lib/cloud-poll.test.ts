@@ -147,6 +147,53 @@ describe("cloud pacer", () => {
 		expect(reads).toHaveLength(3);
 	});
 
+	it.each([
+		["polling view first", [60_000, false]],
+		["polling view last", [false, 60_000]],
+	] as const)("polls a query again after coming back when another view shows it without polling (%s)", async (_order, bases) => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source });
+		let reads = 0;
+		for (const base of bases) {
+			const observer = new QueryObserver(client, {
+				queryKey: ["shared"],
+				queryFn: async () => ++reads,
+				refetchInterval: (query) => pacer.poll(query, base),
+			});
+			stops.push(observer.subscribe(() => undefined));
+		}
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toBe(1);
+		presence.set("away");
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		expect(reads).toBe(1);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toBe(2);
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		expect(reads).toBeGreaterThanOrEqual(2 + 8);
+		expect(reads).toBeLessThanOrEqual(2 + 13);
+	});
+
+	it("reads nothing on coming back for a query whose views all stopped polling", async () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source });
+		let reads = 0;
+		const observer = new QueryObserver(client, {
+			queryKey: ["stops"],
+			queryFn: async () => ++reads,
+			refetchInterval: (query) => pacer.poll(query, reads >= 2 ? false : 30_000),
+		});
+		stops.push(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		expect(reads).toBe(2);
+		presence.set("away");
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		expect(reads).toBe(2);
+	});
+
 	it("does not read on coming back when the last read is recent", async () => {
 		const presence = fakePresence();
 		const reads = await observe(createCloudPacer({ presence: presence.source }), 60_000);
