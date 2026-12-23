@@ -14,6 +14,7 @@ import (
 const (
 	freshPlaceholder    = "Ask anything · / for commands"
 	followUpPlaceholder = "Follow up · / for commands"
+	shellHint           = " · ! for shell"
 	suggestionHint      = " · Tab to use"
 	cardHint            = "Esc back to the prompt"
 	bottomScan          = 40
@@ -89,10 +90,17 @@ func (s screen) decisionCard() bool {
 		last > 0 && cardBottom.MatchString(s.body[last]) && cardAnswer.MatchString(s.body[last-1])
 }
 
+// noDraft is stricter than composerEmpty, because a draft can begin with the placeholder's words.
+func (s screen) noDraft() bool {
+	row := strings.TrimSpace(s.body[len(s.body)-1])
+	placeholder := row == freshPlaceholder+shellHint || row == followUpPlaceholder+shellHint || strings.HasSuffix(row, suggestionHint)
+	return placeholder && !strings.Contains(s.status, "Enter ")
+}
+
 // ComposerIsEmpty reports a composer that holds no human draft.
 func (*Plugin) ComposerIsEmpty(output string) bool {
 	s, ok := readScreen(output)
-	return ok && !s.decisionCard() && s.composerEmpty()
+	return ok && !s.decisionCard() && s.noDraft()
 }
 
 // DetectTerminalActivity reads the rows around the composer.

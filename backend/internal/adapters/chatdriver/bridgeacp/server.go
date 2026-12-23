@@ -17,6 +17,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -92,6 +93,8 @@ type session struct {
 	running bool
 	// settled closes once the running turn has stopped its provider.
 	settled chan struct{}
+	// stopErr is set when the last turn's provider did not confirm it stopped.
+	stopErr error
 	// live is the session's provider process for Recipe.Live harnesses; closed stops a starting one from attaching.
 	live   *liveProcess
 	closed bool
@@ -277,11 +280,22 @@ func (a *agent) CloseSession(ctx context.Context, params acpsdk.CloseSessionRequ
 			select {
 			case <-settled:
 			case <-ctx.Done():
+				return acpsdk.CloseSessionResponse{}, ctx.Err()
+			}
+			s.mu.Lock()
+			stopErr := s.stopErr
+			s.mu.Unlock()
+			if stopErr != nil {
+				return acpsdk.CloseSessionResponse{}, stopUnconfirmed(stopErr)
 			}
 		}
 		s.closeLive()
 	}
 	return acpsdk.CloseSessionResponse{}, nil
+}
+
+func stopUnconfirmed(err error) error {
+	return acpsdk.NewInternalError(map[string]any{"error": err.Error(), "details": acpdriver.StopUnconfirmedDetail})
 }
 
 func (a *agent) SetSessionMode(_ context.Context, params acpsdk.SetSessionModeRequest) (acpsdk.SetSessionModeResponse, error) {
@@ -487,6 +501,10 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	succeeded := runErr == nil && sink.failure == ""
 
 	s.mu.Lock()
+	s.stopErr = nil
+	if errors.Is(runErr, errProviderStop) {
+		s.stopErr = runErr
+	}
 	s.state.Transcript = append(s.state.Transcript, transcriptRow{Role: "user", Text: text})
 	if reply := sink.reply.String(); reply != "" {
 		s.state.Transcript = append(s.state.Transcript, transcriptRow{Role: "agent", Text: reply})
@@ -504,6 +522,9 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 
 	if turnCtx.Err() != nil && ctx.Err() == nil && !errors.Is(runErr, errProviderStop) {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+	}
+	if errors.Is(runErr, errProviderStop) {
+		return acpsdk.PromptResponse{}, stopUnconfirmed(runErr)
 	}
 	if runErr != nil {
 		return acpsdk.PromptResponse{}, acpsdk.NewInternalError(map[string]any{"error": runErr.Error()})

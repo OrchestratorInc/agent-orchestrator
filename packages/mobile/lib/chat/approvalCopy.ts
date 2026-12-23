@@ -39,7 +39,9 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
 /** Perplexity runs shell commands without asking in every mode. */
 const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
 	...APPROVAL_COPY,
-	auto: { label: "Auto-approve", description: "Runs commands without asking" },
+	default: { ...APPROVAL_COPY.default, description: "Runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Runs commands without asking" },
 };
 
 /**

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -84,13 +86,28 @@ func TestStopSessionCommandsLeavesASharedFolderAlone(t *testing.T) {
 	}
 }
 
-func TestFolderCommandsReadsPSOutput(t *testing.T) {
-	const marker = " PERPLEXITY_TASK_ID=77e36692-1ad0-4976-b81f-a157649ffc18"
-	out := "  41 sh -c sleep 9 PWD=/ws/sub OLDPWD=/ws" + marker + "\n  42 sh PWD=/ws2" + marker + "\n  43 vim PWD=/ws\n"
-	if pids, shared := folderCommands(psProcesses(out), "/ws"); len(pids) != 1 || pids[0] != 41 || shared {
+func TestFolderCommandsComparesWholeFolders(t *testing.T) {
+	const marker = "PERPLEXITY_TASK_ID=77e36692-1ad0-4976-b81f-a157649ffc18"
+	block := func(environ ...string) []byte {
+		fields := append([]string{"/bin/sh\x00\x00", "sh", "-c", "PWD=/ws x"}, environ...)
+		return append([]byte{3, 0, 0, 0}, strings.Join(fields, "\x00")+"\x00"...)
+	}
+	var processes []localProcess
+	for pid, environ := range [][]string{
+		{"PWD=/ws/sub", marker}, {"PWD=/tmp", "OLDPWD=/ws", marker},
+		{"PWD=/ws backup", marker}, {"PWD=/ws2", marker}, {"NOTE= PWD=/ws", marker}, {"PWD=/ws"},
+	} {
+		args, env, ok := parseProcArgs(block(environ...))
+		if !ok || len(args) != 3 {
+			t.Fatalf("args = %q, %v", args, ok)
+		}
+		processes = append(processes, localProcess{pid: pid, args: args, environ: env})
+	}
+	if pids, shared := folderCommands(processes, "/ws"); !slices.Equal(pids, []int{0, 1}) || shared {
 		t.Fatalf("pids = %v, shared = %v", pids, shared)
 	}
-	if _, shared := folderCommands(psProcesses(out+"44 perplexity computer exec --json - PWD=/ws\n"), "/ws"); !shared {
+	running := localProcess{pid: 9, args: []string{"perplexity", "computer", "exec", "--json"}, environ: []string{"PWD=/ws"}}
+	if _, shared := folderCommands(append(processes, running), "/ws"); !shared {
 		t.Fatal("a running exec in the folder was missed")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -26,6 +27,16 @@ const (
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func paneID(sessionID, launchID string) string { return panePrefix + sessionID + ":" + launchID }
+
+// paneOwner reads back the AO session and launch paneID recorded.
+func paneOwner(pane string) (domain.SessionID, string) {
+	owner := strings.TrimPrefix(pane, "custom:"+panePrefix)
+	split := strings.LastIndexByte(owner, ':')
+	if split < 0 {
+		return "", ""
+	}
+	return domain.SessionID(owner[:split]), owner[split+1:]
+}
 
 type paneRecord struct {
 	Pane   string `json:"pane"`

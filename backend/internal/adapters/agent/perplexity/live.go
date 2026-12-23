@@ -2,6 +2,7 @@ package perplexity
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -33,8 +34,8 @@ func (*Plugin) ObserveNativeSessions(ctx context.Context, _ string) ([]ports.Nat
 		return nil, false, err
 	}
 	type observed struct {
-		snapshot  ports.NativeSessionSnapshot
-		updatedAt int64
+		terminal   liveTerminal
+		transcript string
 	}
 	var found []observed
 	for _, file := range files {
@@ -49,24 +50,33 @@ func (*Plugin) ObserveNativeSessions(ctx context.Context, _ string) ([]ports.Nat
 		if json.Unmarshal(data, &terminal) != nil || !strings.HasPrefix(terminal.Pane, "custom:"+panePrefix) || !sessionIDPattern.MatchString(terminal.SessionID) {
 			continue
 		}
+		transcript := filepath.Join(filepath.Dir(filepath.Dir(file)), "transcripts", terminal.SessionID+".jsonl")
+		found = append(found, observed{terminal: terminal, transcript: transcript})
+	}
+	// A killed terminal leaves its file behind, so only the newest report of a session counts.
+	slices.SortFunc(found, func(a, b observed) int { return cmp.Compare(b.terminal.UpdatedAt, a.terminal.UpdatedAt) })
+	snapshots := make([]ports.NativeSessionSnapshot, 0, len(found))
+	seen := map[string]bool{}
+	for _, item := range found {
+		terminal := item.terminal
+		if seen[terminal.SessionID] {
+			continue
+		}
+		seen[terminal.SessionID] = true
 		// "waiting" is left out: the screen detector reports what the session is blocked on.
 		if !slices.Contains([]string{"working", "idle", "ready"}, terminal.Status) {
 			continue
 		}
-		transcript := filepath.Join(filepath.Dir(filepath.Dir(file)), "transcripts", terminal.SessionID+".jsonl")
-		found = append(found, observed{updatedAt: terminal.UpdatedAt, snapshot: ports.NativeSessionSnapshot{
+		sessionID, launchID := paneOwner(terminal.Pane)
+		snapshots = append(snapshots, ports.NativeSessionSnapshot{
+			SessionID:      sessionID,
+			LaunchID:       launchID,
 			WorkspacePath:  terminal.Cwd,
 			AgentSessionID: terminal.SessionID,
-			TranscriptPath: transcript,
+			TranscriptPath: item.transcript,
 			Working:        terminal.Status == "working",
-			Messages:       readMessages(transcript),
-		}})
-	}
-	// A killed terminal leaves its file behind, so the newest report of a session comes first.
-	slices.SortFunc(found, func(a, b observed) int { return int(b.updatedAt - a.updatedAt) })
-	snapshots := make([]ports.NativeSessionSnapshot, 0, len(found))
-	for _, item := range found {
-		snapshots = append(snapshots, item.snapshot)
+			Messages:       readMessages(item.transcript),
+		})
 	}
 	return snapshots, true, nil
 }

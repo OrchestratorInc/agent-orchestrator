@@ -110,6 +110,9 @@ type Config struct {
 	// Only use this for extensions the provider's session handlers actually read.
 	// An agent that ignores _meta on session/new needs SessionPreamble instead.
 	SessionMeta func(LaunchConfig) map[string]any
+	// SessionCloseWait bounds session/close for an agent whose close has to stop
+	// work outside its own process. Zero keeps the default.
+	SessionCloseWait time.Duration
 	// SessionPreamble returns standing context to attach to the first prompt of a
 	// session as an embedded ACP resource. It is for agents that accept no
 	// system-prompt launch flag and ignore session/new _meta, but do execute
@@ -1404,6 +1407,7 @@ func (d *Driver) initialize(
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
+	conv.sessionCloseWait = d.cfg.SessionCloseWait
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg
 	conv.rollback, conv.rollbackLaunch = d.cfg.Rollback, cfg
@@ -2043,6 +2047,9 @@ func usageLimitedOr(err error) error {
 	return err
 }
 
+// StopUnconfirmedDetail marks a session/prompt error whose cancelled turn may still be running.
+const StopUnconfirmedDetail = "stop unconfirmed"
+
 // promptStalledError keeps the provider error's text and adds the
 // ports.ErrChatPromptStalled identity for errors.Is.
 type promptStalledError struct{ error }
@@ -2072,6 +2079,15 @@ func isACPSessionMissing(err error) bool {
 	}
 	details, _ := data["details"].(string)
 	return strings.EqualFold(strings.TrimSpace(details), acpSessionNotFoundDetail)
+}
+
+func isACPStopUnconfirmed(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	return data["details"] == StopUnconfirmedDetail
 }
 
 // autoModeRefusal is why Claude Code refused session/set_mode "auto", or "" for any other error.

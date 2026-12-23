@@ -732,6 +732,10 @@ type NativeMessage struct {
 
 // NativeSessionSnapshot is what a harness reports about one live top-level session.
 type NativeSessionSnapshot struct {
+	// SessionID and LaunchID name the AO launch it runs in, when the harness records them.
+	SessionID domain.SessionID
+	LaunchID  string
+
 	WorkspacePath  string
 	AgentSessionID string
 	TranscriptPath string

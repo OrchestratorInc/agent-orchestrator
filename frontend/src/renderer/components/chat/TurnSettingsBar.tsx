@@ -113,7 +113,9 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: s
 // Perplexity runs shell commands without asking in every tier.
 const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
 	...APPROVAL_COPY,
-	auto: { label: "Auto-approve", description: "Edits files and runs commands without asking" },
+	default: { ...APPROVAL_COPY.default, description: "Edits files and runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Edits files and runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
 };
 
 // Codex has three distinct permission profiles. Its default is already full

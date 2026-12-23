@@ -5,12 +5,11 @@ package perplexity
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"os"
-	"regexp"
-	"runtime"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,12 +20,9 @@ import (
 
 const commandStopGrace = 2 * time.Second
 
-var commandMarker = regexp.MustCompile(` PERPLEXITY_TASK_ID=\S`)
-
-// localProcess holds the whole `ps -E` line in both fields on macOS, which does not separate them.
 type localProcess struct {
-	pid              int
-	command, environ string
+	pid           int
+	args, environ []string
 }
 
 // stopSessionCommands ends the command groups Perplexity started in workspace; `session stop` leaves them running.
@@ -39,7 +35,7 @@ func stopSessionCommands(ctx context.Context, id, workspace string) error {
 	if err != nil || shared {
 		return err
 	}
-	processes, err := localProcesses(ctx)
+	processes, err := localProcesses()
 	if err != nil {
 		return err
 	}
@@ -76,7 +72,7 @@ func otherTerminalIn(id, workspace string) (bool, error) {
 			} `json:"task"`
 			Cwd string `json:"cwd"`
 		}
-		if json.Unmarshal(data, &live) == nil && live.Task.ID != id && canonicalPath(live.Cwd) == canonicalPath(workspace) &&
+		if json.Unmarshal(data, &live) == nil && live.Task.ID != id && inFolder(canonicalPath(live.Cwd), canonicalPath(workspace)) &&
 			lockHeld(strings.TrimSuffix(file, ".json")+".lock") {
 			return true, nil
 		}
@@ -94,72 +90,53 @@ func lockHeld(path string) bool {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
 }
 
-func localProcesses(ctx context.Context) ([]localProcess, error) {
-	if runtime.GOOS != "linux" {
-		out, err := process.CommandContext(ctx, "ps", "-E", "-ww", "-x", "-o", "pid=,command=").Output()
-		if err != nil {
-			return nil, errors.Errorf("perplexity: list session commands: %w", err)
-		}
-		return psProcesses(string(out)), nil
+// parseProcArgs reads macOS's KERN_PROCARGS2 block: argc, the executable path, NUL padding, the arguments, the environment.
+func parseProcArgs(data []byte) (args, environ []string, ok bool) {
+	if len(data) < 4 {
+		return nil, nil, false
 	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, errors.Errorf("perplexity: list session commands: %w", err)
+	argc := int(binary.LittleEndian.Uint32(data))
+	_, rest, found := bytes.Cut(data[4:], []byte{0})
+	fields := nulFields(bytes.TrimLeft(rest, "\x00"))
+	if !found || argc < 1 || argc > len(fields) {
+		return nil, nil, false
 	}
-	var processes []localProcess
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-		command, commandErr := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
-		environ, environErr := os.ReadFile("/proc/" + entry.Name() + "/environ")
-		if commandErr != nil || environErr != nil {
-			continue
-		}
-		processes = append(processes, localProcess{pid: pid, command: spaced(command), environ: " " + spaced(environ)})
-	}
-	return processes, nil
+	return fields[:argc], fields[argc:], true
 }
 
-func spaced(data []byte) string {
-	return string(bytes.ReplaceAll(data, []byte{0}, []byte{' '}))
-}
-
-func psProcesses(out string) []localProcess {
-	var processes []localProcess
-	for _, line := range strings.Split(out, "\n") {
-		number, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if pid, err := strconv.Atoi(number); err == nil {
-			processes = append(processes, localProcess{pid: pid, command: rest, environ: rest})
-		}
-	}
-	return processes
+func nulFields(data []byte) []string {
+	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
 }
 
 // folderCommands finds the commands Perplexity started in workspace, and reports a `computer exec` run still going there.
 func folderCommands(processes []localProcess, workspace string) (pids []int, shared bool) {
-	folders := []string{workspace, canonicalPath(workspace)}
+	folders := []string{filepath.Clean(workspace), canonicalPath(workspace)}
 	for _, item := range processes {
 		if !slices.ContainsFunc(folders, func(folder string) bool { return startedIn(item.environ, folder) }) {
 			continue
 		}
 		switch {
-		case commandMarker.MatchString(item.environ):
+		case slices.ContainsFunc(item.environ, isCommandMarker):
 			pids = append(pids, item.pid)
-		case strings.Contains(item.command, " computer exec "):
+		case strings.Contains(strings.Join(item.args, " "), " computer exec "):
 			shared = true
 		}
 	}
 	return pids, shared
 }
 
-func startedIn(environ, folder string) bool {
-	for _, variable := range []string{" PWD=", " OLDPWD="} {
-		_, after, ok := strings.Cut(environ, variable+folder)
-		if ok && (after == "" || after[0] == ' ' || after[0] == '/') {
-			return true
-		}
-	}
-	return false
+func isCommandMarker(entry string) bool {
+	id, ok := strings.CutPrefix(entry, "PERPLEXITY_TASK_ID=")
+	return ok && id != ""
+}
+
+func startedIn(environ []string, folder string) bool {
+	return slices.ContainsFunc(environ, func(entry string) bool {
+		name, value, _ := strings.Cut(entry, "=")
+		return (name == "PWD" || name == "OLDPWD") && inFolder(value, folder)
+	})
+}
+
+func inFolder(path, folder string) bool {
+	return path == folder || strings.HasPrefix(path, folder+"/")
 }

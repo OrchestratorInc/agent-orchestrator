@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
@@ -54,6 +55,10 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 	if recipe.Models != nil {
 		options = sessionOptions
 	}
+	var closeWait time.Duration
+	if recipe.Stop != nil {
+		closeWait = providerInterruptGrace + outputGrace + providerStopTimeout
+	}
 	return nativeacp.New(bridgePlugin{provider: plugin, executable: executable}, nativeacp.Config{
 		Harness: recipe.Harness,
 		Capabilities: ports.ChatCapabilities{
@@ -72,9 +77,10 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		VersionProbe: func(ctx context.Context, _ string) error {
 			return checkVersion(ctx, recipe, plugin)
 		},
-		SessionMode:     SessionModeID,
-		SessionOptions:  options,
-		SessionPreamble: acpdriver.StandingPreamble,
+		SessionMode:      SessionModeID,
+		SessionOptions:   options,
+		SessionPreamble:  acpdriver.StandingPreamble,
+		SessionCloseWait: closeWait,
 	}, log)
 }
 

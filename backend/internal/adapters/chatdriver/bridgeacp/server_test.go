@@ -13,6 +13,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -237,6 +238,33 @@ func TestBridgeCloseWaitsUntilADetachedProviderSessionStopped(t *testing.T) {
 		}
 	default:
 		t.Fatal("close returned while the provider session was still running")
+	}
+}
+
+func TestBridgeReportsAProviderThatDidNotConfirmItStopped(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo '{\"type\":\"system\",\"session_id\":\"T-1\"}'\necho '{\"type\":\"text\",\"text\":\"working\"}'\nexec sleep 30\n")
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, t.TempDir(), updates)
+	a.cfg.Recipe.Stop = func(context.Context, string, string, string) error { return errors.New("offline") }
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := make(chan error, 1)
+	go func() {
+		_, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+		turn <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && len(updates.texts()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, closeErr := a.CloseSession(context.Background(), acpsdk.CloseSessionRequest{SessionId: created.SessionId})
+	for name, err := range map[string]error{"close": closeErr, "prompt": <-turn} {
+		var requestErr *acpsdk.RequestError
+		if !errors.As(err, &requestErr) || requestErr.Data.(map[string]any)["details"] != acpdriver.StopUnconfirmedDetail {
+			t.Errorf("%s error = %v, want an unconfirmed stop", name, err)
+		}
 	}
 }
 

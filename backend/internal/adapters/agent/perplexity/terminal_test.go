@@ -25,6 +25,7 @@ func TestTerminalActivity(t *testing.T) {
 		"completed":              {"   ∙ Running it · 3s\n   ✓ completed · 1 step (1 ok) · 6s\n   Follow up · / for commands · ! for shell\n" + deviceRow + sessionLine, domain.ActivityIdle, true},
 		"completed, suggestion":  {"   ✓ completed · 6s\n   Run it again · Tab to use\n" + deviceRow + sessionLine, domain.ActivityIdle, true},
 		"completed, draft":       {"   ✓ completed · 6s\n   for i in $(seq 1 30); do\n   sleep 1; done\n" + deviceRow + "   Enter to send · Alt-Enter for a line" + sessionLine, domain.ActivityIdle, false},
+		"draft like the prompt":  {"   ✓ completed · 6s\n   Ask anything · / for commands about deployment\n" + deviceRow + sessionLine, domain.ActivityIdle, false},
 		"stopped":                {"   ■ stopped · 1 step (1 failed) · 9s\n   Follow up · / for commands · ! for shell\n" + deviceRow + sessionLine, domain.ActivityIdle, true},
 		"question":               {"   Finished 5s\n" + card + deviceRow + "   Esc back to the prompt\n", domain.ActivityBlocked, false},
 		"question narrow":        {"   Finished 5s\n" + card + deviceRow + "\n", domain.ActivityBlocked, false},
