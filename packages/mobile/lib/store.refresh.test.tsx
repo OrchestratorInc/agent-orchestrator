@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ org: null, projects: [], sessions: [], connections: [], chatHarnesses: [], client: {}, upsertSession: () => {}, refreshSessions: async () => {}, refresh: async () => {} }) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
+vi.mock("expo-router", () => ({ useFocusEffect: () => {} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: (_: string, callback: (value: string) => void) => {
 	state.onState = callback; return { remove: () => {} };
 } } }));
@@ -39,6 +40,8 @@ vi.mock("./otherHosts", async (importOriginal) => ({ ...(await importOriginal<ty
 import { UnreachableError } from "./connectionError";
 import { IncompatibleHostVersionError } from "./race";
 import { AppProvider, FrozenAppScope, HostScope, useApp } from "./store";
+import { useComposerMachineState } from "./chat/useComposerMachineState";
+import { useSessionArtifacts } from "./useSessionArtifacts";
 import { EMPTY_LINK_TRACKER, recordPoll } from "./linkHealth";
 import { noteRequestAnswered, resetAnsweredRequestsForTests } from "./answeredRequests";
 let current!: ReturnType<typeof useApp>;
@@ -81,6 +84,30 @@ it("waits for a slow board load to complete before scheduling the next poll", as
 	expect(state.sessions).toHaveBeenCalledTimes(1);
 	await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 	expect(current.sessions[0].displayName).toBe("Fresh");
+});
+
+it("skips chat renders for badge updates but reports a lost link immediately", async () => {
+	state.paired = [{ id: "a", name: "Studio", endpoints: [], token: "secret" }];
+	const seen: ReturnType<typeof useComposerMachineState>[] = [];
+	function Chat() {
+		useSessionArtifacts("worker", null);
+		seen.push(useComposerMachineState("a"));
+		return null;
+	}
+	await act(async () => { renderer = create(<AppProvider><Harness /><Chat /></AppProvider>); });
+	expect(seen.at(-1)).toBeNull();
+	seen.length = 0;
+	state.notifications.mockResolvedValue({ notifications: [], unreadCount: 1 });
+	await act(async () => { await current.refresh(); });
+	expect(current.notificationsUnread).toBe(1);
+	expect(seen).toHaveLength(0);
+
+	state.sessions.mockRejectedValue(new UnreachableError("offline"));
+	await act(async () => { await current.refresh(); });
+	expect(seen.at(-1)?.kind).toBe("reconnecting");
+	const renders = seen.length;
+	await act(async () => { await current.refresh(); });
+	expect(seen).toHaveLength(renders);
 });
 
 it("coalesces manual refreshes into one follow-up so a completed mutation is not lost", async () => {

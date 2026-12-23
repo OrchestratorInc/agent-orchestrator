@@ -5,7 +5,10 @@ import type { HostSnapshot } from "../otherHosts";
 const fixtures = vi.hoisted(() => ({ app: {} as Record<string, unknown> }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) } }));
-vi.mock("../store", () => ({ useApp: () => fixtures.app }));
+vi.mock("../store", () => ({
+	useAppSnapshot: () => () => fixtures.app,
+	useAppSelector: <T,>(selector: (app: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 
 import { EMPTY_LINK_TRACKER, recordPoll, UNREACHABLE_AFTER_FAILURES, UNREACHABLE_AFTER_MS, type LinkTracker } from "../linkHealth";
 import type { ComposerMachineState } from "../machineFreshness";
