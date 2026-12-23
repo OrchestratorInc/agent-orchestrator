@@ -2,6 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import { apiClient } from "./api-client";
+import { syncDictationLanguageFromStatus } from "./dictation-preferences";
 
 export type DictationStatus = components["schemas"]["DictationStatus"];
 
@@ -39,6 +40,7 @@ let cancelling = false;
  * without either of them owning the download.
  */
 export function publishDictationStatus(status: DictationStatus) {
+	syncDictationLanguageFromStatus(status);
 	const preparing = status.preparing;
 	const fraction = status.progressTotal > 0 ? Math.min(1, Math.max(0, status.progressDone / status.progressTotal)) : 0;
 	setInstall(status.installing ? { model: status.installing, fraction, preparing } : { ...idle, preparing });

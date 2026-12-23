@@ -1,9 +1,9 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { readBotSessionAhead } from "../../lib/bot-navigation";
+import { OpenSessionInPanel, readBotSessionAhead } from "../../lib/bot-navigation";
 import type { OrchestratorChildView } from "../../hooks/useOrchestratorChildren";
 import { useTerminateSession } from "../../hooks/useTerminateSession";
 import { useWorkerActions } from "../../hooks/useWorkerActions";
@@ -71,6 +71,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const latestClick = useRef(0);
+	const openInPanel = useContext(OpenSessionInPanel);
 	const [expanded, setExpanded] = useState(false);
 	// A click still waiting when the list goes away (the panel closed, say) opens nothing.
 	useEffect(() => {
@@ -85,12 +86,13 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	// Only the last click opens, and only while the user is still where they clicked: a read that
 	// finishes after another click, or after they went to another bot or page, must not take them back.
 	const open = (session: WorkspaceSession) => {
+		const click = ++latestClick.current;
+		if (openInPanel?.(session.id)) return;
 		const target = sessionNavigateTarget(undefined, session.id, session.hostId ?? LOCAL_HOST);
 		if (session.hostId || session.cloud) {
 			void navigate(target);
 			return;
 		}
-		const click = ++latestClick.current;
 		const from = router.state.location.pathname;
 		void readBotSessionAhead(queryClient, session.id, session).then(() => {
 			if (click === latestClick.current && router.state.location.pathname === from) void navigate(target);

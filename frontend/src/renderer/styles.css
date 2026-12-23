@@ -354,6 +354,13 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-interactive-hover: var(--bridge-interactive-hover);
 	--color-interactive-active: var(--bridge-interactive-active);
 
+	/* The spreadsheet viewer's grid: white paper in either app theme, so these never follow it. */
+	--color-sheet-header: oklch(97% 0 0);
+	--color-sheet-line: oklch(92.2% 0 0);
+	--color-sheet-header-line: oklch(87% 0 0);
+	--color-sheet-header-foreground: oklch(55.6% 0 0);
+	--color-sheet-foreground: oklch(20.5% 0 0);
+
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	/* Drawer settle for the sidebar and shell panel. */
@@ -1028,6 +1035,18 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	display: block;
 }
 
+/* The band drags even while a page draws no header yet (loading, a notice). */
+.panel-topbar-drag-band {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -1;
+	height: var(--size-toolbar);
+}
+
+.center-panel-shell--bare .panel-topbar-drag-band {
+	display: none;
+}
+
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
@@ -1097,8 +1116,8 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
  * is dragged both wrappers are display: contents, so the sections stay rows of
- * the grid above and share it as before. Once dragged, Orchestrators takes at
- * most the saved height and Sessions the rest; neither drops below a header and
+ * the grid above and share it as before. Once dragged, Orchestrators takes
+ * up to half the space and Sessions the rest; neither drops below a header and
  * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
  * component), against the real sidebar space (100cqh), as the window resizes. */
 .sidebar-sections-split,
@@ -1115,9 +1134,9 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
-	max-height: max(
+	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), (100cqh - var(--space-2)) / 2)
 	);
 }
 
@@ -4936,6 +4955,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+	border-bottom-right-radius: 4px;
+}
+
+[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4964,6 +4991,61 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-turn] [data-bubble-user] {
 	padding-block: 2px;
 	margin-block: -2px;
+}
+
+[data-bubble-row] > .chat-bot-reaction {
+	position: relative;
+	align-self: flex-end;
+	flex: none;
+	width: 0;
+	height: 0;
+	margin-left: -4px;
+	z-index: 1;
+}
+
+.chat-bot-reaction > button {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--color-border);
+	border-radius: 50%;
+	background: var(--color-raised);
+	font-size: var(--text-sm);
+	line-height: 1;
+	user-select: none;
+}
+
+:root:not([data-theme="light"]) .chat-bot-reaction > button {
+	background: var(--color-surface);
+}
+
+[data-bubble-row] > .chat-bot-reaction > button {
+	position: absolute;
+	top: 0;
+	left: 0;
+	translate: -50% -50%;
+}
+
+[data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
+	padding-bottom: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-bubble-turn] [data-bubble-row] {
+		transition: padding-bottom var(--duration-moderate) var(--ease-out);
+	}
+
+	.chat-bot-reaction > button {
+		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
+	}
+}
+
+@keyframes chat-reaction-in {
+	from {
+		transform: scale(0);
+		opacity: 0;
+	}
 }
 
 /* The pieces of one reply sit as close as its bubbles do. */
@@ -5801,7 +5883,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	gap: var(--space-3);
 	width: var(--ao-sidebar-w, var(--size-sidebar-default));
 	padding-inline: calc(var(--space-3) + 1px);

@@ -81,7 +81,7 @@ describe("ProjectBotView", () => {
 		state.ensure.data = { state: "switching" };
 		const { rerender } = show();
 		expect(screen.getByRole("heading", { name: "Ops" })).toBeInTheDocument();
-		expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops…");
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
 
 		state.ensure.data = { state: "ready", session: { id: "ao-orchestrator-1" } };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
