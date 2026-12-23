@@ -558,7 +558,7 @@ describe("Sessions and orchestrators", () => {
 		expect(sessionIds(false)).toContain(worker.id);
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
-		expect(within(section).getAllByRole("button", { name: "Worker actions" })).toHaveLength(2);
+		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);
 		expect(within(section).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
 		expect(navigateMock).toHaveBeenCalledWith({
