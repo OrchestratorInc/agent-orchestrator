@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // newConductorDB creates root/conductor.db with the schema of a real
@@ -42,11 +43,14 @@ func newConductorDB(t *testing.T, root string) (*sql.DB, func(string, ...any)) {
 
 func TestConductorChatsPlaceWorkspacesLikeConductor(t *testing.T) {
 	db, exec := newConductorDB(t, t.TempDir())
-	exec(`INSERT INTO settings (key, value) VALUES ('conductor_root_path', ' /data/c ')`)
-	exec(`INSERT INTO repos (id, name, root_path, storage_version) VALUES ('r1', 'one', '/src/one', 1), ('r2', 'two', '/src/two', 2), ('r3', 'three', '/src/three', 3), ('r4', 'four', '/src/four', NULL)`)
+	// Conductor stores absolute paths, which on Windows start with a drive.
+	abs := testenv.AbsPath
+	exec(`INSERT INTO settings (key, value) VALUES ('conductor_root_path', ?)`, " "+abs("/data/c")+" ")
+	exec(`INSERT INTO repos (id, name, root_path, storage_version) VALUES ('r1', 'one', ?, 1), ('r2', 'two', ?, 2), ('r3', 'three', ?, 3), ('r4', 'four', ?, NULL)`,
+		abs("/src/one"), abs("/src/two"), abs("/src/three"), abs("/src/four"))
 	exec(`INSERT INTO workspaces (id, local_id, repository_id, directory_name, workspace_path, state) VALUES
 		('c1', 'w1', 'r1', 'berlin', NULL, 'ready'), ('c2', 'w2', 'r2', '.', NULL, 'ready'), ('c3', 'w3', 'r2', 'paris', '', 'archived'),
-		('c4', 'w4', 'r3', 'tokyo', NULL, 'ready'), ('c5', 'w5', 'r3', 'lima', '/kept/lima', 'ready'), ('c6', 'w6', 'r4', 'oslo', NULL, 'ready')`)
+		('c4', 'w4', 'r3', 'tokyo', NULL, 'ready'), ('c5', 'w5', 'r3', 'lima', ?, 'ready'), ('c6', 'w6', 'r4', 'oslo', NULL, 'ready')`, abs("/kept/lima"))
 	for i := 1; i <= 8; i++ {
 		agent, hidden := "claude", 0
 		switch i {
@@ -67,7 +71,15 @@ func TestConductorChatsPlaceWorkspacesLikeConductor(t *testing.T) {
 	for _, chat := range chats {
 		got = append(got, chat.cwd+" @ "+chat.checkout)
 	}
-	want := []string{"/src/one/berlin @ /src/one/.main", "/src/two @ /src/two", "/src/two/.conductor/paris @ /src/two", "/data/c/workspaces/three/tokyo @ /src/three", "/kept/lima @ /src/three", "/src/four/oslo @ /src/four/.main"}
+	join := filepath.Join
+	want := []string{
+		join(abs("/src/one"), "berlin") + " @ " + join(abs("/src/one"), ".main"),
+		abs("/src/two") + " @ " + abs("/src/two"),
+		join(abs("/src/two"), ".conductor", "paris") + " @ " + abs("/src/two"),
+		join(abs("/data/c"), "workspaces", "three", "tokyo") + " @ " + abs("/src/three"),
+		abs("/kept/lima") + " @ " + abs("/src/three"),
+		join(abs("/src/four"), "oslo") + " @ " + join(abs("/src/four"), ".main"),
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("folders = %q, want %q", got, want)
 	}
@@ -126,7 +138,7 @@ func TestConductorImportsEveryChat(t *testing.T) {
 		lost                   = "77777777-7777-4777-8777-777777777777"
 	)
 	writeClaude(t, claude, native, live, "native prompt", time.Now())
-	writeFile(t, filepath.Join(codex, "sessions", "2026", "11", "10", "rollout-2026-11-10T09-00-00-"+codexThread+".jsonl"), `{"timestamp":"2026-11-10T09:00:00Z","type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+live+`","originator":"codex_sdk_ts","source":"vscode"}}
+	writeFile(t, filepath.Join(codex, "sessions", "2026", "11", "10", "rollout-2026-11-10T09-00-00-"+codexThread+".jsonl"), `{"timestamp":"2026-11-10T09:00:00Z","type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+strings.ReplaceAll(live, `\`, `\\`)+`","originator":"codex_sdk_ts","source":"vscode"}}
 {"timestamp":"2026-11-10T09:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a health check."}]}}
 {"timestamp":"2026-11-10T09:00:09Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Added GET /health."}]}}
 `)
