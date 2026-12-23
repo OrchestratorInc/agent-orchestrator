@@ -108,17 +108,17 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 }
 
 /**
- * Where tapping a notification should land. Mirrors the routing PushManager
- * already applies to a notification tap, so opening an item from history and
- * opening it from the tray agree — the rule lives here rather than being written
- * twice.
- */
-/**
  * Types whose session is the place to answer them. An orchestrator message's
  * session is the orchestrator itself, so a tap opens its chat.
  */
 const OPENS_SESSION: ReadonlySet<string> = new Set(["needs_input", "turn_finished", "orchestrator_message"]);
 
+/**
+ * Where tapping a notification should land. Mirrors the routing PushManager
+ * already applies to a notification tap, so opening an item from history and
+ * opening it from the tray agree — the rule lives here rather than being written
+ * twice.
+ */
 export function notificationTarget(n: { type: string; sessionId?: string; hostId?: string; prUrl?: string }, knownHosts: string | ReadonlySet<string> | undefined): string {
 	// An older push has no machine identity. It cannot safely open (or mark read)
 	// a same-ID session on whichever machine is currently selected. History passes
