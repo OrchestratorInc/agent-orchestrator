@@ -3964,6 +3964,7 @@
 	"settings.harness.loginUnconfirmedHint": "La CLI no pudo confirmar este inicio de sesión con el proveedor. Si las actualizaciones o las sesiones fallan con un error de autenticación, cierra sesión y vuelve a iniciarla.",
 	"settings.harness.perplexityNotConnected": "Sin conexión",
 	"settings.harness.perplexityNotConnectedHint": "Has iniciado sesión, pero este equipo no está conectado a Perplexity. Ejecuta perplexity connect en una terminal y luego selecciona «Comprobar de nuevo» en la pestaña Estado.",
+	"settings.harness.perplexityNotConnectedHintRemote": "Has iniciado sesión, pero {{host}} no está conectado a Perplexity. Ejecuta perplexity connect en una terminal de {{host}} y luego selecciona «Comprobar de nuevo» en la pestaña Estado.",
 	"settings.harness.signedInAs": "Sesión iniciada como {{account}}",
 	"settings.harness.usingApiKey": "Con una clave de API",
 	"settings.harness.signedInWithAccount": "Sesión iniciada con una cuenta",

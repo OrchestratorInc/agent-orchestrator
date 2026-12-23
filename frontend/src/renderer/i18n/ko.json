@@ -3872,6 +3872,7 @@
 	"settings.harness.loginUnconfirmedHint": "CLI가 공급자에서 이 로그인을 확인하지 못했습니다. 업데이트나 세션이 인증 오류로 실패하면 로그아웃한 후 다시 로그인하세요.",
 	"settings.harness.perplexityNotConnected": "연결되지 않음",
 	"settings.harness.perplexityNotConnectedHint": "로그인되어 있지만 이 컴퓨터가 Perplexity에 연결되어 있지 않습니다. 터미널에서 perplexity connect를 실행한 다음 상태 탭에서 '다시 확인'을 선택하세요.",
+	"settings.harness.perplexityNotConnectedHintRemote": "로그인되어 있지만 {{host}}이(가) Perplexity에 연결되어 있지 않습니다. {{host}}의 터미널에서 perplexity connect를 실행한 다음 상태 탭에서 '다시 확인'을 선택하세요.",
 	"settings.harness.signedInAs": "{{account}}(으)로 로그인됨",
 	"settings.harness.usingApiKey": "API 키 사용 중",
 	"settings.harness.signedInWithAccount": "계정으로 로그인됨",

@@ -2724,6 +2724,7 @@
 	"settings.harness.loginUnconfirmedHint": "CLI не удалось подтвердить этот вход у провайдера. Если обновления или сеансы завершаются ошибкой аутентификации, выйдите и войдите снова.",
 	"settings.harness.perplexityNotConnected": "Не подключено",
 	"settings.harness.perplexityNotConnectedHint": "Вы вошли в аккаунт, но этот компьютер не подключён к Perplexity. Выполните perplexity connect в терминале, затем нажмите «Проверить снова» на вкладке «Состояние».",
+	"settings.harness.perplexityNotConnectedHintRemote": "Вы вошли в аккаунт, но {{host}} не подключён к Perplexity. Выполните perplexity connect в терминале на {{host}}, затем нажмите «Проверить снова» на вкладке «Состояние».",
 	"settings.harness.signedInAs": "Вход выполнен как {{account}}",
 	"settings.harness.usingApiKey": "Используется ключ API",
 	"settings.harness.signedInWithAccount": "Вход выполнен через аккаунт",
