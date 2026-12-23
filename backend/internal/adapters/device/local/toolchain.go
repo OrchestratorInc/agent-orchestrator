@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -68,18 +69,27 @@ func (t tool) installed(dir string) bool {
 }
 
 // installs lists the complete installs of t's version, newest first. Older
-// builds of AO named the directory after the version alone.
-func (t tool) installs(root string) []string {
-	entries, _ := os.ReadDir(t.home(root))
-	var dirs []string
+// builds of AO named the directory after the version alone. That one and the
+// one for lock are found even when the tool's directory cannot be listed.
+func (t tool) installs(root string, lock []byte) ([]string, error) {
+	names := []string{t.version, filepath.Base(t.dir(root, lock))}
+	entries, listErr := os.ReadDir(t.home(root))
 	for _, entry := range entries {
-		dir := filepath.Join(t.home(root), entry.Name())
-		if (entry.Name() == t.version || strings.HasPrefix(entry.Name(), t.version+"-lock-")) && t.installed(dir) {
+		if strings.HasPrefix(entry.Name(), t.version+"-lock-") && !slices.Contains(names, entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	var dirs []string
+	for _, name := range names {
+		if dir := filepath.Join(t.home(root), name); t.installed(dir) {
 			dirs = append(dirs, dir)
 		}
 	}
+	if len(dirs) == 0 && listErr != nil && !errors.Is(listErr, fs.ErrNotExist) {
+		return nil, errors.Errorf("list %s installs: %w", t.pkg, listErr)
+	}
 	slices.SortStableFunc(dirs, func(a, b string) int { return installedAt(b).Compare(installedAt(a)) })
-	return dirs
+	return dirs, nil
 }
 
 func installedAt(dir string) time.Time {
@@ -98,13 +108,19 @@ func ensureTool(ctx context.Context, log *slog.Logger, root, npm string, t tool)
 	if err != nil {
 		return "", errors.Errorf("no lockfile for %s: %w", t.pkg, err)
 	}
-	installs := t.installs(root)
-	for _, dir := range installs {
-		if used, err := os.ReadFile(filepath.Join(dir, "package-lock.json")); err == nil && bytes.Equal(used, lock) {
-			return dir, nil
-		}
+	installs, err := t.installs(root, lock)
+	if err != nil {
+		return "", err
 	}
 	dir := t.dir(root, lock)
+	if slices.Contains(installs, dir) {
+		return dir, nil
+	}
+	for _, install := range installs {
+		if used, err := os.ReadFile(filepath.Join(install, "package-lock.json")); err == nil && bytes.Equal(used, lock) {
+			return install, nil
+		}
+	}
 	if len(installs) == 0 {
 		return dir, installTool(ctx, dir, npm, t, lock)
 	}
@@ -147,6 +163,9 @@ func installTool(ctx context.Context, dir, npm string, t tool, lock []byte, npmA
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false")
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
 		return errors.Errorf("npm ci %s@%s: %w: %s", t.pkg, t.version, runErr, lastLines(string(out), 6))
+	}
+	if _, err := os.Stat(t.entryPath(staging)); err != nil {
+		return errors.Errorf("npm ci %s@%s installed no entry script: %w", t.pkg, t.version, err)
 	}
 	if err := os.WriteFile(filepath.Join(staging, installedSentinel), []byte(t.version+"\n"), 0o600); err != nil {
 		return errors.Errorf("mark %s installed: %w", t.pkg, err)
