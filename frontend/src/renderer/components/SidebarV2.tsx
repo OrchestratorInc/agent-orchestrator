@@ -2896,7 +2896,7 @@ function OrchestratorsSection({
 										consumeDragClick={dragClickGuard.consumeClick}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
-										key={key}
+										key={JSON.stringify([key, project.kind, project.cloudOrgId])}
 										listIsDragging={listDragging}
 										onActivity={touchOrchestrator}
 										onOpenSettings={onOpenSettings}
