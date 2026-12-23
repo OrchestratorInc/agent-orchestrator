@@ -18,7 +18,8 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 
-$clean = Join-Path $env:USERPROFILE "ao-test-tmp"
+# A fresh folder for every run, so that nothing stays from an earlier run.
+$clean = Join-Path (Join-Path $env:USERPROFILE "ao-test-tmp") ([guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $clean | Out-Null
 $env:TEMP = $clean
 $env:TMP = $clean
@@ -34,4 +35,6 @@ if ($Suite -eq "go") {
 	Push-Location (Join-Path $repo "frontend")
 	try { npx vitest run @Arguments } finally { Pop-Location }
 }
-exit $LASTEXITCODE
+$exitCode = $LASTEXITCODE
+Remove-Item -Recurse -Force $clean -ErrorAction SilentlyContinue
+exit $exitCode
