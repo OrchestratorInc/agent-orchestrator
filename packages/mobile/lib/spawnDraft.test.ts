@@ -337,7 +337,7 @@ describe("the New task draft", () => {
 		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it tomorrow", request: { staged: { sessionId: "s1", paths: ["a.log"] } } });
 		saver.schedule({ ...sent, prompt: "Ship it on Friday" });
 		await saver.flush().then(() => clearStartedSpawnDraft("req-1", sent));
-		expect((await loadSpawnDraft())?.prompt).toBe("Ship it on Friday");
+		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it on Friday", request: { staged: { sessionId: "s1", paths: ["a.log"] } } });
 	});
 
 	it("reports a failed save from flush, without rejecting", async () => {

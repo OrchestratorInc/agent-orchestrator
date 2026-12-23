@@ -294,13 +294,19 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 		}
 		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };
 	});
+	let request = draft.request;
+	if (request && !request.staged) {
+		// Scheduled before its files were staged: what was staged since stays with the id.
+		const last = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY).catch(() => null))?.request;
+		if (last?.id === request.id && last.staged) request = { ...request, staged: last.staged };
+	}
 	const stored: StoredDraft = {
 		v: 1,
 		savedAt: now,
 		prompt: draft.prompt,
 		attachments,
 		owner: draft.owner ?? { hostId: null, accountId: null },
-		...(draft.request ? { request: draft.request } : {}),
+		...(request ? { request } : {}),
 		...(draft.selections ? { selections: draft.selections } : {}),
 	};
 	await AsyncStorage.setItem(SPAWN_DRAFT_KEY, JSON.stringify(stored));

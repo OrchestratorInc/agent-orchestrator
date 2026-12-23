@@ -1341,7 +1341,8 @@ function SpawnPage() {
 					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
 					sent = { ...sent, staged };
 					requestRef.current = sent;
-					await keepStagedFiles(sent).catch(() => {});
+					const keep = () => keepStagedFiles(sent);
+					await keep().catch(keep).catch(() => {});
 				},
 			});
 			holding.current = false;
