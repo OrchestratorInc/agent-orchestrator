@@ -2815,6 +2815,72 @@ describe("CloudSessionChatSurface", () => {
 		expect(option("effort")).toBeUndefined();
 	});
 
+	it("shows the session's currentModel and currentReasoningEffort when the worker's list has loaded without a composer pick", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+			{ id: "opus", displayName: "Opus", providerId: "claude-opus-5-6", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "claude-opus-5-6", currentReasoningEffort: "high" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("opus"));
+		expect(option("effort")?.currentValue).toBe("high");
+	});
+
+	it("shows an unlisted currentModel as itself instead of falling back to the list default", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "high"], defaultEffort: "low" },
+			{ id: "haiku", displayName: "Haiku" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "claude-opus-5-6", currentReasoningEffort: "high" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("claude-opus-5-6"));
+		expect(option("model")?.choices.map((choice: { value: string }) => choice.value)).toEqual(["claude-opus-5-6", "sonnet", "haiku"]);
+		expect(option("effort")).toBeUndefined();
+	});
+
+	it("uses the list default when currentModel is empty string", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "high"], defaultEffort: "low" },
+			{ id: "opus", displayName: "Opus" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("sonnet"));
+	});
+
 	it("replaces the catalog with the worker's own list once it answers", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listUserAgentModels.mockResolvedValue({ models: [{ id: "sonnet", displayName: "Sonnet", default: true }] });

@@ -2652,9 +2652,15 @@ export function CloudSessionChatSurface({
 		displayName: cloudModelLabel(session.provider, model),
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
 	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
+	const sessionModelRaw = cloud?.currentModel?.trim();
+	const sessionModel = sessionModelRaw && sessionModelRaw !== "default" ? sessionModelRaw : undefined;
+	const sessionEffortRaw = cloud?.currentReasoningEffort?.trim();
+	const sessionEffort = sessionEffortRaw && sessionEffortRaw !== "default" ? sessionEffortRaw : undefined;
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
-			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
+			: lastChosen
+				?? (sessionModel ? { model: sessionModel, ...(sessionEffort ? { reasoningEffort: sessionEffort } : {}) } : undefined)
+				?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
 	const eventsSettled = eventsQuery.isSuccess || eventsQuery.isError;
@@ -2664,11 +2670,14 @@ export function CloudSessionChatSurface({
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	const fallbackModel = pendingModel ?? sessionModel;
+	const effortFromSession = !settings.model && (pendingModel === undefined || pendingModel === sessionModel) ? sessionEffort : undefined;
+	const fallbackEffort = pendingEffort ?? effortFromSession;
 	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
-		model: pendingModel,
-		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
+		model: fallbackModel,
+		reasoningEffort: settings.reasoningEffort ?? fallbackEffort,
+	}, [fallbackEffort, fallbackModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
@@ -2690,8 +2699,8 @@ export function CloudSessionChatSurface({
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
 	// Offered without an entry of its own ("opusplan" where opus is listed).
-	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
-		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
+	const unnamedPick = !unavailablePick && !awaitingAgyCatalog && listedModels.length > 0 && shownSettings.model &&
+		!cloudCatalogModel(listedModels, shownSettings.model) ? shownSettings.model : undefined;
 	const ownPick = unavailablePick || unnamedPick;
 	const selectedModel: (typeof listedModels)[number] | undefined = ownPick
 		? { id: ownPick, displayName: ownPick, default: false }
@@ -3978,7 +3987,7 @@ export function CloudSessionChatSurface({
 				// The model and effort shown while the worker's list loads come back
 				// too; they are the session's, not a pick, so they are not saved.
 				const shownOnly = (key: "model" | "reasoningEffort") =>
-					current[key] === undefined && next[key] !== undefined && next[key] === pendingSettings?.[key];
+					current[key] === undefined && next[key] !== undefined && next[key] === (key === "model" ? fallbackModel : fallbackEffort);
 				updateSettings({
 					...current,
 					...next,

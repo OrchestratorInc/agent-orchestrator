@@ -359,6 +359,10 @@ export type WorkspaceSession = {
 		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Model the cloud session runs now (owner's pick, else launch model; "" for harness default). */
+		currentModel?: string;
+		/** Reasoning effort the cloud session's turns run with now. */
+		currentReasoningEffort?: string;
 		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
 		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
