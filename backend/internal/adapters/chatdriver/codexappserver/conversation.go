@@ -1497,7 +1497,7 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 ||
 		c.activeTurn != "" || c.reconnectedBusy || len(c.reconnectedActiveThreads) > 0
 	c.mu.Unlock()
-	if busy {
+	if goal, _ := c.goals.read(); busy || (goal != nil && goal.Status == ports.ChatGoalActive) {
 		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
