@@ -37508,6 +37508,11 @@ components:
           items:
             $ref: '#/components/schemas/ScanGap'
           type: array
+        notes:
+          description: What the list is about, when it is not the user's own work.
+          items:
+            type: string
+          type: array
         recorded:
           $ref: '#/components/schemas/ScanRecorded'
         repos:

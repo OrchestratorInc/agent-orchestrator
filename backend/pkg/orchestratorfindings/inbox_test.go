@@ -244,6 +244,47 @@ func TestTwoDismissalsObserveAKind(t *testing.T) {
 	wantCode(t, err, "FINDING_KIND_NOT_FOUND")
 }
 
+func TestCriticalIsHeldOnlyWhenThePersonAskedForIt(t *testing.T) {
+	const kind = "deps.vulnerable"
+	f := newFixture(t)
+	var reports []Report
+	for i := range MaxOpen {
+		reports = append(reports, report(fmt.Sprintf("LOW-%02d", i), Low, kind))
+	}
+	for range 3 {
+		f.record(reports...)
+		f.clock = f.clock.AddDate(0, 0, 1)
+	}
+	f.record(append(reports, report("LATE", High, kind), report("BAD", Critical, kind))...)
+	if got := f.list(""); got.Counts[Open] != MaxOpen+1 || f.finding("BAD").Status != Open || f.finding("LATE").HeldReason != HeldOpen {
+		t.Fatalf("with %d open: %+v, LATE %+v", MaxOpen, got.Counts, f.finding("LATE"))
+	}
+
+	f.dismiss("LOW-00")
+	if f.dismiss("LOW-01") != kind {
+		t.Fatal("two dismissals did not stop the kind")
+	}
+	if f.finding("BAD").Status != Open || f.finding("LATE").HeldReason != HeldObserved {
+		t.Fatalf("after two dismissals: BAD %s, LATE %s", f.finding("BAD").Status, f.finding("LATE").Status)
+	}
+
+	if _, err := f.SetKind(f.clock, kind, Observe); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.list("").Held; f.finding("BAD").HeldReason != HeldObserved || len(got) != 1 || got[0].Worst != Critical {
+		t.Fatalf("the person observes the kind: BAD %+v, held %+v", f.finding("BAD"), got)
+	}
+
+	if _, err := f.SetKind(f.clock, kind, Propose); err != nil {
+		t.Fatal(err)
+	}
+	f.dismiss("BAD")
+	f.record(append(reports, report("BAD", Critical, kind))...)
+	if got := f.finding("BAD").Status; got != Dismissed {
+		t.Fatalf("a dismissed critical finding is %s after the next look", got)
+	}
+}
+
 func TestScanClosesOnlyWhatItCouldSee(t *testing.T) {
 	f := newFixture(t)
 	f.record(report("acme/web#1", Low, "pr.conflict"), report("acme/api#1", Low, "pr.conflict"))

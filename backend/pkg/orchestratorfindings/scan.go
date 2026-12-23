@@ -38,16 +38,19 @@ type Env struct {
 	GitHub GitHub
 	// Login is the person's GitHub login, or empty when the reader is signed in as that person. Scans ask Person.
 	Login string
-	// SignIn tells the person how to sign in to GitHub on this host, in one sentence.
+	// App is the login of AO's GitHub App when the reader is signed in as it. Without a Login, the person has then
+	// linked no GitHub account, and a scan of one's own work looks at everyone's.
+	App string
+	// SignIn tells the person how to sign in to GitHub on this host, or how to link an account, in one sentence.
 	SignIn string
 	Now    time.Time
 	// Wait pauses for d, or until ctx ends. Nil waits for real.
 	Wait func(ctx context.Context, d time.Duration) error
 }
 
-// Person returns the GitHub login of the person whose work the scan is about.
+// Person returns the GitHub login of the person whose work the scan is about, or "" when only AO's App can read.
 func (e Env) Person(ctx context.Context) (string, error) {
-	if e.Login != "" {
+	if e.Login != "" || e.App != "" {
 		return e.Login, nil
 	}
 	var user struct{ Login string }
@@ -82,6 +85,8 @@ type Result struct {
 	// Skipped are repositories the scan is not for, each with the reason, such as "lab (not on GitHub)". Unlike a gap,
 	// that does not make the list incomplete.
 	Skipped []string
+	// Notes say what the list is about when it is not what the scan's name promises.
+	Notes []string
 }
 
 // ScanRequest starts a scan.
@@ -95,6 +100,7 @@ type ScanReport struct {
 	At      time.Time `json:"at" description:"When the scan started."`
 	Repos   []string  `json:"repos"`
 	Skipped []string  `json:"skipped" description:"Repositories the scan is not for, and why."`
+	Notes   []string  `json:"notes,omitempty" description:"What the list is about, when it is not the user's own work."`
 	// Findings are ranked, the worst first.
 	Findings []ScanFinding `json:"findings" description:"The worst first."`
 	Complete bool          `json:"complete" description:"False when something could not be read; gaps say what."`
@@ -136,7 +142,7 @@ func (s Scan) run(ctx context.Context, env Env) (ScanReport, error) {
 	if err != nil {
 		return ScanReport{}, scanError(ctx, env, err)
 	}
-	out := ScanReport{Scan: s.Name, At: env.Now, Repos: []string{}, Findings: []ScanFinding{}, Gaps: append([]Gap{}, result.Gaps...), Skipped: append([]string{}, result.Skipped...)}
+	out := ScanReport{Scan: s.Name, At: env.Now, Repos: []string{}, Findings: []ScanFinding{}, Gaps: append([]Gap{}, result.Gaps...), Skipped: append([]string{}, result.Skipped...), Notes: result.Notes}
 	for _, repo := range env.Repos {
 		if repo.GitHub != "" {
 			out.Repos = append(out.Repos, repo.GitHub)

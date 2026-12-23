@@ -66,7 +66,7 @@ func (d Dismissal) WriteChange(w io.Writer) error {
 	if err := d.Finding.WriteChange(w); err != nil || d.NowObserved == "" {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "That was dismissal number %d of %s: from now on such findings are recorded, not proposed. Tell the user. To undo: ao finding kinds --propose %s\n",
+	_, err := fmt.Fprintf(w, "That was dismissal number %d of %s: from now on such findings are recorded, not proposed, unless one is critical. Tell the user. To undo: ao finding kinds --propose %s\n",
 		dismissalsToObserve, d.NowObserved, d.NowObserved)
 	return err
 }
@@ -99,6 +99,9 @@ func (l KindList) WriteText(w io.Writer) error {
 func (r ScanReport) WriteText(w io.Writer) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s in %s.\n", count(len(r.Findings), "finding"), strings.Join(r.Repos, ", "))
+	for _, note := range r.Notes {
+		b.WriteString(note + "\n")
+	}
 	if len(r.Skipped) > 0 {
 		fmt.Fprintf(&b, "Left out: %s.\n", strings.Join(r.Skipped, ", "))
 	}

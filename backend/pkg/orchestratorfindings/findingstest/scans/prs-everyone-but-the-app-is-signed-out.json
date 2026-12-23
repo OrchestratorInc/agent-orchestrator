@@ -1,0 +1,21 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "app": "ao-app",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "status": 401,
+   "body": {
+    "message": "Bad credentials"
+   }
+  }
+ ]
+}
