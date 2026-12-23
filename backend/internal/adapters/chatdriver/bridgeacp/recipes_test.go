@@ -49,6 +49,8 @@ func TestRecipeArgv(t *testing.T) {
 			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--resume", "p1", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "high", NativeID: "p1", NativeModel: "light"},
 			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--fork", "p1", "--model", "high", "-"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "glm", Effort: "high", NativeID: "p1", NativeModel: "glm", NativeEffort: "low"},
+			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--fork", "p1", "--model", "glm", "--effort", "high", "-"}},
 	} {
 		recipe, err := RecipeFor(tt.harness)
 		if err != nil {

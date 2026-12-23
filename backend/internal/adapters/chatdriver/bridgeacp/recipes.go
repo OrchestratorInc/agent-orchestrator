@@ -25,6 +25,8 @@ type Turn struct {
 	NativeID string
 	// NativeModel is the model NativeID was started with.
 	NativeModel string
+	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
+	Effort, NativeEffort string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
 	// Mode is AO's permission mode for this turn.
@@ -68,13 +70,13 @@ type Recipe struct {
 	Live bool
 	// MinVersion is the oldest `<provider> --version` the recipe works with; empty accepts any.
 	MinVersion string
-	// AutoApproves is true when Build passes the CLI's auto-approve flag in auto mode as well as bypass.
+	// AutoApproves is true when the CLI acts without asking in auto mode as well as bypass.
 	AutoApproves bool
 	// QuestionExitCode is the exit code of a turn that ended by asking the user something; 0 means none.
 	QuestionExitCode int
 	// Stop ends provider work that outlives the per-turn process, after a cancelled turn was interrupted.
 	Stop func(ctx context.Context, provider, nativeID, cwd string) error
-	// Models lists the models a running Chat can switch to, for recipes whose Build can move a conversation to another model.
+	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
 	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
 }
 
@@ -418,8 +420,9 @@ var tauRecipe = Recipe{
 
 // Perplexity: `computer exec --json` runs a turn on this device. `--resume` keeps the session's model, so another model continues in a fork.
 var perplexityRecipe = Recipe{
-	Harness: domain.HarnessPerplexity,
-	Format:  FormatPerplexityEvents,
+	Harness:      domain.HarnessPerplexity,
+	Format:       FormatPerplexityEvents,
+	AutoApproves: true,
 	// `perplexity` documents 5 as interaction_required.
 	QuestionExitCode: 5,
 	Build: func(t Turn) (Invocation, error) {
@@ -427,9 +430,9 @@ var perplexityRecipe = Recipe{
 		switch {
 		case t.NativeID == "":
 			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
-			args = appendModel(args, t.Model)
-		case t.Model != "" && t.Model != t.NativeModel:
-			args = append(args, "--fork", t.NativeID, "--model", t.Model)
+			args = appendPerplexityModel(args, t)
+		case t.Model != "" && (t.Model != t.NativeModel || t.Effort != t.NativeEffort):
+			args = appendPerplexityModel(append(args, "--fork", t.NativeID), t)
 		default:
 			args = append(args, "--resume", t.NativeID)
 		}
@@ -441,6 +444,15 @@ var perplexityRecipe = Recipe{
 	},
 	Stop:   perplexity.StopSession,
 	Models: perplexity.ListModels,
+}
+
+// appendPerplexityModel never sends an effort alone: a fork without --model moves to another mode.
+func appendPerplexityModel(args []string, t Turn) []string {
+	args = appendModel(args, t.Model)
+	if t.Model != "" && t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
+	return args
 }
 
 // tauSessionExists looks the id up in Tau's session indexes: `$TAU_HOME/sessions/index.jsonl` and one per project.

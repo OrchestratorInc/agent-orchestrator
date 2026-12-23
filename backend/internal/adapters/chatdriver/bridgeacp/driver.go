@@ -50,6 +50,10 @@ func New(recipe Recipe, plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDri
 }
 
 func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string, error), log *slog.Logger) ports.ChatDriver {
+	var options func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	if recipe.Models != nil {
+		options = sessionOptions
+	}
 	return nativeacp.New(bridgePlugin{provider: plugin, executable: executable}, nativeacp.Config{
 		Harness: recipe.Harness,
 		Capabilities: ports.ChatCapabilities{
@@ -69,8 +73,17 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 			return checkVersion(ctx, recipe, plugin)
 		},
 		SessionMode:     SessionModeID,
+		SessionOptions:  options,
 		SessionPreamble: acpdriver.StandingPreamble,
 	}, log)
+}
+
+// sessionOptions leaves the effort optional: a model or mode without that level keeps its own.
+func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
+	return []acpdriver.SessionOption{
+		{ID: modelOptionID, Value: strings.TrimSpace(settings.Model)},
+		{ID: effortOptionID, Value: strings.TrimSpace(settings.Effort), Optional: true},
+	}
 }
 
 // configure resolves the provider executable and builds the bridge argv.

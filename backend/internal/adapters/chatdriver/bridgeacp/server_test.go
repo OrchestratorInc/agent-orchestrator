@@ -368,33 +368,72 @@ func TestBridgeSettlesWhenALeftoverProcessHoldsStdout(t *testing.T) {
 	}
 }
 
-func TestBridgeSwitchesModelsForRecipesThatListThem(t *testing.T) {
-	provider, argvLog := fakeProvider(t, `echo '{"type":"system","subtype":"init","session_id":"T-thread"}'`+"\n")
-	a := newTestAgent(t, provider, t.TempDir(), &recordingUpdater{})
-	a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
-		return []ports.AgentModelInfo{{ID: "light"}, {ID: "standard", IsDefault: true}}, nil
+func TestBridgeSwitchesModelAndEffortForRecipesThatListThem(t *testing.T) {
+	provider, argvLog := fakeProvider(t, `echo '{"type":"session.started","thread_id":"p1"}'`+"\n")
+	stateDir, ctx := t.TempDir(), context.Background()
+	open := func() *agent {
+		a := newTestAgent(t, provider, stateDir, &recordingUpdater{})
+		a.cfg.Recipe = perplexityRecipe
+		a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
+			return []ports.AgentModelInfo{{ID: "standard", IsDefault: true}, {ID: "glm", Efforts: []string{"low", "high"}, DefaultEffort: "high"}}, nil
+		}
+		return a
 	}
-	ctx := context.Background()
+	a := open()
 	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
-	if err != nil || len(created.ConfigOptions) != 1 || created.ConfigOptions[0].Select.CurrentValue != "standard" {
-		t.Fatalf("options = %+v, %v", created.ConfigOptions, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	set := func(model string) error {
-		_, err := a.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{ValueId: &acpsdk.SetSessionConfigOptionValueId{
-			SessionId: created.SessionId, ConfigId: modelOptionID, Value: acpsdk.SessionConfigValueId(model),
+	shown := func(options []acpsdk.SessionConfigOption) string {
+		var out []string
+		for _, option := range options {
+			out = append(out, string(option.Select.Id)+"="+string(option.Select.CurrentValue))
+		}
+		return strings.Join(out, " ")
+	}
+	set := func(id acpsdk.SessionConfigId, value acpsdk.SessionConfigValueId) string {
+		t.Helper()
+		response, err := a.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{ValueId: &acpsdk.SetSessionConfigOptionValueId{
+			SessionId: created.SessionId, ConfigId: id, Value: value,
 		}})
-		return err
+		if err != nil {
+			return "refused"
+		}
+		return shown(response.ConfigOptions)
 	}
-	if set("unknown") == nil {
-		t.Fatal("an unlisted model was accepted")
+	send := func() {
+		t.Helper()
+		if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := set("light"); err != nil {
-		t.Fatal(err)
+	for _, step := range []struct{ got, want string }{
+		{shown(created.ConfigOptions), "model=standard"},
+		{set(effortOptionID, "low"), "refused"},
+		{set(modelOptionID, "unknown"), "refused"},
+		{set(modelOptionID, "glm"), "model=glm effort=high"},
+		{set(effortOptionID, "low"), "model=glm effort=low"},
+	} {
+		if step.got != step.want {
+			t.Fatalf("options = %q, want %q", step.got, step.want)
+		}
 	}
-	if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")}); err != nil {
-		t.Fatal(err)
+	send()
+	a = open()
+	loaded, err := a.LoadSession(ctx, acpsdk.LoadSessionRequest{SessionId: created.SessionId})
+	if err != nil || shown(loaded.ConfigOptions) != "model=glm effort=low" {
+		t.Fatalf("restored options = %q, %v", shown(loaded.ConfigOptions), err)
 	}
-	if argv, _ := os.ReadFile(argvLog); !strings.Contains(string(argv), "--model light") {
-		t.Fatalf("argv = %s", argv)
+	send()
+	if got := set(modelOptionID, "standard"); got != "model=standard" {
+		t.Fatalf("options = %q", got)
+	}
+	send()
+	argv, _ := os.ReadFile(argvLog)
+	turns := strings.Split(string(argv), "--turn--")
+	for i, want := range []string{"--model glm --effort low -", "--resume p1 -", "--fork p1 --model standard -"} {
+		if i >= len(turns) || !strings.Contains(turns[i], want+" <<") {
+			t.Fatalf("turn %d argv = %q, want %q", i, turns, want)
+		}
 	}
 }

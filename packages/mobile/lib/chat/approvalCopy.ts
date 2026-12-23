@@ -36,6 +36,12 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
 	default: { label: "Use agent permissions", description: "Asks before file edits only" },
 };
 
+/** Perplexity runs shell commands without asking in every mode. */
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
+	...APPROVAL_COPY,
+	auto: { label: "Auto-approve", description: "Runs commands without asking" },
+};
+
 /**
  * Codex has three distinct profiles. Its default is already full access in
  * AO's worktree, so it is named that rather than a fourth, vague "default".
@@ -52,6 +58,7 @@ export function approvalCopy(harness: string | undefined): Record<ApprovalMode, 
 	if (harness === "codex") return CODEX_APPROVAL_COPY;
 	if (harness === "agy") return AGY_APPROVAL_COPY;
 	if (harness === "hermes") return HERMES_APPROVAL_COPY;
+	if (harness === "perplexity") return PERPLEXITY_APPROVAL_COPY;
 	return APPROVAL_COPY;
 }
 

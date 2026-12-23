@@ -193,12 +193,13 @@ shims. Each CLI reads it from stdin, except Aider (`--message-file`) and memcode
 | Codewhale (0.10.4+) | `codewhale exec --output-format stream-json` | `--resume <session_capture.saved_session_id>` | JSON lines |
 | Mastra Code | `mastracode --output json --prompt -` | `--thread <thread>` | JSON document |
 | Tau | `tau --print --mode json --session-id <minted>` | `--session <id>` | Pi JSON events |
-| Perplexity | `perplexity computer exec --json --device here -` | `--resume <thread>`, or `--fork <thread>` after a model change | JSON lines |
+| Perplexity | `perplexity computer exec --json --device here -` | `--resume <thread>`, or `--fork <thread>` after a model or effort change | JSON lines |
 
 Bridge limitations: headless modes cannot ask the user, so the bridge reports no
 approvals capability, and AO's Chat admission floor
 (`ports.MissingCapabilitiesForPermissions`) only opens bridged Chats in
-`bypass-permissions`, as for Pi. That mode selects each CLI's own most
+`bypass-permissions`, as for Pi, or also in `auto` when the recipe acts without
+asking there (Amp, Perplexity). Bypass selects each CLI's own most
 permissive non-interactive flag: Amp `--dangerously-allow-all`, Continue `--auto`, Aider
 `--yes-always`, memcode `--allow-all` (memcode still asks about catastrophic
 commands, and the bridge refuses them), Codewhale `full-access`, Mastra
@@ -211,7 +212,7 @@ modes (Codewhale `ask`/`accept-edits`/`auto-review`, Mastra `deny`, Tau
 `--no-approve`) should the floor ever admit them. Text-only background calls
 (`DisableTools`) are refused because no recipe can switch off the CLI's tools.
 A model change applies to the next launch, except for Perplexity, whose recipe
-lists models and offers them in the running Chat. memcode turns stay under its 1 MiB
+lists models and efforts and offers them in the running Chat. memcode turns stay under its 1 MiB
 message limit: after a restart the restored transcript keeps the first row (the
 user's first message, which carries AO's standing instructions) when it fits,
 then the newest rows that fit; user messages and replies are separate rows, so

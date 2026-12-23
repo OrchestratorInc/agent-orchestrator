@@ -59,22 +59,25 @@ perplexity computer --resume <session id>
 ## Chat
 
 Chat runs behind `ao chat-bridge`, one `perplexity computer exec --json` per
-turn; see [acp-bindings.md](acp-bindings.md). Like the other bridged harnesses it
-opens only in bypass permissions; with any other approval setting, a Chat
-preference opens the terminal instead. `--resume` keeps a session's model, so a
-model change, which the Chat's model menu offers at any time, continues in a fork
-of the session, with its history. A question
+turn; see [acp-bindings.md](acp-bindings.md). It opens in auto and in bypass
+permissions, which run the same command; with any other approval setting, a Chat
+preference opens the terminal instead. `--resume` keeps a session's model and
+effort, so changing either in the running Chat continues in a fork of the
+session, with its history. The fork always names the model: `--effort` alone
+moves it to another mode. Modes (Light, Standard, ...) show no effort. A question
 from the agent ends the turn and is shown as text; the next message answers it.
 Requests that need an approval are declined.
 
 ## Limits
 
+- **Shell commands run without asking**, in the terminal and in Chat, whatever
+  AO's approval setting is, and also outside the worktree. A live test deleted a
+  folder outside it unprompted. AO's menu says so for Auto-approve.
 - Perplexity has no permission flags. Its own account and device settings decide
   what needs approval, whatever AO's permission mode is. Per-launch tool
   restrictions are refused.
 - A restored terminal session keeps the model it started with.
 - Perplexity reports credits, not tokens, so AO shows no token usage.
-- Chat has no reasoning-effort option.
 - A command that changed folder more than once before it started is not found by
   Kill. macOS uses `ps -E` for the lookup, which was not tested live.
 - On Windows, commands already running when a session is killed run to their end.

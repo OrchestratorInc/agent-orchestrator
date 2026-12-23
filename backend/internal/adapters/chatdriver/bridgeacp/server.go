@@ -86,6 +86,7 @@ type session struct {
 	cwd     string
 	mode    ports.PermissionMode
 	model   string
+	effort  string
 	models  []ports.AgentModelInfo
 	cancel  context.CancelFunc
 	running bool
@@ -102,8 +103,10 @@ type sessionState struct {
 	Cwd      string `json:"cwd"`
 	NativeID string `json:"nativeId,omitempty"`
 	// NativeModel is the model the provider session was started with.
-	NativeModel string          `json:"nativeModel,omitempty"`
-	Transcript  []transcriptRow `json:"transcript,omitempty"`
+	NativeModel string `json:"nativeModel,omitempty"`
+	// NativeEffort is the reasoning effort the provider session was started with.
+	NativeEffort string          `json:"nativeEffort,omitempty"`
+	Transcript   []transcriptRow `json:"transcript,omitempty"`
 }
 
 type transcriptRow struct {
@@ -213,7 +216,7 @@ func (a *agent) NewSession(ctx context.Context, params acpsdk.NewSessionRequest)
 	a.mu.Lock()
 	a.sessions[acpsdk.SessionId(id)] = s
 	a.mu.Unlock()
-	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode), ConfigOptions: modelOptions(s.models, s.model)}, nil
+	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode), ConfigOptions: s.configOptions()}, nil
 }
 
 func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
@@ -230,14 +233,14 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	s := a.sessions[params.SessionId]
 	if s == nil {
 		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
-		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: a.cfg.Model, models: models}
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: firstNonEmpty(a.cfg.Model, state.NativeModel), effort: state.NativeEffort, models: models}
 		a.sessions[params.SessionId] = s
 	}
 	a.mu.Unlock()
 	s.mu.Lock()
 	state = s.state
 	mode := s.mode
-	options := modelOptions(s.models, firstNonEmpty(s.model, state.NativeModel))
+	options := s.configOptions()
 	s.mu.Unlock()
 	for _, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
@@ -300,8 +303,8 @@ func (a *agent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessi
 	if a.cfg.Recipe.Models == nil {
 		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewMethodNotFound("session/set_config_option")
 	}
-	if params.ValueId == nil || params.ValueId.ConfigId != modelOptionID {
-		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "only the model can be changed"})
+	if params.ValueId == nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "a value is required"})
 	}
 	s, err := a.session(params.ValueId.SessionId)
 	if err != nil {
@@ -309,15 +312,30 @@ func (a *agent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	model := string(params.ValueId.Value)
-	if !slices.ContainsFunc(s.models, func(item ports.AgentModelInfo) bool { return item.ID == model }) {
-		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": model})
+	value := string(params.ValueId.Value)
+	known := len(s.models) > 0
+	switch params.ValueId.ConfigId {
+	case modelOptionID:
+		if _, listed := s.modelInfo(value); known && !listed {
+			return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": value})
+		}
+		s.model = value
+	case effortOptionID:
+		info, _ := s.modelInfo(s.currentModel())
+		if known && !slices.Contains(info.Efforts, value) {
+			return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": value})
+		}
+		s.model, s.effort = s.currentModel(), value
+	default:
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"configId": params.ValueId.ConfigId})
 	}
-	s.model = model
-	return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: modelOptions(s.models, model)}, nil
+	return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: s.configOptions()}, nil
 }
 
-const modelOptionID = "model"
+const (
+	modelOptionID  = "model"
+	effortOptionID = "effort"
+)
 
 // listModels returns nothing when the provider cannot list them: the Chat still works on its launch model.
 func (a *agent) listModels(ctx context.Context) []ports.AgentModelInfo {
@@ -331,22 +349,73 @@ func (a *agent) listModels(ctx context.Context) []ports.AgentModelInfo {
 	return models
 }
 
-func modelOptions(models []ports.AgentModelInfo, current string) []acpsdk.SessionConfigOption {
-	if len(models) == 0 {
-		return nil
+func (s *session) modelInfo(id string) (ports.AgentModelInfo, bool) {
+	i := slices.IndexFunc(s.models, func(item ports.AgentModelInfo) bool { return item.ID == id })
+	if i < 0 {
+		return ports.AgentModelInfo{}, false
 	}
-	choices := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(models))
-	for _, model := range models {
-		if current == "" && model.IsDefault {
-			current = model.ID
+	return s.models[i], true
+}
+
+// currentModel is the model the menu shows: the chosen one, else the provider's default.
+func (s *session) currentModel() string {
+	if s.model != "" || len(s.models) == 0 {
+		return s.model
+	}
+	if i := slices.IndexFunc(s.models, func(item ports.AgentModelInfo) bool { return item.IsDefault }); i >= 0 {
+		return s.models[i].ID
+	}
+	return s.models[0].ID
+}
+
+// turnEffort is the effort the menu shows, so the turn runs on exactly that. A model without efforts takes none.
+func (s *session) turnEffort() string {
+	info, listed := s.modelInfo(s.currentModel())
+	switch {
+	case !listed || slices.Contains(info.Efforts, s.effort):
+		return s.effort
+	case len(info.Efforts) == 0:
+		return ""
+	}
+	return firstNonEmpty(info.DefaultEffort, info.Efforts[0])
+}
+
+func (s *session) configOptions() []acpsdk.SessionConfigOption {
+	options := []acpsdk.SessionConfigOption{}
+	if len(s.models) == 0 {
+		return options
+	}
+	models := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(s.models))
+	for _, model := range s.models {
+		models = append(models, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(model.ID), Name: firstNonEmpty(model.Label, model.ID)})
+	}
+	options = append(options, selectOption(modelOptionID, "Model", acpsdk.SessionConfigOptionCategoryModel, s.currentModel(), models))
+	info, _ := s.modelInfo(s.currentModel())
+	if len(info.Efforts) > 0 {
+		efforts := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(info.Efforts))
+		for _, effort := range info.Efforts {
+			efforts = append(efforts, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(effort), Name: effortName(effort)})
 		}
-		choices = append(choices, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(model.ID), Name: firstNonEmpty(model.Label, model.ID)})
+		options = append(options, selectOption(effortOptionID, "Effort", acpsdk.SessionConfigOptionCategoryThoughtLevel, s.turnEffort(), efforts))
 	}
-	return []acpsdk.SessionConfigOption{{Select: &acpsdk.SessionConfigOptionSelect{
-		Id: modelOptionID, Name: "Model", Type: "select", Category: ptr(acpsdk.SessionConfigOptionCategoryModel),
-		CurrentValue: acpsdk.SessionConfigValueId(firstNonEmpty(current, models[0].ID)),
-		Options:      acpsdk.SessionConfigSelectOptions{Ungrouped: &choices},
-	}}}
+	return options
+}
+
+func effortName(effort string) string {
+	if effort == "" {
+		return effort
+	}
+	if effort == "xhigh" {
+		return "Extra high"
+	}
+	return strings.ToUpper(effort[:1]) + effort[1:]
+}
+
+func selectOption(id acpsdk.SessionConfigId, name string, category acpsdk.SessionConfigOptionCategory, current string, choices acpsdk.SessionConfigSelectOptionsUngrouped) acpsdk.SessionConfigOption {
+	return acpsdk.SessionConfigOption{Select: &acpsdk.SessionConfigOptionSelect{
+		Id: id, Name: name, Type: "select", Category: ptr(category),
+		CurrentValue: acpsdk.SessionConfigValueId(current), Options: acpsdk.SessionConfigSelectOptions{Ungrouped: &choices},
+	}}
 }
 
 func (a *agent) Cancel(_ context.Context, params acpsdk.CancelNotification) error {
@@ -385,7 +454,8 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	s.settled = settled
 	s.cancel = cancel
 	turn := Turn{
-		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, Model: s.model, Mode: s.mode,
+		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
+		Model: s.model, Effort: s.turnEffort(), Mode: s.mode,
 		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
@@ -427,7 +497,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		s.state.NativeID = sink.mintedID
 	}
 	if s.state.NativeID != turn.NativeID {
-		s.state.NativeModel = turn.Model
+		s.state.NativeModel, s.state.NativeEffort = turn.Model, turn.Effort
 	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
