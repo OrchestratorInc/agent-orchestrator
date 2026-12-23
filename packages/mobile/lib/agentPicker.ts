@@ -97,3 +97,25 @@ export function rankAgents(catalog: AgentCatalog | null | undefined): RankedAgen
 export function defaultAgent(ranked: RankedAgent[]): string | null {
 	return ranked.find((a) => a.selectable)?.id ?? null;
 }
+
+/** The agents that can run in Chat, where the machine names them. */
+export function chatAgents(ranked: RankedAgent[], chatHarnesses: readonly string[]): RankedAgent[] {
+	return chatHarnesses.length ? ranked.filter((agent) => chatHarnesses.includes(agent.id)) : ranked;
+}
+
+export type AgentDefault = { agent: string; model?: string; effort?: string };
+
+/** The machine's Settings default where it can be picked, else the best usable agent with no model or effort. */
+export function defaultAgentChoice(ranked: RankedAgent[], settingsDefault?: AgentDefault): AgentDefault | null {
+	if (settingsDefault && ranked.some((agent) => agent.id === settingsDefault.agent && agent.selectable)) return settingsDefault;
+	const agent = defaultAgent(ranked);
+	return agent ? { agent } : null;
+}
+
+/** Leaves out the agents whose Chat cannot start in their default permission mode (Auto unless Settings names one), as an orchestrator starts in it. */
+export function orchestratorAgents(ranked: RankedAgent[], modes: ReadonlyMap<string, readonly string[]>, defaults: Readonly<Record<string, string>> = {}): RankedAgent[] {
+	return ranked.filter((agent) => {
+		const runs = modes.get(agent.id);
+		return !runs || runs.includes(defaults[agent.id] || "auto");
+	});
+}

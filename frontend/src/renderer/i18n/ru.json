@@ -652,6 +652,8 @@
 	"agentSwitch.agents": "Агенты",
 	"agentSwitch.notInstalled": "Не установлен",
 	"agentSwitch.notSignedIn": "Вход не выполнен",
+	"agentSwitch.notConnected": "Не подключено",
+	"agentSwitch.orchestratorUnsupported": "Не может запустить оркестратор",
 	"agentSwitch.chatUnavailable": "Чат не настроен",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "Модель",

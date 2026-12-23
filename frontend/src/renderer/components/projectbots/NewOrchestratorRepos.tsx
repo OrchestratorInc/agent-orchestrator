@@ -187,7 +187,7 @@ const LONG_LIST = 6;
  * to add stay on top, with the repos listed under them. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
-export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, onBack, onClose, onCreate }: {
+export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, agent, onBack, onClose, onCreate }: {
 	draft: RepoDraft;
 	onDraft: (draft: RepoDraft) => void;
 	name: string;
@@ -196,6 +196,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	/** Where an earlier Continue already made it, before its repos failed to join: it stays there, as named. */
 	made?: { cloud: boolean };
 	error?: string;
+	/** The agent, model and effort it runs on, beside where it is made. */
+	agent?: ReactNode;
 	onBack: () => void;
 	onClose: () => void;
 	onCreate: (cloud: boolean, repos: readonly PickedRepo[]) => Promise<void>;
@@ -692,7 +694,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+			<div className="flex items-center gap-2">
+				{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+				{canMake && !toSetUp ? agent : null}
+			</div>
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
 					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>

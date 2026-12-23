@@ -19,6 +19,7 @@ import { projectBotViewId } from "../bots/bot-ops";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { useNewOrchestratorAgent } from "./NewOrchestratorAgent";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
@@ -219,6 +220,8 @@ export function NewOrchestratorOnboarding() {
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
+	const agent = useNewOrchestratorAgent({ cloud: repos.cloud, hostId, cloudOrgId, disabled: creating || Boolean(made) });
+	const agentPick = agent.pick;
 
 	const create = useCallback(async (cloud: boolean, picked: readonly PickedRepo[]) => {
 		setError(undefined);
@@ -232,6 +235,7 @@ export function NewOrchestratorOnboarding() {
 					color: look,
 					objective: objectiveText,
 					...(objective ? { objectiveTemplate: objective.id } : {}),
+					...(agentPick ? { agent: agentPick } : {}),
 				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
@@ -250,7 +254,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
+	}, [addRepos, agentPick, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
@@ -262,6 +266,7 @@ export function NewOrchestratorOnboarding() {
 				creating={creating}
 				made={made}
 				error={error}
+				agent={agent.element}
 				onBack={() => setStep("character")}
 				onClose={close}
 				onCreate={create}

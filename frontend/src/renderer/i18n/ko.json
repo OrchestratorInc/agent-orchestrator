@@ -636,6 +636,8 @@
 	"agentSwitch.agents": "에이전트",
 	"agentSwitch.notInstalled": "설치되지 않음",
 	"agentSwitch.notSignedIn": "로그인하지 않음",
+	"agentSwitch.notConnected": "연결되지 않음",
+	"agentSwitch.orchestratorUnsupported": "오케스트레이터를 실행할 수 없음",
 	"agentSwitch.chatUnavailable": "채팅이 설정되지 않음",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "모델",

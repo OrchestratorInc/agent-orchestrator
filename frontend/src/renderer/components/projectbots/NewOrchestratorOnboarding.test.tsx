@@ -21,6 +21,10 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		anotherAccountWorks: false,
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
 		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
+		agents: {} as Record<string, object[] | undefined>,
+		settings: {} as Record<string, object | undefined>,
+		connections: undefined as object[] | undefined,
+		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
 	},
 	navigate: vi.fn(),
 	create: vi.fn(),
@@ -49,7 +53,24 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useAddNewOrchestratorRepos: (_org?: string, hostId?: string) => (...args: unknown[]) => (machine("repos", hostId), addRepos(...args)),
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
+	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features, chatHarnesses: [] }),
+}));
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: (_enabled: boolean, hostId?: string) => ({ data: state.agents[hostId ?? "local"] ? { agents: state.agents[hostId ?? "local"] } : undefined }) }));
+vi.mock("../../hooks/useSettings", () => ({ useSettings: (hostId?: string) => ({ settings: state.settings[hostId ?? "local"] }) }));
+vi.mock("../../hooks/useChatPermissionModes", () => ({ useChatPermissionModesQuery: () => ({ data: state.permissionModes, isPending: false }) }));
+vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: state.connections }) }));
+// The composer's picker, reduced to what the pop-up hands it and gets back.
+vi.mock("../settings/ProjectAgentRoleControls", () => ({
+	AgentModelField: ({ agentId, model, effort, hostId, cloudOrgId, onEffortChange, agentSwitch }: { agentId: string; model: string; effort: string; hostId?: string; cloudOrgId?: string; onEffortChange: (value: string) => void; agentSwitch: { harnessView?: string; agents: { id: string; label: string; unavailable?: string }[]; onPendingChange: (next: { harness: string; model?: string; effort?: string }) => void } }) => (
+		<div role="group" aria-label="Agent picker" data-agent={agentId} data-model={model} data-effort={effort} data-host={hostId ?? ""} data-org={cloudOrgId ?? ""} data-view={agentSwitch.harnessView}>
+			{agentSwitch.agents.map((agent) => (
+				<button key={agent.id} type="button" aria-disabled={agent.unavailable ? true : undefined} onClick={() => agent.unavailable || agentSwitch.onPendingChange({ harness: agent.id, model: `${agent.id}-model`, effort: "high" })}>
+					{agent.unavailable ? `${agent.label} · ${agent.unavailable}` : agent.label}
+				</button>
+			))}
+			<button type="button" onClick={() => onEffortChange("low")}>Low effort</button>
+		</div>
+	),
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
@@ -122,6 +143,10 @@ describe("NewOrchestratorOnboarding", () => {
 		state.authorizationRequired = false;
 		state.anotherAccountWorks = false;
 		state.remote = [];
+		state.agents = {};
+		state.settings = {};
+		state.connections = undefined;
+		state.permissionModes = undefined;
 		publishSavedRemoteHosts([]);
 		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
 		create.mockResolvedValue("orchestrator-3");
@@ -481,6 +506,83 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Box B");
 		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	const readyAgent = (id: string, label: string) => ({ id, label, installation: { state: "installed", freshness: "fresh" }, authentication: { state: "authorized", freshness: "fresh" }, effectiveReadiness: "ready", usageCount: 0 });
+	const signedOutAgent = (id: string, label: string) => ({ ...readyAgent(id, label), authentication: { state: "unauthorized", freshness: "fresh" }, effectiveReadiness: "not_ready" });
+	const picker = () => screen.getByRole("group", { name: "Agent picker" });
+
+	it("offers this computer's ready agents beside the machine choice, starts on the Settings default, and makes it on the one picked", async () => {
+		state.agents.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex"), signedOutAgent("cursor", "Cursor"), readyAgent("pi", "Pi"), readyAgent("gemini", "Gemini")];
+		state.settings.local = { chatHarnesses: ["claude-code", "codex", "cursor", "pi", "gemini"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "medium" } };
+		state.permissionModes = { modes: new Map([["claude-code", ["default", "auto"]], ["codex", ["auto"]], ["pi", ["bypass-permissions"]]]), unavailable: new Map([["gemini", "no adapter"]]) };
+		renderOnboarding();
+		await next();
+		await next();
+		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).parentElement).toBe(picker().parentElement?.parentElement);
+		expect(picker()).toHaveAttribute("data-agent", "codex");
+		expect(picker()).toHaveAttribute("data-model", "gpt-5.5");
+		expect(picker()).toHaveAttribute("data-view", "local");
+		expect(within(picker()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Claude Code", "Codex", "Gemini · Chat not set up", "Pi · Can't run an orchestrator", "Cursor · Not signed in", "Low effort"]);
+		await userEvent.click(within(picker()).getByRole("button", { name: "Claude Code" }));
+		await userEvent.click(within(picker()).getByRole("button", { name: "Low effort" }));
+		expect(picker()).toHaveAttribute("data-agent", "claude-code");
+		await next();
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
+	});
+
+	it("lists the agents of the machine picked, keeps each machine's pick, and makes it there with that agent", async () => {
+		boxes();
+		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		state.agents["box-b"] = [readyAgent("codex", "Codex"), readyAgent("opencode", "OpenCode")];
+		renderOnboarding();
+		await next();
+		await next();
+		expect(picker()).toHaveAttribute("data-agent", "claude-code");
+		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
+		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
+		expect(picker()).toHaveAttribute("data-agent", "codex");
+		expect(picker()).toHaveAttribute("data-host", "box-b");
+		expect(within(picker()).queryByRole("button", { name: "Claude Code" })).toBeNull();
+		await userEvent.click(within(picker()).getByRole("button", { name: "OpenCode" }));
+		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
+		await userEvent.click(screen.getByRole("option", { name: "This computer" }));
+		expect(picker()).toHaveAttribute("data-agent", "claude-code");
+		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
+		await userEvent.click(screen.getByRole("option", { name: "Box B" }));
+		expect(picker()).toHaveAttribute("data-agent", "opencode");
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(machine).toHaveBeenCalledWith("create", "box-b");
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "opencode", model: "opencode-model", mode: "", effort: "high" } }));
+	});
+
+	it("offers the agents connected in Cloud, marks the others to connect, and makes it in Cloud on the one picked", async () => {
+		state.features = ["orchestrators"];
+		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		state.connections = [{ provider: "codex", label: "default", validationState: "valid" }];
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(picker()).toHaveAttribute("data-agent", "codex");
+		expect(picker()).toHaveAttribute("data-org", "org-1");
+		expect(picker()).toHaveAttribute("data-view", "cloud");
+		expect(within(picker()).getByRole("button", { name: "Claude Code · Not connected" })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.click(within(picker()).getByRole("button", { name: "Low effort" }));
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(createCloud).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "codex", model: "", mode: "", effort: "low" } }));
+		expect(create).not.toHaveBeenCalled();
+	});
+
+	it("opens Agents settings in place of the picker when no agent is ready here", async () => {
+		state.agents.local = [signedOutAgent("claude-code", "Claude Code")];
+		renderOnboarding();
+		await next();
+		await next();
+		expect(screen.queryByRole("group", { name: "Agent picker" })).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+		useUiStore.getState().closeSettings();
 	});
 
 	it("opens over the page from the store, and ✕ closes it without making one", async () => {

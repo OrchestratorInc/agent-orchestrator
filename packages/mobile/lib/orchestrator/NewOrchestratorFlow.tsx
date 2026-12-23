@@ -2,10 +2,19 @@
 // what it works toward, then meeting it (name, look, objective), then where its
 // agents work. Nothing is made until Create. Then the phone waits for its chat
 // and opens it, where it says hello.
+import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, setOrchestratorIdentity } from "../api";
+import { agentErrorCopy } from "../agentError";
+import { AgentLogo } from "../AgentLogo";
+import { chatAgents, defaultAgentChoice, orchestratorAgents, rankAgents, type AgentDefault, type RankedAgent } from "../agentPicker";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getProjects, getSettings, setOrchestratorIdentity, type AgentModelCatalog } from "../api";
+import { EffortSliderGauge, EffortSliderHost } from "../effort-slider-host";
+import { effortLabel, spawnEffortChoices, spawnEffortToSend } from "../modelEffort";
+import { agentSheetRoute, modelSheetRoute } from "../sheetResult";
+import { spawnModelLabel } from "../spawnModel";
+import { useEffortSliderSwitch } from "../useEffortSlider";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -15,7 +24,7 @@ import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { gutter, radius, space, type } from "../tokens";
+import { gutter, iconSize, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import { waitForOrchestratorChat } from "./ensureChat";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
@@ -35,8 +44,9 @@ async function findCreated(config: ServerConfig, lost: LostCreate): Promise<stri
 		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
 }
 
-export function NewOrchestratorFlow({ config, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
+export function NewOrchestratorFlow({ config, hostId, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
 	config: ServerConfig;
+	hostId: string;
 	/** The machine answers now. What was entered waits for it otherwise. */
 	connected: boolean;
 	machineName: string;
@@ -68,6 +78,66 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	const tooLong = objectiveTooLong(objectiveText);
 	// The name a lost Create may have taken is its own.
 	const nameTaken = trimmedName !== lost?.name && taken.some((item) => item.trim().toLowerCase() === trimmedName.toLowerCase());
+
+	const router = useRouter();
+	const [agents, setAgents] = useState<RankedAgent[]>();
+	const [agentsError, setAgentsError] = useState<string>();
+	const [run, setRun] = useState<AgentDefault | null>();
+	useEffect(() => {
+		if (agents || !connected) return;
+		let cancelled = false;
+		setAgentsError(undefined);
+		Promise.all([getAgents(config), getSettings(config)])
+			.then(async ([catalog, settings]) => {
+				const chat = chatAgents(rankAgents(catalog), settings.chatHarnesses);
+				const ready = chat.filter((agent) => agent.selectable).map((agent) => agent.id);
+				const modes = ready.length ? await getChatPermissionModes(config, ready).catch(() => new Map<string, string[]>()) : new Map<string, string[]>();
+				if (cancelled) return;
+				const offered = orchestratorAgents(chat, modes, settings.harnessPermissions);
+				setAgents(offered);
+				setRun((current) => current === undefined ? defaultAgentChoice(offered, settings.standaloneDefault) : current);
+			})
+			.catch((cause) => { if (!cancelled) setAgentsError(agentErrorCopy(cause)); });
+		return () => { cancelled = true; };
+	}, [agents, config, connected]);
+	const runAgent = run?.agent;
+	const [modelCatalog, setModelCatalog] = useState<{ agent: string; catalog: AgentModelCatalog }>();
+	useEffect(() => {
+		if (!runAgent || !connected) return;
+		let cancelled = false;
+		const polling = new AbortController();
+		getAgentModels(config, runAgent, undefined, polling.signal)
+			.then((catalog) => { if (!cancelled) setModelCatalog({ agent: runAgent, catalog }); })
+			.catch(() => {});
+		return () => { cancelled = true; polling.abort(); };
+	}, [config, connected, runAgent]);
+	const catalog = modelCatalog?.agent === runAgent ? modelCatalog?.catalog : undefined;
+	const runModel = run?.model ?? "";
+	const runningModel = runModel ? catalog?.models.find((item) => item.id === runModel) : catalog?.models.find((item) => item.isDefault);
+	const effortChoices = useMemo(() => spawnEffortChoices(runningModel, run?.effort), [run?.effort, runningModel]);
+	const effortToSend = catalog ? spawnEffortToSend(effortChoices, run?.effort, runningModel, false) : run?.effort;
+	const effortSlider = useEffortSliderSwitch();
+	useEffect(() => effortSlider.setBottom(space.xl), [effortSlider]);
+	const chooseAgent = () => router.push(agentSheetRoute({
+		selected: runAgent ?? "",
+		allowed: (agents ?? []).map((agent) => agent.id),
+		mode: "chat",
+		hostId,
+		onSelect: (id) => setRun((current) => (current?.agent === id ? current : { agent: id })),
+	}));
+	const chooseModel = () => { if (runAgent) router.push(modelSheetRoute({
+		agentId: runAgent,
+		projectId: "",
+		selected: runModel,
+		hostId,
+		onSelect: (id) => setRun((current) => (!current || (current.model ?? "") === id ? current : { agent: current.agent, ...(id ? { model: id } : {}) })),
+	})); };
+	const chooseEffort = (level: string) => setRun((current) => current && { ...current, effort: level });
+	const orchestratorAgent = run ? {
+		id: run.agent,
+		...(runModel ? (catalog?.selectionMode === "mode" ? { mode: runModel } : { model: runModel }) : {}),
+		...(effortToSend ? { effort: effortToSend } : {}),
+	} : undefined;
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const start = startingIdentity(picked, taken, usedLooks);
@@ -114,7 +184,7 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 				}
 				if (!projectId) {
 					try {
-						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });
+						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}), ...(orchestratorAgent ? { agent: orchestratorAgent } : {}) });
 					} catch (cause) {
 						const refused = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
 						setLost(refused ? undefined : { ...wanted, known: new Set(projects.map((project) => project.id)) });
@@ -150,17 +220,35 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	}
 
 	if (step === "objective") {
+		const agentLabel = agents?.find((agent) => agent.id === runAgent)?.label ?? runAgent;
+		const modelLabel = runModel ? spawnModelLabel(runAgent ?? "", catalog?.models ?? [], runModel) : "Default model";
+		const shownEffort = effortChoices.find((choice) => choice.selected)?.value;
 		return (
-			<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
-				<Text style={styles.heading}>What should it work toward?</Text>
-				{places ?? <Text style={styles.machine}>{`On ${machineName}`}</Text>}
-				<View style={styles.list}>
-					<ObjectiveRow title="Start from scratch" subtitle="Write your own objective" onPress={() => pickObjective(undefined)} styles={styles} testID="objective-scratch" />
-					{ORCHESTRATOR_OBJECTIVES.map((item) => (
-						<ObjectiveRow key={item.id} title={item.title} subtitle={item.subtitle} look={botLookToken(item.color, item.character)} onPress={() => pickObjective(item)} styles={styles} testID={`objective-${item.id}`} />
-					))}
-				</View>
-			</ScrollView>
+			<View style={styles.screen}>
+				<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
+					<Text style={styles.heading}>What should it work toward?</Text>
+					{places ?? <Text style={styles.machine}>{`On ${machineName}`}</Text>}
+					<View style={styles.list}>
+						<SettingRow title="Agent" value={agents === undefined && !agentsError ? "Loading…" : agentLabel ?? "Choose an agent"} mark={runAgent ? <AgentLogo harness={runAgent} size={iconSize.lg} /> : undefined} onPress={chooseAgent} disabled={!agents} styles={styles} testID="orchestrator-agent" />
+						{runAgent ? <SettingRow title={catalog?.selectionMode === "mode" ? "Mode" : "Model"} value={modelLabel} onPress={chooseModel} disabled={!connected} styles={styles} testID="orchestrator-model" /> : null}
+						{runAgent && effortChoices.length ? (
+							<View style={styles.row}>
+								<Text style={[styles.rowTitle, styles.rowText]}>Effort</Text>
+								<Text style={styles.rowValue} numberOfLines={1}>{shownEffort ? effortLabel(shownEffort) : ""}</Text>
+								<EffortSliderGauge slider={effortSlider} choices={effortChoices} disabled={!connected} testID="orchestrator-effort" />
+							</View>
+						) : null}
+						{agentsError ? <Text accessibilityRole="alert" style={styles.error}>{agentsError}</Text> : null}
+					</View>
+					<View style={styles.list}>
+						<ObjectiveRow title="Start from scratch" subtitle="Write your own objective" onPress={() => pickObjective(undefined)} styles={styles} testID="objective-scratch" />
+						{ORCHESTRATOR_OBJECTIVES.map((item) => (
+							<ObjectiveRow key={item.id} title={item.title} subtitle={item.subtitle} look={botLookToken(item.color, item.character)} onPress={() => pickObjective(item)} styles={styles} testID={`objective-${item.id}`} />
+						))}
+					</View>
+				</ScrollView>
+				<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={false} onChoose={chooseEffort} />
+			</View>
 		);
 	}
 
@@ -247,6 +335,16 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	);
 }
 
+function SettingRow({ title, value, mark, onPress, disabled, styles, testID }: { title: string; value: string; mark?: ReactNode; onPress(): void; disabled: boolean; styles: ReturnType<typeof makeStyles>; testID: string }) {
+	return (
+		<Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}: ${value}`} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowOn]}>
+			<Text style={[styles.rowTitle, styles.rowText]}>{title}</Text>
+			{mark}
+			<Text style={styles.rowValue} numberOfLines={1}>{value}</Text>
+		</Pressable>
+	);
+}
+
 function ObjectiveRow({ title, subtitle, look, onPress, styles, testID }: { title: string; subtitle: string; look?: string; onPress(): void; styles: ReturnType<typeof makeStyles>; testID: string }) {
 	return (
 		<Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}. ${subtitle}`} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowOn]}>
@@ -273,6 +371,7 @@ const makeStyles = (t: Theme) =>
 		scratch: { color: t.textSecondary, fontSize: 18 },
 		rowText: { flex: 1, minWidth: 0 },
 		rowTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
+		rowValue: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
 		rowSubtitle: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		check: { width: 22, height: 22, borderRadius: radius.pill, borderWidth: 2, borderColor: t.borderStrong },
 		checkOn: { backgroundColor: t.textPrimary, borderColor: t.textPrimary },

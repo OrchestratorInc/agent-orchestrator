@@ -6,7 +6,7 @@ import { rankAgents } from "../../lib/agentPicker";
 import { getAgents, refreshAgents } from "../../lib/api";
 import { haptics } from "../../lib/haptics";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { useAppSelector, useAppSnapshot } from "../../lib/store";
+import { hostConfig, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { backOr } from "../../lib/backNavigation";
 
 // The agent picker, as a native form sheet.
@@ -17,9 +17,9 @@ import { backOr } from "../../lib/backNavigation";
 // only to label the trigger row and seed the default.
 export default function AgentSheetRoute() {
 	const router = useRouter();
-	const config = useAppSelector((state) => state.config);
+	const { resultKey, selected, allowed, mode, hostId } = useLocalSearchParams<{ resultKey?: string; selected?: string; allowed?: string; mode?: string; hostId?: string }>();
+	const config = useAppSelector((state) => hostConfig(state, hostId));
 	const getAppState = useAppSnapshot();
-	const { resultKey, selected, allowed, mode } = useLocalSearchParams<{ resultKey?: string; selected?: string; allowed?: string; mode?: string }>();
 
 	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof getAgents>> | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -28,7 +28,7 @@ export default function AgentSheetRoute() {
 	useEffect(() => () => releaseSheetResult(resultKey), [resultKey]);
 
 	useEffect(() => {
-		if (!config || getAppState().config !== config) return;
+		if (!config || hostConfig(getAppState(), hostId) !== config) return;
 		let cancelled = false;
 		getAgents(config)
 			.then((c) => {
@@ -42,7 +42,7 @@ export default function AgentSheetRoute() {
 		return () => {
 			cancelled = true;
 		};
-	}, [config, getAppState]);
+	}, [config, getAppState, hostId]);
 
 	async function onRefresh() {
 		if (!config || refreshing) return;

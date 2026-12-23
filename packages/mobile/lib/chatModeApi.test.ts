@@ -164,6 +164,16 @@ describe("mobile Chat API boundaries", () => {
 		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
 	});
 
+	it("creates an orchestrator that runs the chosen agent, sending only the settings it names", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ project: { id: "p-9" } }, 201))
+			.mockResolvedValueOnce(response({ project: { id: "p-10" } }, 201));
+		await createOrchestratorProject(cfg, { name: "Ops", color: "blue.conductor", agent: { id: "codex", model: "gpt-5.5", effort: "high" } });
+		await createOrchestratorProject(cfg, { name: "Amp", color: "blue.conductor", agent: { id: "amp", mode: "smart", model: "", effort: "" } });
+		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)).config.orchestrator);
+		expect(bodies).toEqual([{ agent: "codex", agentConfig: { model: "gpt-5.5", effort: "high" } }, { agent: "amp", agentConfig: { mode: "smart" } }]);
+	});
+
 	it("treats a repo already in the project as added", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
 		await expect(addProjectRepo(cfg, "p-9", "/repos/app")).resolves.toBeUndefined();
@@ -716,9 +726,9 @@ describe("mobile Chat API boundaries", () => {
 
 	it("uses daemon-advertised Chat harnesses and preserves workspace truncation", async () => {
 		vi.mocked(fetch)
-			.mockResolvedValueOnce(response({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", 42] }))
+			.mockResolvedValueOnce(response({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", 42], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "" } }))
 			.mockResolvedValueOnce(response({ files: [{ path: "src/app.ts", status: "modified" }, { path: "old.ts", status: "deleted" }], truncated: true }));
-		expect(await getSettings(cfg)).toEqual({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code"] });
+		expect(await getSettings(cfg)).toEqual({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code"], standaloneDefault: { agent: "codex", model: "gpt-5.5" } });
 		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["src/app.ts"], truncated: true });
 	});
 

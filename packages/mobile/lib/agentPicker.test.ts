@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availabilityOf, defaultAgent, isSelectable, rankAgents, statusLabel } from "./agentPicker";
+import { availabilityOf, chatAgents, defaultAgent, defaultAgentChoice, isSelectable, orchestratorAgents, rankAgents, statusLabel } from "./agentPicker";
 import type { AgentCatalog, AgentInfo } from "./api";
 
 const agent = (id: string, label = id): AgentInfo => ({ id, label });
@@ -137,5 +137,39 @@ describe("defaultAgent", () => {
 	it("preselects nothing when no agent is usable", () => {
 		const c = catalog({ supported: [agent("goose"), agent("aider")] });
 		expect(defaultAgent(rankAgents(c))).toBeNull();
+	});
+});
+
+describe("defaultAgentChoice", () => {
+	const c = catalog({
+		supported: [agent("claude-code"), agent("codex"), agent("aider")],
+		installed: [{ id: "claude-code", label: "Claude Code", authStatus: "unauthorized" }, agent("codex"), agent("aider")],
+		authorized: [agent("codex"), agent("aider")],
+	});
+	const chat = chatAgents(rankAgents(c), ["claude-code", "codex"]);
+
+	it("offers only the machine's Chat agents", () => {
+		expect(chat.map((item) => item.id)).toEqual(["codex", "claude-code"]);
+	});
+
+	it("starts from the machine's Settings default, with its model and effort, when it is ready", () => {
+		expect(defaultAgentChoice(chat, { agent: "codex", model: "gpt-5.5", effort: "high" })).toEqual({ agent: "codex", model: "gpt-5.5", effort: "high" });
+	});
+
+	it("falls back to the best ready agent when the default needs sign-in or has no Chat", () => {
+		expect(defaultAgentChoice(chat, { agent: "claude-code", model: "opus" })).toEqual({ agent: "codex" });
+		expect(defaultAgentChoice(chat, { agent: "aider" })).toEqual({ agent: "codex" });
+		expect(defaultAgentChoice(chat)).toEqual({ agent: "codex" });
+	});
+
+	it("leaves out an agent whose Chat cannot start in its default permission mode", () => {
+		const modes = new Map([["codex", ["bypass-permissions"]]]);
+		expect(orchestratorAgents(chat, modes).map((item) => item.id)).toEqual(["claude-code"]);
+		expect(orchestratorAgents(chat, modes, { codex: "bypass-permissions" }).map((item) => item.id)).toEqual(["codex", "claude-code"]);
+		expect(orchestratorAgents(chat, new Map()).map((item) => item.id)).toEqual(["codex", "claude-code"]);
+	});
+
+	it("chooses nothing when no agent is ready", () => {
+		expect(defaultAgentChoice(chatAgents(rankAgents(catalog({ supported: [agent("codex")] })), []))).toBeNull();
 	});
 });

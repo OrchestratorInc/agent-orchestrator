@@ -1418,6 +1418,10 @@ export type AOSettings = {
 	orchestratorMode?: OrchestratorMode;
 	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
 	orchestratorNotifications?: OrchestratorNotifications;
+	/** The agent, model and effort Settings names as the machine's default; undefined where none is set. */
+	standaloneDefault?: { agent: string; model?: string; effort?: string };
+	/** Each agent's default permission mode from Settings, where one is set. */
+	harnessPermissions?: Record<string, string>;
 };
 
 export type OrchestratorNotifications = { needsYou: boolean; routines: boolean };
@@ -1430,7 +1434,21 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
 		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
 		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
+		standaloneDefault: parseStandaloneDefault(data?.standaloneDefault),
+		harnessPermissions: parseHarnessPermissions(data?.harnessDefaults),
 	};
+}
+
+function parseHarnessPermissions(value: unknown): Record<string, string> | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const entries = Object.entries(value as Record<string, { permissions?: unknown } | null>).flatMap(([agent, entry]) => (typeof entry?.permissions === "string" && entry.permissions ? [[agent, entry.permissions] as const] : []));
+	return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function parseStandaloneDefault(value: unknown): AOSettings["standaloneDefault"] {
+	const raw = value as { agent?: unknown; model?: unknown; effort?: unknown } | null | undefined;
+	if (typeof raw?.agent !== "string" || !raw.agent) return undefined;
+	return { agent: raw.agent, ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}), ...(typeof raw.effort === "string" && raw.effort ? { effort: raw.effort } : {}) };
 }
 
 function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {
@@ -2265,8 +2283,8 @@ export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: strin
 	return parseEnsureChat(await res.json());
 }
 
-/** What a new orchestrator is made with: its name, look token ("violet.listener") and objective. */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+/** What a new orchestrator is made with: its name, look token ("violet.listener"), objective and the agent it runs. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: { id: string; model?: string; mode?: string; effort?: string } };
 
 /**
  * Creates a V2 orchestrator on a machine: a project in a folder Orchestrator
@@ -2275,13 +2293,15 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
 	const name = input.name.trim();
 	const objective = input.objective?.trim();
+	const agent = input.agent;
+	const orchestrator = agent ? { agent: agent.id, agentConfig: { ...(agent.model ? { model: agent.model } : {}), ...(agent.mode ? { mode: agent.mode } : {}), ...(agent.effort ? { effort: agent.effort } : {}) } } : undefined;
 	const res = await setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
 			path: "",
 			name,
 			repos: [],
-			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) }, ...(orchestrator ? { orchestrator } : {}) },
 		}),
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };

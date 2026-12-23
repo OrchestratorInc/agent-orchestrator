@@ -636,6 +636,8 @@
 	"agentSwitch.agents": "代理",
 	"agentSwitch.notInstalled": "未安装",
 	"agentSwitch.notSignedIn": "未登录",
+	"agentSwitch.notConnected": "未连接",
+	"agentSwitch.orchestratorUnsupported": "无法运行编排器",
 	"agentSwitch.chatUnavailable": "未设置聊天",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "模型",

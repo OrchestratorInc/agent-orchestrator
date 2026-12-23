@@ -62,11 +62,11 @@ import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
+	composerAgentChoices,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
 	isReadyAgent,
 	unknownAgentReadiness,
-	type AgentInfo,
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
@@ -1823,33 +1823,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setAutoCompactWindow(undefined);
 	};
 
-	// The agents the new chat page's picker offers, ranked as in New Task. Locally only
-	// installed agents whose sign-in is known to be usable: an "Auth unknown" agent may
-	// not start, so it stays in Harness settings. A remote host's readiness can be
-	// unknown without anything being wrong, so there definite failures alone are left out.
-	// The chat agents, and any installed agent that is not signed in, are still offered
-	// dimmed with the reason, so the picker opens their setup instead of hiding them.
-	const agentChoices = useMemo((): Array<{ id: string; label: string; unavailable?: string }> => {
-		const agents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-		const ranked = buildRankedAgentOptions({
-			agents,
-			priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-			fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
-		});
-		if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
-		const runs = hostId ? isLaunchableAgent : startsLocally;
-		const chatAgents = chatSwitchTargets(settings?.chatHarnesses);
-		const offeredForSetup = (agent: AgentInfo) => !isCloudProject
-			&& (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
-		return ranked.flatMap((agent) => {
-			if (runs(agent)) return [{ id: agent.id, label: agent.label }];
-			if (!offeredForSetup(agent)) return [];
-			const unavailable = agent.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
-				: agent.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
-				: t("agentSelector.needsSetup");
-			return [{ id: agent.id, label: agent.label, unavailable }];
-		});
-	}, [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, settings?.chatHarnesses, t]);
+	// The agents the new chat page's picker offers, ranked as in New Task.
+	const agentChoices = useMemo(() => composerAgentChoices({
+		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
+		cloud: isCloudProject,
+		hostId,
+		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
+		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
+		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
@@ -2178,10 +2160,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 }
 
-/** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
-function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
-}
 
 /** The picks a composer had for one project, parked while it shows a project of the other kind (local or Cloud). */
 type ParkedComposerPicks = {
