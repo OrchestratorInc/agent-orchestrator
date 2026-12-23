@@ -417,6 +417,35 @@ func TestIdleOrchestratorIsStartedAfterARestart(t *testing.T) {
 	}
 }
 
+func TestARestartIsPendingUntilTheAgentIsBack(t *testing.T) {
+	for name, rec := range map[string]domain.SessionRecord{
+		"idle orchestrator":  {Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}},
+		"interrupted worker": {Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityActive}},
+	} {
+		m, st, _ := crashedResumeManager(t, func(stopped *domain.SessionRecord) {
+			stopped.Kind, stopped.Activity = rec.Kind, domain.Activity{State: rec.Activity.State, LastActivityAt: time.Now().Add(-time.Hour)}
+		})
+		if m.RestartPending("mer-1") {
+			t.Errorf("%s: pending before anything stopped it", name)
+		}
+		if err := m.NoteInterruptedWork(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agentsFoundGone(st)
+		if !m.RestartPending("mer-1") || m.RestartPending("mer-2") {
+			t.Errorf("%s: pending %v, another session %v", name, m.RestartPending("mer-1"), m.RestartPending("mer-2"))
+		}
+		for range 2 {
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if m.RestartPending("mer-1") {
+			t.Errorf("%s: still pending once it is back", name)
+		}
+	}
+}
+
 // A clean quit records the orchestrators it stops the same way, and not one a
 // person had stopped.
 func TestStopAgentsForQuitMarksRunningOrchestratorsToStart(t *testing.T) {

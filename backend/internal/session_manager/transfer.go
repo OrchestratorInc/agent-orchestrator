@@ -1018,9 +1018,13 @@ func (m *Manager) ProjectOrchestrator(ctx context.Context, project domain.Projec
 }
 
 // tellOrchestratorAboutArrival lets the project's live orchestrator know that a
-// worker it did not spawn now runs here. Delivery waits for the orchestrator,
+// worker it did not spawn now runs here, unless that one keeps reporting to
+// t.Parent in another place. Delivery waits for the orchestrator,
 // so it runs after the receive has answered.
 func (m *Manager) tellOrchestratorAboutArrival(ctx context.Context, rec domain.SessionRecord, t domain.SessionTransfer) {
+	if t.Parent != nil {
+		return
+	}
 	orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID)
 	if err != nil || !ok || orchestrator == rec.ID {
 		return

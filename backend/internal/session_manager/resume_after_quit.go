@@ -322,6 +322,20 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	}
 }
 
+// RestartPending reports whether the sweep still brings back the session's
+// agent, which the last quit or crash stopped.
+func (m *Manager) RestartPending(id domain.SessionID) bool {
+	for _, path := range []string{m.resumeAfterQuitPath(id), m.startAfterRestartPath(id)} {
+		if path == "" {
+			continue
+		}
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // startOrchestratorsAfterRestart starts each orchestrator the daemon's last
 // run left running and finds stopped now, so coordination resumes on its own.
 // It is not asked anything: it was not mid-turn, or the interrupted-turn

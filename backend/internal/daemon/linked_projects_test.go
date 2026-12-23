@@ -93,11 +93,16 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 	}
 }
 
-type placeSenderFunc func() error
-
-func (f placeSenderFunc) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
-	return f()
+type placeSender struct {
+	err      error
+	restarts bool
 }
+
+func (s placeSender) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+	return s.err
+}
+
+func (s placeSender) RestartPending(domain.SessionID) bool { return s.restarts }
 
 func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 	unknown := errors.New("write to the terminal: broken pipe")
@@ -120,7 +125,7 @@ func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 		if err != nil {
 			sent = errors.Errorf("send web-1: %w", err)
 		}
-		got := deliverPlaceMessage(placeSenderFunc(func() error { return sent }))(context.Background(), "web-1", "hi", "m1")
+		got := deliverPlaceMessage(placeSender{err: sent})(context.Background(), "web-1", "hi", "m1")
 		if !errors.Is(got, want) || (got == nil) != (want == nil) {
 			t.Errorf("%v: %v, want %v", err, got, want)
 		}
@@ -128,6 +133,19 @@ func TestDeliverPlaceMessageSaysWhenTheSessionGotNothing(t *testing.T) {
 			if errors.Is(got, meaning) != errors.Is(want, meaning) {
 				t.Errorf("%v also means %v", err, meaning)
 			}
+		}
+	}
+}
+
+func TestAMessageWaitsForAnAgentThatAORestarts(t *testing.T) {
+	for sent, want := range map[error]error{
+		sessionmanager.ErrAgentExited: linkedproject.ErrNotYet,
+		chatsvc.ErrNoController:       linkedproject.ErrNotYet,
+		sessionmanager.ErrTerminated:  linkedproject.ErrSessionEnded,
+	} {
+		got := deliverPlaceMessage(placeSender{err: sent, restarts: true})(context.Background(), "web-1", "hi", "m1")
+		if !errors.Is(got, want) || errors.Is(got, linkedproject.ErrAgentExited) {
+			t.Errorf("%v: %v, want %v", sent, got, want)
 		}
 	}
 }

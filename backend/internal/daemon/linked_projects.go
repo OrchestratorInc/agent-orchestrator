@@ -121,15 +121,20 @@ func cloudRefusal(status int, code, message string) error {
 
 type placeMessageSender interface {
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
+	RestartPending(id domain.SessionID) bool
 }
 
 // deliverPlaceMessage gives a session a message from another place under an id,
 // so that the same message never starts two turns.
 func deliverPlaceMessage(sessions placeMessageSender) func(context.Context, domain.SessionID, string, string) error {
 	return func(ctx context.Context, id domain.SessionID, text, messageID string) error {
+		restarts := sessions.RestartPending(id)
 		err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
 		for _, before := range placeMessageRefusals {
 			if errors.Is(err, before.err) {
+				if restarts && before.means == linkedproject.ErrAgentExited {
+					return errors.Join(linkedproject.ErrNotYet, err)
+				}
 				return errors.Join(before.means, err)
 			}
 		}

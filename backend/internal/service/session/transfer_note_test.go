@@ -157,7 +157,7 @@ type linkedMoves struct {
 	from string
 }
 
-var parentOnA = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}
+var parentOnA, endedOnA = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}, &domain.SessionRef{Place: "h_a", SessionID: "web-0"}
 
 func (*linkedMoves) ParentForMove(context.Context, domain.SessionID) (*domain.SessionRef, error) {
 	return parentOnA, nil
@@ -174,7 +174,7 @@ func (l *linkedMoves) MovedFromCloud(_ context.Context, rec domain.SessionRecord
 }
 
 func (*linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
-	if parent == nil {
+	if parent == nil || parent == endedOnA {
 		return nil, nil
 	}
 	return &domain.RemoteSession{SessionCard: domain.SessionCard{ID: parent.SessionID, Place: parent.Place}, PlaceName: "MacBook A"}, nil
@@ -184,10 +184,11 @@ func (*linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent
 type promptCommander struct {
 	*receivingCommander
 	prompt string
+	parent *domain.SessionRef
 }
 
 func (c *promptCommander) ReceiveTransfer(ctx context.Context, project domain.ProjectID, t domain.SessionTransfer, prompt string) (domain.SessionRecord, error) {
-	c.prompt = prompt
+	c.prompt, c.parent = prompt, t.Parent
 	return c.receivingCommander.ReceiveTransfer(ctx, project, t, prompt)
 }
 
@@ -211,17 +212,19 @@ func TestAMoveKeepsWhoTheWorkerReportsTo(t *testing.T) {
 		parent    *domain.SessionRef
 		kind      domain.SessionKind
 		says, not string
+		stays     *domain.SessionRef
 	}{
-		{"linked", parentOnA, domain.KindWorker, still, now},
-		{"from an app that sends no parent", nil, domain.KindWorker, now, still},
-		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still},
+		{"linked", parentOnA, domain.KindWorker, still, now, parentOnA},
+		{"linked, but nothing runs there", endedOnA, domain.KindWorker, now, still, nil},
+		{"from an app that sends no parent", nil, domain.KindWorker, now, still, nil},
+		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still, nil},
 	} {
 		transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Kind: tt.kind, Branch: "feat/x", Parent: tt.parent}
 		if _, _, _, err := svc.ReceiveTransfer(ctx, "mer", transfer); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || links.kept[rec.ID] != tt.parent {
-			t.Errorf("%s: kept %+v, told:\n%s", tt.name, links.kept, fc.prompt)
+		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || links.kept[rec.ID] != tt.parent || fc.parent != tt.stays {
+			t.Errorf("%s: kept %+v, received with parent %+v, told:\n%s", tt.name, links.kept, fc.parent, fc.prompt)
 		}
 	}
 }

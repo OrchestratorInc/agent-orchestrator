@@ -180,16 +180,19 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		unlock = s.lockOrchestratorProject(projectID)
 	}
 	prompt := transferResumeNote(t, orchestrator)
+	arriving := t
+	arriving.Parent = nil
 	if s.moveParents != nil && t.Kind != domain.KindOrchestrator {
 		kept, err := s.moveParents.OrchestratorOf(ctx, projectID, t.Parent)
 		if err != nil {
 			return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 		}
 		if kept != nil {
+			arriving.Parent = t.Parent
 			prompt = workerResumeNote(t, fmt.Sprintf("You still report to the orchestrator %s, which runs %s; `ao report` and `ao send` reach it from here.", kept.ID, kept.Where()))
 		}
 	}
-	rec, err := tc.ReceiveTransfer(ctx, projectID, t, prompt)
+	rec, err := tc.ReceiveTransfer(ctx, projectID, arriving, prompt)
 	unlock()
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
