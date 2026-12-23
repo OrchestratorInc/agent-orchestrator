@@ -1414,6 +1414,53 @@ func TestResolveClaudeFamilyAliasUsesNewestModelEfforts(t *testing.T) {
 	}
 }
 
+func TestResolveAgentConfigAllowsUnreportedEffortsOnEndpointCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		harness        domain.AgentHarness
+		source         string
+		customEndpoint bool
+		effort         string
+		wantErr        bool
+	}{
+		{"codex configured", domain.HarnessCodex, "configured", true, "medium", false},
+		{"codex provider endpoint", domain.HarnessCodex, "provider", true, "medium", false},
+		{"claude configured valid", domain.HarnessClaudeCode, "configured", true, "medium", false},
+		{"claude configured invalid", domain.HarnessClaudeCode, "configured", true, "turbo", true},
+		{"non-endpoint provider empty efforts", domain.HarnessCodex, "provider", false, "medium", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{modelCatalog: tuningCatalog{
+				catalog: ports.AgentModelCatalog{
+					AgentID:        string(tc.harness),
+					Source:         tc.source,
+					CustomEndpoint: tc.customEndpoint,
+					Models:         []ports.AgentModelInfo{{ID: "glm-5", Label: "glm-5", IsDefault: true}},
+				},
+			}}
+			resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+				ProjectID:      "p",
+				Kind:           domain.KindWorker,
+				Harness:        tc.harness,
+				AgentConfig:    ports.AgentConfig{Model: "glm-5", Effort: tc.effort},
+				EffortOverride: true,
+			}, domain.ProjectConfig{})
+			if tc.wantErr {
+				if !errors.Is(err, ports.ErrUnsupportedEffort) {
+					t.Fatalf("err = %v, want ErrUnsupportedEffort", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resolved.Effort != tc.effort {
+				t.Fatalf("resolved.Effort = %q, want %q", resolved.Effort, tc.effort)
+			}
+		})
+	}
+}
+
 // A Setup step runs with the time limit its first line sets, which never
 // reaches the shell, and a step over it fails saying so.
 func TestRunPostCreateUsesEachStepsTimeLimit(t *testing.T) {

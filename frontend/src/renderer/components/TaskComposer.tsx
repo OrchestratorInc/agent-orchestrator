@@ -1041,12 +1041,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const localModelCatalog: TaskComposerModelCatalog | undefined = localCatalog
 		? {
 				allowCustom: localCatalog.allowCustom,
+				customEndpoint: localCatalog.customEndpoint,
 				customModelEntry: localCatalog.customModelEntry,
 				models: localModels,
 				refreshError: localCatalog.refreshError,
 				refreshState: localCatalog.refreshState,
 				retryAt: localCatalog.retryAt,
 				selectionMode: localCatalog.selectionMode,
+				source: localCatalog.source,
 			}
 		: undefined;
 	// No catalog default is a cloud task's: Default sends no model, so the
@@ -1243,16 +1245,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
 	);
-	const { selected: effortModel } = useModelTuning({
+	const { selected: effortModel, effortChoices, unverifiedEfforts } = useModelTuning({
 		models: cloudEffortsUnknown ? undefined : catalogModels,
 		model: selectedModel,
 		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
 		onEffortReset: resetEffortForModel,
+		catalogLoaded: !cloudEffortsUnknown && modelCatalog !== undefined,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
+		catalogCustomEndpoint: isCloudProject ? undefined : modelCatalog?.customEndpoint,
+		agentId: selectedAgent,
 	});
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
-		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
+		: effortChoices;
 	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
 		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
 	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
@@ -1297,7 +1303,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const launchApproval = usesNativePermissions ? "default" : approvalMode;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
-	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
+	const aoDefaultEffort = requiresTuiFallback || unverifiedEfforts ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
 		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
 		: resolvedEffort && resolvedEffort !== "default"
@@ -1336,10 +1342,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: aoDefaultEffort;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"
-		: !effortModel || effortModel.efforts === undefined
-			? "unknown"
-			: effortOptions.length > 0
-				? "supported"
+		: effortOptions.length > 0
+			? "supported"
+			: !effortModel || effortModel.efforts === undefined
+				? "unknown"
 				: "unsupported";
 	// What the picker says about the cloud catalog, and what it warns of: a model
 	// the catalog does not list, or no catalog to go on.
@@ -2023,6 +2029,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		},
 		showEffort,
 		chatModels,
+		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
+		customEndpointCatalog: isCloudProject ? undefined : modelCatalog?.customEndpoint,
 		approvalModes: usesChatPermissions ? chatPermissionModes ?? [] : undefined,
 		turnSettings,
 		chooseTurnSettings,
@@ -2038,7 +2046,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		catalogEndpointCatalogs: isCloudProject ? endpointCatalogs : undefined,
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} manageView={isCloudProject ? "cloud" : "local"} />,
-		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability}
+		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability} unverified={cursorChoice ? false : unverifiedEfforts} agentId={selectedAgent}
 			footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickCursorVariant({ thinking })} /> : undefined} />,
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}

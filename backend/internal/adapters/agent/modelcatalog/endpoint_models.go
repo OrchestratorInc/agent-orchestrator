@@ -52,6 +52,7 @@ func discoverCodexEndpointCatalog(ctx context.Context, request ports.AgentModelD
 		if models := endpointModelInfos(request.AgentID, model, request.Env); len(models) > 0 {
 			base.Models = models
 			base.Source = "configured"
+			base.CustomEndpoint = true
 			base.FetchedAt = time.Now().UTC()
 			return base, nil
 		}
@@ -71,6 +72,7 @@ func discoverCodexEndpointCatalog(ctx context.Context, request ports.AgentModelD
 	}
 	base.Models = applyConfiguredDefault(models, model)
 	base.Source = "provider"
+	base.CustomEndpoint = true
 	base.FetchedAt = time.Now().UTC()
 	return base, nil
 }

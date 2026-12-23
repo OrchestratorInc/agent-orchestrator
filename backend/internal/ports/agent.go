@@ -527,8 +527,9 @@ type AgentModelCatalog struct {
 	Models           []AgentModelInfo     `json:"models"`
 	CustomModelEntry CustomModelEntryMode `json:"customModelEntry" enum:"none,direct,configured"`
 	// AllowCustom is retained for compatibility and is true only for direct entry.
-	AllowCustom bool   `json:"allowCustom"`
-	Source      string `json:"source"`
+	AllowCustom    bool   `json:"allowCustom"`
+	Source         string `json:"source"`
+	CustomEndpoint bool   `json:"customEndpoint,omitempty"`
 	// Metadata describes the non-sensitive installed adapter inputs used for
 	// discovery (for example the resolved binary and adapter source kind).
 	Metadata map[string]string `json:"metadata,omitempty"`

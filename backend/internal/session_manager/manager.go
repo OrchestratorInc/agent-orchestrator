@@ -2718,9 +2718,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if resolved.Effort == "" {
 		return resolved, nil
 	}
-	if selected == nil {
-		// The saved catalog does not list the model, so the CLI owns its
-		// capabilities, including its default model when none was selected.
+	if selected == nil || (len(selected.Efforts) == 0 && (catalog.CustomEndpoint || catalog.Source == "configured")) {
+		// The saved catalog does not list the model (or is an endpoint catalog
+		// with no effort metadata for it), so the CLI owns its capabilities,
+		// including its default model when none was selected.
 		// Terminals preserve inherited effort for the CLI to validate.
 		// A level no Claude model accepts is still certain.
 		if clearUnconfirmedInheritedEffort {

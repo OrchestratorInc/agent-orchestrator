@@ -104,6 +104,9 @@ export function AgentModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
+			catalogLoaded={catalog !== undefined}
+			catalogSource={catalog?.source}
+			catalogCustomEndpoint={catalog?.customEndpoint}
 			allowCustom={catalog?.allowCustom}
 			customModelEntry={customModelEntry}
 			agentLabel={agentLabel}
