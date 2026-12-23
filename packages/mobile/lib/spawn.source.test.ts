@@ -46,6 +46,13 @@ describe("spawn page", () => {
 });
 
 describe("spawn composer", () => {
+	// A machine with no projects used to leave the picker on "Choose project"
+	// with Start disabled and nothing saying why.
+	it("starts a standalone agent where there are no projects to pick", () => {
+		expect(spawn).toContain("const noProjects = projectsKnown && projects.length === 0;");
+		expect(spawn).toContain("resolved ?? (noProjects && (!cloudSelected || cloudStandaloneOffered) ? STANDALONE_PROJECT : null)");
+	});
+
 	it("puts Standalone agent after projects with a section break", () => {
 		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
 		expect(spawn).not.toContain('label: "Standalone worker"');
@@ -172,7 +179,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);");
 	});
 });
 
@@ -337,7 +344,7 @@ describe("spawn draft", () => {
 	// A dropped Start used to stop silently: Start seemed to do nothing. It
 	// says why, sends no task, and the line goes once the form is edited.
 	describe("a Start whose draft save was dropped", () => {
-		const onSpawn = between(spawn, "const onSpawn = async () => {", "// While a request runs, the back swipe is off too");
+		const onSpawn = between(spawn, "const onSpawn = async (prompt: string) => {", "// While a request runs, the back swipe is off too");
 		const dropped = between(onSpawn, "if (saved === \"dropped\") {", "}");
 
 		it("shows the notice in the page's Start error line and sends no task", () => {
@@ -357,7 +364,7 @@ describe("spawn draft", () => {
 		it("clears the notice on every edit the user makes to the form", () => {
 			expect(spawn).toContain("const edited = <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => {\n\t\tsetError(errorAfterEdit);");
 			expect(between(spawn, "const edited = <A extends unknown[]>", "const clearModelOverride = ")).toContain("change(...args);\n\t};");
-			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={() => { void onSpawn(); }}");
+			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={(text) => { void onSpawn(text); }}");
 			for (const prop of [
 				"onSelectHost={edited(chooseHost)}",
 				"onSelectProject={edited(changeProject)}",

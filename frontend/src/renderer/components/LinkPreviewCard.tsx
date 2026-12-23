@@ -1,5 +1,5 @@
 import { BrowserIcon } from "./icons";
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { measureFaviconTone, type FaviconTone } from "../lib/favicon-tone";
 import { cn } from "../lib/utils";
@@ -75,7 +75,7 @@ function settleFavicon(src: string, result: FaviconTone | "failed") {
 	if (settledFavicons.size > MAX_SETTLED_FAVICONS) settledFavicons.delete(settledFavicons.keys().next().value as string);
 }
 
-function PreviewFavicon({ src, className }: { src: string; className: string }) {
+function PreviewFavicon({ src, className, fallback }: { src: string; className: string; fallback?: ReactNode }) {
 	const settled = settledFavicons.get(src);
 	// Pixels are only readable from a CORS load, which hosts without CORS headers
 	// reject, so the second attempt loads the icon plainly and leaves it unmeasured.
@@ -93,10 +93,10 @@ function PreviewFavicon({ src, className }: { src: string; className: string }) 
 		const timer = window.setTimeout(() => setExpired(true), FAVICON_TIMEOUT_MS);
 		return () => window.clearTimeout(timer);
 	}, [failed, tone]);
-	if (failed) return <GlobeMark className={className} />;
+	if (failed) return fallback ?? <GlobeMark className={className} />;
 	return (
 		<>
-			{tone ? null : <GlobeMark className={className} loading={!expired} />}
+			{tone ? null : fallback ?? <GlobeMark className={className} loading={!expired} />}
 			<img
 				key={corsFailed ? "plain" : "cors"}
 				src={src}
@@ -130,12 +130,14 @@ function PreviewFavicon({ src, className }: { src: string; className: string }) 
  * that arrives after that still replaces the still globe. Both fill
  * the same box, so nothing around it moves when it settles.
  */
-export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, className = "size-icon-sm shrink-0" }: {
+export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, className = "size-icon-sm shrink-0", fallback }: {
 	faviconUrl?: string;
 	faviconDarkUrl?: string;
 	/** The icon's address is still being looked up. */
 	pending?: boolean;
 	className?: string;
+	/** Stands in for the globe while there is no icon to show. */
+	fallback?: ReactNode;
 }) {
 	const src = (useResolvedTheme() === "dark" && faviconDarkUrl) || faviconUrl;
 	// Only the lookup's shimmer is timed here: an address that arrives after it
@@ -148,8 +150,8 @@ export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, class
 		return () => window.clearTimeout(timer);
 	}, [hasSrc]);
 	return src
-		? <PreviewFavicon key={src} src={src} className={className} />
-		: <GlobeMark className={className} loading={!src && pending && !lookupExpired} />;
+		? <PreviewFavicon key={src} src={src} className={className} fallback={fallback} />
+		: fallback ?? <GlobeMark className={className} loading={!src && pending && !lookupExpired} />;
 }
 
 type OpenLinkProps = {

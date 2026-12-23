@@ -129,6 +129,22 @@ describe("mobile Chat API boundaries", () => {
 		expect(result.archive).toEqual({ total: 5, byProject: { "p-1": 4, "": 1 } });
 	});
 
+	it("carries a worker's order and read state from the daemon to the board", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [{
+				id: "w-1", projectId: "p-1", mode: "chat",
+				lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+				replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+			}] }))
+			.mockResolvedValueOnce(response({ sessions: [] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const [worker] = (await getSessions(cfg)).sessions;
+		expect(worker).toMatchObject({
+			lastInteractionAt: "2026-12-15T10:00:00Z", lastUserMessageAt: "2026-12-15T09:59:00Z",
+			replyAt: "2026-12-15T10:02:00Z", readAt: "2026-12-15T10:01:00Z", unread: true,
+		});
+	});
+
 	it("falls back to the full list on a daemon that predates paging, and remembers it", async () => {
 		const archived = { id: "w-0", projectId: "p-1", mode: "chat", isTerminated: true };
 		vi.mocked(fetch)

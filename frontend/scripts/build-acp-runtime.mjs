@@ -18,6 +18,8 @@ import {
 	patchClaudeHibernationCheck,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
+	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
 	patchClaudeSharedHost,
 	patchClaudePermissionFallback,
 	pruneNodeDistribution,
@@ -91,6 +93,8 @@ patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
 patchClaudeSharedHost(claudeAdapter);
+patchClaudeHistoryReplay(claudeAdapter);
+patchClaudePlaceholderTurn(claudeAdapter);
 patchClaudePermissionFallback(join(dirname(claudeAdapter), "..", "session-mode.js"), claudeAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional

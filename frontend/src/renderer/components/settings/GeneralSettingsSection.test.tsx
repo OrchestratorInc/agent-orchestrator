@@ -33,7 +33,7 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 
 // The real rows read the cloud gate and the CLI link; this file covers retention.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
-vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
+vi.mock("./ProfileSettingsSection", () => ({ ProfileSettingsSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
@@ -167,7 +167,7 @@ describe("Share skills between agents switch", () => {
 });
 
 describe("Archive on merge switch", () => {
-	const name = "Archive sessions when their PRs merge";
+	const name = "Archive on merge";
 
 	it("is hidden on a daemon that predates the setting", () => {
 		settingsMock.mockReturnValue(settings({}));

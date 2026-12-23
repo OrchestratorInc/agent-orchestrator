@@ -7,6 +7,7 @@ import type { CloudShareFile, CloudShareGrant, CloudShareGrants, CloudShareInspe
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { ShareArtifactButton, ShareArtifactMenuPopover, publishTitle, resetShareCachesForTests, useArtifactShareFile, useReconciledShareLinks } from "./ShareArtifactPopover";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -18,7 +19,12 @@ const mocks = vi.hoisted(() => ({
 	capture: vi.fn(async () => true),
 	noteSignIn: vi.fn(),
 	clearSignIn: vi.fn(),
+	carry: vi.fn(async () => ({ carried: 1, failed: 0, partial: 0 })),
+	carrying: false,
+	showGlobalToast: vi.fn(),
 }));
+
+vi.mock("./artifact-comments/carry-local-threads", () => ({ carryLocalThreads: mocks.carry, useCarryingThreads: () => mocks.carrying }));
 
 vi.mock("../lib/telemetry", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/telemetry")>(),
@@ -38,7 +44,10 @@ vi.mock("../lib/cloud-session", () => ({
 	}),
 }));
 vi.mock("../stores/ui-store", () => ({
-	useUiStore: (select: (state: { openGlobalSettings: typeof mocks.openSettings }) => unknown) => select({ openGlobalSettings: mocks.openSettings }),
+	useUiStore: Object.assign(
+		(select: (state: { openGlobalSettings: typeof mocks.openSettings }) => unknown) => select({ openGlobalSettings: mocks.openSettings }),
+		{ getState: () => ({ showGlobalToast: mocks.showGlobalToast }) },
+	),
 }));
 
 const SHARE_ID = "0b6e7a3c-2f4d-4a51-9c8e-1d2f3a4b5c6d";
@@ -98,6 +107,85 @@ beforeEach(() => {
 });
 
 describe("ShareArtifactButton on a cloud session's file", () => {
+	it("publishes at once, then offers to move the file's open threads to the link", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		try {
+			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [share] });
+				return { status: "published", replaced: false, share };
+			});
+			const popover = await openPopover(cloudFile);
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			const row = within(popover).getByTestId("share-move-threads");
+			expect(row).toHaveTextContent("1 open thread is still only on this computer");
+			await userEvent.click(within(row).getByRole("button", { name: "Move to page" }));
+			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)");
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it.each(["docs/plan.pdf", "docs/flow.mmd"])("keeps %s's threads on this computer: its page shows none", async (path) => {
+		const file = { ...localFile, path };
+		const key = artifactCommentsKey(file.sessionId, path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: file.sessionId, path, name: "plan" }, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Which Friday?" });
+		mocks.carry.mockClear();
+		try {
+			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [share] });
+				return { status: "published", replaced: false, share };
+			});
+			const popover = await openPopover(file);
+			const publish = await within(popover).findByRole("button", { name: "Publish" });
+			expect(within(popover).queryByTestId("share-keep-threads")).toBeNull();
+			await userEvent.click(publish);
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			expect(within(popover).queryByTestId("share-move-threads")).toBeNull();
+			expect(mocks.carry).not.toHaveBeenCalled();
+			expect(useArtifactCommentsStore.getState().pending[key]?.threads).toHaveLength(1);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("says which threads did not move, and which are only partly on the page", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carry.mockResolvedValueOnce({ carried: 0, failed: 3, partial: 1 });
+		try {
+			stub({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" }, { ...links, used: 2, shares: [share] });
+			const popover = await openMenuPanel();
+			await userEvent.click(within(await within(popover).findByTestId("share-move-threads")).getByRole("button"));
+			await waitFor(() => expect(mocks.showGlobalToast).toHaveBeenCalledExactlyOnceWith(
+				"2 threads couldn't go on the published page. They stay on this computer.",
+				"1 thread is only partly on the published page. The whole thread is still on this computer.",
+				"error",
+			));
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("offers no second move on reopening while the file's threads are still moving", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carrying = true;
+		try {
+			stub({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" }, { ...links, used: 2, shares: [share] });
+			const popover = await openMenuPanel();
+			const row = await within(popover).findByTestId("share-move-threads");
+			expect(within(row).getByRole("button")).toBeDisabled();
+		} finally {
+			mocks.carrying = false;
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
 	it("publishes privately on the toolbar click, with no second click, and opens on the live link", async () => {
 		const { inspectSpy, listSpy, publishSpy } = stub(inspection, links, { status: "published", replaced: false, share });
 		publishSpy.mockImplementation(async () => {
@@ -320,12 +408,13 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		expect(screen.getByText("The link stops working for everyone who has it, including the 2 people you invited. Pages already open stop working when refreshed.")).toBeTruthy();
 		expect(screen.getByText("Publishing again makes a new link, and you'll need to invite people again.")).toBeTruthy();
+		expect(screen.getByText("Any comments on the published page will no longer be available, even if you publish again.")).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(unpublish).not.toHaveBeenCalled();
 		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		// Both buttons wait while it runs.
-		expect(await screen.findByRole("button", { name: "Unpublishing…" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "Unpublishing", busy: true })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 		finish();
 		expect(await screen.findByText("The old link no longer works and the uploaded copy is deleted. Click Publish to make a new private link.")).toBeTruthy();
@@ -335,6 +424,14 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		publishSpy.mockResolvedValue({ status: "published", replaced: false, share: { ...share, id: "new" } });
 		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish" }));
 		await waitFor(() => expect(publishSpy).toHaveBeenCalledWith({ ...cloudFile, baseUrl: "https://cp.test", fingerprint: "fp-1", access: "restricted" }));
+	});
+
+	it("says nothing of comments when unpublishing a file that takes none", async () => {
+		stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+		await openPopover({ ...cloudFile, path: "report.pdf" }, "report.pdf", "Published");
+		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
+		expect(screen.getByText("Unpublish this link?")).toBeTruthy();
+		expect(screen.queryByText(/Any comments on the published page/)).toBeNull();
 	});
 
 	it("says the link still works when unpublishing fails", async () => {
@@ -354,7 +451,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		const slow = { ...cloudFile, path: "docs/slow.html" };
 		await openPopover(slow, "slow.html");
 		const dialog = await screen.findByRole("dialog");
-		expect(await within(dialog).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(dialog).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 		// No percentage, no progress bar: a spinner and who it will open for.
 		expect(screen.queryByRole("progressbar")).toBeNull();
@@ -590,13 +687,13 @@ describe("ShareArtifactButton on a file on this computer", () => {
 		await openPopover(long, "long.html");
 		await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
 		const dialog = screen.getByRole("dialog");
-		expect(await within(dialog).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(dialog).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
 		await userEvent.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(cancel).not.toHaveBeenCalled();
 		await userEvent.click(await screen.findByRole("button", { name: "Publishing…: long.html" }));
-		expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Publishing…" })).toBeDisabled();
+		expect(await within(screen.getByRole("dialog")).findByRole("button", { name: "Publishing", busy: true })).toBeDisabled();
 		finish({ status: "published", replaced: false, share });
 		expect(await within(screen.getByRole("dialog")).findByText("Published")).toBeTruthy();
 	});
