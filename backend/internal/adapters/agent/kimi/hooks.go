@@ -453,6 +453,11 @@ func mergeKimiInlineProviderConfig(existing string, providers map[string]any) (s
 			return existing, nil //nolint:nilerr // Leave an invalid AO config for terminal seeding to replace.
 		}
 	}
+	if hadHooks {
+		if list, ok := config["hooks"].([]any); ok && len(list) == 0 {
+			delete(config, "hooks")
+		}
+	}
 	current, _ := config["providers"].(map[string]any)
 	if current == nil {
 		current = map[string]any{}
