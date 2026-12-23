@@ -82,7 +82,7 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const chatMode = useMemo(() => switchBackMode(snapshot, runningMode) ?? runningMode, [snapshot, runningMode]);
 	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
 	// A V2 orchestrator runs with permissions bypassed when its agent can, so it offers no mode.
-	const fixed = permissionsFixed(useOrchestratorChat().v2, snapshot.harness);
+	const fixed = permissionsFixed(useOrchestratorChat().v2, pendingSwitch?.harness ?? snapshot.harness);
 	const choices = pendingSwitch === null || fixed ? NO_CHOICES : pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
 	latest.current = (value) => {

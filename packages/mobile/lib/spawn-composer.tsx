@@ -155,7 +155,11 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 			accessibilityState={{ disabled, busy }}
 			disabled={disabled}
 			android_ripple={sendFeedback.android_ripple}
-			onPress={() => settle(start)}
+			onPress={() => {
+				// Where it goes is what the page showed at the press; the text, what the field settles on.
+				const { onSpawn: pressed } = latest.current;
+				settle(() => pressed(latest.current.prompt));
+			}}
 			testID="spawn-submit"
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, disabled && !busy && styles.inactive]}
 		>

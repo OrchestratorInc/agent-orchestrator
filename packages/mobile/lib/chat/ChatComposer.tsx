@@ -294,7 +294,8 @@ function Composer({
 	 * timeline lays the message out for the keyboard's resting state.
 	 */
 	onSendStart?(closesKeyboard: boolean): void;
-	onSteer(text: string, typed?: string): Promise<string>;
+	/** `orSend`: goes as an ordinary message if the turn has just ended. */
+	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
@@ -509,10 +510,12 @@ function Composer({
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
 	const direct = Boolean(useOrchestratorChat().face);
+	// A message that switches its agent waits its turn.
+	const directSteer = direct && !otherAgents?.pending?.harness;
 	const primaryAction = composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct });
-	const sendLabel = (active || starting) && !(direct && steerEligible) ? "Queue message" : "Send message";
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
+	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -704,7 +707,7 @@ function Composer({
 			const sentText = asksUltracode ? withUltracode(trimmed) : trimmed;
 			const typed: [] | [string] = sentText === trimmed ? [] : [trimmed];
 			const id = route === "steer"
-				? await onSteer(sentText, ...typed)
+				? await (direct && !switchTo ? onSteer(sentText, typed[0], true) : onSteer(sentText, ...typed))
 				: await onSend(sentText, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined, ...typed);
 			// The switch landed: Ultracode stays as picked for it for the messages
 			// after it, off for any agent but Claude Code, as desktop's switched()

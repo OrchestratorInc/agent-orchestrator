@@ -121,14 +121,21 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const turnById = new Map(turns.map((turn) => [turn.id, turn]));
 	// Read before anything is dropped: a hidden prompt would make a wake read as the user's.
 	const daemonTurns = new Set<string>();
-	const yourTurns = new Set<string>();
+	const yourTurns = new Set(turns.filter((turn) => turn.hasHumanPrompt).map((turn) => turn.id));
 	const seen = new Set<string>();
+	const unread = new Set<string>();
 	const replies = new Map<string, string[]>();
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
 			seen.add(item.turnId);
-			if (isDaemonLead(item)) daemonTurns.add(item.turnId);
+			// Its prompt can be on a page not loaded yet: the turn says who opened it.
+			const promptLoaded = item.kind === "message" && item.role === "user";
+			if (promptLoaded ? isDaemonLead(item) : turnById.get(item.turnId)?.hasEventPrompt) daemonTurns.add(item.turnId);
+			if (!promptLoaded) unread.add(item.turnId);
+		} else if (unread.has(item.turnId) && item.kind === "message" && item.role === "user") {
+			unread.delete(item.turnId);
+			if (!isDaemonLead(item)) daemonTurns.delete(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
 		if (item.kind === "message" && item.role === "assistant") replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
@@ -141,7 +148,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		// Routine results it passes on are in no reply, so they keep it.
 		return [told.text, told.detail, ...told.items].every((part) => !part || said.some((reply) => reply.includes(squash(part))));
 	};
-	return items.filter((item, index) => {
+	const shown = items.filter((item, index) => {
 		// The context reset the move made is folded into its line (it sits just before it).
 		const next = items[index + 1];
 		if (next && orchestratorEraMarker(next) === "v2" && item.kind === "activity" && item.detail?.event === "context.reset") return false;
@@ -152,6 +159,18 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (turnId && daemonTurns.has(turnId) && repeatsReply(item)) return false;
 		return true;
 	});
+	// A wake that failed on the account before any work has nothing but its hidden
+	// prompt. A blank reply, which draws nothing, keeps the turn for its failure.
+	const drawn = new Set(shown.map((item) => item.turnId));
+	const kept = new Set(shown);
+	const list = items.flatMap((item, index): ConversationItem[] => {
+		if (kept.has(item)) return [item];
+		if (!eras[index] || item.kind !== "message" || !item.turnId || drawn.has(item.turnId)) return [];
+		if (!daemonTurns.has(item.turnId) || !accountFailure(turnById.get(item.turnId))) return [];
+		drawn.add(item.turnId);
+		return [{ kind: "message", id: item.id, turnId: item.turnId, sequence: item.sequence, revision: item.revision, role: "assistant", origin: "provider", text: "", streaming: false, createdAt: item.createdAt }];
+	});
+	return list.length === shown.length ? shown : list;
 }
 
 /** A turn that is only the orchestrator's message: drawn as that message, without the turn's status and actions. */

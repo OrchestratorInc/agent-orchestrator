@@ -34,7 +34,9 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * `effort` is the level it sent, for the same reason: on Cloud an unpicked
  * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string; fastMode?: boolean; staged?: StagedFiles };
+/** An ask's files, already on the machine: sent again, the same paths make the same message. */
+export type StagedFiles = { sessionId: string; paths: string[] };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -54,6 +56,8 @@ export type SpawnDraftSelections = {
 	/** Present only when an agent account was picked, not the default one; for `accountHarness` on the draft's machine. */
 	accountId?: string;
 	accountHarness?: string;
+	/** A worker was picked over asking the project's orchestrator. */
+	startWorker?: boolean;
 };
 
 type StoredAttachment = Omit<SpawnAttachment, "data" | "previewUri"> & { file: string; image: boolean };
@@ -173,7 +177,12 @@ function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
 	const model = keptField(request, "model");
 	const effort = keptField(request, "effort");
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}) };
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(request.fastMode === true ? { fastMode: true } : {}), ...(isStagedFiles(request.staged) ? { staged: request.staged } : {}) };
+}
+
+function isStagedFiles(value: unknown): value is StagedFiles {
+	const staged = value as Partial<StagedFiles> | null | undefined;
+	return Boolean(staged && typeof staged.sessionId === "string" && Array.isArray(staged.paths) && staged.paths.every((path) => typeof path === "string"));
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
@@ -185,6 +194,7 @@ function readSelections(value: unknown): SpawnDraftSelections | undefined {
 	}
 	if ((value as Record<string, unknown>).fastMode === true) selections.fastMode = true;
 	if ((value as Record<string, unknown>).ultracode === true) selections.ultracode = true;
+	if ((value as Record<string, unknown>).startWorker === true) selections.startWorker = true;
 	return selections;
 }
 

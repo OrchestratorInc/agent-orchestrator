@@ -490,10 +490,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[sendThroughPick],
 	);
 	const steerConversation = conversation.steer;
-	const steer = useCallback(async (text: string, typed?: string) => {
+	const steer = useCallback(async (text: string, typed?: string, orSend?: boolean) => {
 		const anchor = anchorSend("steer", text);
 		try {
-			const id = await steerConversation(text, anchor?.clientMessageId, typed);
+			const id = await steerConversation(text, anchor?.clientMessageId, typed, orSend);
 			settleAnchor(anchor, id);
 			return id;
 		} catch (cause) {

@@ -84,6 +84,21 @@ describe("orchestratorV2Items", () => {
 		const failure = activity("error", { text: "limit" }, "t2");
 		expect(ids(orchestratorV2Items([limited, failure], [turn("t2", { state: "failed", usageLimit: { autoResume: false } as never })]))).toEqual(ids([failure]));
 	});
+	it("tells a wake from the turn when its prompt is on a page not loaded yet", () => {
+		const work = activity("command", { command: "ao status" }, "t1");
+		const reply = message("assistant", "provider", "Noted.", "t1");
+		const told = tell("t1", "Done.");
+		expect(ids(orchestratorV2Items([work, reply, told], [turn("t1", { hasEventPrompt: true })]))).toEqual(ids([told]));
+		const report = message("user", "automation", "Reports since your previous turn", "t2");
+		const answer = message("assistant", "provider", "On it.", "t2");
+		expect(ids(orchestratorV2Items([report, answer], [turn("t2", { hasEventPrompt: true, hasHumanPrompt: true })]))).toEqual(ids([answer]));
+	});
+	it("keeps a blank row for a wake that failed on the account before any work", () => {
+		const wake = message("user", "automation", "Why you woke", "t1");
+		const shown = orchestratorV2Items([wake], [turn("t1", { state: "failed", failureCode: "auth_required" })]);
+		expect(shown).toMatchObject([{ kind: "message", role: "assistant", turnId: "t1", text: "" }]);
+		expect(orchestratorV2Items([wake], [turn("t1", { state: "failed" })])).toEqual([]);
+	});
 	it("drops the tell of a wake shown whole when a reply already says it", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const question = activity("user_input", { question: "Which repo?" }, "t1");
@@ -118,6 +133,8 @@ describe("orchestratorV2Items", () => {
 		const greeting = message("user", "automation", "Say hello", "t1", { clientMessageId: "orchestrator-greeting:p1" });
 		const hello = message("assistant", "provider", "Hi, I'm PR Reviewer.", "t1");
 		expect(ids(orchestratorV2Items([greeting, hello], [turn("t1")]))).toEqual(ids([hello]));
+		const started = activity("system", { event: "context.reset" }, "t1");
+		expect(ids(orchestratorV2Items([started, greeting, hello], [turn("t1", { hasEventPrompt: true })]))).toEqual(ids([started, hello]));
 	});
 });
 

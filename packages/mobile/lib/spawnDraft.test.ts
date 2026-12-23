@@ -232,7 +232,7 @@ describe("the New task draft", () => {
 	// What was picked goes into the Start: restored without it (a model
 	// override), the next Start would send another request under a new id.
 	it("keeps what was picked: project, agent, model override, level, Fast mode, Ultracode, approval, mode, agent account", async () => {
-		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", fastMode: true, ultracode: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
+		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", fastMode: true, ultracode: true, startWorker: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [], selections });
 		expect((await loadSpawnDraft())?.selections).toEqual(selections);
 		// Anything not shaped as written is left out, not handed to the page.
@@ -261,7 +261,7 @@ describe("the New task draft", () => {
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [] });
 		let attempts = 0;
 		const failing = createSpawnDraftSaver(async () => { attempts++; throw new Error("disk full"); });
-		const request = { id: "req-1", payload: "{}", attachments: "" };
+		const request = { id: "req-1", payload: "{}", attachments: "", staged: { sessionId: "s1", paths: ["/work/a.png"] } };
 		expect(await saveBeforeStart(failing, { prompt: "Ship it", attachments: [], request })).toBe(false);
 		expect(attempts).toBe(2);
 		expect(store.items.has(SPAWN_DRAFT_KEY)).toBe(false);

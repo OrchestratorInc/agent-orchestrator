@@ -5,7 +5,7 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -340,10 +340,11 @@ function SpawnPage() {
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
 		...(approvalChoice ? { approvalMode: approvalChoice } : {}),
+		...(startWorker ? { startWorker: true } : {}),
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, startWorker, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -378,6 +379,7 @@ function SpawnPage() {
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
+		if (picked.startWorker) setStartWorker(true);
 		if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);
 		if (picked.accountId && picked.accountHarness) setRestoredAccount({ hostId: restoredHostId.current, harness: picked.accountHarness, accountId: picked.accountId });
 	};
@@ -457,6 +459,7 @@ function SpawnPage() {
 		setFast(false);
 		setUltracode(false);
 		setRestoredAccount(null);
+		setStartWorker(false);
 		restoreDraft();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountKnown, draftAccountId]);
@@ -1319,7 +1322,26 @@ function SpawnPage() {
 		setError(null);
 		try {
 			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
-			const result = await askOrchestrator(config, { projectId, text: prompt.trim(), files, clientMessageId: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
+			// Sent again unchanged it keeps its id, so a lost answer never sends it twice.
+			const payload = JSON.stringify({ ask: true, hostId: selectedHostId, projectId, prompt: prompt.trim() });
+			let sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
+				? requestRef.current
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` };
+			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
+			const keepRequest = async (request: SpawnDraftRequest) => {
+				sent = request;
+				requestRef.current = request;
+				if (await saveBeforeStart(draftSaver, { ...draft, request }) === "dropped") throw new Error(START_DROPPED_NOTICE);
+			};
+			await keepRequest(sent);
+			const result = await askOrchestrator(config, {
+				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
+				onStaged: async (staged) => {
+					// The account changed while the files went up: the draft is no longer this one's.
+					if (requestRef.current !== sent) throw new Error(START_DROPPED_NOTICE);
+					await keepRequest({ ...sent, staged });
+				},
+			});
 			holding.current = false;
 			if (result.kind === "project") {
 				// Its agent can't chat: it is a project here, and the task starts a worker.
@@ -1329,7 +1351,7 @@ function SpawnPage() {
 				return;
 			}
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearSpawnDraft()).catch(() => {});
+			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});
 			rememberLastProject(selectedHostId, projectId);
 			if (!navigation.isFocused()) {
 				setBusy(false);
@@ -1340,6 +1362,7 @@ function SpawnPage() {
 		} catch (e) {
 			holding.current = false;
 			haptics.error();
+			if (startRefused(e)) requestRef.current = undefined;
 			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
 			setBusy(false);
 		}
