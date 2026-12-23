@@ -12,7 +12,7 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	t.Helper()
 	root := t.TempDir()
 	policy = Policy{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1")}
-	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes")} {
+	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes"), filepath.Join(root, "deep", "1", "2", "3", "4", "app", ".git")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -22,7 +22,7 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 			t.Fatal(err)
 		}
 	}
-	return policy, strings.NewReplacer("/ROOT", root, "/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
+	return policy, strings.NewReplacer("/ROOT", root, "/DEEP", filepath.Join(root, "deep"), "/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
 }
 
 func TestOrchestratorCommandsThatRun(t *testing.T) {
@@ -64,6 +64,9 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"curl -sD - https://x.y -o /dev/null", "curl -H 'D: x' -sD /tmp/h https://x.y", "tar --list --file /REPO/a.tar", "tar -c -f /tmp/a.tar /REPO/src",
 		"tar -xOf /REPO/a.tar", "git init --template /REPO/t /tmp/scratch", "npm --silent run build", "npm install publish", "docker --context x ps",
 		"gh api repos/o/r/pulls/1/comments/2/replies -f body=x", "gh api repos/o/r/labels -f name=x", "gh api graphql -F n=1 -f query='{ viewer { login } }'",
+		"tar -tf /tmp/a.tar --exclude '-x'", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "mkdir -p /NOTES/x/1/2/3/4/5; rm -rf /NOTES/x",
+		"f() { echo x > a; }; (cd /tmp; f)", "cd /tmp; trap 'rm -f a' EXIT; echo x > a", "T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT; cp /REPO/a \"$T\"",
+		"trap \"kill $!\" EXIT", "trap - EXIT", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
 	} {
 		if reason := policy.Command(expand(command), ""); reason != "" {
 			t.Errorf("Command(%q) is blocked: %s", command, reason)
@@ -98,6 +101,14 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"curl -D /REPO/main.go https://x.y": "files in a repo", "curl -sD/REPO/main.go https://x.y": "files in a repo", "curl -c /REPO/jar https://x.y": "files in a repo",
 		"tar --create --file /REPO/b.tar /tmp/i": "files in a repo", "tar -c -f /REPO/b.tar /tmp/i": "files in a repo", "tar --file=/REPO/b.tar -c /tmp/i": "files in a repo",
 		"tar -v -x -f /tmp/a.tar": "files in a repo", "git init --template /tmp/template /REPO/child": "files in a repo", "git clone --origin up https://x.y/r /REPO/child": "files in a repo",
+		"find /ROOT/repo/.. -name '*.tmp' -delete": "holds a repo", "find /ROOT -name x -exec rm {} \\;": "holds a repo", "rm -rf /DEEP": "holds a repo",
+		"tar --exclude -t -xf /tmp/a.tar": "files in a repo",
+		// Functions and traps that run later, or whose body depends on a branch.
+		"f() { echo x > main.go; }; (cd /tmp; f); trap f EXIT": "files in a repo", "trap 'echo x > main.go' EXIT; cd /tmp": "files in a repo", "trap \"git push $X\" EXIT": "can't push",
+		"F=/REPO/a; trap 'rm $F' EXIT; if x; then exit; fi; F=/tmp/a":             "can't tell",
+		"f() { echo x > main.go; }; if false; then f() { echo harmless; }; fi; f": "files in a repo", "if false; then git() { :; }; fi; git push": "can't push",
+		"git() { :; }; unset -f git; git push": "can't push", "case x in y) git() { :; };; esac; git push": "can't push",
+		"f1() { f2; }; f2() { f3; }; f3() { f4; }; f4() { f5; }; f5() { f6; }; f6() { f7; }; f7() { f8; }; f8() { f9; }; f9() { f10; }; f10() { git push; }; f1": "can't push", "cd /tmp; f() { echo x > a; cd /REPO; f; }; f": "files in a repo",
 		// Git commands that change a repo.
 		"git commit -am wip": "git commit changes", "git push origin HEAD": "can't push", "cd /REPO && git add . && git status": "git add changes",
 		"git -C /REPO checkout main": "git checkout changes", "/usr/bin/git reset --hard": "git reset changes", "timeout 60 git push": "can't push",

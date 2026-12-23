@@ -48,7 +48,7 @@ func (p Policy) Command(command, dir string) string {
 	}
 	s := newScan(p, dir)
 	s.source(command)
-	s.uncalled()
+	s.finish()
 	return s.reason
 }
 
@@ -126,35 +126,45 @@ func resolveLinks(path string) string {
 	return at
 }
 
-// holdsRepo reports a folder with the workspace or, when nested is set, a git
-// repo somewhere in it.
-func (p Policy) holdsRepo(path string, nested bool) bool {
+// maxEntries bounds the search of a folder tree for a repo.
+const maxEntries = 200000
+
+// everything is the depth of a change to a whole folder tree.
+const everything = 1 << 30
+
+// holdsRepo says why a change to the first depth levels under path may reach the
+// workspace or a git repo, or "".
+func (p Policy) holdsRepo(path string, depth int) string {
+	const holds = "an orchestrator can't change a folder that holds a repo ("
 	root := resolveLinks(path)
-	if p.WorkDir != "" && inside(root, resolveLinks(p.WorkDir)) {
-		return true
+	levels := func(at string) int {
+		rel, err := filepath.Rel(root, at)
+		if err != nil || rel == "." {
+			return 0
+		}
+		return strings.Count(rel, string(filepath.Separator)) + 1
 	}
-	if !nested {
-		return false
+	if work := resolveLinks(p.WorkDir); p.WorkDir != "" && inside(root, work) && levels(work) < depth {
+		return holds + work + ")" + useWorker
 	}
-	found, seen := false, 0
+	reason, seen := "", 0
 	_ = filepath.WalkDir(root, func(at string, entry os.DirEntry, err error) error {
 		seen++
-		if seen > 5000 {
+		switch {
+		case seen > maxEntries:
+			reason = "too many files in " + path + " to check it for repos; change smaller parts of it"
 			return filepath.SkipAll
-		}
-		if err != nil {
+		case err != nil:
 			return filepath.SkipDir
-		}
-		if entry.Name() == ".git" {
-			found = true
+		case entry.Name() == ".git":
+			reason = holds + filepath.Dir(at) + ")" + useWorker
 			return filepath.SkipAll
-		}
-		if rel, _ := filepath.Rel(root, at); entry.IsDir() && strings.Count(rel, string(filepath.Separator)) >= 3 {
+		case entry.IsDir() && levels(at) >= depth:
 			return filepath.SkipDir
 		}
 		return nil
 	})
-	return found
+	return reason
 }
 
 // value is a word as far as it can be read: text up to the first part only
@@ -316,7 +326,11 @@ func (s *scan) write(target value) {
 			unread = true
 			break
 		}
-		if reason := s.policy.Edit(path); reason != "" {
+		reason := s.policy.Edit(path)
+		if s.found != "" && reason == "" && inside(s.found, filepath.Clean(path)) {
+			reason = s.policy.holdsRepo(filepath.Dir(s.found), s.foundDepth)
+		}
+		if reason != "" {
 			s.block(reason)
 			return
 		}
@@ -332,8 +346,8 @@ func (s *scan) writeAll(targets []value) {
 	}
 }
 
-// tree checks a change to everything in each target. nested also looks for repos in it.
-func (s *scan) tree(targets []value, nested bool) {
+// tree checks a change to the first depth levels under each target.
+func (s *scan) tree(targets []value, depth int) {
 	s.writeAll(targets)
 	for _, target := range targets {
 		for _, path := range s.paths(target.text) {
@@ -342,8 +356,11 @@ func (s *scan) tree(targets []value, nested bool) {
 				paths, _ = filepath.Glob(path)
 			}
 			for _, path := range paths {
-				if s.reason == "" && s.policy.holdsRepo(path, nested) {
-					s.block("an orchestrator can't change a folder that holds a repo (" + path + ")" + useWorker)
+				if s.reason != "" {
+					return
+				}
+				if reason := s.policy.holdsRepo(path, depth); reason != "" {
+					s.block(reason)
 				}
 			}
 		}
@@ -400,7 +417,9 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 	case "popd":
 		return s.chdir(value{}, false)
 	case "exit":
-		s.at.dead = true
+		s.leave()
+	case "unset":
+		s.unset(rest)
 	case "eval":
 		words := make([]string, len(rest))
 		for i, a := range rest {

@@ -19,10 +19,13 @@ type state struct {
 	vars map[string]string // variables whose value is certain
 	made map[string]string // folders the command itself created
 	dead bool              // after exit
+	// funcs are the bodies each function name may stand for; nil is the command
+	// of that name.
+	funcs map[string][]*syntax.Stmt
 }
 
 func (a state) clone() state {
-	return state{dirs: slices.Clone(a.dirs), vars: maps.Clone(a.vars), made: maps.Clone(a.made), dead: a.dead}
+	return state{dirs: slices.Clone(a.dirs), vars: maps.Clone(a.vars), made: maps.Clone(a.made), dead: a.dead, funcs: maps.Clone(a.funcs)}
 }
 
 // join is the state after either a or b.
@@ -47,6 +50,29 @@ func join(a, b state) state {
 	}
 	maps.DeleteFunc(out.vars, differs(b.vars))
 	maps.DeleteFunc(out.made, differs(b.made))
+	for name := range b.funcs {
+		out.funcs[name] = either(out.funcs[name], b.funcs[name])
+	}
+	for name := range out.funcs {
+		out.funcs[name] = either(out.funcs[name], b.funcs[name])
+	}
+	return out
+}
+
+func either(a, b []*syntax.Stmt) []*syntax.Stmt {
+	command := []*syntax.Stmt{nil}
+	if len(a) == 0 {
+		a = command
+	}
+	if len(b) == 0 {
+		b = command
+	}
+	out := slices.Clone(a)
+	for _, body := range b {
+		if !slices.Contains(out, body) {
+			out = append(out, body)
+		}
+	}
 	return out
 }
 
@@ -56,18 +82,25 @@ func join(a, b state) state {
 type scan struct {
 	policy Policy
 	at     state
-	funcs  map[string]*syntax.Stmt
-	own    []string        // functions declared by this shell
-	called map[string]bool // shared with subshells
-	steps  *int            // shared with subshells
+	own    []*syntax.Stmt        // functions declared by this shell
+	called map[*syntax.Stmt]bool // shared with subshells
+	active []*syntax.Stmt        // functions being read
+	steps  *int                  // shared with subshells
 	reason string
 	depth  int
+
+	traps   []string // commands this shell runs on a signal or at its end
+	visited []string // folders it was in since the first trap
+	exits   state    // where it may exit early
+
+	found      string // what {} stands for in find -exec
+	foundDepth int
 }
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, funcs: map[string]*syntax.Stmt{}, called: map[string]bool{}, steps: new(int),
-		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}},
+		policy: policy, called: map[*syntax.Stmt]bool{}, steps: new(int), exits: state{dead: true},
+		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		s.at.vars["HOME"] = home
@@ -78,9 +111,9 @@ func newScan(policy Policy, dir string) *scan {
 // child runs read as a subshell: its cd, variables and functions end with it.
 func (s *scan) child(read func(*scan)) {
 	c := *s
-	c.at, c.funcs, c.own = s.at.clone(), maps.Clone(s.funcs), nil
+	c.at, c.own, c.traps, c.visited, c.exits = s.at.clone(), nil, nil, nil, state{dead: true}
 	read(&c)
-	c.uncalled()
+	c.finish()
 	s.reason = c.reason
 }
 
@@ -88,13 +121,92 @@ func (s *scan) subshell(stmts []*syntax.Stmt) {
 	s.child(func(c *scan) { c.list(stmts) })
 }
 
-// uncalled reads the functions nothing called: a trap or an option may run them.
-func (s *scan) uncalled() {
-	for _, name := range s.own {
-		if !s.called[name] {
-			s.called[name] = true
-			s.at.dead = false
-			s.child(func(c *scan) { c.stmt(s.funcs[name]) })
+// finish reads what the shell may still run once its commands are read: its
+// traps, then the functions nothing called.
+func (s *scan) finish() {
+	s.settle(s.exits, false)
+	s.at.dead = false
+	if traps := s.traps; len(traps) > 0 {
+		end := s.at
+		s.traps, s.at.dirs = nil, s.visited
+		for _, command := range traps {
+			s.child(func(c *scan) { c.source(command) })
+		}
+		s.at = end
+	}
+	for _, body := range s.own {
+		if !s.called[body] {
+			s.called[body] = true
+			s.child(func(c *scan) { c.stmt(body) })
+		}
+	}
+}
+
+// trap notes the command a trap runs. It may run in any folder from here on.
+func (s *scan) trap(words []*syntax.Word) {
+	for _, word := range words {
+		command := s.render(word)
+		if strings.HasPrefix(command, "-") && command != "-" {
+			continue
+		}
+		if command != "" && command != "-" && len(words) > 1 {
+			s.traps = append(s.traps, command)
+			s.visit()
+		}
+		return
+	}
+}
+
+// render is word's text with a variable in place of each part that can't be read.
+func (s *scan) render(word *syntax.Word) string {
+	var b strings.Builder
+	add := func(part syntax.WordPart) {
+		var text strings.Builder
+		if s.part(&text, part) {
+			b.WriteString(text.String())
+		} else {
+			b.WriteString("${unread_part}")
+		}
+	}
+	for _, part := range word.Parts {
+		if quoted, ok := part.(*syntax.DblQuoted); ok {
+			for _, inner := range quoted.Parts {
+				add(inner)
+			}
+			continue
+		}
+		add(part)
+	}
+	return b.String()
+}
+
+func (s *scan) visit() {
+	if len(s.traps) == 0 {
+		return
+	}
+	for _, dir := range s.at.dirs {
+		if !slices.Contains(s.visited, dir) {
+			s.visited = append(s.visited, dir)
+		}
+	}
+}
+
+// leave ends the shell here.
+func (s *scan) leave() {
+	s.exits = join(s.exits, s.at)
+	s.at.dead = true
+}
+
+func (s *scan) unset(args []value) {
+	for _, a := range operands(args) {
+		switch {
+		case short(args, "f"):
+			s.at.funcs[a.text] = nil
+		case short(args, "v"):
+			delete(s.at.vars, a.text)
+		default:
+			delete(s.at.vars, a.text)
+			s.at.funcs[a.text] = either(s.at.funcs[a.text], nil)
 		}
 	}
 }
@@ -176,8 +288,12 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 		for i, word := range n.Args {
 			args[i] = s.word(word)
 		}
-		if body, ok := s.funcs[args[0].text]; ok && args[0].known {
-			return s.function(args[0].text, body)
+		if args[0].text == "trap" {
+			s.trap(n.Args[1:])
+			break
+		}
+		if bodies := s.at.funcs[args[0].text]; len(bodies) > 0 && args[0].known {
+			return s.functions(bodies, args)
 		}
 		return s.call(args)
 	case *syntax.Block:
@@ -191,9 +307,8 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	case *syntax.CoprocClause:
 		s.child(func(c *scan) { c.stmt(n.Stmt) })
 	case *syntax.FuncDecl:
-		s.funcs[n.Name.Value] = n.Body
-		s.own = append(s.own, n.Name.Value)
-		s.called[n.Name.Value] = false
+		s.at.funcs[n.Name.Value] = []*syntax.Stmt{n.Body}
+		s.own = append(s.own, n.Body)
 	case *syntax.IfClause:
 		s.ifClause(n)
 	case *syntax.WhileClause:
@@ -222,13 +337,42 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	return s.at.clone(), false
 }
 
-func (s *scan) function(name string, body *syntax.Stmt) (failed state, sure bool) {
-	s.called[name] = true
-	if s.depth > 8 {
+// functions reads a call of each body its name may stand for.
+func (s *scan) functions(bodies []*syntax.Stmt, args []value) (failed state, sure bool) {
+	before := s.at
+	after, failed, sure := state{dead: true}, state{dead: true}, true
+	for _, body := range bodies {
+		s.at = before.clone()
+		var failedBody state
+		var sureBody bool
+		if body == nil {
+			failedBody, sureBody = s.call(args)
+		} else {
+			failedBody, sureBody = s.function(body)
+		}
+		after, failed, sure = join(after, s.at), join(failed, failedBody), sure && sureBody
+	}
+	s.at = after
+	return failed, sure
+}
+
+func (s *scan) function(body *syntax.Stmt) (failed state, sure bool) {
+	s.called[body] = true
+	again := 0
+	for _, active := range s.active {
+		if active == body {
+			again++
+		}
+	}
+	if again > 1 { // recursion: read once from where the function leaves off
 		return s.at.clone(), false
 	}
-	s.depth++
-	defer func() { s.depth-- }()
+	if len(s.active) > 50 {
+		s.block("the command nests too many functions to read")
+		return s.at.clone(), false
+	}
+	s.active = append(slices.Clone(s.active), body)
+	defer func() { s.active = s.active[:len(s.active)-1] }()
 	return s.stmt(body)
 }
 
@@ -348,6 +492,7 @@ func (s *scan) chdir(target value, physically bool) (failed state, sure bool) {
 		}
 	}
 	s.at.dirs = dirs
+	s.visit()
 	return failed, sure
 }
 

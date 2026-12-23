@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -47,7 +48,7 @@ func init() {
 			ops := operands(args)
 			ops = ops[min(skip, len(ops)):]
 			if strings.ContainsFunc(flags, func(flag rune) bool { return short(args, string(flag)) }) || long(args, "--recursive") {
-				s.tree(ops, true)
+				s.tree(ops, everything)
 				return
 			}
 			s.writeAll(ops)
@@ -75,7 +76,7 @@ func init() {
 		}
 	}
 	fileWriters = map[string]func(*scan, []value){
-		"rm": recursive(0, "rR"), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": func(s *scan, args []value) { s.tree(operands(args), true) },
+		"rm": recursive(0, "rR"), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": func(s *scan, args []value) { s.tree(operands(args), everything) },
 		"mkdir": mkdirWrites, "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
 		"truncate": every("-s", "--size", "-r"), "mv": mvWrites,
 		"chmod": recursive(1, "R"), "chown": recursive(1, "R"), "chgrp": recursive(1, "R"),
@@ -116,7 +117,7 @@ func mvWrites(s *scan, args []value) {
 	if !ok && len(sources) > 0 {
 		target, sources = sources[len(sources)-1], sources[:len(sources)-1]
 	}
-	s.tree(sources, true)
+	s.tree(sources, everything)
 	s.write(target)
 }
 
@@ -166,27 +167,39 @@ func findWrites(s *scan, args []value) {
 	if len(roots) == 0 {
 		roots = append(roots, here)
 	}
+	depth := everything
+	if levels, ok := flagValue(args, "-maxdepth"); ok {
+		if n, err := strconv.Atoi(levels.text); err == nil && levels.known {
+			depth = n
+		}
+	}
 	for i, a := range args {
 		switch a.text {
 		case "-delete":
-			s.tree(roots, false)
+			s.tree(roots, depth)
 		case "-fprint", "-fprint0", "-fprintf", "-fls":
 			if i+1 < len(args) {
 				s.write(args[i+1])
 			}
 		case "-exec", "-execdir", "-ok", "-okdir":
 			for _, root := range roots {
+				found := filepath.Join(root.text, "found")
 				var command []value
 				for _, arg := range args[i+1:] {
 					if arg.text == ";" || arg.text == "+" {
 						break
 					}
 					if arg.text == "{}" {
-						arg = value{filepath.Join(root.text, "found"), root.known}
+						arg = value{found, root.known}
 					}
 					command = append(command, arg)
 				}
-				s.call(command)
+				for _, path := range s.paths(found) {
+					s.child(func(c *scan) {
+						c.found, c.foundDepth = filepath.Clean(path), depth
+						c.call(command)
+					})
+				}
 			}
 		}
 	}
@@ -284,6 +297,16 @@ func wgetWrites(s *scan, args []value) {
 	s.write(here)
 }
 
+// tarValued are tar's other long options that take the next argument.
+var tarValued = []string{
+	"--add-file", "--after-date", "--block-size", "--blocking-factor", "--checkpoint-action", "--exclude", "--exclude-from",
+	"--exclude-ignore", "--exclude-ignore-recursive", "--exclude-tag", "--exclude-tag-all", "--exclude-tag-under", "--files-from",
+	"--format", "--group", "--group-map", "--include", "--index-file", "--info-script", "--label", "--level", "--listed-incremental",
+	"--mode", "--mtime", "--newer", "--newer-mtime", "--new-volume-script", "--options", "--owner", "--owner-map", "--record-size",
+	"--rmt-command", "--rsh-command", "--sort", "--starting-file", "--strip-components", "--suffix", "--tape-length", "--to-command",
+	"--transform", "--use-compress-program", "--volno-file", "--warning", "--xform",
+}
+
 func tarWrites(s *scan, args []value) {
 	var archives, dirs []value
 	extracts, changes, prints := false, false, false
@@ -303,6 +326,8 @@ func tarWrites(s *scan, args []value) {
 		if name, attached, ok := strings.Cut(text, "="); strings.HasPrefix(text, "--") {
 			flag, named := map[string]byte{"--file": 'f', "--directory": 'C', "--cd": 'C'}[name]
 			switch {
+			case !named && !ok && slices.Contains(tarValued, name):
+				i++
 			case named && ok:
 				take(flag, value{attached, args[i].known})
 			case named && i+1 < len(args):
