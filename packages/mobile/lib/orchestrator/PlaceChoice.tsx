@@ -42,9 +42,8 @@ export function PlaceChoice({ cloud, machines, machineId, disabled = false, onCl
 		);
 	};
 	const machine = machines.find((item) => item.id === machineId);
-	const row = (
-		<View accessible accessibilityRole={disabled ? undefined : "button"} accessibilityLabel={`Machine, ${machine?.label ?? ""}`} style={styles.machine}>
-			<Text style={styles.machineTitle}>Machine</Text>
+	const picked = (
+		<View accessible accessibilityRole={disabled ? undefined : "button"} accessibilityLabel={`Machine, ${machine?.label ?? ""}`} style={styles.picked}>
 			<Text style={styles.machineName} numberOfLines={1}>{machine?.label}</Text>
 			{disabled ? null : <AppSymbol name="chevronDown" size={iconSize.xs} color={t.textTertiary} />}
 		</View>
@@ -56,24 +55,32 @@ export function PlaceChoice({ cloud, machines, machineId, disabled = false, onCl
 				{segment(false, "laptop", machines.length > 1 ? "On your machines" : "On your computer")}
 				{segment(true, "cloud", "Cloud")}
 			</View>
-			{cloud || machines.length < 2 ? null : disabled ? row : (
-				<MenuView
-					colorScheme={scheme}
-					actions={actions}
-					onPressAction={(event: NativeActionEvent) => {
-						const id = event.nativeEvent.event;
-						if (id === machineId) return;
-						haptics.select();
-						onMachine(id);
-					}}
-					testID="new-orchestrator-machine"
-				>
-					{row}
-				</MenuView>
+			{cloud || machines.length < 2 ? null : (
+				<View style={styles.machine}>
+					<Text style={styles.machineTitle}>Machine</Text>
+					{disabled ? picked : (
+						<MenuView
+							colorScheme={scheme}
+							actions={actions}
+							onPressAction={(event: NativeActionEvent) => {
+								const id = event.nativeEvent.event;
+								if (id === machineId) return;
+								haptics.select();
+								onMachine(id);
+							}}
+							testID="new-orchestrator-machine"
+						>
+							{picked}
+						</MenuView>
+					)}
+				</View>
 			)}
 		</View>
 	);
 }
+
+// In points: Android sizes a menu's trigger to its content.
+const MACHINE_NAME_MAX = 220;
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
@@ -84,7 +91,8 @@ const makeStyles = (t: Theme) =>
 		dim: { opacity: 0.45 },
 		label: { flexShrink: 1, fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		labelOn: { color: t.textPrimary },
-		machine: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget, paddingHorizontal: space.xs },
-		machineTitle: { flex: 1, fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		machineName: { flexShrink: 1, maxWidth: "65%", fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		machine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md, paddingHorizontal: space.xs },
+		picked: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: touchTarget },
+		machineTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		machineName: { maxWidth: MACHINE_NAME_MAX, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	});
