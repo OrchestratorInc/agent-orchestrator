@@ -36,18 +36,6 @@ func TestSanitizeDescription(t *testing.T) {
 		{`set "API_KEY=has spaces"`, `set "API_KEY=[redacted]"`},
 		{"cmd /c \"set AO_TEST_TOKEN=sk-test-123 && ping host\"", "cmd /c \"set AO_TEST_TOKEN=[redacted] && ping host\""},
 		{`API_KEY="has spaces" SECRET='other value' PASSWORD=hidden`, `API_KEY=[redacted] SECRET=[redacted] PASSWORD=[redacted]`},
-		{`PASSWORD="abc\"def ghi" npm run dev`, `PASSWORD=[redacted]`},
-		{`deploy --api-key "abc\"def ghi" up`, `deploy --api-key [redacted]`},
-		{`curl -u "user:pa\"ss word" host`, `curl -u [redacted]`},
-		{`bash -c "TOKEN=\"abc def\" deploy --api-key \"x y\" up"`, `bash -c "TOKEN=[redacted]`},
-		{`PASSWORD="C:\dir\" npm run dev`, `PASSWORD=[redacted] npm run dev`},
-		{`PASSWORD="C:\dir\" TOKEN="abc def" run`, `PASSWORD=[redacted] TOKEN=[redacted] run`},
-		{`PASSWORD="C:\dir\" TOKEN=" abc def" run`, `PASSWORD=[redacted] TOKEN=[redacted] run`},
-		{`--message="C:\dir\" TOKEN=" abc def" run`, `--message="C:\dir\" TOKEN=[redacted] run`},
-		{`PASSWORD="a\\" echo "ok"`, `PASSWORD=[redacted] echo "ok"`},
-		{`TOKEN="abc def"suffix npm run dev`, `TOKEN=[redacted] npm run dev`},
-		{`deploy --api-key 'a b'c -u "u:p w"x; ls`, `deploy --api-key [redacted] -u [redacted]; ls`},
-		{`KEY="a b",API_KEY="c d" run`, `KEY=[redacted] run`},
 		{"curl -H 'Authorization: Bearer abc.def-123'", "curl -H 'Authorization: Bearer [redacted]'"},
 		{"one\n\t two\u202ethree\u200b", "one twothree"},
 		{strings.Repeat("界", 250), strings.Repeat("界", 239) + "…"},
@@ -83,12 +71,33 @@ func TestSanitizeCommand(t *testing.T) {
 		// A match never spans a line break.
 		{"TOKEN=\nnpm run dev", "TOKEN=\nnpm run dev"},
 		{"deploy --api-token\nnpm run dev", "deploy --api-token\nnpm run dev"},
-		{"PASSWORD=\"C:\\dir\\\"\nnpm run dev\necho \"ok\"", "PASSWORD=[redacted]\nnpm run dev\necho \"ok\""},
-		{"PASSWORD=\"a\\\"b c\" x\necho \"ok\"", "PASSWORD=[redacted]\necho \"ok\""},
 		{"api_key=abc APIKEY=def", "api_key=[redacted] APIKEY=[redacted]"},
 		{"curl https://user:pw@example.com\n--github-token secret", "curl https://[redacted]@example.com\n--github-token [redacted]"},
 	} {
 		if got := SanitizeCommand(tc.input); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestSanitizeDescriptionStrict(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{`PASSWORD="abc\"def ghi" npm run dev`, `PASSWORD=[redacted]`},
+		{`deploy --api-key "abc\"def ghi" up`, `deploy --api-key [redacted]`},
+		{`curl -u "user:pa\"ss word" host`, `curl -u [redacted]`},
+		{`bash -c "TOKEN=\"abc def\" deploy --api-key \"x y\" up"`, `bash -c "TOKEN=[redacted]`},
+		{`PASSWORD="C:\dir\" npm run dev`, `PASSWORD=[redacted] npm run dev`},
+		{`PASSWORD="C:\dir\" TOKEN="abc def" run`, `PASSWORD=[redacted] TOKEN=[redacted] run`},
+		{`PASSWORD="C:\dir\" TOKEN=" abc def" run`, `PASSWORD=[redacted] TOKEN=[redacted] run`},
+		{`--message="C:\dir\" TOKEN=" abc def" run`, `--message="C:\dir\" TOKEN=[redacted] run`},
+		{`PASSWORD="a\\" echo "ok"`, `PASSWORD=[redacted] echo "ok"`},
+		{`set "PASSWORD=abc\"def ghi"`, `set "PASSWORD=[redacted]"`},
+		{`set "PASSWORD=C:\dir\" && npm run dev`, `set "PASSWORD=[redacted]" && npm run dev`},
+		{`TOKEN="abc def"suffix npm run dev`, `TOKEN=[redacted] npm run dev`},
+		{`deploy --api-key 'a b'c -u "u:p w"x; ls`, `deploy --api-key [redacted] -u [redacted]; ls`},
+		{`KEY="a b",API_KEY="c d" run`, `KEY=[redacted] run`},
+	} {
+		if got := SanitizeDescriptionStrict(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}

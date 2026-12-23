@@ -1,6 +1,6 @@
 // Package tasktext cleans the text a coding agent gives its background tasks
-// before it is shown. The local daemon and AO Cloud's worker redact with the
-// same rules.
+// before it is shown. The local daemon and AO Cloud's worker share the rules;
+// SanitizeDescriptionStrict, the worker's, also hides more around quotes.
 package tasktext
 
 import (
@@ -25,6 +25,16 @@ var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+
 // SanitizeDescription bounds untrusted provider labels for compact UI and
 // tooltips. Redaction covers obvious credential forms, not arbitrary secrets.
 func SanitizeDescription(text string) string {
+	return sanitizeDescription(text, false)
+}
+
+// SanitizeDescriptionStrict is SanitizeDescription for text that leaves the
+// machine. It shows what SanitizeDescription shows, or less.
+func SanitizeDescriptionStrict(text string) string {
+	return sanitizeDescription(text, true)
+}
+
+func sanitizeDescription(text string, strict bool) string {
 	text = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
 			return -1
@@ -34,7 +44,7 @@ func SanitizeDescription(text string) string {
 		}
 		return r
 	}, text)
-	text = redactTaskCredentials(strings.Join(strings.Fields(text), " "))
+	text = redactTaskCredentials(strings.Join(strings.Fields(text), " "), strict)
 	runes := []rune(text)
 	if len(runes) > 240 {
 		text = string(runes[:239]) + "…"
@@ -53,19 +63,32 @@ func SanitizeCommand(text string) string {
 		}
 		return r
 	}, text)
-	return redactTaskCredentials(text)
+	return redactTaskCredentials(text, false)
 }
 
 // redactTaskCredentials covers obvious credential forms, not arbitrary secrets.
-func redactTaskCredentials(text string) string {
-	text = taskWindowsSetCredential.ReplaceAllString(text, "$1$2=[redacted]$3")
+func redactTaskCredentials(text string, strict bool) string {
+	redacted := func(match string) string {
+		if strict {
+			return "[redacted]" + taskValueEnd(match)
+		}
+		return "[redacted]"
+	}
+	text = taskWindowsSetCredential.ReplaceAllStringFunc(text, func(match string) string {
+		parts := taskWindowsSetCredential.FindStringSubmatch(match)
+		shown := parts[1] + parts[2] + "=[redacted]" + parts[3]
+		if strict && taskValueEnd(match) == taskUnsureEnd {
+			return shown + taskUnsureEnd
+		}
+		return shown
+	})
 	text = taskCredentialFlag.ReplaceAllStringFunc(text, func(match string) string {
 		parts := taskCredentialFlag.FindStringSubmatch(match)
 		switch strings.ToLower(parts[1]) {
 		case "--sort-key", "--primary-key", "--bypass", "--monkey":
 			return match
 		}
-		return parts[1] + parts[2] + redactedTaskValue(match)
+		return parts[1] + parts[2] + redacted(match)
 	})
 	text = taskCredentialAssignment.ReplaceAllStringFunc(text, func(match string) string {
 		name := taskCredentialAssignment.FindStringSubmatch(match)[1]
@@ -74,43 +97,42 @@ func redactTaskCredentials(text string) string {
 		if strings.HasPrefix(name, "--") && !strings.EqualFold(name, "--authorization") {
 			return match
 		}
-		return name + "=" + redactedTaskValue(match)
+		return name + "=" + redacted(match)
 	})
 	text = taskBasicOrTokenCredential.ReplaceAllString(text, "${1}[redacted]")
 	text = taskBearerCredential.ReplaceAllString(text, "Bearer [redacted]")
 	text = taskURLCredential.ReplaceAllString(text, "${1}[redacted]@")
 	text = taskUserCredential.ReplaceAllStringFunc(text, func(match string) string {
-		return taskUserCredential.FindStringSubmatch(match)[1] + redactedTaskValue(match)
+		return taskUserCredential.FindStringSubmatch(match)[1] + redacted(match)
 	})
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		if shown, rest, unsure := strings.Cut(line, taskUnsureEnd); unsure && strings.Contains(rest, `"`) {
-			lines[i] = shown
-		}
+	if shown, rest, unsure := strings.Cut(text, taskUnsureEnd); unsure && strings.Contains(rest, `"`) {
+		text = shown
 	}
-	text = strings.ReplaceAll(strings.Join(lines, "\n"), taskUnsureEnd, "")
-	return taskAttachedText.ReplaceAllString(text, "")
+	return taskAttachedText.ReplaceAllString(strings.ReplaceAll(text, taskUnsureEnd, ""), "")
 }
 
-// taskUnsureEnd follows a redacted value that stopped at an escaped quote, so
-// it may go on: the rest of its line is dropped if that holds a quote. The
-// callers strip control characters, so no input holds it.
-const taskUnsureEnd = "\x00"
-
-// taskQuotedEnd follows a redacted value that ended at its closing quote: text
-// attached to it is the same shell word, so it is dropped too.
-const taskQuotedEnd = "\x01"
+// Strict redaction marks how a hidden value ended and removes text only after
+// every pass has run, so it never shows more. The callers strip control
+// characters, so no input holds a mark.
+const (
+	// taskUnsureEnd: at an escaped quote, so the value may go on. All text
+	// after it is dropped if another quote follows.
+	taskUnsureEnd = "\x00"
+	// taskQuotedEnd: at its closing quote. Text attached to it is the same
+	// shell word, so it is dropped.
+	taskQuotedEnd = "\x01"
+)
 
 var taskAttachedText = regexp.MustCompile(taskQuotedEnd + `[^\s;&|"']*`)
 
-func redactedTaskValue(match string) string {
+func taskValueEnd(match string) string {
 	value := strings.TrimSuffix(match, `"`)
 	backslashes := len(value) - len(strings.TrimRight(value, `\`))
 	if backslashes%2 == 1 || strings.Contains(match, taskUnsureEnd) {
-		return "[redacted]" + taskUnsureEnd
+		return taskUnsureEnd
 	}
 	if strings.HasSuffix(match, `"`) || strings.HasSuffix(match, "'") {
-		return "[redacted]" + taskQuotedEnd
+		return taskQuotedEnd
 	}
-	return "[redacted]"
+	return ""
 }
