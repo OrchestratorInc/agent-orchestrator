@@ -21,11 +21,9 @@ import (
 // loopback port, publish the running.json handshake, serve until the context
 // is cancelled, then shut down gracefully and clean up the handshake file.
 type Server struct {
-	cfg  config.Config
-	log  *slog.Logger
-	http *http.Server
-	// router is the unguarded handler shared with the LAN listener; http
-	// serves it behind loopbackHostGuard on the loopback listeners.
+	cfg    config.Config
+	log    *slog.Logger
+	http   *http.Server
 	router http.Handler
 	listen net.Listener
 	// listen6 serves the same router on [::1] at the loopback port; nil when
@@ -126,8 +124,8 @@ func (s *Server) IPv6LoopbackAddr() net.Addr {
 
 // Handler returns the loopback server's built router so the daemon can share
 // the exact same handler instance with the LAN listener (via NewMobileLAN),
-// keeping the loopback and LAN surfaces identical. It is the router without
-// the loopback Host guard, since LAN and tunnel requests carry other hosts.
+// keeping the loopback and LAN surfaces identical. It omits loopbackHostGuard:
+// LAN and tunnel requests carry other hosts.
 func (s *Server) Handler() http.Handler { return s.router }
 
 // Run serves until ctx is cancelled (SIGINT/SIGTERM via signal.NotifyContext),

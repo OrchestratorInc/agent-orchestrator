@@ -1099,7 +1099,8 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
 
 1. **Primary (Loopback) Listener:** Binds `127.0.0.1:3001` with no
    authentication. All existing daemon operations, including the CLI and desktop
-   app, use this listener.
+   app, use this listener. It answers `403 HOST_FORBIDDEN` unless the request's
+   Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
    through desktop settings. Bearer-password middleware protects the app API.
