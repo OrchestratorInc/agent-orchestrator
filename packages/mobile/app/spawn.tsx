@@ -7,6 +7,7 @@ import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
@@ -1331,14 +1332,14 @@ function SpawnPage() {
 			const keepRequest = async (request: SpawnDraftRequest) => {
 				sent = request;
 				requestRef.current = request;
-				if (await saveBeforeStart(draftSaver, { ...draft, request }) === "dropped") throw new Error(START_DROPPED_NOTICE);
+				if (await saveBeforeStart(draftSaver, { ...draft, request }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
 			};
 			await keepRequest(sent);
 			const result = await askOrchestrator(config, {
 				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
 				onStaged: async (staged) => {
 					// The account changed while the files went up: the draft is no longer this one's.
-					if (requestRef.current !== sent) throw new Error(START_DROPPED_NOTICE);
+					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
 					await keepRequest({ ...sent, staged });
 				},
 			});
