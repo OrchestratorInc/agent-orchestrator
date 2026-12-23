@@ -1734,6 +1734,7 @@
 	"devices.paired": "已添加 {{name}}。",
 	"devices.loadFailed": "无法加载你的设备",
 	"devices.codeFailed": "无法创建配对码",
+	"devices.more": "更多",
 	"devices.openSettings": "在设置中打开",
 	"devices.retry": "重试",
 	"mobile.generate": "生成",

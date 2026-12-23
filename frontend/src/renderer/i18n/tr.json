@@ -1692,6 +1692,7 @@
 	"devices.paired": "{{name}} eklendi.",
 	"devices.loadFailed": "Cihazların yüklenemedi",
 	"devices.codeFailed": "Eşleştirme kodu oluşturulamadı",
+	"devices.more": "Daha fazla",
 	"devices.openSettings": "Ayarlarda aç",
 	"devices.retry": "Tekrar dene",
 	"mobile.generate": "Oluştur",

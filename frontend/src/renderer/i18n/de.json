@@ -1734,6 +1734,7 @@
 	"devices.paired": "{{name}} wurde hinzugefügt.",
 	"devices.loadFailed": "Deine Geräte konnten nicht geladen werden",
 	"devices.codeFailed": "Kopplungscode konnte nicht erstellt werden",
+	"devices.more": "Mehr",
 	"devices.openSettings": "In Einstellungen öffnen",
 	"devices.retry": "Erneut versuchen",
 	"mobile.generate": "Generieren",
