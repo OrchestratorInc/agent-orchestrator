@@ -121,6 +121,68 @@ it("archives closed work and can select the archived view", async () => {
 	expect(screen.queryByText(task.title)).toBeNull();
 });
 
+const claimed = { ...leaf, parent: null, revision: 4, owner: "claude-1" };
+const agent = (session: string | null, host = "pc") => ({ id: "claude-1", tier: "worker", role: "worker", provider: "claude-code", revision: 1, host, session });
+const roles = (...agents: ReturnType<typeof agent>[]) => ({ actor: "principal", agents, requests: [], presets: [] });
+
+it("lets the principal release a claim with a reason, and refuses an empty reason", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same")));
+	mount(true, undefined, "principal", [claimed]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...claimed, state: "open", owner: null, revision: 5 } });
+	fireEvent.click(await screen.findByRole("button", { name: "Release T-2" }));
+	// The session still runs, so the dialog starts with no reason.
+	const reason = await screen.findByLabelText("Reason");
+	expect((reason as HTMLTextAreaElement).value).toBe("");
+	expect((screen.getByRole("button", { name: "Release" }) as HTMLButtonElement).disabled).toBe(true);
+	fireEvent.change(reason, { target: { value: "  The owner is idle.  " } });
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	await screen.findByText("T-2 released");
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "release", id: "T-2", revision: 4, reason: "The owner is idle." }), PILOT_PROJECT);
+	expect(screen.queryByLabelText("Reason")).toBeNull();
+	expect(screen.queryByLabelText("Stranded claims")).toBeNull();
+});
+
+it("shows the claims of a stopped session to the principal and releases one", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("gone")));
+	mount(true, undefined, "principal", [claimed]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...claimed, state: "open", owner: null, revision: 5 } });
+	const panel = await screen.findByRole("region", { name: "Stranded claims" });
+	expect(panel.textContent).toContain("T-2 · Run native check");
+	expect(panel.textContent).toContain("claude-1");
+	expect(screen.getByText(/Owner stopped/)).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Release stranded T-2" }));
+	// The reason starts with the cause. The principal can send it as it is.
+	expect((await screen.findByLabelText("Reason") as HTMLTextAreaElement).value).toBe("The session that claimed this task stopped.");
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	await screen.findByText("T-2 released");
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "release", id: "T-2", reason: "The session that claimed this task stopped." }), PILOT_PROJECT);
+});
+
+it("keeps the dialog open and shows the error when the home refuses a release", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same")));
+	mount(true, undefined, "principal", [claimed]);
+	vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ code: "TASK_STALE", error: "Stale" });
+	fireEvent.click(await screen.findByRole("button", { name: "Release T-2" }));
+	fireEvent.change(await screen.findByLabelText("Reason"), { target: { value: "Idle." } });
+	fireEvent.click(screen.getByRole("button", { name: "Release" }));
+	expect((await screen.findByRole("alert")).textContent).toContain("This task has changed");
+	expect(screen.getByLabelText("Reason")).toBeTruthy();
+});
+
+it("does not call a running session stranded, and gives agents no release action", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles(agent("same"), { ...agent("gone", "the-closet"), id: "other" }));
+	mount(true, undefined, "pc-worker", [claimed]);
+	await screen.findByText("Run native check");
+	expect(screen.queryByRole("button", { name: "Release T-2" })).toBeNull();
+	expect(screen.queryByRole("region", { name: "Stranded claims" })).toBeNull();
+	cleanup();
+	// A principal still sees no stranded claim while the owner's session runs.
+	mount(true, undefined, "principal", [claimed]);
+	await screen.findByRole("button", { name: "Release T-2" });
+	expect(screen.queryByRole("region", { name: "Stranded claims" })).toBeNull();
+	expect(screen.queryByText(/Owner stopped/)).toBeNull();
+});
+
 it("keeps the path to a matching task without altering the source tree", () => {
 	const result = filterTasks([group], "CLOSET", "running");
 	expect(result[0].id).toBe("T-1");

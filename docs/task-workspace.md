@@ -132,6 +132,16 @@ Select **Archived tasks** in the task filter to see archived items and select **
 Archiving a group includes its subtasks. Restore the group to restore its subtasks.
 AO retains results, history and dependency links. A completed prerequisite still satisfies its dependents after you archive it.
 
+## Release a claim
+
+Sometimes the session that claimed a task stops, and the task stays claimed. Only you can release such a claim from the desktop. An agent can release only a task that it owns.
+
+1. Select **Release** on a running task, or on a task in **Stranded claims**. AO shows **Stranded claims** above the task list when the session of the owner stopped.
+2. Enter a reason. For a stranded claim, AO suggests one.
+3. Select **Release**. The task opens again, and any agent can claim it.
+
+AO records each release as a queue event with the actor, the reason and the time. AO does not show a claim as stranded when it cannot read the machine of the owner, for example when the-closet is offline.
+
 ## Understand readiness
 
 The dependency graph and the hierarchy describe different relationships.
@@ -174,7 +184,7 @@ Each agent in a shared project has one queue role: **Worker**, **Planner** or **
 | Planner | The worker permissions, and edit, move and change dependencies of all open tasks, also tasks that you or other agents created. |
 | Orchestrator | The worker permissions. Task T-12 adds the orchestrator instructions. |
 
-Only you can archive, restore or cancel a task, or review a task that requests your review. A planner cannot do these actions.
+Only you can archive, restore or cancel a task, release a task that another agent owns, or review a task that requests your review. A planner cannot do these actions.
 
 To choose the role of a new agent, use the role list under the composer before you send the first message. Worker is the default. To change the role of an agent, open the agent menu (**…**) in the agent list and select a role. The change applies immediately. If the agent has not used the queue yet, the queue keeps the role and applies it when the agent first uses the queue.
 

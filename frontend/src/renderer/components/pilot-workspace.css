@@ -211,3 +211,10 @@
 .pilot-pane-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pilot-pane-body > .pilot-tree { flex: 1; min-height: 0; }
 .pilot-pane-empty { margin: auto; padding: 16px; font-size: var(--font-size-sm); color: var(--muted-foreground); text-align: center; }
+.pilot-stranded { margin: 0 14px 8px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; }
+.pilot-stranded p { margin: 2px 0 6px; color: var(--muted-foreground); }
+.pilot-stranded ul { display: grid; gap: 4px; }
+.pilot-stranded li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pilot-stranded li span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.pilot-stranded li small { color: var(--muted-foreground); }
+.pilot-stranded button { flex-shrink: 0; padding: 4px 8px; border-radius: 6px; background: var(--muted); }

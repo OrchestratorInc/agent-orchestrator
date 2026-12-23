@@ -137,7 +137,7 @@ ao task review T-3 --rev 6 --approve --body "Verified ci/819" --json
 ao task review T-3 --rev 6 --return --body "Include the Windows log" --json
 ```
 
-Submit evidence or release owned work. Submission completes work immediately
+Submit evidence or release owned work. The Principal can also release work that another agent owns, for example after its session stopped. The desktop sends this release with its planner certificate. The queue records the Principal as the actor, with the reason. Submission completes work immediately
 unless the creator specified a reviewer. Only the reviewer or Principal can
 approve or return a submission. Return reopens the task for its original owner
 and records feedback. Only completion unlocks dependents.

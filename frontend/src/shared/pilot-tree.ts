@@ -86,6 +86,7 @@ export type PlanChange = { requestId: string } & (
 	| ({ kind: "split"; tasks: SplitSubtask[] } & Target)
 	| ({ kind: "cancel"; reason: string } & Target)
 	| ({ kind: "review"; approve: boolean; body: string } & Target)
+	| ({ kind: "release"; reason: string } & Target)
 	| ({ kind: "move"; parent: string | null } & Target)
 	| ({ kind: "add" | "remove"; prerequisite: string } & Target)
 );

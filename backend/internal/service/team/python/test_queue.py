@@ -521,6 +521,33 @@ class PilotRoleTests(unittest.TestCase):
         self.assertEqual(self.desk("role_set", host="pc", session="ao-carol", role="orchestrator")["agent"]["tier"],
                          "orchestrator")
 
+    def test_principal_releases_a_claim_from_the_desktop_and_agents_cannot_release_others_claims(self):
+        bob, carol = self.agent("bob"), self.agent("carol")
+        task = self.desk("create", title="Stranded", definition=EXECUTION)["task"]["id"]
+        claimed = self.chat("bob", "claim", task=task)["task"]
+        self.assertEqual((claimed["state"], claimed["owner"]), ("running", bob))
+        # An agent cannot release a task that it does not own.
+        with self.assertRaises(QueueError) as refused:
+            self.chat("carol", "release", task=task, revision=claimed["revision"], reason="Not mine.")
+        self.assertEqual(refused.exception.code, "TASK_FORBIDDEN")
+        # The desktop needs the current revision and a reason.
+        with self.assertRaises(QueueError):
+            self.desk("release", task=task, revision=claimed["revision"] - 1, reason="Old revision.")
+        with self.assertRaises(ContractError):
+            self.desk("release", task=task, revision=claimed["revision"], reason="  ")
+        released = self.desk("release", task=task, revision=claimed["revision"], reason="Session stopped.")["task"]
+        self.assertEqual((released["state"], released["owner"]), ("open", None))
+        event = self.events("queue.released")[-1]
+        self.assertEqual(event["actor"], "principal")
+        self.assertIn("Session stopped.", event["payload"])
+        self.assertIn(bob, event["payload"])
+        self.assertTrue(event["at"])
+        # The desktop still cannot work as an agent.
+        with self.assertRaises(QueueError):
+            self.desk("claim", task=task)
+        # Another agent can claim the freed task.
+        self.assertEqual(self.chat("carol", "claim", task=task)["task"]["owner"], carol)
+
     def test_planner_plans_principal_tasks_but_cannot_archive_cancel_or_review(self):
         alice, bob, carol = self.agent("alice"), self.agent("bob"), self.agent("carol")
         self.desk("role_set", agent=alice, role="planner")

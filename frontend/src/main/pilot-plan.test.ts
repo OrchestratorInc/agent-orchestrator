@@ -21,6 +21,14 @@ it("passes the definition and the decision as data", () => {
 	expect(() => planArgs({ ...review, body: " " })).toThrow();
 });
 
+it("builds a release with the reason as data and refuses an empty or oversized reason", () => {
+	const release = { kind: "release" as const, id: "T-6", requestId, revision: 5, reason: "--force: session stopped" };
+	expect(planArgs(release)).toEqual(["release", "T-6", "--request-id=" + requestId, "--rev=5", "--reason=--force: session stopped"]);
+	expect(() => planArgs({ ...release, reason: "  " })).toThrow();
+	expect(() => planArgs({ ...release, reason: "x".repeat(2001) })).toThrow();
+	expect(() => planArgs({ ...release, id: "--help" })).toThrow();
+});
+
 it("binds all mutations to a revision and refuses other commands and malformed values", () => {
 	const target = { id: "T-7", requestId, revision: 8 };
 	expect(planArgs({ ...target, kind: "remove", prerequisite: "T-2" })).toEqual(["deps", "remove", "T-7", "T-2", "--request-id=" + requestId, "--rev=8"]);
