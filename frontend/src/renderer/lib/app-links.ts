@@ -48,6 +48,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	"computer-use": "computerUse",
 	computeruse: "computerUse",
 	diagnostics: "diagnostics",
+	storage: "storage",
 	updates: "updates",
 	help: "help",
 };

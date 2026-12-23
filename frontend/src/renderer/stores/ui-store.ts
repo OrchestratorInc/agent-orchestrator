@@ -67,6 +67,7 @@ export type GlobalSettingsSection =
 	| "computerUse"
 	| "dictation"
 	| "diagnostics"
+	| "storage"
 	| "updates"
 	| "help";
 

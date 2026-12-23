@@ -1361,7 +1361,7 @@ above.
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
   `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
-  `settings_updates`, `settings_help`, or `settings_project`. A settings page
+  `settings_storage`, `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
 - `opened_by` is `click`, `keyboard` (Enter, Space, Escape, Tab or an arrow key
   on a focused control), `shortcut` (a key chord or a swipe gesture), `cmdk`
