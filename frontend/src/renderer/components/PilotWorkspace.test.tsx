@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
@@ -11,7 +11,7 @@ import { dependencyLayout } from "./PilotDependencies";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 import { PILOT_LAYOUT_STORAGE_KEY, usePilotLayoutStore } from "../stores/pilot-layout-store";
-import { initialLayout, type PilotLayout } from "../lib/pilot-layout";
+import { initialLayout, panes, tabKey, type PilotLayout } from "../lib/pilot-layout";
 
 it("checks for desktop updates from the task workspace", async () => {
 	const check = vi.spyOn(aoBridge.updates, "check").mockResolvedValue(undefined);
@@ -441,4 +441,31 @@ it("opens a closed group and highlights the task when a label names it from anot
 	fireEvent.click(row("T-6").getByRole("button", { name: "Show T-4" }));
 	expect((await screen.findByText("Task T-4")).closest("li")!.className).toContain("pilot-focus");
 	expect(scroll).toHaveBeenCalled();
+});
+
+it("moves the last tab of a pane to another pane from the tab menu, and the empty pane closes", async () => {
+	mount(true);
+	const [tasksTab] = await screen.findAllByRole("tab");
+	expect(panes(usePilotLayoutStore.getState().layout.root)).toHaveLength(2);
+	fireEvent.contextMenu(tasksTab);
+	// Move left and right are the only reorder items, and a pane with one tab cannot split.
+	expect(screen.queryByRole("menuitem", { name: "Move to a new pane on the right" })).toBeNull();
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Move to pane 2" }));
+	const layout = usePilotLayoutStore.getState().layout;
+	expect(panes(layout.root)).toHaveLength(1);
+	expect(panes(layout.root)[0].tabs.map(tabKey)).toEqual(["new", "tasks:" + PILOT_PROJECT]);
+	expect(layout.focused).toBe("p2");
+});
+
+it("splits a pane from the tab menu when the pane has more than one tab", async () => {
+	mount(true);
+	await screen.findAllByRole("tab");
+	// The new-agent form moves into the first pane, so that pane has two tabs and the other pane closes.
+	act(() => usePilotLayoutStore.getState().drop({ kind: "new", project: PILOT_PROJECT }, { pane: "p1", zone: "middle" }));
+	const [tasksTab] = await screen.findAllByRole("tab");
+	expect(screen.getAllByRole("tab")).toHaveLength(2);
+	fireEvent.contextMenu(tasksTab);
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Move to a new pane on the right" }));
+	const after = panes(usePilotLayoutStore.getState().layout.root);
+	expect(after.map(pane => pane.tabs.map(tabKey))).toEqual([["new"], ["tasks:" + PILOT_PROJECT]]);
 });
