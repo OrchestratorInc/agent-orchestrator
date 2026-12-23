@@ -2641,7 +2641,7 @@ describe("SessionInspector PR section", () => {
     const { rerender } = render(inspector([worker]));
     expect(await screen.findByRole("tab", { name: "Fix login" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("chat of worker-a")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Open session" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open worker" }));
     expect(onOpenPage).toHaveBeenCalledWith(worker);
 
     rerender(inspector([]));
