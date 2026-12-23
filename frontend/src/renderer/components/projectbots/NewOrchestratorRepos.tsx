@@ -12,7 +12,7 @@ import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/use
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
 import { aoBridge } from "../../lib/bridge";
-import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
+import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
@@ -26,7 +26,7 @@ import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
-import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
+import { cloudReposProblem, useCloudRepoSources } from "../bots/CloudRepoSources";
 import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
@@ -347,12 +347,6 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			update({ cloudPicked: [...picked, ...urls.filter((repoUrl) => !picked.some((item) => sameRepository(item, repoUrl)))] });
 		},
 	});
-	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
-	const cloudAccount = cloudRepoAccount(draft.cloudPicked);
-	const otherAccount = (repoUrl: string) => {
-		const fullName = gitHubFullNameFromRemote(repoUrl);
-		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined;
-	};
 
 	const busy = working || creating;
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
@@ -362,7 +356,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
-	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
+	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
+	const pickedBlocked = cloud ? Boolean(cloudProblem) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {
@@ -513,7 +508,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							tile={<RepoAvatar seed={repoUrl} name={fullName.split("/").pop() ?? fullName} avatarUrl={remoteAvatar(repoUrl)} />}
 							name={fullName.split("/").pop() ?? fullName}
 							detail={fullName}
-							warning={otherAccount(repoUrl)}
+							warning={cloudProblem && sameRepository(cloudProblem.url, repoUrl) ? cloudProblem.message : undefined}
 							checked
 							onToggle={busy ? undefined : (on) => {
 								if (!on) update({ cloudPicked: draft.cloudPicked.filter((item) => item !== repoUrl) });
@@ -532,7 +527,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						trigger={<AddRow icon={<Plus className="size-icon-sm" />} label={t("projectBots.cloudRepos.addRepositories")} disabled={busy || sources.busy} />}
 						repos={sources.granted}
 						picked={draft.cloudPicked}
-						account={cloudAccount}
+						action={{ label: t("createProject.connectMoreRepositories"), disabled: sources.connecting, onSelect: sources.connect }}
 						onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
 					/>
 				) : (
