@@ -2,12 +2,14 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestOrchestratorGreetingPromptUsesNameObjectiveAndQuestionTool(t *testing.T) {
@@ -164,5 +166,28 @@ func TestOnlyTheUsersResumeGreets(t *testing.T) {
 	case <-c.notes:
 	case <-time.After(time.Second):
 		t.Fatal("the user's resume did not greet")
+	}
+}
+
+func TestOrchestratorGreetingQuotesTheHelloTheChatShowsWhenItCannotReply(t *testing.T) {
+	for _, tc := range []struct {
+		identity domain.OrchestratorIdentity
+		want     string
+	}{
+		{domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test my PRs.", ObjectiveTemplate: "qa-engineer", ObjectiveRules: "- test", PRWatch: true, SetUp: true},
+			"Hi, I'm QA Engineer. My objective: Test my PRs. " + domain.OrchestratorPRWatchGreeting},
+		{domain.OrchestratorIdentity{Name: "Nova", Objective: "Cut\ncosts", SetUp: true}, "Hi, I'm Nova. My objective: Cut costs."},
+		{domain.OrchestratorIdentity{Name: "Nova", SetUp: true}, "Hi, I'm Nova."},
+	} {
+		identity := tc.identity
+		project := domain.ProjectRecord{}
+		project.Config.Identity = &identity
+		got := orchestratorGreetingPrompt(project)
+		line := got[strings.LastIndex(got, "\n")+1:]
+		quoted, ok := strings.CutPrefix(line, orchestratorv2.GreetingFallbackLead)
+		var hello string
+		if !ok || json.Unmarshal([]byte(quoted), &hello) != nil || hello != tc.want {
+			t.Errorf("last line = %q, want the fallback hello %q", line, tc.want)
+		}
 	}
 }

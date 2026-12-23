@@ -538,4 +538,53 @@ describe("ChatWorkspace retry", () => {
 
 		expect(screen.queryByRole("button", { name: "Retry this turn" })).toBeNull();
 	});
+
+	describe("a new orchestrator's greeting at the usage limit", () => {
+		const hello = "Hi, I'm QA Engineer. My objective: Test my PRs. I will keep a watch on your PRs and let you know of any updates.";
+		const at = new Date().toISOString();
+		const note = (id: string, turnId: string, clientMessageId: string): ConversationItem => ({
+			kind: "message", id, turnId, sequence: id === "note-1" ? 1 : 3, revision: 1, role: "user", origin: "automation", clientMessageId, streaming: false, createdAt: at,
+			text: "The user just made you in Orchestrator.\n\nIf you cannot reply yet, Orchestrator shows the user this hello for you: " + JSON.stringify(hello),
+		});
+		const reply = (turnId: string): ConversationItem => ({
+			kind: "message", id: `reply-${turnId}`, turnId, sequence: 4, revision: 1, role: "assistant", origin: "provider", streaming: false, createdAt: at,
+			text: "Hi, I'm QA Engineer. I'll test your PRs as you open them.",
+		});
+		function greetingSnapshot(state: "failed" | "completed"): ConversationSnapshot {
+			return {
+				...chatFixture,
+				controller: { state: "ready" },
+				turns: [{
+					id: "greet-1", state, providerTurnId: "p-1", requestedAt: at, completedAt: at, hasEventPrompt: true,
+					...(state === "failed" ? { errorMessage: "You've hit your usage limit", usageLimit: { resetsAt: new Date(Date.now() + 3_600_000).toISOString(), autoResume: true } } : {}),
+				}],
+				items: state === "failed" ? [note("note-1", "greet-1", "orchestrator-greeting:qa")] : [note("note-1", "greet-1", "orchestrator-greeting:qa"), reply("greet-1")],
+			};
+		}
+
+		it("says hello and when it starts, in plain words, when the limit is hit at creation", () => {
+			render(<ChatWorkspace snapshot={greetingSnapshot("failed")} sessionRole="orchestrator" orchestratorV2 retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
+			expect(screen.getByText(hello)).toBeInTheDocument();
+			expect(screen.getByText(/this agent account has reached its usage limit\. I'll start on my own at .+, so come back then\./)).toBeInTheDocument();
+			expect(screen.queryByText("You've hit your usage limit")).toBeNull();
+			expect(screen.queryByText(/The user just made you/)).toBeNull();
+		});
+
+		it("gives way to the orchestrator's own hello once the limit resets and the greeting runs again", () => {
+			const snapshot = greetingSnapshot("failed");
+			snapshot.turns = [...snapshot.turns, { id: "greet-2", state: "completed", providerTurnId: "p-2", retryOfTurnId: "greet-1", requestedAt: at, completedAt: at, hasEventPrompt: true }];
+			snapshot.items = [...snapshot.items, note("note-2", "greet-2", "orchestrator-greeting:qa:retry-attempt/greet-2"), reply("greet-2")];
+			render(<ChatWorkspace snapshot={snapshot} sessionRole="orchestrator" orchestratorV2 retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
+			expect(screen.getAllByText(/^Hi, I'm QA Engineer/)).toHaveLength(1);
+			expect(screen.queryByText(hello)).toBeNull();
+			expect(screen.queryByText(/usage limit/i)).toBeNull();
+			expect(screen.queryByText(/The user just made you/)).toBeNull();
+		});
+
+		it("shows only the orchestrator's own hello on a normal start", () => {
+			render(<ChatWorkspace snapshot={greetingSnapshot("completed")} sessionRole="orchestrator" orchestratorV2 />);
+			expect(screen.getAllByText(/^Hi, I'm QA Engineer/)).toHaveLength(1);
+			expect(screen.queryByTestId("orchestrator-greeting-fallback")).toBeNull();
+		});
+	});
 });

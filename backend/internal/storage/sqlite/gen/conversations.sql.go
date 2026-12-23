@@ -5747,6 +5747,7 @@ SELECT conversation_messages.text,
        conversation_messages.authored_by_user,
        conversation_messages.continuation,
        conversation_messages.delivery_content_json,
+       conversation_messages.client_message_id,
        conversation_turns.provider_input_text,
        EXISTS (
            SELECT 1
@@ -5775,6 +5776,7 @@ type SelectRetryableConversationPromptRow struct {
 	AuthoredByUser      int64
 	Continuation        int64
 	DeliveryContentJson string
+	ClientMessageID     string
 	ProviderInputText   string
 	ActiveLineage       bool
 }
@@ -5791,6 +5793,7 @@ func (q *Queries) SelectRetryableConversationPrompt(ctx context.Context, arg Sel
 		&i.AuthoredByUser,
 		&i.Continuation,
 		&i.DeliveryContentJson,
+		&i.ClientMessageID,
 		&i.ProviderInputText,
 		&i.ActiveLineage,
 	)

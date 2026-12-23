@@ -2373,6 +2373,7 @@ SELECT conversation_messages.text,
        conversation_messages.authored_by_user,
        conversation_messages.continuation,
        conversation_messages.delivery_content_json,
+       conversation_messages.client_message_id,
        conversation_turns.provider_input_text,
        EXISTS (
            SELECT 1

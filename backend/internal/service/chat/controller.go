@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
@@ -275,10 +276,10 @@ type Controller struct {
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
-	queuedSwitch             func(domain.SessionID)
-	canRefreshEndpoint       func() bool
-	endpointRefresh          func(domain.SessionID, *Controller)
-	onUsageLimitResetMissing func(context.Context, string, string)
+	queuedSwitch       func(domain.SessionID)
+	canRefreshEndpoint func() bool
+	endpointRefresh    func(domain.SessionID, *Controller)
+	onUsageLimited     func(context.Context, string, string)
 	// onTurnFinished is told each primary turn that completed, to raise the
 	// bell's "replied" notification when the user's own message started it.
 	onTurnFinished   func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
@@ -2179,7 +2180,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	}
 
 	relayed := prompt.AuthoredByUser && cmp.Or(prompt.ProviderInputText, prompt.Text) == prompt.Text
-	if limitedEvent && !relayed {
+	// An orchestrator's greeting did nothing before its limit, so it is sent again as it was, still hidden.
+	greeting := strings.HasPrefix(prompt.ClientMessageID, orchestratorv2.GreetingMessagePrefix)
+	if limitedEvent && !relayed && !greeting {
 		if prompt, err = c.usageLimitEventContinuation(ctx, source); err != nil {
 			return domain.ConversationTurn{}, err
 		}
@@ -2198,6 +2201,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	now := c.now()
 	newTurnID := c.newID()
 	key := retryClientMessagePrefix + newTurnID
+	if greeting {
+		key = prompt.ClientMessageID + ":" + key
+	}
 	retryMessage := domain.ConversationMessage{
 		ID:                  c.newID(),
 		Text:                prompt.Text,
@@ -5104,11 +5110,11 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 				c.onTurnFinished(c.bgCtx, sessionID, conversationID, providerTurnID, now)
 			})
 		}
-		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
-			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
+		if settledTurnState(event) == domain.TurnStateFailed && event.Err != nil && c.onUsageLimited != nil {
+			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil {
 				providerTurnID := event.ProviderTurnID
 				c.bgWG.Go(func() {
-					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
+					c.onUsageLimited(c.bgCtx, c.conversation.ID, providerTurnID)
 				})
 			}
 		}

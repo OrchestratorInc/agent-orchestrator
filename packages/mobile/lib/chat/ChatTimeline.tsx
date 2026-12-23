@@ -160,6 +160,7 @@ import { formatReplyTime } from "./replyTime";
 import { CONVERSATION_END_GAP, KEYBOARD_END_GAP_TUCK } from "../session/keyboardInset";
 import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
+import { isOrchestratorGreetingNote, orchestratorFallbackGreeting } from "../../../shared/chat/orchestrator-greeting";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
@@ -1336,7 +1337,11 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// diff and plan draw once, under the last stretch.
 	const endsTurn = group.endsTurn !== false;
 	const replyText = turnError ? [...items].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant")?.text : undefined;
-	const summary = group.turn && endsTurn ? <TurnSummary turn={group.turn} plan={group.plan} replyText={replyText} /> : null;
+	// A new orchestrator's greeting that could not run still says hello, as on desktop; once sent again, its next attempt speaks for it.
+	const lead = group.items[0];
+	const greetingNote = lead?.kind === "message" && isOrchestratorGreetingNote(lead) && !items.some((item) => item.kind === "message" && item.role === "assistant" && item.text.trim()) ? lead : undefined;
+	const greeting = greetingNote ? (group.turn?.hasRetryAttempt ? "resent" : { hello: orchestratorFallbackGreeting(greetingNote.text) }) : undefined;
+	const summary = group.turn && endsTurn ? <TurnSummary turn={group.turn} plan={group.plan} replyText={replyText} greeting={greeting} /> : null;
 	if (!partition || !group.turn) {
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>{renderRows(items)}{summary}{roomEnd(roomStyle)}</View>;
@@ -1480,7 +1485,7 @@ const TimelineItem = memo(function TimelineItem({
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
-		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
+		if (item.role === "user" && isOrchestratorGreetingNote(item)) return null;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -2335,7 +2340,7 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 	</View>;
 }
 
-function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string }) {
+function TurnSummary({ turn, plan, replyText, greeting }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string; greeting?: "resent" | { hello?: string } }) {
 	const styles = useThemedStyles(makeStyles);
 	// The deliverables a completed turn made show as tiles; every other changed
 	// file stays in the changed-files card, so nothing shows twice or goes
@@ -2345,15 +2350,16 @@ function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?:
 	// Nothing to show draws nothing: an empty one still padded every turn's end,
 	// most of the gap between a reply and the next prompt.
 	// A usage limit gets its own notice, which carries the provider's message.
-	const usageLimited = turn.state === "failed" && turn.usageLimit ? { ...turn, usageLimit: turn.usageLimit } : undefined;
-	if (!plan && !results.artifacts.length && !results.files.length && !turn.errorMessage && !usageLimited) return null;
+	const usageLimited = turn.state === "failed" && turn.usageLimit && greeting !== "resent" ? { ...turn, usageLimit: turn.usageLimit } : undefined;
+	const turnError = greeting === "resent" ? undefined : turn.errorMessage;
+	if (!plan && !results.artifacts.length && !results.files.length && !turnError && !usageLimited) return null;
 	return (
 		<View style={styles.turnWrap}>
 			{plan ? <TurnPlan plan={plan} live={turn.state === "running"} /> : null}
 			{results.artifacts.length && source ? <TurnArtifacts artifacts={results.artifacts} source={source} /> : null}
 			{results.files.length ? <ChangedFiles turn={turn} changed={results.files} /> : null}
-			{usageLimited ? <UsageLimitNotice turn={usageLimited} /> : null}
-			{turn.errorMessage && !usageLimited ? <TurnErrorBlock error={turn.errorMessage} replyText={replyText} /> : null}
+			{usageLimited ? <UsageLimitNotice turn={usageLimited} greeting={greeting === "resent" ? undefined : greeting} /> : null}
+			{turnError && !usageLimited ? <TurnErrorBlock error={turnError} replyText={replyText} /> : null}
 		</View>
 	);
 }

@@ -1517,7 +1517,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
-	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
+	controller.onUsageLimited = s.settleUsageLimitedTurn
 	controller.onTurnFinished = s.notifyTurnFinished
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect

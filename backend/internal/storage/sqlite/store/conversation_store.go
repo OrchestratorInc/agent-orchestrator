@@ -5731,6 +5731,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		Origin:              row.Origin,
 		AuthoredByUser:      row.AuthoredByUser != 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
+		ClientMessageID:     row.ClientMessageID,
 		ActiveLineage:       row.ActiveLineage,
 	}
 	activityDetails, err := s.qr.SelectConversationSteerRetryInputs(ctx, gen.SelectConversationSteerRetryInputsParams{
