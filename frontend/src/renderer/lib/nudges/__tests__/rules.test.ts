@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../cloud-cp/types";
 import { DEFAULT_NUDGES_CONFIG, nudgesConfig, type NudgesConfig } from "../config";
-import { canContinueOnCredits, nearLimitNudge, nextPlan, paysSelfServe, tryCloudNudge, upgradeNudge } from "../rules";
+import { canContinueOnCredits, nearLimitNudge, nextPlan, paysSelfServe, shownPlanPause, tryCloudNudge, upgradeNudge } from "../rules";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -82,6 +82,14 @@ describe("nearLimitNudge", () => {
 		expect(both).toMatchObject({ scope: "week", level: "urgent" });
 		const tie = nearLimitNudge(summary({}, { windowUsedMinutes: 270, weeklyUsedMinutes: 900 }), CONFIG, NOW);
 		expect(tie).toMatchObject({ scope: "week", level: "warn" });
+	});
+
+	it("only ever warns about, and names, the week when the window is no limit of its own", () => {
+		const equal = summary({}, { windowUsedMinutes: 1200, windowLimitMinutes: 1200, weeklyUsedMinutes: 600 });
+		expect(nearLimitNudge(equal, CONFIG, NOW)).toBeNull();
+		const pause = { scope: "window" as const, resetsAt: new Date(NOW + HOUR).toISOString() };
+		expect(shownPlanPause(pause, equal)).toEqual({ scope: "week", resetsAt: equal.usage?.weeklyResetsAt });
+		expect(shownPlanPause(pause, summary())).toEqual(pause);
 	});
 
 	it("keys each window apart, so a new window is a new nudge", () => {

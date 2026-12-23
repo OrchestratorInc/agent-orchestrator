@@ -117,6 +117,22 @@ describe("CloudPlanUsage", () => {
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
 	});
 
+	it("shows only the week, and an unlimited session total, on a plan whose window is no limit of its own", () => {
+		mocks.summary = summary({
+			plan: "scale",
+			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 100, orchestratorSlots: 0, windowHours: 5, windowSessionHours: 400, weeklySessionHours: 400 },
+			usage: usage({ windowUsedMinutes: 400 * 60, windowLimitMinutes: 400 * 60, windowHours: 5, weeklyUsedMinutes: 100 * 60, weeklyLimitMinutes: 400 * 60 }),
+		});
+		renderUsage();
+		expect(screen.queryByRole("meter", { name: "Last 5 hours" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.getByText("100 / 400 h")).toBeInTheDocument();
+		expect(screen.getByText("12 / 100")).toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "Running sessions" })).toHaveAttribute("aria-valuemax", "100");
+		expect(screen.getByText("Orchestrators 3 · Workers 9")).toBeInTheDocument();
+		expect(screen.getByText("19 / Unlimited")).toBeInTheDocument();
+	});
+
 	it("shows no banner near the weekly limit: the near-limit nudge above the page says it", () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 143 * 60 }) });
 		renderUsage();

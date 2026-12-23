@@ -751,5 +751,24 @@ describe("BillingSection yearly billing", () => {
 			expect(within(card("pro")).getByText("40 usage credits a month")).toBeInTheDocument();
 			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
 		});
+
+		it("sells a plan above Pro from its own limits, signed in and out", async () => {
+			const scaleLimits = { ...starter, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 100, orchestratorSlots: 0, windowHours: 5, windowSessionHours: 400, weeklySessionHours: 400 };
+			const withScale = [...plans, { name: "scale", id: "price_3", unitAmount: 10000, currency: "usd", interval: "month", limits: scaleLimits, includedCredits: 500 }];
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans: withScale });
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: withScale });
+			for (const status of ["unauthenticated", "authenticated"]) {
+				mocks.status = status;
+				const page = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BillingSection /></QueryClientProvider>);
+				const scale = await findCard("scale");
+				expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "scale", "enterprise"]);
+				expect(within(scale).getByText("Everything in Pro")).toBeInTheDocument();
+				expect([...scale.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+					"Unlimited cloud projects", "100 simultaneous cloud agents", "No 5-hour limit", "400 session hours a week", "500 usage credits a month",
+				]);
+				expect(within(card("pro")).queryByText(/-hour limit|session hours a week/)).not.toBeInTheDocument();
+				page.unmount();
+			}
+		});
 	});
 });

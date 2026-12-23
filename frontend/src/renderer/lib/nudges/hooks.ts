@@ -17,7 +17,7 @@ import { useCloudSession } from "../cloud-session";
 import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
 import { nudgesConfig, type NudgesConfig } from "./config";
 import { mayShow, useNudgeLedger } from "./ledger";
-import { nearLimitNudge, paysSelfServe, planPausedNudge, tryCloudNudge, upgradeNudge, type NearLimitNudge, type NearLimitScope, type Nudge } from "./rules";
+import { nearLimitNudge, paysSelfServe, planPausedNudge, shownPlanPause, tryCloudNudge, upgradeNudge, type NearLimitNudge, type NearLimitScope, type Nudge } from "./rules";
 import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown, type NudgeAction, type NudgeSurface } from "./telemetry";
 
 /** An upgrade suggestion dismissed this many times stays quiet until the plan changes. */
@@ -136,19 +136,20 @@ export function useNearLimitNudge(
  * is that org's) and the org pays for its plan through the app. A guest in a
  * shared session (the owner's plan) gets none.
  */
-export function usePlanPausedNudge(
+export function usePlanPausedNudge<P extends { scope: NearLimitScope; resetsAt?: string }>(
 	surface: NudgeSurface,
-	pause: { scope: NearLimitScope; resetsAt?: string } | undefined,
+	reported: P | undefined,
 	options: { shared?: boolean; orgId?: string } = {},
-): { shown: ShownNudge<NearLimitNudge>; offers: boolean } | null {
+): { shown: ShownNudge<NearLimitNudge>; offers: boolean; pause: P } | null {
 	const { org } = useCloudOrg();
 	const billing = useCloudBilling();
-	if (!pause || options.shared) return null;
+	if (!reported || options.shared) return null;
 	const sameOrg = options.orgId === undefined || options.orgId === org?.id;
 	const summary = sameOrg ? billing.data : undefined;
+	const pause = shownPlanPause(reported, summary);
 	const nudge = planPausedNudge(pause, summary);
 	const id = `near_limit:${options.orgId ?? billing.orgId ?? ""}:${nudge.key}`;
-	return { shown: shownNudge(nudge, id, surface, undefined), offers: sameOrg && paysSelfServe(summary) };
+	return { shown: shownNudge(nudge, id, surface, undefined), offers: sameOrg && paysSelfServe(summary), pause };
 }
 
 /** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
