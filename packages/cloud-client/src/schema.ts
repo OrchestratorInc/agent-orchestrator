@@ -1000,6 +1000,69 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's computers that hold this project as a local project. A computer's link says that one of its local projects and this project are the same work, so every place lists the sessions of the others. The project does not need a Cloud session: two computers may share one that never ran anything in Cloud. Only the caller's links are listed. Offered when offering.features lists project-computers; otherwise this and the other project computer operations answer 404 PROJECT_COMPUTERS_DISABLED. */
+        get: operations["listProjectComputers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/computers/{hostId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Link a local project of any of the caller's computers to this project. The project must be the caller's alone: nobody else may reach it. The same link again changes nothing. The computer learns of the link from its next syncRemoteHostProjects, and is asked to make one now. When it has no such local project the link is removed. Service keys cannot call it. */
+        put: operations["linkProjectComputer"];
+        post?: never;
+        /** @description Remove the link of any of the caller's computers and delete the session cards that computer sent for this project. Removing a link that is not there also succeeds. Removing the computer from the account removes its links the same way. */
+        delete: operations["unlinkProjectComputer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/computer-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The sessions of this project that run on the caller's linked computers, as each computer last described them. They are not Cloud sessions: listSessions does not hold them and they use no plan. lastSyncedAt says how fresh a computer's cards are; a quiet computer keeps its last cards. */
+        get: operations["listProjectComputerSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/settings": {
         parameters: {
             query?: never;
@@ -5580,6 +5643,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/projects/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The machine exchanges session cards for its linked projects
+         *     (linkProjectComputer): it sends its own sessions and receives the
+         *     project's sessions that run in other places. Both sides send whole
+         *     lists, so a lost, repeated or late request does no harm. A machine
+         *     that knows no link sends an empty `projects`, and the answer names the
+         *     links it has. Always needs the host signature. The request body is at
+         *     most 64 KiB; a machine with more sends the projects in several
+         *     requests.
+         *      */
+        post: operations["syncRemoteHostProjects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/remote-hosts/{hostId}/projects/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends a message from this machine to a session of a linked project in
+         *     another place. For a Cloud session it is queued as a turn at once, for
+         *     the person who linked the project. For a session on a computer it
+         *     waits for that computer's next sync, at most 24 hours. The receiver
+         *     sees who sent it. It is a message from an agent, so it never counts as
+         *     the person's approval. When a message sent `from` a session is refused
+         *     or expires, that session gets a message back that says so. Always
+         *     needs the host signature.
+         *      */
+        post: operations["sendRemoteHostProjectMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -5991,6 +6110,162 @@ export interface components {
             since: string;
             /** @description Set when a repair request got a new tunnel. */
             repaired?: boolean;
+        };
+        /** @description A project's id on the computer that holds it. Unique on that computer only. */
+        LocalProjectId: string;
+        /** @description Where a session runs, `cloud` or a computer's hostId. */
+        SessionPlace: string;
+        /** @description Names one session. A computer's session ids are unique on that computer only. */
+        SessionRef: {
+            place: components["schemas"]["SessionPlace"];
+            sessionId: string;
+        };
+        ProjectComputer: {
+            hostId: string;
+            /** @description The computer's name in the account. */
+            label: string;
+            localProjectId: components["schemas"]["LocalProjectId"];
+            /** Format: date-time */
+            linkedAt: string;
+            /**
+             * Format: date-time
+             * @description When the computer last synced this project. Absent before the first time.
+             */
+            lastSyncedAt?: string;
+        };
+        /** @description The small public state of one session, shown where the session does not run. Only the place that runs a session writes its card, and a moved session has a card only where it runs now. It holds these fields and no others: never a path, a prompt, a transcript, tool output or an environment name or value. A sender cuts text that is too long; a receiver does not refuse it. */
+        SessionCard: {
+            /** @description The session's id where it runs. Unique together with place. */
+            id: string;
+            /** @enum {string} */
+            kind: "worker" | "orchestrator";
+            title: string;
+            harness: string;
+            /** @description The session's display status, such as working, needs_input, pr_open, merged, idle or terminated. Show a value you do not know as it is. */
+            status: string;
+            /** @description True once the session ended. status alone does not say so; merged can be either. Absent means false. */
+            ended?: boolean;
+            branch?: string;
+            pullRequests?: components["schemas"]["SessionCardPullRequest"][];
+            /** @description The session that started this one, in this place or another. */
+            parent?: components["schemas"]["SessionRef"];
+            place: components["schemas"]["SessionPlace"];
+            lastReport?: components["schemas"]["SessionCardReport"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SessionCardPullRequest: {
+            /** Format: uri */
+            url: string;
+            number: number;
+            /** @description draft, open, merged or closed. */
+            state: string;
+        };
+        /** @description The latest report the session's agent made to its orchestrator. */
+        SessionCardReport: {
+            /** @description Never used for another report. A receiver acts on each id once. */
+            id: string;
+            /** @description Such as done, blocked, needs_input, stuck, waiting or checkpoint; empty for a plain message. */
+            state: string;
+            text: string;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description A session card from a computer, with that computer's name and when it last synced. */
+        ComputerSession: components["schemas"]["SessionCard"] & {
+            hostId: string;
+            hostLabel: string;
+            /** Format: date-time */
+            lastSyncedAt: string;
+        };
+        RemoteHostProjectsSyncInput: {
+            projects: {
+                localProjectId: components["schemas"]["LocalProjectId"];
+                /**
+                 * Format: int64
+                 * @description Required unless missing is set. With sessions, the number of this list: higher than every one before it for this project. A list whose number is not higher than the stored one is ignored. Without sessions, the number of the last list this machine sent, 0 for none.
+                 */
+                revision?: number;
+                /** @description Every card of this machine's sessions in the project; it replaces the list before it. Absent when nothing changed since then. place is this machine's hostId. */
+                sessions?: components["schemas"]["SessionCard"][];
+                /** @description The version of the last answer this machine kept. */
+                have?: string;
+                /** @description This machine has no such project, so its link is removed. */
+                missing?: boolean;
+            }[];
+            /** @description Messages from earlier answers this machine is done with. */
+            handled?: {
+                id: string;
+                /** @enum {string} */
+                result: "delivered" | "refused";
+                /** @description With refused, why, for the sender to read. */
+                reason?: string;
+            }[];
+        };
+        RemoteHostProjectsSync: {
+            projects: components["schemas"]["RemoteHostProjectSync"][];
+            /** @description When to ask again if nothing happens before. */
+            syncAfterSeconds: number;
+        };
+        RemoteHostProjectSync: {
+            localProjectId: components["schemas"]["LocalProjectId"];
+            /** @enum {string} */
+            status: "ok" | "not_linked";
+            /** @description With not_linked. `project_shared` when other people can now reach the project; absent when there is no link. */
+            reason?: string;
+            /** Format: uuid */
+            orgId?: string;
+            /** Format: uuid */
+            projectId?: string;
+            /**
+             * Format: int64
+             * @description The number of this machine's list that is stored now, 0 for none. When it is not the number of the machine's last list, the machine sends its whole list again under a number above both.
+             */
+            revision?: number;
+            /** @description Opaque. Names the state of sessions below; computers and messages are not part of it. */
+            version?: string;
+            /** @description The person's other computers linked to the project, for their names and how fresh their cards are. */
+            computers?: components["schemas"]["ProjectComputer"][];
+            /** @description Every card of the project's sessions in other places, Cloud and the person's other computers, live ones first; it replaces the list before it. Absent when have equals version. */
+            sessions?: components["schemas"]["SessionCard"][];
+            /** @description Messages waiting for sessions on this machine, oldest first. Each comes again in every answer until the machine names it in handled or it is 24 hours old. */
+            messages?: components["schemas"]["ProjectMessage"][];
+        };
+        ProjectMessage: {
+            /** @description A receiver delivers each id at most once. */
+            id: string;
+            /** @description The receiving session's id on this machine. */
+            to: string;
+            from: {
+                place: components["schemas"]["SessionPlace"];
+                /** @description Absent when no session sent it; text then says who did. */
+                sessionId?: string;
+                title?: string;
+            };
+            text: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RemoteHostProjectMessageInput: {
+            localProjectId: components["schemas"]["LocalProjectId"];
+            /** @description The sending session's id on this machine. Absent when no session sent it; text then says who did. */
+            from?: string;
+            to: components["schemas"]["SessionRef"];
+            text: string;
+            /** @description The same key again sends nothing and answers with the same message. */
+            idempotencyKey: string;
+        };
+        RemoteHostProjectMessageReceipt: {
+            id: string;
+            /**
+             * @description delivered once a Cloud session's turn is queued or the computer delivered it, waiting for a computer's next sync, or refused or expired when the same key is sent again later.
+             * @enum {string}
+             */
+            state: "delivered" | "waiting" | "refused" | "expired";
+            /** @description The queued turn, for a Cloud session. */
+            turnId?: string;
         };
         EmptyObject: Record<string, never>;
         AgentNotificationEvent: {
@@ -6512,7 +6787,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. project-computers when a project can be linked to a local project on the person's computers (linkProjectComputer); without it those operations answer 404 PROJECT_COMPUTERS_DISABLED. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -14551,6 +14826,122 @@ export interface operations {
                 content: {
                     "application/json": {
                         project: components["schemas"]["Project"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The linked computers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        computers: components["schemas"]["ProjectComputer"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    linkProjectComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    localProjectId: components["schemas"]["LocalProjectId"];
+                };
+            };
+        };
+        responses: {
+            /** @description The link, new or unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        computer: components["schemas"]["ProjectComputer"];
+                    };
+                };
+            };
+            /** @description `PROJECT_SHARED`: other people can reach this project. */
+            403: components["responses"]["Error"];
+            /** @description The caller's account does not list this computer, or there is no such project. */
+            404: components["responses"]["Error"];
+            /** @description `LOCAL_PROJECT_LINKED`: that local project is linked to another Cloud project. `COMPUTER_ALREADY_LINKED`: this project is linked to another local project on that computer. `HOST_KEY_REQUIRED`: the computer's listing has no host key; link the computer to the account again. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    unlinkProjectComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectComputerSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computers' session cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: components["schemas"]["ComputerSession"][];
                     };
                 };
             };
@@ -22810,6 +23201,79 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
             401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    syncRemoteHostProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostProjectsSyncInput"];
+            };
+        };
+        responses: {
+            /** @description One answer for each link of the machine and for each project in the request. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostProjectsSync"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            /** @description `PROJECT_COMPUTERS_DISABLED`: this deployment does not link projects to computers. A deployment that predates this route answers 404 without an error envelope. Either way the machine stops asking until it restarts. */
+            404: components["responses"]["Error"];
+            /** @description `HOST_KEY_REQUIRED`: the listing has no host key. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sendRemoteHostProjectMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostProjectMessageInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted, or accepted before under the same key. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostProjectMessageReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`, as for syncRemoteHostProjects. */
+            401: components["responses"]["Error"];
+            /** @description `COMPUTER_ACCESS_OFF`: the receiving computer does not let agents in other places message this session (setRemoteHostCloudSessions). `PROJECT_SHARED`: other people can now reach the project. */
+            403: components["responses"]["Error"];
+            /** @description The local project is not linked, or the project has no such session there. `PROJECT_COMPUTERS_DISABLED` as for syncRemoteHostProjects. */
+            404: components["responses"]["Error"];
+            /** @description `SESSION_ENDED`: the session ended. `HOST_KEY_REQUIRED`: the listing has no host key. */
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

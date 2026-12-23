@@ -2490,6 +2490,129 @@ paths:
                 $ref: "#/components/schemas/DeleteProjectResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectComputers
+      tags: [Projects, Remote Hosts]
+      description: >-
+        The caller's computers that hold this project as a local project. A
+        computer's link says that one of its local projects and this project
+        are the same work, so every place lists the sessions of the others.
+        The project does not need a Cloud session: two computers may share one
+        that never ran anything in Cloud. Only the caller's links are listed.
+        Offered when offering.features lists project-computers; otherwise this
+        and the other project computer operations answer 404
+        PROJECT_COMPUTERS_DISABLED.
+      responses:
+        "200":
+          description: The linked computers.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [computers]
+                properties:
+                  computers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProjectComputer"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/computers/{hostId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/RemoteHostId"
+    put:
+      operationId: linkProjectComputer
+      tags: [Projects, Remote Hosts]
+      description: >-
+        Link a local project of any of the caller's computers to this project.
+        The project must be the caller's alone: nobody else may reach it. The
+        same link again changes nothing. The computer learns of the link from
+        its next syncRemoteHostProjects, and is asked to make one now. When it
+        has no such local project the link is removed. Service keys cannot
+        call it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [localProjectId]
+              properties:
+                localProjectId:
+                  $ref: "#/components/schemas/LocalProjectId"
+      responses:
+        "200":
+          description: The link, new or unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [computer]
+                properties:
+                  computer:
+                    $ref: "#/components/schemas/ProjectComputer"
+        "403":
+          description: "`PROJECT_SHARED`: other people can reach this project."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "The caller's account does not list this computer, or there is no such project."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`LOCAL_PROJECT_LINKED`: that local project is linked to another Cloud project. `COMPUTER_ALREADY_LINKED`: this project is linked to another local project on that computer. `HOST_KEY_REQUIRED`: the computer's listing has no host key; link the computer to the account again."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: unlinkProjectComputer
+      tags: [Projects, Remote Hosts]
+      description: >-
+        Remove the link of any of the caller's computers and delete the
+        session cards that computer sent for this project. Removing a link
+        that is not there also succeeds. Removing the computer from the
+        account removes its links the same way.
+      responses:
+        "204":
+          description: Unlinked.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/computer-sessions:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectComputerSessions
+      tags: [Projects, Remote Hosts]
+      description: >-
+        The sessions of this project that run on the caller's linked
+        computers, as each computer last described them. They are not Cloud
+        sessions: listSessions does not hold them and they use no plan.
+        lastSyncedAt says how fresh a computer's cards are; a quiet computer
+        keeps its last cards.
+      responses:
+        "200":
+          description: The computers' session cards.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ComputerSession"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/settings:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11161,6 +11284,102 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/projects/sync:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    post:
+      operationId: syncRemoteHostProjects
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+      description: |
+        The machine exchanges session cards for its linked projects
+        (linkProjectComputer): it sends its own sessions and receives the
+        project's sessions that run in other places. Both sides send whole
+        lists, so a lost, repeated or late request does no harm. A machine
+        that knows no link sends an empty `projects`, and the answer names the
+        links it has. Always needs the host signature. The request body is at
+        most 64 KiB; a machine with more sends the projects in several
+        requests.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoteHostProjectsSyncInput"
+      responses:
+        "200":
+          description: One answer for each link of the machine and for each project in the request.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostProjectsSync"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`PROJECT_COMPUTERS_DISABLED`: this deployment does not link projects to computers. A deployment that predates this route answers 404 without an error envelope. Either way the machine stops asking until it restarts."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`HOST_KEY_REQUIRED`: the listing has no host key."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/projects/messages:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    post:
+      operationId: sendRemoteHostProjectMessage
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+      description: |
+        Sends a message from this machine to a session of a linked project in
+        another place. For a Cloud session it is queued as a turn at once, for
+        the person who linked the project. For a session on a computer it
+        waits for that computer's next sync, at most 24 hours. The receiver
+        sees who sent it. It is a message from an agent, so it never counts as
+        the person's approval. When a message sent `from` a session is refused
+        or expires, that session gets a message back that says so. Always
+        needs the host signature.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoteHostProjectMessageInput"
+      responses:
+        "202":
+          description: Accepted, or accepted before under the same key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostProjectMessageReceipt"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`, as for syncRemoteHostProjects."
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`COMPUTER_ACCESS_OFF`: the receiving computer does not let agents in other places message this session (setRemoteHostCloudSessions). `PROJECT_SHARED`: other people can now reach the project."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "The local project is not linked, or the project has no such session there. `PROJECT_COMPUTERS_DISABLED` as for syncRemoteHostProjects."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`SESSION_ENDED`: the session ended. `HOST_KEY_REQUIRED`: the listing has no host key."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/tunnel:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -12327,6 +12546,335 @@ components:
         repaired:
           type: boolean
           description: Set when a repair request got a new tunnel.
+    LocalProjectId:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: A project's id on the computer that holds it. Unique on that computer only.
+    SessionPlace:
+      type: string
+      description: Where a session runs, `cloud` or a computer's hostId.
+    SessionRef:
+      type: object
+      additionalProperties: false
+      required: [place, sessionId]
+      description: Names one session. A computer's session ids are unique on that computer only.
+      properties:
+        place:
+          $ref: "#/components/schemas/SessionPlace"
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ProjectComputer:
+      type: object
+      additionalProperties: false
+      required: [hostId, label, localProjectId, linkedAt]
+      properties:
+        hostId:
+          type: string
+        label:
+          type: string
+          description: The computer's name in the account.
+        localProjectId:
+          $ref: "#/components/schemas/LocalProjectId"
+        linkedAt:
+          type: string
+          format: date-time
+        lastSyncedAt:
+          type: string
+          format: date-time
+          description: When the computer last synced this project. Absent before the first time.
+    SessionCard:
+      type: object
+      required: [id, kind, title, harness, status, place, createdAt, updatedAt]
+      description: >-
+        The small public state of one session, shown where the session does not
+        run. Only the place that runs a session writes its card, and a moved
+        session has a card only where it runs now. It holds these fields and
+        no others: never a path, a prompt, a transcript, tool output or an
+        environment name or value. A sender cuts text that is too long; a
+        receiver does not refuse it.
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The session's id where it runs. Unique together with place.
+        kind:
+          type: string
+          enum: [worker, orchestrator]
+        title:
+          type: string
+          maxLength: 200
+        harness:
+          type: string
+        status:
+          type: string
+          description: >-
+            The session's display status, such as working, needs_input,
+            pr_open, merged, idle or terminated. Show a value you do not know
+            as it is.
+        ended:
+          type: boolean
+          description: True once the session ended. status alone does not say so; merged can be either. Absent means false.
+        branch:
+          type: string
+        pullRequests:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/SessionCardPullRequest"
+        parent:
+          description: The session that started this one, in this place or another.
+          allOf:
+            - $ref: "#/components/schemas/SessionRef"
+        place:
+          $ref: "#/components/schemas/SessionPlace"
+        lastReport:
+          $ref: "#/components/schemas/SessionCardReport"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SessionCardPullRequest:
+      type: object
+      required: [url, number, state]
+      properties:
+        url:
+          type: string
+          format: uri
+        number:
+          type: integer
+        state:
+          type: string
+          description: draft, open, merged or closed.
+    SessionCardReport:
+      type: object
+      required: [id, state, text, at]
+      description: The latest report the session's agent made to its orchestrator.
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Never used for another report. A receiver acts on each id once.
+        state:
+          type: string
+          description: Such as done, blocked, needs_input, stuck, waiting or checkpoint; empty for a plain message.
+        text:
+          type: string
+          maxLength: 1000
+        at:
+          type: string
+          format: date-time
+    ComputerSession:
+      description: A session card from a computer, with that computer's name and when it last synced.
+      allOf:
+        - $ref: "#/components/schemas/SessionCard"
+        - type: object
+          required: [hostId, hostLabel, lastSyncedAt]
+          properties:
+            hostId:
+              type: string
+            hostLabel:
+              type: string
+            lastSyncedAt:
+              type: string
+              format: date-time
+    RemoteHostProjectsSyncInput:
+      type: object
+      additionalProperties: false
+      required: [projects]
+      properties:
+        projects:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [localProjectId]
+            properties:
+              localProjectId:
+                $ref: "#/components/schemas/LocalProjectId"
+              revision:
+                type: integer
+                format: int64
+                minimum: 0
+                description: >-
+                  Required unless missing is set. With sessions, the number of
+                  this list: higher than every one before it for this project.
+                  A list whose number is not higher than the stored one is
+                  ignored. Without sessions, the number of the last list this
+                  machine sent, 0 for none.
+              sessions:
+                type: array
+                maxItems: 100
+                description: >-
+                  Every card of this machine's sessions in the project; it
+                  replaces the list before it. Absent when nothing changed
+                  since then. place is this machine's hostId.
+                items:
+                  $ref: "#/components/schemas/SessionCard"
+              have:
+                type: string
+                maxLength: 128
+                description: The version of the last answer this machine kept.
+              missing:
+                type: boolean
+                description: This machine has no such project, so its link is removed.
+        handled:
+          type: array
+          maxItems: 100
+          description: Messages from earlier answers this machine is done with.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, result]
+            properties:
+              id:
+                type: string
+              result:
+                type: string
+                enum: [delivered, refused]
+              reason:
+                type: string
+                maxLength: 200
+                description: With refused, why, for the sender to read.
+    RemoteHostProjectsSync:
+      type: object
+      additionalProperties: false
+      required: [projects, syncAfterSeconds]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/RemoteHostProjectSync"
+        syncAfterSeconds:
+          type: integer
+          minimum: 1
+          description: When to ask again if nothing happens before.
+    RemoteHostProjectSync:
+      type: object
+      additionalProperties: false
+      required: [localProjectId, status]
+      properties:
+        localProjectId:
+          $ref: "#/components/schemas/LocalProjectId"
+        status:
+          type: string
+          enum: [ok, not_linked]
+        reason:
+          type: string
+          description: With not_linked. `project_shared` when other people can now reach the project; absent when there is no link.
+        orgId:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            The number of this machine's list that is stored now, 0 for none.
+            When it is not the number of the machine's last list, the machine
+            sends its whole list again under a number above both.
+        version:
+          type: string
+          description: Opaque. Names the state of sessions below; computers and messages are not part of it.
+        computers:
+          type: array
+          description: The person's other computers linked to the project, for their names and how fresh their cards are.
+          items:
+            $ref: "#/components/schemas/ProjectComputer"
+        sessions:
+          type: array
+          maxItems: 100
+          description: >-
+            Every card of the project's sessions in other places, Cloud and
+            the person's other computers, live ones first; it replaces the
+            list before it. Absent when have equals version.
+          items:
+            $ref: "#/components/schemas/SessionCard"
+        messages:
+          type: array
+          description: >-
+            Messages waiting for sessions on this machine, oldest first. Each
+            comes again in every answer until the machine names it in handled
+            or it is 24 hours old.
+          items:
+            $ref: "#/components/schemas/ProjectMessage"
+    ProjectMessage:
+      type: object
+      additionalProperties: false
+      required: [id, to, from, text, createdAt]
+      properties:
+        id:
+          type: string
+          description: A receiver delivers each id at most once.
+        to:
+          type: string
+          description: The receiving session's id on this machine.
+        from:
+          type: object
+          additionalProperties: false
+          required: [place]
+          properties:
+            place:
+              $ref: "#/components/schemas/SessionPlace"
+            sessionId:
+              type: string
+              description: Absent when no session sent it; text then says who did.
+            title:
+              type: string
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    RemoteHostProjectMessageInput:
+      type: object
+      additionalProperties: false
+      required: [localProjectId, to, text, idempotencyKey]
+      properties:
+        localProjectId:
+          $ref: "#/components/schemas/LocalProjectId"
+        from:
+          type: string
+          maxLength: 128
+          description: The sending session's id on this machine. Absent when no session sent it; text then says who did.
+        to:
+          $ref: "#/components/schemas/SessionRef"
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        idempotencyKey:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The same key again sends nothing and answers with the same message.
+    RemoteHostProjectMessageReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum: [delivered, waiting, refused, expired]
+          description: >-
+            delivered once a Cloud session's turn is queued or the computer
+            delivered it, waiting for a computer's next sync, or refused or
+            expired when the same key is sent again later.
+        turnId:
+          type: string
+          description: The queued turn, for a Cloud session.
     EmptyObject:
       type: object
       additionalProperties: false
@@ -13544,7 +14092,11 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. Empty when none apply.
+            Desktop tab and doesn't poll the desktop.
+            project-computers when a project can be linked to a local project
+            on the person's computers (linkProjectComputer); without it those
+            operations answer 404 PROJECT_COMPUTERS_DISABLED. Empty when none
+            apply.
           items:
             type: string
         maxAttachmentBytes:
