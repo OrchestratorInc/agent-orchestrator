@@ -259,6 +259,8 @@ export type WorkspaceSession = {
 	moveStarted?: string;
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
+	/** The Cloud session that started this one on this computer. */
+	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
@@ -320,8 +322,6 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
-		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
-		sharedOnItsOwn?: boolean;
 		/** Set on the orchestrator of a Cloud project in Orchestrator V2: its chat shows a wake's message to the user, not the wake itself. */
 		orchestratorV2?: true;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */

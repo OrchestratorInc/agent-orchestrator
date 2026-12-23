@@ -189,3 +189,20 @@ func TestUserStartedTaskReportsStillReachAV1Orchestrator(t *testing.T) {
 		t.Fatalf("submissions = %+v, want V1 delivery unchanged", f.delivery.sent)
 	}
 }
+
+func TestV2WakeKeepsUserStartedTaskReportsAsContextOnly(t *testing.T) {
+	r := newOutcomeRig(t)
+	mine, own := r.userWorker(), r.session(domain.KindWorker)
+	r.wantRidesAlong(r.report(mine, domain.ReportBlocked, "my task: which color?"))
+	r.report(own, domain.ReportDone, "orchestrator's task")
+	r.afterGather()
+	if len(r.delivery.sent) != 1 {
+		t.Fatalf("submissions = %+v, want one wake", r.delivery.sent)
+	}
+	msg := r.delivery.sent[0].message
+	wantContextOnly(t, msg, []string{"What's new:", "orchestrator's task"}, []string{"my task: which color?", "Status:"})
+	why, _, _ := strings.Cut(msg, "\nWake key:")
+	if !strings.HasPrefix(why, "Why you woke:") || strings.Contains(why, string(mine)) || !strings.Contains(why, string(own)) {
+		t.Errorf("why = %q, want only the orchestrator's own worker", why)
+	}
+}

@@ -44,7 +44,7 @@ import { cloudSessionRow, isCloudHost } from "./cloud/mapping";
 import { cloudPRSummary, cloudSessionReviews } from "./cloud/pullRequests";
 import type { CloudClient } from "./cloud/client";
 import type { ServerConfig } from "./config";
-import { useApp } from "./store";
+import { useAppSelector } from "./store";
 import { SEND_MESSAGE_MAX_BYTES } from "../../shared/review/review-messages";
 
 /**
@@ -251,7 +251,8 @@ export function cloudReviewBackend(client: CloudClient, orgId: string, guest = f
  * no amount of waiting fixes.
  */
 export function useReviewBackend(): { backend: ReviewBackend | null; signedOut: boolean } {
-	const { config, currentHostId } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const { client, status } = useCloud();
 	const cloud = isCloudHost(currentHostId);
 	// The session's own organization: one shared from another lives there.

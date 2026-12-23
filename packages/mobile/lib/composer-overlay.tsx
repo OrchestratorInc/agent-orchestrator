@@ -1,6 +1,6 @@
 import { useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { DeviceEventEmitter, Keyboard, Platform, Pressable, StyleSheet, Text, View, type DimensionValue, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { OverKeyboardView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -12,6 +12,7 @@ import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, space, type } from "./tokens";
 import { markTouchInside } from "./touchOutside";
+import { keysAreUp, keysWereAsked } from "./useKeysWithPickers";
 import { useReducedMotion } from "./useReducedMotion";
 
 /*
@@ -48,6 +49,18 @@ const REVEAL_OUT = { duration: 170, easing: easeInOutCubic };
 // Over the keyboard: how long the reveal waits for the overlay's first layout
 // before starting anyway.
 const FIRST_LAYOUT_WAIT_MS = 120;
+// iOS: how long an overlay opened with the keyboard down waits for it before opening without one.
+const KEYS_WAIT_MS = 500;
+// The wait once one has ended with no keyboard, as with a hardware one, until a keyboard shows again.
+const NO_KEYS_WAIT_MS = 150;
+let keysStayedDown = false;
+function rememberNoKeys(): void {
+	if (keysStayedDown) return;
+	keysStayedDown = true;
+	const shown = Keyboard.addListener("keyboardDidShow", () => { keysStayedDown = false; shown.remove(); });
+}
+// Down and up again closer together than this can reach the native view as no change.
+const REATTACH_GAP_MS = 60;
 const FLOAT_GAP = space.sm;
 // Over the keyboard: how far the content reaches down over the keys' top edge,
 // across the suggestion strip, as ChatGPT's slider does.
@@ -84,6 +97,26 @@ export function overlayStages(shown: number): { veil: number; content: number } 
 	const veil = Math.min(Math.max(shown / VEIL_LEAD, 0), 1);
 	const content = Math.min(Math.max((shown - VEIL_LEAD) / (1 - VEIL_LEAD), 0), 1);
 	return { veil, content };
+}
+
+/**
+ * Calls `attach` as soon as the overlay's window would land over the keyboard.
+ * iOS picks that window as it attaches: the keyboard's once the keys start up,
+ * which then rise behind the overlay; the app's, which they cover, before that.
+ */
+function whenKeysCome(waitMs: number, attach: (waited: boolean, withKeys: boolean) => void): () => void {
+	if (Platform.OS !== "ios" || keysAreUp() || !keysWereAsked()) {
+		attach(false, keysAreUp());
+		return () => {};
+	}
+	const stop = () => { for (const event of events) event.remove(); clearTimeout(fallback); };
+	const came = () => { stop(); attach(true, true); };
+	const none = () => { stop(); rememberNoKeys(); attach(true, false); };
+	// didShow too: opened while the keys were already on their way, willShow has passed.
+	// willHide: iOS's word, on focus, that a hardware keyboard keeps them down. Not didHide, which can end a hide begun before.
+	const events = [Keyboard.addListener("keyboardWillShow", came), Keyboard.addListener("keyboardDidShow", came), Keyboard.addListener("keyboardWillHide", none)];
+	const fallback = setTimeout(none, waitMs);
+	return stop;
 }
 
 /**
@@ -136,7 +169,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		navigation.setOptions({ gestureEnabled: false });
 		return () => navigation.setOptions({ gestureEnabled: true });
 	}, [navigation, visible]);
-	const shown = useSharedValue(visible ? 1 : 0);
+	const shown = useSharedValue(visible && !(overKeyboard && Platform.OS === "ios") ? 1 : 0);
 	// Over the keyboard the overlay is a window of its own, attached as it
 	// opens and taken down as it closes; its content stays built while hidden
 	// (keyboard-controller, patched). The window stays up until the fade out
@@ -145,7 +178,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	// attaches it, which is the slow one: started there, the reveal had played
 	// half its course before its first frame showed, and read as a pop. Built
 	// already, it is laid out, and the fade starts on the next frame.
-	const [windowUp, setWindowUp] = useState(visible);
+	const [windowUp, setWindowUp] = useState(false);
 	const windowUpRef = useRef(windowUp);
 	windowUpRef.current = windowUp;
 	const visibleRef = useRef(visible);
@@ -160,6 +193,9 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 		shown.value = withTiming(1, REVEAL_IN);
 	}, [shown]);
 	const laidOut = useRef(false);
+	// When the wait for the keys ends, kept across a reduced-motion change partway through it.
+	const keysDeadline = useRef<number | undefined>(undefined);
+	const openedWithKeys = useRef(false);
 	// Android can lay the hidden window's content out at 0×0 first.
 	const onContentLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
 		if (!layout.width || !layout.height) return;
@@ -168,9 +204,12 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	}, [reveal]);
 	useEffect(() => {
 		const target = visible ? 1 : 0;
+		keysDeadline.current = visible ? keysDeadline.current ?? Date.now() + (keysStayedDown ? NO_KEYS_WAIT_MS : KEYS_WAIT_MS) : undefined;
+		const keysWait = Math.max(0, (keysDeadline.current ?? 0) - Date.now());
 		if (!overKeyboard || reduceMotion) {
 			shown.value = reduceMotion ? target : withTiming(target, visible ? REVEAL_IN : REVEAL_OUT);
-			if (overKeyboard) setWindowUp(visible);
+			if (overKeyboard && visible) return whenKeysCome(keysWait, (_waited, withKeys) => { openedWithKeys.current = withKeys; setWindowUp(true); });
+			if (overKeyboard) setWindowUp(false);
 			return;
 		}
 		if (!visible) {
@@ -184,15 +223,44 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 			shown.value = withTiming(1, REVEAL_IN);
 			return;
 		}
-		awaitingLayout.current = true;
-		setWindowUp(true);
-		if (laidOut.current) {
-			const frame = requestAnimationFrame(reveal);
-			return () => cancelAnimationFrame(frame);
-		}
-		const fallback = setTimeout(reveal, FIRST_LAYOUT_WAIT_MS);
-		return () => clearTimeout(fallback);
+		let frame: number | undefined;
+		let fallback: ReturnType<typeof setTimeout> | undefined;
+		const stopWaiting = whenKeysCome(keysWait, (waited, withKeys) => {
+			openedWithKeys.current = withKeys;
+			// The veil at once: the composer is already moving up with the keys.
+			if (waited) shown.value = VEIL_LEAD;
+			awaitingLayout.current = true;
+			setWindowUp(true);
+			if (laidOut.current) frame = requestAnimationFrame(reveal);
+			else fallback = setTimeout(reveal, FIRST_LAYOUT_WAIT_MS);
+		});
+		return () => {
+			stopWaiting();
+			if (frame !== undefined) cancelAnimationFrame(frame);
+			clearTimeout(fallback);
+		};
 	}, [visible, reduceMotion, shown, overKeyboard, reveal, takeWindowDown]);
+	const dismissed = useRef(onDismiss);
+	dismissed.current = onDismiss;
+	// iOS: the keyboard's window hides with it, taking the overlay off the screen
+	// while still open; and keys that come after the overlay attached without them
+	// cover it, until it attaches again.
+	useEffect(() => {
+		if (!overKeyboard || !visible || Platform.OS !== "ios") return;
+		const hidden = Keyboard.addListener("keyboardWillHide", () => { if (openedWithKeys.current && windowUpRef.current) dismissed.current?.(); });
+		let again: ReturnType<typeof setTimeout> | undefined;
+		const late = Keyboard.addListener("keyboardWillShow", () => {
+			if (openedWithKeys.current || !windowUpRef.current) return;
+			openedWithKeys.current = true;
+			setWindowUp(false);
+			again = setTimeout(() => setWindowUp(true), REATTACH_GAP_MS);
+		});
+		return () => {
+			hidden.remove();
+			late.remove();
+			clearTimeout(again);
+		};
+	}, [overKeyboard, visible]);
 	const veilStyle = useAnimatedStyle(() => ({ opacity: overlayStages(shown.value).veil }));
 	const contentStyle = useAnimatedStyle(() => {
 		const { content } = overlayStages(shown.value);

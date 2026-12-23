@@ -235,6 +235,8 @@ export type ActivityDetail = {
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
@@ -436,8 +438,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }

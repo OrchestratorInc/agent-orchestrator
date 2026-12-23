@@ -2097,6 +2097,32 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_CloudSpawn(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	post := func(kind, project string, walled bool) (string, int, string) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(`{"projectId":"ao","kind":%q,"clientRequestId":"r1","walled":%t,"origin":{"sessionId":"c1","name":"n","projectName":%q}}`, kind, walled, project))
+		return string(body), status, svc.lastSpawn.ClientRequestHash
+	}
+	_, status, walled := post("worker", "p", true)
+	if status != http.StatusCreated || !svc.lastSpawn.Walled {
+		t.Fatalf("walled start: status %d, spawn %+v", status, svc.lastSpawn)
+	}
+	if _, _, again := post("worker", "p", true); again != walled {
+		t.Fatal("an identical retry changed its request hash")
+	}
+	if _, _, full := post("worker", "p", false); full == walled {
+		t.Fatal("a walled and an unwalled start share a request hash")
+	}
+	if body, status, hash := post("orchestrator", "p", true); status != http.StatusUnprocessableEntity || hash != "" {
+		t.Fatalf("walled orchestrator: status %d %s", status, body)
+	}
+	if body, status, hash := post("worker", strings.Repeat("p", 201), true); status != http.StatusBadRequest || hash != "" {
+		t.Fatalf("long project name: status %d %s", status, body)
+	}
+}
+
 func TestSessionsAPI_SpawnsOMPChat(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)

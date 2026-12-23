@@ -1333,6 +1333,8 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
+	/** Cloud starts a session on the default row itself when none is sent. */
+	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {
@@ -2176,17 +2178,3 @@ export async function pingServer(cfg: ServerConfig): Promise<number> {
 // Derived status helpers live in sessionStatus.ts so pure modules can import
 // them; re-exported here because call sites reach for them via api.
 export { attentionOf, isTerminalStatus, sessionTitle } from "./sessionStatus";
-
-// Project ids carry a generated hash suffix (`my-app_98d163a851`), which is
-// wider than a phone card. Middle-truncate: a plain tail-cut would drop the hash
-// and make two projects sharing a base name render identically, so keep the head
-// (the readable part) AND the tail (the part that disambiguates).
-const MAX_LABEL = 20;
-
-export function shortLabel(value: string, max = MAX_LABEL): string {
-	if (value.length <= max) return value;
-	const keep = max - 1; // room for the ellipsis
-	const head = Math.ceil(keep / 2);
-	const tail = Math.floor(keep / 2);
-	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
-}
