@@ -31052,6 +31052,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - fake
           type: string
         approvalMode:
@@ -32542,6 +32543,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - cloudflared
           - cua-driver
           type: string
@@ -39121,6 +39123,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           type: string
         isolation:
           enum:
