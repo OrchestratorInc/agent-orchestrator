@@ -84,6 +84,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
+import { BotReplyPreview, REPLY_PREFIX } from "./BotMessageActions";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
@@ -1130,6 +1131,9 @@ export const ChatComposer = memo(function ChatComposer({
  const contextReferences = chatDraftAnnotations({ revision: 0, text: "", attachments: [], excerpts: chatReferences, fileReferences }).map(annotation => annotation.kind === "chat"
   ? annotation.reference
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
+	const reply = chatReferences.find(ref => ref.id.startsWith(REPLY_PREFIX) && !ref.comment);
+	const stripReferences = reply ? contextReferences.filter(ref => ref.id !== reply.id) : contextReferences;
+	const reduceReplyMotion = useReducedMotion();
  const [appliedAcceptanceSequence, setAppliedAcceptanceSequence] = useState(0);
 	const composerRevision = useRef(persistedDraft?.composer.revision ?? 0);
 	const unsavedText = useRef<{ text: string; revision: number } | undefined>(undefined);
@@ -1828,7 +1832,7 @@ export const ChatComposer = memo(function ChatComposer({
 			!submitting,
 	);
 	const canSend =
-		(hasDraft || contextOnly) &&
+		(hasText || staged || stripReferences.length > 0 || pendingCanvasComments.length > 0 || contextOnly) &&
 		(savingQueuedEdit || !busy) &&
 		!disabled &&
 		!typingLocked &&
@@ -3128,7 +3132,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// retry goes as it was and the chat settles it.
 		if (attachmentsRefusal && settledAttachments.length > 0 && !recoveringDelivery) return;
 		const canSubmitNow =
-			(body.length > 0 || hasAttachments || contextReferences.length > 0 || (contextOnly && !busy) || Boolean(recoveringDelivery)) &&
+			(body.length > 0 || hasAttachments || stripReferences.length > 0 || (contextOnly && !busy) || Boolean(recoveringDelivery)) &&
 			(!busy || savingQueuedEdit || recoveringDelivery?.state === "accepted") &&
 			!disabled && !steerPending && !savingQueuedEditPending &&
 			!composerMutation.pending &&
@@ -4156,7 +4160,35 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
+				<AnimatePresence key={ownSendInFlight ? "sending" : "draft"} initial={false}>
+					{reply && !ownSendInFlight ? (
+						<motion.div
+							key="bot-reply"
+							className="-mb-2 min-w-0 overflow-hidden"
+							initial={{ height: 0, opacity: 0, y: 4 }}
+							animate={{ height: "auto", opacity: 1, y: 0 }}
+							exit={{ height: 0, opacity: 0, y: 4 }}
+							transition={{ duration: reduceReplyMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
+						>
+							<div className="pb-2">
+								<BotReplyPreview
+									quote={reply}
+									onSelect={onSelectAnnotation}
+									disabled={controlsDisabled || draftMutationPending}
+									onClose={() => {
+										if (!draftScope || submitInFlight.current) return;
+										flushPendingDraftPersist();
+										const result = writeChatExcerptReferences(draftScope, chatReferences.filter(item => item.id !== reply.id));
+										composerRevision.current = result.draft.composer.revision;
+										setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+										editor.current?.focus();
+									}}
+								/>
+							</div>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || stripReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
@@ -4279,17 +4311,17 @@ export const ChatComposer = memo(function ChatComposer({
 								})}
 							</ul>
 						) : null}
-						{contextReferences.length > 0 ? (
+						{stripReferences.length > 0 ? (
 							<ChatAnnotationSummary
 								appearance="card"
-								annotations={contextReferences}
+								annotations={stripReferences}
 								onSelect={onSelectAnnotation}
 								disabled={controlsDisabled || draftMutationPending}
 								onRemoveAll={() => {
 									if (!draftScope || submitInFlight.current) return;
          const removedFiles = writeChatFileReferences(draftScope, []);
          if (!removedFiles.ok) { setTextDraftPersistenceError("chat.draft.saveFailed"); return; }
-         const result = writeChatExcerptReferences(draftScope, []);
+         const result = writeChatExcerptReferences(draftScope, reply ? [reply] : []);
 									composerRevision.current = result.draft.composer.revision;
 									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
 								}}

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -874,7 +874,8 @@ export function useIndependentSideChats(
 		sessionRef.current = enabled ? sessionId : "";
 		return () => { sessionRef.current = ""; };
 	}, [sessionId, enabled]);
-	useEffect(() => {
+	// Before paint, so kept side chats show without a blank frame.
+	useLayoutEffect(() => {
 		projectClose(emptyCloseProjection(sessionId));
 		queuedCloseSummary.current.clear();
 		inventoryKnown.current = false;
@@ -906,7 +907,16 @@ export function useIndependentSideChats(
 		setError(undefined);
 		setListError(undefined);
 		setPending(false);
+		const kept = enabled ? backend.kept?.(sessionId) : undefined;
+		if (!kept) return;
+		for (const snapshot of kept.snapshots) retainedSnapshots.current.set(snapshot.side.id, { snapshot, olderPages: [] });
+		setSides(kept.sides);
+		if (kept.sides.some(side => side.id === kept.activeId)) setActiveId(kept.activeId);
+		setLoadedFor(sessionId);
 	}, [sessionId, enabled]);
+	useEffect(() => {
+		if (enabled && loadedFor === sessionId) backend.keep?.(sessionId, sides, activeId);
+	}, [sessionId, enabled, loadedFor, sides, activeId, backend]);
 
 	const removeSide = useCallback((sideId: string) => {
 		lifecycleRevision.current++;

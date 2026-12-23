@@ -108,7 +108,8 @@ describe("a sent message", () => {
 		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
 		// Three quarters of the way up, not all the way.
 		expect(source).toContain("share: SENT_ROOM_SHARE");
-		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(3);
+		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(5);
+		expect(source.match(/\{roomEnd\(roomStyle\)\}/g)).toHaveLength(5);
 	});
 
 	it("is brought to the top once, never out from under the person's finger", () => {
@@ -233,7 +234,7 @@ describe("sent human message actions", () => {
 	});
 
 	it("keeps the bubble text unselectable so the long-press opens the menu", () => {
-		expect(human).toContain("<Text style={styles.userText}>{body}</Text>");
+		expect(human).toContain("<Text style={[styles.userText, tintedText]}>{body}</Text>");
 		expect(human).not.toContain("<Text selectable");
 	});
 });
