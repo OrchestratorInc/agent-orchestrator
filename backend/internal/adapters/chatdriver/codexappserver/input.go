@@ -370,6 +370,7 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 				"_meta": map[string]any{"_askUserQuestionCustomAnswer": map[string]any{"questionId": id, "isCustomAnswer": true}},
 			}
 		} else {
+			property["title"] = "Answer"
 			required = append(required, id)
 		}
 		properties[id] = property
