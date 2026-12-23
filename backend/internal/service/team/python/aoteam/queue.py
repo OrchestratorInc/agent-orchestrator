@@ -197,7 +197,10 @@ def assessment_value(value, existing=None):
         if item is None:
             if key in ASSESSMENT_REQUIRED:
                 raise ContractError(f"Assessment {key} cannot be empty")
-            result.pop(key, None)
+            if key == "allowed_agents":
+                result[key] = None
+            else:
+                result.pop(key, None)
         else:
             result[key] = item
     for key, levels in (("judgement", LEVELS), ("risk", LEVELS), ("scope", SCOPES)):
@@ -208,10 +211,9 @@ def assessment_value(value, existing=None):
         raise ContractError(f"The assessment needs {', '.join(missing)}")
     if "skills" in result:
         result["skills"] = tag_list(result["skills"], "skills", r"[a-z0-9][a-z0-9-]*", 40)
-    if "allowed_agents" in result:
-        result["allowed_agents"] = tag_list(result["allowed_agents"], "allowed_agents", r"[A-Za-z0-9][A-Za-z0-9_.:/-]*", 128)
-        if not result["allowed_agents"]:
-            del result["allowed_agents"]
+    # An empty list and null both mean no restriction. The queue stores null.
+    if result.get("allowed_agents") is not None:
+        result["allowed_agents"] = tag_list(result["allowed_agents"], "allowed_agents", r"[A-Za-z0-9][A-Za-z0-9_.:/-]*", 128) or None
     reason = text(result["reason"], "assessment reason", 300).strip()
     if not reason or "\n" in reason:
         raise ContractError("The assessment reason is one sentence")
