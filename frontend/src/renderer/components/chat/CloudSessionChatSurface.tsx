@@ -27,7 +27,7 @@ import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useComposerLease } from "../../hooks/useComposerLease";
-import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
@@ -51,7 +51,6 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { cloudArtifactSessionFilesQueryKey } from "../../hooks/useCloudArtifacts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
@@ -3496,9 +3495,8 @@ export function CloudSessionChatSurface({
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const openArtifactFromChat = useCallback((path: string) => {
-		if (!artifactAtPath(session.artifactFiles, path)) {
-			if (cloudOrgId) void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, cloudOrgId, session.id) });
-			void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+		if (cloudOrgId && !artifactAtPath(session.artifactFiles, path)) {
+			void retryCloudArtifactFiles(queryClient, baseUrl, cloudOrgId, session.id, cloud?.shared);
 		}
 		if (onOpenArtifact) onOpenArtifact({ path });
 		else requestWorkspaceFileOpen(session.id, path, undefined, "artifact");
