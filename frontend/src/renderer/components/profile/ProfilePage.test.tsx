@@ -169,7 +169,15 @@ describe("ProfilePage", () => {
 		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
 		expect(summary).toHaveTextContent("Analytical Engines");
 		expect(summary).toHaveTextContent("Deleted user");
-		expect(dialog).toHaveTextContent("We keep only what we must");
+		const stays = within(within(dialog).getByTestId("account-deletion-stays")).getAllByRole("listitem");
+		expect(stays.map((item) => item.textContent)).toEqual([
+			"Messages you sent in teammates' sessions, by “Deleted user”",
+			"Prompts you saved in a shared project, without your name",
+			"Your GitHub username on a GitHub connection an organization shares",
+			"Your name where teammates typed it",
+			"What agents already received or wrote",
+		]);
+		expect(dialog).toHaveTextContent("Beyond that, we keep only what we must");
 
 		const confirm = within(dialog).getByRole("button", { name: "Delete account" });
 		expect(confirm).toBeDisabled();

@@ -43,7 +43,7 @@ function deletionError(error: unknown, t: TFunction): string {
 	return t("profile.delete.unconfirmed");
 }
 
-/** What deleting the account removes, as the control plane counts it. */
+/** What deleting the account removes, as the control plane counts it, and what stays. */
 function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }) {
 	const { t } = useTranslation();
 	const canceled = preview.organizationsDeleted.filter((org) => org.subscriptionCanceled);
@@ -69,6 +69,14 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 						{t("profile.delete.itemTeamSessions")}
 					</li>
 				) : null}
+			</ul>
+			<p>{t("profile.delete.stays")}</p>
+			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-stays">
+				<li>{t("profile.delete.staysMessages")}</li>
+				<li>{t("profile.delete.staysPrompts")}</li>
+				<li>{t("profile.delete.staysGitHub")}</li>
+				<li>{t("profile.delete.staysTyped")}</li>
+				<li>{t("profile.delete.staysAgents")}</li>
 			</ul>
 			<p>{t("profile.delete.kept")}</p>
 		</div>
