@@ -1291,6 +1291,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onRoomBlank?(blank: number): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
+	const { on: orchestratorOn } = useOrchestratorChat();
 	// Where the sent message sits in the turn, measured, so the room starts at it.
 	const [placed, setPlaced] = useState<{ send: number; y: number } | undefined>(undefined);
 	// Laid out with the turn, so what fills it in moves nothing below or above.
@@ -1361,7 +1362,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		</View>;
 	}
 	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
-	if (isBareOrchestratorTurn(items)) {
+	if (orchestratorOn && isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{roomEnd(roomStyle)}</View>;
 	}
@@ -1508,7 +1509,7 @@ const TimelineItem = memo(function TimelineItem({
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
-	const { tint } = useOrchestratorChat();
+	const { on: orchestratorOn, tint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
 	const tintedText = tint ? TINTED_TEXT : undefined;
@@ -1568,8 +1569,8 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return <ProviderSwitchMarker activity={item} />;
 	}
-	if (orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
-	const era = orchestratorEraMarker(item);
+	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
+	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
 	if (era) return <OrchestratorEraMarker era={era} />;
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
 		const detail = item.detail;

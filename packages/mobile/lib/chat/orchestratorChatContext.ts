@@ -2,6 +2,8 @@ import { createContext, useContext } from "react";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 
 export type OrchestratorChat = {
+	/** The Orchestrator V2 experiment is on: the lines V2 writes into a chat draw as its messages. */
+	on: boolean;
 	/** The chat is a V2 orchestrator's: wake turns are hidden and its messages draw as replies. */
 	v2: boolean;
 	/** The person's bubble colour in its chat (the orchestrator's, darkened for white text), when it has one. */
@@ -14,7 +16,7 @@ export type OrchestratorChat = {
 	face?: { name: string; look: string; character: BotCharacter };
 };
 
-export const OrchestratorChatContext = createContext<OrchestratorChat>({ v2: false });
+export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });
 
 export function useOrchestratorChat(): OrchestratorChat {
 	return useContext(OrchestratorChatContext);
