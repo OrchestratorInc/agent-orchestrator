@@ -10,18 +10,15 @@ import { orchestratorStatus, type OrchestratorProjectRow } from "./orchestratorV
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
-import { AppSymbol } from "./AppSymbol";
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
 import { useExperiment } from "./experiments/store";
-import { machineSymbolNames, type MachineSymbol } from "./machineAppearance";
 import { Dot } from "./ui";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 import { orchestratorListState } from "./orchestrator/orchestratorList";
 import { QuestionMark } from "./orchestrator/QuestionMark";
-import { squareMachines } from "./orchestrator/squareMachines";
 import { UnreadCount } from "./orchestrator/UnreadCount";
 import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
 import { useLatestMessage } from "./orchestrator/useLatestMessages";
@@ -182,7 +179,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
 	}, [nameOf, rows]);
 	const v2 = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
-	const machines = useMemo(() => squareMachines(v2 ? rows.map((row) => row.project) : []), [rows, v2]);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -338,8 +334,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
-					machine={machines.get(row.project.hostId)?.name ?? (twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined)}
-					symbol={machines.get(row.project.hostId)?.symbol}
+					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}
@@ -590,12 +585,10 @@ function SortableSquare({ id, index, drag, fade, children }: {
 	);
 }
 
-export function OrchestratorSquare({ row, machine, symbol, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
+export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
 	row: HostedProjectRow;
-	/** Its machine's name, when the squares shown run in more than one place. */
+	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
 	machine?: string;
-	/** Its machine's glyph, for the square's corner. */
-	symbol?: MachineSymbol;
 	/** The owner picture's file once kept on disk, else its URL. */
 	picture?: string;
 	busy: boolean;
@@ -696,10 +689,6 @@ export function OrchestratorSquare({ row, machine, symbol, picture, busy, select
 							<View style={styles.cloudMark}>
 								<CloudMark size={18} color={t.textSecondary} halo={t.bgBase} />
 							</View>
-						) : symbol ? (
-							<View testID="orchestrator-machine" style={styles.machineMark}>
-								<AppSymbol name={machineSymbolNames[symbol]} size={11} color={t.textPrimary} />
-							</View>
 						) : null}
 						{needsYou ? (
 							<View style={styles.question}>
@@ -763,7 +752,6 @@ const makeStyles = (t: Theme) =>
 		faceSquare: { backgroundColor: "transparent" },
 		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		facePressed: { transform: [{ scale: 0.96 }] },
-		machineMark: { position: "absolute", bottom: -4, right: -4, width: 20, height: 20, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: t.bgBase, backgroundColor: t.bgElevatedHover },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
@@ -782,6 +770,6 @@ const makeStyles = (t: Theme) =>
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
 		// Under the name, closer than the tile's gap: one label in two lines.
-		machine: { ...type.caption2, color: t.textTertiary, marginTop: -space.xs, marginHorizontal: -space.xxs },
+		machine: { ...type.caption2, color: t.textTertiary, marginTop: -space.xs },
 		nameSelected: { color: t.textPrimary },
 	});
