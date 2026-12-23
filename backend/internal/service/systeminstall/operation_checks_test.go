@@ -490,11 +490,13 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 	for _, tt := range []struct {
 		name, replacement string
 		broken, updated   bool
+		unreadable        bool
 		want              Status
 		note              string
 	}{
 		{name: "unchanged", want: StatusSucceeded, note: "Updated 1.2.0 to 1.3.0."},
-		{name: "unchanged but broken", broken: true, want: StatusSucceeded, note: "Updated 1.2.0 to 1.3.0."},
+		{name: "unchanged but broken", broken: true, want: StatusSucceeded, note: "Verified version 1.3.0."},
+		{name: "unchanged but unreadable", unreadable: true, want: StatusSucceeded, note: "Verified version 1.3.0."},
 		{name: "already updated while waiting", updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
 		{name: "another npm prefix", replacement: "other" + installPath, want: StatusFailed},
 		{name: "broken in another npm prefix", replacement: "other" + installPath, broken: true, want: StatusFailed},
@@ -513,6 +515,9 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			s.SetIdleUpdateCoordinator(changingInstallCoordinator{idleCoordinatorStub: coordinator, change: func() {
 				if tt.updated {
 					version = "1.3.0"
+				}
+				if tt.unreadable {
+					version = "unknown"
 				}
 				if tt.replacement == "" {
 					return

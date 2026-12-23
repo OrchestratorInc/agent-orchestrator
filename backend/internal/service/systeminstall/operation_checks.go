@@ -252,8 +252,11 @@ func (s *Service) recheckPlannedInstall(ctx context.Context, plan Plan, baseline
 		}
 	}
 	// runAgentOperation refuses a Grok update when its version changed, so Grok keeps the planned one.
-	if version, ok := baseline.scheme.find(installedVersionText(plan.Target, verified.ResolvedPath, verified.Output)); err == nil && ok && plan.Target != TargetGrok {
-		baseline.version = version.display
+	if plan.Target != TargetGrok {
+		baseline.version = ""
+		if version, ok := baseline.scheme.find(installedVersionText(plan.Target, verified.ResolvedPath, verified.Output)); err == nil && ok {
+			baseline.version = version.display
+		}
 	}
 	return true
 }
