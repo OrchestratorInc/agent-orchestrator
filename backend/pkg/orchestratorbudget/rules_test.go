@@ -96,8 +96,11 @@ func TestPlanFromBilling(t *testing.T) {
 		{"billing mode off", `{"enabled":true,"billingMode":"off","plan":"free","entitled":false}`, true, false, -1, -1, 0},
 		{"exempt", `{"enabled":true,"exempt":true,"entitled":false,` + usage + `}`, true, false, -1, -1, 0},
 		{"billing not set up", `{"enabled":false,"billingMode":"self_serve","entitled":false,` + usage + `}`, true, false, -1, -1, 0},
-		{"free time left", `{"enabled":true,"plan":"free","freeCloud":{"enabled":true,"minutesLeft":12}}`, false, true, -1, 12, 0},
-		{"free time used up", `{"enabled":true,"freeCloud":{"enabled":true,"minutesLeft":0}}`, false, true, -1, 0, 0},
+		{"free time left", `{"enabled":true,"plan":"free","freeCloud":{"enabled":true,"eligible":true,"minutesLeft":12}}`, false, true, -1, 12, 0},
+		{"free time used up", `{"enabled":true,"plan":"free","freeCloud":{"enabled":true,"eligible":false,"exhausted":true,"minutesLeft":0}}`, false, true, -1, 0, 0},
+		{"free time used up before the plan", `{"enabled":true,"plan":"pro","entitled":true,"freeCloud":{"enabled":true,"eligible":false,"exhausted":true,"minutesLeft":0}}`, true, true, -1, -1, 0},
+		{"free time used elsewhere", `{"enabled":true,"plan":"free","freeCloud":{"enabled":true,"eligible":false,"minutesLeft":60}}`, false, true, -1, -1, 0},
+		{"free time from an older Cloud, on a plan", `{"enabled":true,"plan":"pro","entitled":true,"freeCloud":{"enabled":true,"minutesLeft":60}}`, true, true, -1, -1, 0},
 		{"no free time offered", `{"enabled":true,"freeCloud":{"enabled":false,"minutesLeft":0}}`, false, true, -1, -1, 0},
 	} {
 		plan, err := PlanFromBilling([]byte(tc.summary), now)

@@ -1,0 +1,30 @@
+{
+  "enabled": true,
+  "billingMode": "self_serve",
+  "exempt": false,
+  "plan": "starter",
+  "entitled": true,
+  "usage": {
+    "windowHours": 5,
+    "windowUsedMinutes": 45,
+    "windowLimitMinutes": 300,
+    "windowResetsAt": "2026-03-04T15:00:00Z",
+    "weeklyUsedMinutes": 200,
+    "weeklyLimitMinutes": 1500,
+    "weeklyResetsAt": "2026-03-08T00:00:00Z"
+  },
+  "credits": {
+    "enabled": true,
+    "balanceMinutes": 0,
+    "overflowEnabled": false
+  },
+  "freeCloud": {
+    "enabled": true,
+    "eligible": false,
+    "minutesTotal": 60,
+    "minutesUsed": 0,
+    "minutesLeft": 60,
+    "exhausted": false,
+    "idlePauseMinutes": 5
+  }
+}

@@ -22,7 +22,7 @@ type CloudPlan struct {
 	WeekResetsAt       *time.Time `json:"weekResetsAt,omitempty"`
 	CreditMinutesLeft  *int       `json:"creditMinutesLeft,omitempty" description:"Usage credits left, in minutes of one running session. Absent when the plan has no credits."`
 	CreditsPastLimit   bool       `json:"creditsPastLimit,omitempty" description:"Work past the plan's limits runs on credits."`
-	FreeMinutesLeft    *int       `json:"freeMinutesLeft,omitempty" minimum:"0" description:"Free Cloud minutes left. Absent when the account has no free allowance."`
+	FreeMinutesLeft    *int       `json:"freeMinutesLeft,omitempty" minimum:"0" description:"Free Cloud minutes left. Absent when the account cannot use any, as on a paid plan."`
 }
 
 // PlanFromBilling reads a BillingSummary, the answer to GET /orgs/{org}/billing.
@@ -49,6 +49,8 @@ func PlanFromBilling(summary []byte, readAt time.Time) (CloudPlan, error) {
 		} `json:"credits"`
 		FreeCloud *struct {
 			Enabled     bool `json:"enabled"`
+			Eligible    bool `json:"eligible"`
+			Exhausted   bool `json:"exhausted"`
 			MinutesLeft int  `json:"minutesLeft"`
 		} `json:"freeCloud"`
 	}
@@ -67,8 +69,13 @@ func PlanFromBilling(summary []byte, readAt time.Time) (CloudPlan, error) {
 	if in.Credits != nil && in.Credits.Enabled {
 		out.CreditMinutesLeft, out.CreditsPastLimit = &in.Credits.BalanceMinutes, in.Credits.OverflowEnabled
 	}
-	if in.FreeCloud != nil && in.FreeCloud.Enabled {
-		out.FreeMinutesLeft = &in.FreeCloud.MinutesLeft
+	// The summary counts an unused allowance on a paid plan too, where it cannot be used.
+	if free := in.FreeCloud; free != nil && free.Enabled && !in.Entitled {
+		if free.Exhausted {
+			out.FreeMinutesLeft = new(int)
+		} else if free.Eligible {
+			out.FreeMinutesLeft = &free.MinutesLeft
+		}
 	}
 	return out, nil
 }
