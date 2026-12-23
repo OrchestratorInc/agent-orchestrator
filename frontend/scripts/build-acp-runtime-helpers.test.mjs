@@ -1036,3 +1036,20 @@ describe("archiveExtraction", () => {
 		}
 	});
 });
+
+describe("bundled Node runtime pin", () => {
+	it("stays aligned across build-acp-runtime.mjs, bootstrap-self-hosted.sh, and frontend.yml", () => {
+		const repoRoot = join(import.meta.dirname, "..", "..");
+		const runtimeScript = readFileSync(join(import.meta.dirname, "build-acp-runtime.mjs"), "utf8");
+		const bootstrapScript = readFileSync(join(repoRoot, "scripts", "bootstrap-self-hosted.sh"), "utf8");
+		const frontendWorkflow = readFileSync(join(repoRoot, ".github", "workflows", "frontend.yml"), "utf8");
+
+		const runtimePin = runtimeScript.match(/const NODE_VERSION = "(\d+\.\d+\.\d+)";/)?.[1];
+		const bootstrapPin = bootstrapScript.match(/^\s*node_version=(\d+\.\d+\.\d+)$/m)?.[1];
+		const workflowPin = frontendWorkflow.match(/bootstrap-self-hosted\.sh\.\n\s*node-version:\s*(\d+\.\d+\.\d+)/)?.[1];
+
+		expect(runtimePin).toMatch(/^22\.\d+\.\d+$/);
+		expect(bootstrapPin).toBe(runtimePin);
+		expect(workflowPin).toBe(runtimePin);
+	});
+});
