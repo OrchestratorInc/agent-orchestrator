@@ -562,6 +562,21 @@ it("keeps the expired account on a cold start's unreadable attempt", async () =>
 	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed", account: PERSON });
 });
 
+it("leaves a sign-in started during a cold start's session read alone", async () => {
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	const read = deferred<void>();
+	gates.read = read.promise;
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	const signingIn = track(account.signInToAccount());
+	read.resolve();
+	await flush();
+	expect(signingIn.state).toBe("pending");
+	expect(account.getAccountState()).toMatchObject({ kind: "signing-in" });
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its
