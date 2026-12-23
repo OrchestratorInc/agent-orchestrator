@@ -48,6 +48,9 @@ class QueueTests(unittest.TestCase):
     def ready(self, **filters):
         return [t["id"] for t in self.run_action("ready", **filters)["tasks"]]
 
+    def ready_for(self, agent):
+        return [t["id"] for t in self.run_action("ready", agent)["tasks"]]
+
     def finish(self, task, agent="alice"):
         row = self.run_action("claim", agent, task=task)["task"]
         return self.run_action("submit", agent, task=task, revision=row["revision"],
@@ -180,6 +183,98 @@ class QueueTests(unittest.TestCase):
             dict(key="a", title="Big", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED | {"scope": "large"}),
             dict(key="b", title="Small", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED)])
         self.assertEqual([x["task"] for x in batch["suggestions"]], [batch["ids"]["a"]])
+
+    def refused(self, code, agent, action, **args):
+        with self.assertRaises(QueueError) as caught:
+            self.run_action(action, agent, **args)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_allowed_agents_is_a_strict_claim_rule(self):
+        with self.store.connect(True) as db:
+            db.execute("UPDATE agents SET model='gpt-5-codex' WHERE id='carol'")
+        task = self.create(assessment=ASSESSED | {"allowed_agents": ["alice"]})
+        # A refused agent gets a clear code. It does not see the task as ready.
+        self.refused("TASK_AGENT_NOT_ALLOWED", "bob", "claim", task=task)
+        self.assertEqual(self.ready_for("bob"), [])
+        self.assertIsNone(self.run_action("next", "bob")["task"])
+        self.assertEqual(self.run_action("why", "bob", task=task)["reasons"], ["agent_not_allowed"])
+        self.assertEqual(self.run_action("claim", "alice", task=task)["task"]["owner"], "alice")
+
+    def test_allowed_agents_match_provider_model_and_family(self):
+        with self.store.connect(True) as db:
+            db.execute("UPDATE agents SET model='gpt-5-codex' WHERE id='carol'")
+        by_provider = self.create(assessment=ASSESSED | {"allowed_agents": ["codex"]})
+        by_family = self.create(assessment=ASSESSED | {"allowed_agents": ["gpt-5"]})
+        by_pair = self.create(assessment=ASSESSED | {"allowed_agents": ["codex:gpt-5-codex"]})
+        self.assertEqual(self.run_action("claim", "bob", task=by_provider)["task"]["owner"], "bob")
+        self.refused("TASK_AGENT_NOT_ALLOWED", "bob", "claim", task=by_family)
+        self.refused("TASK_AGENT_NOT_ALLOWED", "bob", "claim", task=by_pair)
+        row = self.run_action("claim", "carol", task=by_family)["task"]
+        self.assertEqual(row["owner"], "carol")
+        self.run_action("submit", "carol", task=by_family, revision=row["revision"], result="ok", evidence="e")
+        self.assertEqual(self.run_action("claim", "carol", task=by_pair)["task"]["owner"], "carol")
+
+    def test_an_empty_allowed_agents_list_allows_every_agent(self):
+        task = self.create(assessment=ASSESSED | {"allowed_agents": []})
+        self.assertNotIn("allowed_agents", self.run_action("show", task=task)["task"]["assessment"])
+        self.assertEqual(self.run_action("claim", "bob", task=task)["task"]["owner"], "bob")
+
+    def test_high_risk_task_needs_the_principal_or_a_reviewer_the_principal_selects(self):
+        high = ASSESSED | {"risk": "high"}
+        # No reviewer given: the principal is the reviewer.
+        task = self.create(assessment=high)
+        self.assertEqual(self.run_action("show", task=task)["task"]["reviewer"], "principal")
+        # A worker cannot pick another reviewer.
+        with self.assertRaisesRegex(ContractError, "principal"):
+            self.run_action("create", title="Risky", definition=EXECUTION, ste_reviewed=True, assessment=high, review="bob")
+        # The principal can.
+        chosen = self.run_action("create", None, title="Risky", definition=EXECUTION, assessment=high, review="bob")["task"]
+        self.assertEqual(chosen["reviewer"], "bob")
+        # A low-risk task keeps no reviewer.
+        self.assertIsNone(self.run_action("show", task=self.create(assessment=ASSESSED))["task"]["reviewer"])
+
+    def test_raising_the_risk_sets_the_principal_as_reviewer(self):
+        task = self.create(assessment=ASSESSED)
+        edited = self.run_action("edit", task=task, revision=1, assessment=dict(risk="high"))["task"]
+        self.assertEqual(edited["reviewer"], "principal")
+        # Lowering the risk later does not remove the review.
+        lowered = self.run_action("edit", None, task=task, revision=edited["revision"], assessment=dict(risk="low"))["task"]
+        self.assertEqual(lowered["reviewer"], "principal")
+        # A worker cannot raise the risk of a task that an agent reviews.
+        other = self.run_action("create", None, title="Plain", definition=EXECUTION, assessment=ASSESSED, review="bob")["task"]
+        with self.assertRaisesRegex(ContractError, "principal"):
+            self.run_action("edit", task=other["id"], revision=other["revision"], assessment=dict(risk="high"))
+        # The principal selects the reviewer of a high-risk task.
+        done = self.run_action("edit", None, task=other["id"], revision=other["revision"], assessment=dict(risk="high"), review="carol")["task"]
+        self.assertEqual(done["reviewer"], "carol")
+
+    def test_a_high_risk_task_cannot_finish_without_a_reviewer(self):
+        task = self.create(assessment=ASSESSED | {"risk": "high"})
+        row = self.run_action("claim", task=task)["task"]
+        with self.store.connect(True) as db:
+            db.execute("UPDATE queue_tasks SET reviewer=NULL WHERE id=?", (task,))
+        self.refused("TASK_REVIEW_REQUIRED", "alice", "submit", task=task, revision=row["revision"], result="ok", evidence="e")
+
+    def test_review_outcome_is_approved_first_or_returned(self):
+        first = self.create(assessment=ASSESSED)
+        self.run_action("edit", None, task=first, revision=1, review="principal")
+        submitted = self.finish(first)
+        done = self.run_action("review", None, task=first, revision=submitted["revision"], approve=True, body="Good")["task"]
+        self.assertEqual((done["review_outcome"], done["review_returns"]), ("approved_first", 0))
+        second = self.create(assessment=ASSESSED)
+        self.run_action("edit", None, task=second, revision=1, review="principal")
+        submitted = self.finish(second)
+        back = self.run_action("review", None, task=second, revision=submitted["revision"], approve=False, body="Add tests")["task"]
+        self.assertEqual((back["review_outcome"], back["review_returns"]), ("returned", 1))
+        submitted = self.finish(second)
+        done = self.run_action("review", None, task=second, revision=submitted["revision"], approve=True, body="Good")["task"]
+        self.assertEqual((done["review_outcome"], done["review_returns"]), ("approved_after_return", 1))
+        history = self.run_action("show", task=second)["history"]
+        self.assertEqual([h.get("review_outcome") for h in history if h["action"] == "reviewed"], ["returned", "approved_after_return"])
+        # A task that was never reviewed has no outcome.
+        plain = self.create()
+        self.finish(plain)
+        self.assertIsNone(self.run_action("show", task=plain)["task"]["review_outcome"])
 
     def test_old_tasks_are_not_assessed(self):
         task = self.create()

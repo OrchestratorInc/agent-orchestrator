@@ -109,11 +109,13 @@ def initialize(db):
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
         db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','4')")
-    # The assessment column is additive and the schema version stays 4. An older
+    # The assessment and review columns are additive and the schema version stays 4. An older
     # build, which accepts only version 4, then opens and uses the same
     # database: it ignores the column and keeps its value.
-    if not any(r[1] == "assessment" for r in db.execute("PRAGMA table_info(queue_tasks)")):
-        db.execute("ALTER TABLE queue_tasks ADD COLUMN assessment TEXT")
+    columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
+    for column, kind in (("assessment", "TEXT"), ("review_returns", "INTEGER NOT NULL DEFAULT 0"), ("review_outcome", "TEXT")):
+        if column not in columns:
+            db.execute(f"ALTER TABLE queue_tasks ADD COLUMN {column} {kind}")
     db.commit()
 
 
@@ -219,6 +221,39 @@ def assessment_value(value, existing=None):
     return {key: result[key] for key in ASSESSMENT_KEYS if key in result}
 
 
+def agent_allowed(agent, allowed):
+    """Does an agent match the strict allowed_agents list of a task?
+
+    An entry is an agent ID, a provider, a model, provider:model or a model
+    family (the model name before the next hyphen). No list means all agents.
+    """
+    if not allowed:
+        return True
+    names = {str(agent["id"]).lower(), str(agent["provider"]).lower()}
+    model = str(agent["model"] or "").lower()
+    if model:
+        names |= {model, f"{str(agent['provider']).lower()}:{model}"}
+    for entry in map(str.lower, allowed):
+        if entry in names or (model and model.startswith(entry + "-")):
+            return True
+    return False
+
+
+def high_risk(assessment):
+    return bool(assessment) and assessment.get("risk") == "high"
+
+
+def risk_reviewer(actor, assessment, reviewer):
+    """The reviewer of a high-risk task is the principal, or an agent that the principal selected."""
+    if not high_risk(assessment):
+        return reviewer
+    if reviewer is None:
+        return PRINCIPAL
+    if reviewer != PRINCIPAL and not is_principal(actor):
+        raise ContractError("A high-risk task needs the principal as reviewer. Only the principal can select another reviewer")
+    return reviewer
+
+
 def metadata(values):
     return {field: text(value, field, FIELDS[field]) for field, value in values.items()
             if value is not None}
@@ -264,6 +299,8 @@ def decode(row):
     item["summary"] = bool(item["summary"])
     if item["definition"]:
         item["definition"] = json.loads(item["definition"])
+    item["review_returns"] = item.get("review_returns") or 0
+    item.setdefault("review_outcome", None)
     # An old task has no assessment: null means "not assessed".
     item["assessment"] = json.loads(item["assessment"]) if item.get("assessment") else None
     return item
@@ -468,7 +505,8 @@ class TaskQueue:
             if action in ("submitted", "reviewed"):
                 snapshot.update(result=item["result"], evidence=item["evidence"])
             if action == "reviewed":
-                snapshot["feedback"] = item["feedback"]
+                snapshot.update(feedback=item["feedback"], review_outcome=item["review_outcome"],
+                                review_returns=item["review_returns"])
             db.execute("""INSERT INTO queue_history(task,revision,actor,created_at,action,snapshot)
                        VALUES (?,?,?,?,?,?)""",
                        (task, item["revision"], self.actor, now(), action, json.dumps(snapshot)))
@@ -496,6 +534,8 @@ class TaskQueue:
         if assessment is not None and summary:
             raise ContractError("Groups cannot have an assessment")
         checked = None if assessment is None else json.dumps(assessment_value(assessment))
+        if not summary:
+            review = risk_reviewer(self.actor, checked and json.loads(checked), review)
         db.execute("""INSERT INTO queue_tasks
             (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition,assessment)
             VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)""",
@@ -569,15 +609,24 @@ class TaskQueue:
              assessment=None):
         item, decision = self.plan(db, task, revision)
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
-        if review is not None and (review != PRINCIPAL or item["summary"] or item["reviewer"] or
-                                   not is_principal(self.actor)):
-            raise ContractError("Only the principal can add a review to a task without a reviewer")
         if (title is None and priority is None and hosts is None and not fields and definition is None
                 and review is None and assessment is None):
             raise ContractError("Specify at least one change")
         if assessment is not None and item["summary"]:
             raise ContractError("Groups cannot have an assessment")
         checked = item["assessment"] if assessment is None else assessment_value(assessment, item["assessment"])
+        if review is not None:
+            # The principal adds the principal as reviewer. On a high-risk task the
+            # principal can also select any other reviewer.
+            plain = review == PRINCIPAL and not item["reviewer"]
+            if item["summary"] or not is_principal(self.actor) or not (plain or high_risk(checked)):
+                raise ContractError("Only the principal can add a review to a task without a reviewer")
+            if review != PRINCIPAL:
+                self.store.get(db, "agents", review)
+        reviewer = review or item["reviewer"]
+        if not item["summary"] and high_risk(checked) and (review is not None or not high_risk(item["assessment"])):
+            # A task that becomes high-risk gets the principal as reviewer.
+            reviewer = risk_reviewer(self.actor, checked, reviewer)
         if hosts is not None and item["summary"]:
             raise ContractError("Summary tasks do not have placement")
         encoded = task_definition(self.actor, item["summary"], definition, ste_reviewed, title, fields, item)
@@ -586,7 +635,7 @@ class TaskQueue:
                    (item["title"] if title is None else text(title, "task title", 500),
                     item["priority"] if priority is None else priority_value(priority),
                     json.dumps(item["hosts"] if hosts is None else self.placement(hosts)),
-                    *(fields.get(field, item[field]) for field in FIELDS), encoded, review or item["reviewer"],
+                    *(fields.get(field, item[field]) for field in FIELDS), encoded, reviewer,
                     None if checked is None else json.dumps(checked), task))
         return self.record(db, decision, "edited", task)
 
@@ -738,6 +787,9 @@ class TaskQueue:
                 reasons.append("agent_required")
             if busy:
                 reasons.append("busy")
+            allowed = (item["assessment"] or {}).get("allowed_agents")
+            if allowed and not is_principal(self.actor) and not agent_allowed(self.store.get(db, "agents", self.actor), allowed):
+                reasons.append("agent_not_allowed")
             blockers = blocked.get(item["id"], [])
             if blockers:
                 reasons.append("dependencies")
@@ -771,6 +823,8 @@ class TaskQueue:
             reasons = row["reasons"]
             if "owned" in reasons or "running" in reasons:
                 code = "TASK_TAKEN"
+            elif "agent_not_allowed" in reasons:
+                code = "TASK_AGENT_NOT_ALLOWED"
             elif "busy" in reasons:
                 code = "TASK_BUSY"
             else:
@@ -815,6 +869,8 @@ class TaskQueue:
         item, decision = self.transition(db, task, revision, "submit", ("running",))
         if item["execution_host"] != self.host:
             raise QueueError("TASK_FORBIDDEN", "Submit from the owning execution host")
+        if high_risk(item["assessment"]) and not item["reviewer"]:
+            raise QueueError("TASK_REVIEW_REQUIRED", "A high-risk task needs a review by the principal or by a reviewer that the principal selected")
         state = "review" if item["reviewer"] else "done"
         db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,feedback=NULL,revision=revision+1 WHERE id=?",
                    (state, text(result, "result"), text(evidence, "evidence"), task))
@@ -827,8 +883,11 @@ class TaskQueue:
         if type(approve) is not bool or self.actor == item["owner"]:
             raise ContractError("Review requires a decision by a separate reviewer")
         state = "done" if approve else "open"
-        db.execute("UPDATE queue_tasks SET state=?,feedback=?,revision=revision+1 WHERE id=?",
-                   (state, text(body, "feedback"), task))
+        # The outcome shows if the first assessment was too low: a task that came back needed more work.
+        returns = item["review_returns"] + (0 if approve else 1)
+        outcome = ("approved_first" if returns == 0 else "approved_after_return") if approve else "returned"
+        db.execute("""UPDATE queue_tasks SET state=?,feedback=?,review_returns=?,review_outcome=?,
+                   revision=revision+1 WHERE id=?""", (state, text(body, "feedback"), returns, outcome, task))
         return self.record(db, decision, "reviewed", task, feedback=body)
 
     def cancel(self, db, task, revision, reason):
