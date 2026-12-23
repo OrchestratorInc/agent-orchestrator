@@ -98,6 +98,7 @@ describe("replyBubbleParts", () => {
 	it.each([
 		["as it was written", "printf '%s\\n' 'first\n  $ second'", "printf '%s\\n' 'first\n  $ second'"],
 		["without its prompts", "# Install\n$ npm ci\n\n$ npm test -- \\\n  --run", "# Install\nnpm ci\n\nnpm test -- \\\n  --run"],
+		["with a quoted # before a continuation", "$ printf '%s\\n' 'issue #42' \\\n  'done'", "printf '%s\\n' 'issue #42' \\\n  'done'"],
 		["not at all when it may hold output", "$ ls\nREADME.md", ""],
 		["not at all when a comment's backslash precedes output", "$ printf 'echo a' # \\\necho a", ""],
 		["not at all when an escaped backslash precedes output", "$ echo \\\\\n\\", ""],

@@ -31,8 +31,6 @@ const LEAD = /^(#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?)$/;
 const CONTINUES = /^(\s|[-*+]\s|\d+[.)]\s|>)/;
 const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
 const PROMPT = /^\s*\$\s+/;
-/** Ends in an unescaped backslash. A `#` that may open a comment before it rules it out: the shell ignores a comment's backslash. */
-const CONTINUED = /^(?!.*(?:^|[\s;&|()<>])#).*(?<!\\)(?:\\\\)*\\$/;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
@@ -109,11 +107,34 @@ export function commandToRun(body: string): string {
 	const aside = (line: string) => line.trim() === "" || line.trimStart().startsWith("#");
 	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) return body;
 	const commands: string[] = [];
+	let command = 0;
 	for (const line of lines) {
-		if (!PROMPT.test(line) && !aside(line) && !CONTINUED.test(commands.at(-1) ?? "")) return "";
+		if (PROMPT.test(line)) command = commands.length;
+		else if (!aside(line) && !goesOn(commands.slice(command).join("\n"))) return "";
 		commands.push(line.replace(PROMPT, ""));
 	}
 	return commands.join("\n");
+}
+
+/** Whether a command's last line ends in a backslash that carries it on to the next: not an escaped one, nor one in a comment. */
+function goesOn(command: string): boolean {
+	if (!command.endsWith("\\")) return false;
+	let quote = "";
+	for (let at = 0; at < command.length; at++) {
+		const char = command[at]!;
+		if (char === "\\" && quote !== "'") {
+			if (at === command.length - 1) return true;
+			at++;
+		} else if (quote) {
+			if (char === quote.at(-1)) quote = "";
+		} else if (char === "'" || char === '"') {
+			quote = char === "'" && command[at - 1] === "$" ? "$'" : char;
+		} else if (char === "#" && /^$|[\s;&|()<>]/.test(command[at - 1] ?? "")) {
+			at = command.indexOf("\n", at);
+			if (at < 0) return false;
+		}
+	}
+	return quote === "'";
 }
 
 /**
