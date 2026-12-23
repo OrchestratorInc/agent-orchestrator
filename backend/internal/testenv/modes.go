@@ -15,3 +15,10 @@ func RequireUnixModes(t testing.TB) {
 		t.Skip("Windows files have no POSIX permission bits")
 	}
 }
+
+// HasUnixModes reports whether files on this system have POSIX permission bits.
+// Use it to check a mode only where one exists, and keep the rest of the test
+// running on Windows. It is false only on Windows.
+func HasUnixModes() bool {
+	return runtime.GOOS != "windows"
+}

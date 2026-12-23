@@ -71,7 +71,7 @@ func TestRelocateKimchiFirstOpenCopiesAndRewritesCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(got)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (testenv.HasUnixModes() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("copy permissions: %v, %v", info, err)
 	}
 	wantDir := filepath.Join(configDir, "sessions", encodeKimchiCwdDir(launch))

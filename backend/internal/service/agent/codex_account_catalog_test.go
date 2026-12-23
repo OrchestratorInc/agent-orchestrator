@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 const testAccountID = "72d4db6e-da2c-414c-a6a9-fdbd09a006b6"
@@ -181,7 +182,7 @@ func TestCodexAccountCatalogCommitsStrictPrivateOpaqueSlot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := info.Mode().Perm(); got != want {
+		if got := info.Mode().Perm(); testenv.HasUnixModes() && got != want {
 			t.Errorf("%s mode = %o, want %o", path, got, want)
 		}
 	}

@@ -544,6 +544,8 @@ func TestGetAgentHooksSeedsCredentialReferencedByOAuthConfig(t *testing.T) {
 }
 
 func TestGetAgentHooksReseedsHookOnlyAOManagedConfigFromOAuthUserKimiHome(t *testing.T) {
+	// The user's login replaces AO's copy only through a link.
+	testenv.RequireSymlink(t)
 	workspace := t.TempDir()
 	userHome := t.TempDir()
 	aoHome := t.TempDir()
@@ -670,7 +672,7 @@ func TestGetAgentHooksSeedsAOManagedCredentialsFromUserKimiHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
+	if got, want := info.Mode().Perm(), os.FileMode(0o600); testenv.HasUnixModes() && got != want {
 		t.Fatalf("AO credentials permissions = %o, want %o", got, want)
 	}
 }
@@ -678,6 +680,8 @@ func TestGetAgentHooksSeedsAOManagedCredentialsFromUserKimiHome(t *testing.T) {
 // Kimi renews its 15-minute tokens with a rotating refresh token, so a copy
 // seeded once went stale and could not sign in. AO's Kimi shares the user's.
 func TestGetAgentHooksSharesTheUsersKimiLoginInPlaceOfAStaleCopy(t *testing.T) {
+	// The user's login replaces AO's copy only through a link.
+	testenv.RequireSymlink(t)
 	workspace := t.TempDir()
 	userHome := t.TempDir()
 	aoHome := t.TempDir()
@@ -758,6 +762,8 @@ func TestSeedKimiCredentialReplacesAnOlderCopy(t *testing.T) {
 
 func assertKimiCredentialsShared(t *testing.T, userHome, aoHome string) {
 	t.Helper()
+	// Without the link right, the product keeps a copy on purpose.
+	testenv.RequireSymlink(t)
 	link, err := os.Readlink(filepath.Join(aoHome, "credentials"))
 	if err != nil || !sameKimiConfigPath(link, filepath.Join(userHome, "credentials")) {
 		t.Fatalf("AO credentials link = %q, %v; want the user's credentials", link, err)
