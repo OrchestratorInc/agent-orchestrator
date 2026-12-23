@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { resumeSessionAgent } from "../api";
 import type { ServerConfig } from "../config";
+import { userFacingError } from "../connectionError";
 import {
 	approveConnectorProposal,
 	declineConnectorProposal,
@@ -29,8 +30,9 @@ import type { ConversationSnapshot } from "./types";
 
 const SIGN_IN_POLL_MS = 2000;
 
+type SignInLaunch = { opening?: boolean; error?: string };
 type Step =
-	| { kind: "signIn"; key: string; connector: ConnectorSummary }
+	| ({ kind: "signIn"; key: string; connector: ConnectorSummary } & SignInLaunch)
 	| { kind: "ready"; key: string; name: string }
 	| { kind: "continue"; key: string; name: string; id: string };
 type Steps = ReadonlyMap<string, Step>;
@@ -61,6 +63,10 @@ function modelKey(model: ConnectorCardModel) {
 function signedInFor(scope: string, connectorId: string, connector: ConnectorSummary) {
 	const current = stepOf(scope, connector.key);
 	if (connector.signedIn && current?.kind === "signIn" && current.connector.id === connectorId) setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
+}
+function setSignInLaunch(scope: string, connector: ConnectorSummary, launch: SignInLaunch) {
+	const current = stepOf(scope, connector.key);
+	if (current?.kind === "signIn" && current.connector.id === connector.id) setStep(scope, connector.key, { kind: "signIn", key: current.key, connector: current.connector, ...launch });
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener);
@@ -186,20 +192,27 @@ export function useConnectorRequests({
 	}, []);
 
 	const openSignIn = useCallback(async (connector: ConnectorSummary) => {
-		const started = await startConnectorSignIn(need(), connector.id);
-		if (!started.authorizationUrl || started.connector.signedIn) {
-			const current = stepOf(scope, connector.key);
-			if (current?.kind === "signIn" && current.connector.id === connector.id) setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
-			return;
+		setSignInLaunch(scope, connector, { opening: true });
+		try {
+			const started = await startConnectorSignIn(need(), connector.id);
+			if (!started.authorizationUrl || started.connector.signedIn) {
+				const current = stepOf(scope, connector.key);
+				if (current?.kind === "signIn" && current.connector.id === connector.id) setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
+				return;
+			}
+			setSignInLaunch(scope, connector, {});
+			await WebBrowser.openBrowserAsync(started.authorizationUrl);
+		} catch (cause) {
+			setSignInLaunch(scope, connector, { error: userFacingError(cause) });
+			throw cause;
 		}
-		await WebBrowser.openBrowserAsync(started.authorizationUrl);
 		const after = await getConnector(need(), connector.id).catch(() => undefined);
 		if (after) signedInFor(scope, connector.id, after);
 	}, [need, scope]);
 
 	const candidates = useMemo(() => {
 		const list: { model: ConnectorCardModel; step?: Step }[] = [];
-		for (const one of stepList) if (one.kind === "signIn") list.push({ model: { kind: "signIn", key: one.key, name: one.connector.name }, step: one });
+		for (const one of stepList) if (one.kind === "signIn") list.push({ model: { kind: "signIn", key: one.key, name: one.connector.name, opening: one.opening, error: one.error }, step: one });
 		if (view) list.push({ model: { kind: "request", view } });
 		for (const one of stepList) {
 			if (one.kind === "ready" && !loaded.includes(one)) list.push({ model: { kind: "ready", key: one.key, name: one.name, agentBusy, restarting: restartRunning }, step: one });
@@ -238,6 +251,7 @@ export function useConnectorRequests({
 		finishSignIn: async (address) => {
 			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind !== "signIn") return;
+			setSignInLaunch(scope, current.connector, {});
 			const connector = await finishConnectorSignIn(need(), current.connector.id, address);
 			signedInFor(scope, current.connector.id, connector);
 		},

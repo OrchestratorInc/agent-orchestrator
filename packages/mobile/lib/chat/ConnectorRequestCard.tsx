@@ -22,7 +22,7 @@ const ANDROID = Platform.OS === "android";
 
 export type ConnectorCardModel =
 	| { kind: "request"; view: ConnectorRequestView }
-	| { kind: "signIn"; key: string; name: string }
+	| { kind: "signIn"; key: string; name: string; opening?: boolean; error?: string }
 	| { kind: "ready"; key: string; name: string; agentBusy: boolean; restarted?: boolean; restarting?: boolean };
 
 export type ConnectorCardActions = {
@@ -158,11 +158,11 @@ function SecretField({ name, value, editable, onChange }: { name: string; value:
 	);
 }
 
-function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "signIn"; key: string; name: string } }) {
+function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: Extract<ConnectorCardModel, { kind: "signIn" }> }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [address, setAddress] = useState("");
-	const { busy, sending, error, run } = useAnswer(false);
+	const { busy, sending, error, run } = useAnswer(Boolean(model.opening));
 	const typed = address.trim();
 	const finish = () => { if (typed && !busy) run("finish", actions.finishSignIn(typed)); };
 	return (
@@ -172,10 +172,10 @@ function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { 
 			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
 			glide={glide}
-			error={error}
+			error={error ?? model.error}
 			footer={<View testID="connector-signin-card">
 				<View style={styles.buttons}>
-					<CardButton label="Open sign-in page" primary disabled={busy} sending={sending === "open"} onPress={() => run("open", actions.openSignIn())} />
+					<CardButton label="Open sign-in page" primary disabled={busy} sending={sending === "open" || Boolean(model.opening)} onPress={() => run("open", actions.openSignIn())} />
 				</View>
 				<View style={[styles.field, styles.footField]}>
 					<TextInput

@@ -159,7 +159,8 @@ it("puts the composer back from the ✕", () => {
 });
 
 it("finishes a sign-in from a pasted address", async () => {
-	const props = render({ kind: "signIn", key: "notion", name: "notion" });
+	const props = render({ kind: "signIn", key: "notion", name: "notion", error: "The server did not answer" });
+	expect(texts()).toContain("The server did not answer");
 	await act(async () => pressable("Open sign-in page").props.onPress());
 	expect(props.actions.openSignIn).toHaveBeenCalledTimes(1);
 	expect(pressable("Finish sign-in").props.disabled).toBe(true);
