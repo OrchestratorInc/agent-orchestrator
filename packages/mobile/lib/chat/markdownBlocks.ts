@@ -304,6 +304,8 @@ export function repairStreamingInline(text: string): string {
 			// A synthetic closer would show up as extra literal text unless a run can take it.
 			const at = openedAt(prose, marker);
 			if (at === -1) return false;
+			// Half of a `__` closer has arrived: adding two more would leave all three literal.
+			if (marker === "__" && prose[at + 2] !== "_" && /[^_]_$/.test(prose)) return false;
 			// A run of three is bold only once the italics it starts with have closed.
 			return prose[at + 2] !== marker[0] || /^(?:\*\*\*[^*\n]*[^*\s]\*(?!\*)|___[^_\n]*[^_\s]_(?!_))/.test(prose.slice(at));
 		})
