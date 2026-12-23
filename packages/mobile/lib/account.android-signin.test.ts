@@ -577,6 +577,18 @@ it("leaves a sign-in started during a cold start's session read alone", async ()
 	expect(account.getAccountState()).toMatchObject({ kind: "signing-in" });
 });
 
+it.each([true, false])("lets a startup load supply the account after a cold read failure (expired: %s)", async (expired) => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X", ...(expired ? { expired: true } : { refreshToken: "old" }) }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable")).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed" });
+	await account.loadAccountState();
+	expect(account.getAccountState()).toMatchObject({ kind: expired ? "sign-in-failed" : "signed-in", account: PERSON });
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its

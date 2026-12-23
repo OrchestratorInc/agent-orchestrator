@@ -224,7 +224,11 @@ export function loadAccountState(): Promise<AccountState> {
 		// Android only: an iOS auth session can't outlive the app.
 		const waiting = Platform.OS === "android" && (!stored || stored.expired) && (await liveAttempts()).length > 0;
 		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
-		if (generation === accountGeneration && state.kind !== "signing-in" && state.kind !== "sign-in-failed") setState(next);
+		if (generation === accountGeneration && state.kind !== "signing-in") {
+			if (state.kind !== "sign-in-failed") setState(next);
+			// A failure published before the stored account was known gives way to it.
+			else if (stored && !state.account) setState(stored.expired ? { ...state, account: person(stored) } : next);
+		}
 		return state;
 	})();
 	stateLoad = load;
