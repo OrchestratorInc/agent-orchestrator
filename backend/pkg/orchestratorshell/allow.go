@@ -7,6 +7,7 @@ package orchestratorshell
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,7 +119,7 @@ func (c *checker) visit(node syntax.Node) bool {
 		if len(n.Args) == 0 {
 			return true
 		}
-		if inner, ok := shellWrapper(n.Args); ok {
+		if inner, ok := c.shellWrapper(n.Args); ok {
 			if allowed, reason := c.shell.Allowed(inner, c.artifactsDir); !allowed {
 				return c.refuse(reason)
 			}
@@ -676,8 +677,26 @@ func isDigits(s string) bool {
 // Codex's /bin/zsh -lc.
 var systemBinDirs = []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
 
-// shellWrapper unwraps `sh|bash|zsh -c|-lc '<literal>'`.
-func shellWrapper(words []*syntax.Word) (string, bool) {
+// windowsShellDirs are the folders Windows keeps its shells in, lower case with
+// forward slashes so a Windows command reads the same on every host.
+var windowsShellDirs = []string{
+	"/windows/system32",
+	"/windows/system32/windowspowershell/v1.0",
+	"/program files/powershell",
+	"/program files (x86)/powershell",
+	"/appdata/local/microsoft/windowsapps",
+}
+
+// shellWrapper unwraps the shell an agent's command wrapper names.
+func (c *checker) shellWrapper(words []*syntax.Word) (string, bool) {
+	if inner, ok := posixShellWrapper(words); ok {
+		return inner, true
+	}
+	return c.windowsShellWrapper(words)
+}
+
+// posixShellWrapper unwraps `sh|bash|zsh -c|-lc '<literal>'`.
+func posixShellWrapper(words []*syntax.Word) (string, bool) {
 	if len(words) != 3 {
 		return "", false
 	}
@@ -700,6 +719,101 @@ func shellWrapper(words []*syntax.Word) (string, bool) {
 		return "", false
 	}
 	return inner, true
+}
+
+// windowsShellWrapper unwraps `pwsh|powershell [-flags] -Command '<literal>'`
+// and `cmd [/flags] /c '<literal>'`. Codex runs every Windows shell command
+// through one of these, so without unwrapping them the checker only sees the
+// shell itself and refuses everything.
+func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
+	if len(words) < 3 {
+		return "", false
+	}
+	name, ok := wordText(words[0])
+	if !ok {
+		return "", false
+	}
+	shell := path.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
+	if !windowsShells[shell] || !c.windowsShellPath(name) {
+		return "", false
+	}
+	rest := words[1:]
+	if shell == "cmd" || shell == "cmd.exe" {
+		for len(rest) > 0 {
+			flag, ok := wordText(rest[0])
+			if !ok {
+				return "", false
+			}
+			switch strings.ToLower(flag) {
+			case "/d", "/s", "/q":
+				rest = rest[1:]
+			case "/c":
+				return scriptArg(rest[1:])
+			default:
+				return "", false
+			}
+		}
+		return "", false
+	}
+	for len(rest) > 0 {
+		flag, ok := wordText(rest[0])
+		if !ok {
+			return "", false
+		}
+		switch strings.ToLower(flag) {
+		case "-noprofile", "-nologo", "-noninteractive":
+			rest = rest[1:]
+		case "-executionpolicy":
+			if len(rest) < 2 {
+				return "", false
+			}
+			if _, ok := wordText(rest[1]); !ok {
+				return "", false
+			}
+			rest = rest[2:]
+		case "-command", "-c":
+			return scriptArg(rest[1:])
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// windowsShells are the Windows shells a command wrapper may name.
+var windowsShells = map[string]bool{
+	"pwsh": true, "pwsh.exe": true, "powershell": true, "powershell.exe": true,
+	"cmd": true, "cmd.exe": true,
+}
+
+// windowsShellPath accepts a bare shell name or one under a Windows system
+// folder, never one in a writable folder where the agent could put a script.
+func (c *checker) windowsShellPath(name string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
+	dir := path.Dir(normalized)
+	if dir == "." {
+		return !strings.Contains(normalized, "/")
+	}
+	for _, known := range windowsShellDirs {
+		if dir == known || strings.HasSuffix(dir, known) {
+			return !c.writable(name)
+		}
+	}
+	return false
+}
+
+// scriptArg accepts exactly one literal script argument, the shape Codex sends,
+// and refuses PowerShell syntax the bash-based checker cannot see through:
+// script blocks, array and here-string literals, and backtick escapes.
+func scriptArg(words []*syntax.Word) (string, bool) {
+	if len(words) != 1 {
+		return "", false
+	}
+	script, ok := wordText(words[0])
+	if !ok || strings.ContainsAny(script, "`@{}") {
+		return "", false
+	}
+	return script, true
 }
 
 // protectedVariable names variables that change which program runs or which

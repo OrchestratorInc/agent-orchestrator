@@ -1,6 +1,7 @@
 package orchestratorshell_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
@@ -206,6 +207,42 @@ func TestAllowed(t *testing.T) {
 		"mkdir -p /tmp/r/.git/objects",
 		"cp /repo/config /tmp/r",
 		"cp -R /repo/shots " + artifacts + "/shots",
+	}
+	for _, command := range refused {
+		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
+			t.Errorf("Allowed(%q) = true, want false", command)
+		}
+	}
+}
+
+// Codex on Windows wraps every shell command in PowerShell or cmd, so the
+// checker has to read the script inside that wrapper.
+func TestWindowsShellWrappers(t *testing.T) {
+	artifacts := filepath.Join(t.TempDir(), "artifacts")
+	allowed := []string{
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'gh auth status --hostname github.com'`,
+		`"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -Command "git status"`,
+		`pwsh -NoProfile -Command 'ao session list'`,
+		`pwsh -Command 'ls -la | head -20'`,
+		`cmd.exe /d /s /c 'git status'`,
+	}
+	refused := []string{
+		`pwsh -Command 'rm -rf /repo'`,
+		`pwsh -Command 'Get-Host'`,
+		`pwsh -Command 'Invoke-Expression "rm -rf /repo"'`,
+		`pwsh -Command 'ForEach-Object { rm -rf /repo }'`,
+		`pwsh -Command "$CMD"`,
+		`pwsh -Command 'echo hi' extra`,
+		`./pwsh.exe -Command 'ls'`,
+		`"C:\evil\pwsh.exe" -Command 'ls'`,
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\evil.exe" -Command 'ls'`,
+		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'rm -rf /repo'`,
+		`"` + filepath.Join(t.TempDir(), "appdata", "local", "microsoft", "windowsapps", "pwsh.exe") + `" -Command 'ls'`,
+	}
+	for _, command := range allowed {
+		if ok, reason := localshell.Orchestrator.Allowed(command, artifacts); !ok {
+			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
+		}
 	}
 	for _, command := range refused {
 		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
