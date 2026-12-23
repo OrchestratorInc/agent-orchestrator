@@ -88,6 +88,8 @@ type Config struct {
 	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories: see acpdriver.Config.
 	ImplicitWorkspaceDirectories bool
+	// SessionCloseWait: see acpdriver.Config.SessionCloseWait.
+	SessionCloseWait time.Duration
 	// PromptErrorFailure restates a session/prompt error. See
 	// acpdriver.Config.PromptErrorFailure.
 	PromptErrorFailure func(error, bool) error
@@ -232,6 +234,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
+		SessionCloseWait:             cfg.SessionCloseWait,
 		ResetsConversation:           cfg.ResetsConversation,
 		SuppressSessionModes:         cfg.SuppressSessionModes,
 		LoadLosesContext:             cfg.LoadLosesContext,

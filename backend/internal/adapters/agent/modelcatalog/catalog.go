@@ -27,6 +27,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
@@ -192,6 +193,7 @@ var commandSpecs = map[string]commandSpec{
 	"command-code":     {args: []string{"--list-models"}, parser: parseCommandCodeModels},
 	"minimax-code":     {args: []string{"provider", "list", "--json"}, parser: parseMiniMaxModels, interruptOnCancel: true},
 	"open-interpreter": {args: []string{"debug", "models"}, parser: parseOpenInterpreterModels},
+	"perplexity":       {args: []string{"computer", "models", "--efforts", "--json"}, parser: perplexity.ParseModels},
 }
 
 // Accepts reports whether model may launch agentID. It rejects a model only

@@ -42,6 +42,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/openhands"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/qwen"
@@ -104,6 +105,7 @@ func Constructors() []adapters.Adapter {
 		deepseekharness.New(),
 		dockeragent.New(),
 		stakpak.New(),
+		perplexity.New(),
 	}
 }
 

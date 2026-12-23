@@ -72,6 +72,7 @@ var plans = []Plan{
 	// Open Interpreter in the provider-key catalog, which offers the keys its
 	// generated Anthropic, Gemini, OpenRouter and DeepSeek providers read.
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
+	plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity"),
 }
 
 func terminalInputPlan(agentID string, action Action, title string, command []string, terminalInput, guidance, docs string) Plan {
@@ -395,6 +396,8 @@ func logoutCommand(agentID string) []string {
 		return []string{"interpreter", "logout"}
 	case "openhands":
 		return []string{"openhands", "logout"}
+	case "perplexity":
+		return []string{"perplexity", "logout"}
 	default:
 		return nil
 	}

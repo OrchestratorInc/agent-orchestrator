@@ -60,6 +60,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetDockerAgent:     "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
 	TargetHermes:          "https://github.com/NousResearch/hermes-agent",
 	TargetStakpak:         "https://github.com/stakpak/agent#installation",
+	TargetPerplexity:      "https://github.com/perplexityai/perplexity",
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
 }
@@ -325,6 +326,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		if s.goos == "darwin" || s.goos == "linux" {
 			plans = []Plan{s.planBrew(target, "hermes-agent"), plans[0]}
 		}
+	case TargetPerplexity:
+		plans = []Plan{s.officialByOS(target, "https://releases.perplexity.ai/install.sh", "sh", "https://releases.perplexity.ai/install.ps1", agentDocumentationURLs[target])}
 	case TargetCommandCode:
 		plans = []Plan{s.planNPM(target, "command-code")}
 	case TargetStakpak:
@@ -603,6 +606,7 @@ var vendorUpdateCommands = map[Target][]string{
 	TargetGoose:      {"goose", "update"},
 	TargetHermes:     {"hermes", "update", "--yes"},
 	TargetStakpak:    {"stakpak", "update"},
+	TargetPerplexity: {"perplexity", "update"},
 	TargetKimchi:     {"kimchi", "update", "self", "--force"},
 	TargetOMP:        {"omp", "update"},
 	TargetAutohand:   {"autohand", "update"},
