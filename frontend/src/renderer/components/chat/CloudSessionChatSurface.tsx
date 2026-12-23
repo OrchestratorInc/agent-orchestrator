@@ -27,9 +27,9 @@ import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useComposerLease } from "../../hooks/useComposerLease";
-import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
-import { sessionArtifactPath } from "../../lib/session-links";
+import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
@@ -1407,7 +1407,7 @@ export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | u
 	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
 	if (mode === "form" && !schema) return undefined;
 	return {
-		kind: "activity", id: `cloud-input-${requestId}`, turnId: turnID, sequence: event.sequence, revision: 1,
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: payload.async === true ? undefined : turnID, sequence: event.sequence, revision: 1,
 		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
 		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
 		createdAt: event.createdAt,
@@ -2279,6 +2279,7 @@ export function CloudSessionChatSurface({
 	openDocked,
 	hideComposer,
 	sideChatContainer,
+	sideChatsHosted = true,
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
@@ -2303,6 +2304,7 @@ export function CloudSessionChatSurface({
 	hideComposer?: boolean;
 	/** Where the inspector's Side chat tab shows this session's side chats. */
 	sideChatContainer?: HTMLDivElement | null;
+	sideChatsHosted?: boolean;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -3497,6 +3499,13 @@ export function CloudSessionChatSurface({
 	] : [];
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const openArtifactFromChat = useCallback((path: string) => {
+		if (cloudOrgId && !artifactAtPath(session.artifactFiles, path)) {
+			void retryCloudArtifactFiles(queryClient, baseUrl, cloudOrgId, session.id, cloud?.shared);
+		}
+		if (onOpenArtifact) onOpenArtifact({ path });
+		else requestWorkspaceFileOpen(session.id, path, undefined, "artifact");
+	}, [baseUrl, cloud?.shared, cloudOrgId, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// A file link in the transcript opens the file it names in the workspace, as
 	// the same file from the Files tab does (one tab for both). A file the agent
 	// wrote to this session's artifact directory opens in Artifacts instead, since
@@ -3504,15 +3513,10 @@ export function CloudSessionChatSurface({
 	// it once the session lists it, so one written moments ago opens too; the list
 	// is read again now rather than at its next poll.
 	const openFileFromChat = useCallback((path: string) => {
-		if (!onOpenFile) return;
+		if (!onOpenFile && !onOpenArtifact) return;
 		const artifact = sessionArtifactPath(path, session.id);
-		if (artifact) {
-			if (!artifactAtPath(session.artifactFiles, artifact)) {
-				void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
-			}
-			requestWorkspaceFileOpen(session.id, artifact, undefined, "artifact");
-			return;
-		}
+		if (artifact) return openArtifactFromChat(artifact);
+		if (!onOpenFile) return;
 		if (!path.startsWith("/") || !cloud) {
 			onOpenFile(path);
 			return;
@@ -3520,7 +3524,15 @@ export function CloudSessionChatSurface({
 		void cloudWorkspaceFilePath(path, async (query) =>
 			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
-	}, [client, cloud, onOpenFile, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
+	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
+	const openChatSessionLink = useCallback((url: string) => {
+		const target = parseArtifactLink(url);
+		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
+			openArtifactFromChat(target.path);
+			return;
+		}
+		openSessionLink(url);
+	}, [onOpenArtifact, openArtifactFromChat, openSessionLink, session.id, session.workspaceId]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
 	// (shortly after typing stops). An empty query lists the folder the `@` menu
@@ -3616,7 +3628,8 @@ export function CloudSessionChatSurface({
 	useCloudSubagentStarts(session, snapshot.items);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
-	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideAvailable = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideSnapshotRef = useRef(snapshot);
 	sideSnapshotRef.current = snapshot;
 	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
@@ -3968,7 +3981,7 @@ export function CloudSessionChatSurface({
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}
-			onSessionLinkOpen={openSessionLink}
+			onSessionLinkOpen={openChatSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
 			subagentPanel={subagentPanel}
@@ -4186,6 +4199,9 @@ export function CloudSessionChatSurface({
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
 				// /btw opens a side chat and asks it there; the main chat keeps its place.
+				if (sideAvailable && sideBackend && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(displayText ?? text)) {
+					throw new AoError("CHAT_SIDE_NEEDS_SESSION_PAGE", appI18n.t("sideChat.needsSessionPage"));
+				}
 				const btw = sideEnabled && sideBackend && !mentions?.length ? /^\/btw(?:\s+|$)/i.exec(displayText ?? text) : null;
 				if (btw) {
 					const { displayText: shown, attachmentIds } = cloudMessageAttachments(text, displayText, []);

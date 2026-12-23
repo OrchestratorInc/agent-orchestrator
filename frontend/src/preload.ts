@@ -83,6 +83,7 @@ import {
 	type CloudShareGrants,
 	type CloudShareInvite,
 	type CloudShareInspection,
+	type CloudShareInspectOptions,
 	type CloudShareLink,
 	type CloudShareLinks,
 	type CloudShareProgress,
@@ -646,8 +647,7 @@ const api = {
 	// The main process reads and uploads the file; the renderer never sees
 	// the file or the token. See shared/cloud-share.ts.
 	cloudShare: {
-		// linkOnly reads the link alone, without looking up whether the page's files changed.
-		inspect: (file: CloudShareFile, options?: { linkOnly?: boolean }) =>
+		inspect: (file: CloudShareFile, options?: CloudShareInspectOptions) =>
 			ipcRenderer.invoke("cloudShare:inspect", file, options) as Promise<CloudShareInspection>,
 		available: (baseUrl: string) => ipcRenderer.invoke("cloudShare:available", { baseUrl }) as Promise<boolean | null>,
 		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
@@ -672,7 +672,8 @@ const api = {
 		},
 	},
 	cloudArtifact: {
-		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** Refuses a file over `maxBytes` (and over the 100 MiB the control plane allows) without reading the rest. */
+		fetch: (url: string, maxBytes?: number) => ipcRenderer.invoke("cloudArtifact:fetch", url, maxBytes) as Promise<Uint8Array>,
 		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
 		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
