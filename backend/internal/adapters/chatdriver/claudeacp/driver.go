@@ -654,11 +654,11 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-var runningAsRoot = agentruntime.RunningAsRoot
+var refusesBypass = agentruntime.ClaudeRefusesBypass
 
 func claudeSessionMode(permission ports.PermissionMode) string {
 	permission = ports.NormalizePermissionMode(permission)
-	if permission == ports.PermissionModeBypassPermissions && runningAsRoot() {
+	if permission == ports.PermissionModeBypassPermissions && refusesBypass() {
 		slog.Warn(agentruntime.ClaudeRootDowngradeNotice)
 		permission = ports.PermissionModeAcceptEdits
 	}

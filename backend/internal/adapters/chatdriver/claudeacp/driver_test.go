@@ -565,6 +565,9 @@ func TestClaudeSessionMetaNeverIncludesReplayContext(t *testing.T) {
 }
 
 func TestClaudeSessionModeUsesAdapterModeIDs(t *testing.T) {
+	old := refusesBypass
+	refusesBypass = func() bool { return false }
+	t.Cleanup(func() { refusesBypass = old })
 	tests := map[ports.PermissionMode]string{
 		ports.PermissionModeDefault:           "",
 		ports.PermissionModeAcceptEdits:       "acceptEdits",
@@ -579,9 +582,9 @@ func TestClaudeSessionModeUsesAdapterModeIDs(t *testing.T) {
 }
 
 func TestClaudeSessionModeDowngradesBypassForRoot(t *testing.T) {
-	old := runningAsRoot
-	runningAsRoot = func() bool { return true }
-	t.Cleanup(func() { runningAsRoot = old })
+	old := refusesBypass
+	refusesBypass = func() bool { return true }
+	t.Cleanup(func() { refusesBypass = old })
 	if got := claudeSessionMode(ports.PermissionModeBypassPermissions); got != "acceptEdits" {
 		t.Errorf("root bypass mode = %q, want acceptEdits", got)
 	}

@@ -185,8 +185,9 @@ func PermissionPolicyForMode(mode SessionMode) PermissionPolicy {
 
 var geteuid = os.Geteuid
 
-// RunningAsRoot reports whether the effective user is root.
-func RunningAsRoot() bool { return geteuid() == 0 }
+// ClaudeRefusesBypass reports whether Claude Code exits instead of bypassing
+// permissions: it does as root, unless IS_SANDBOX=1 vouches for the host.
+func ClaudeRefusesBypass() bool { return geteuid() == 0 && os.Getenv("IS_SANDBOX") != "1" }
 
 // ClaudeRootDowngradeNotice is logged when Full access becomes accept-edits.
 const ClaudeRootDowngradeNotice = "Full access is unavailable when the agent runs as root: Claude Code refuses bypassPermissions under root/sudo, so this session uses accept-edits instead."
@@ -194,7 +195,7 @@ const ClaudeRootDowngradeNotice = "Full access is unavailable when the agent run
 // ClaudeEffectivePolicy downgrades Full access to accept-edits under root.
 func ClaudeEffectivePolicy(policy PermissionPolicy) (effective PermissionPolicy, downgraded bool) {
 	normalized := NormalizePermissionPolicy(policy)
-	if normalized == PermissionBypassPermissions && RunningAsRoot() {
+	if normalized == PermissionBypassPermissions && ClaudeRefusesBypass() {
 		return PermissionAcceptEdits, true
 	}
 	return normalized, false

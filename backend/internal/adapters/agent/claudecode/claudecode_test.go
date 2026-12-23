@@ -20,6 +20,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Keeps Full access launches the same when the suite itself runs as root.
+func init() { _ = os.Setenv("IS_SANDBOX", "1") }
+
 func TestResolveClaudeBinaryFindsLocalAppDataNPMShimOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows install location")
