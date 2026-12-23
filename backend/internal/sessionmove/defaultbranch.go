@@ -70,6 +70,17 @@ func OriginDefaultBranch(ctx context.Context, worktree string) (string, error) {
 	return "", nil
 }
 
+// HasUnmergedCommits reports whether branch exists in worktree with commits
+// that origin's default branch def, as last fetched, lacks.
+func HasUnmergedCommits(ctx context.Context, worktree, def, branch string) bool {
+	tip, ok := resolveRef(ctx, worktree, "refs/heads/"+branch)
+	if !ok {
+		return false
+	}
+	_, err := runGit(ctx, worktree, nil, nil, "merge-base", "--is-ancestor", tip, "refs/remotes/origin/"+def)
+	return err != nil
+}
+
 // NothingToPush reports whether origin, as last fetched, has no branch of its
 // own for the worktree and its default branch def already contains commit.
 func NothingToPush(ctx context.Context, worktree, def, branch, commit string) bool {

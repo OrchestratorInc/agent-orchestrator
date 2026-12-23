@@ -1415,6 +1415,10 @@ func TestMoveRefusesAllRepositoriesWhenOneCannotMove(t *testing.T) {
 			w.git("session/web", "switch", "-q", "-c", "other")
 			w.write(t, "session/web/uncommitted.txt")
 		}, "MOVE_BRANCH_MISMATCH", ""},
+		"switched away from its commits": {func(w workspaceMove) {
+			w.git("session/web", "commit", "-q", "--allow-empty", "-m", "web work")
+			w.git("session/web", "switch", "-q", "main")
+		}, "MOVE_BRANCH_MISMATCH", "web"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorkspaceMove(t)

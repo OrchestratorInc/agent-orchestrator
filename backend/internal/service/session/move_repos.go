@@ -34,6 +34,7 @@ type movingRepo struct {
 	name          string
 	repoKey       string
 	worktree      string
+	branch        string
 	configured    string
 	exclude       []string
 	defaultBranch string
@@ -115,7 +116,7 @@ func (s *Service) movingRepos(ctx context.Context, rec domain.SessionRecord, pro
 				fmt.Sprintf("%s and %s are the same repository. Orchestrator Cloud keeps one checkout of each, so the session cannot move.", repos[i].name, repo.Name), nil)
 		}
 		repos = append(repos, movingRepo{
-			name: repo.Name, repoKey: key, worktree: row.WorktreePath,
+			name: repo.Name, repoKey: key, worktree: row.WorktreePath, branch: row.Branch,
 			configured: repo.DefaultBranch, exclude: repo.Setup.Symlinks,
 		})
 	}
@@ -172,6 +173,10 @@ func captureMovingRepo(ctx context.Context, repo *movingRepo, checkAccess bool) 
 	repo.defaultBranch, repo.capture = def, capture
 	repo.push = repo.name == "" || capture.Commit != "" || !sessionmove.NothingToPush(ctx, repo.worktree, def, capture.Branch, capture.Base)
 	if !repo.push {
+		if repo.branch != "" && repo.branch != capture.Branch && sessionmove.HasUnmergedCommits(ctx, repo.worktree, def, repo.branch) {
+			return apierr.Conflict("MOVE_BRANCH_MISMATCH",
+				fmt.Sprintf("The worktree is on %s, but the session's branch %s has commits that would stay behind. Switch back to %s first.", capture.Branch, repo.branch, repo.branch), nil)
+		}
 		return nil
 	}
 	if refusal != nil {
