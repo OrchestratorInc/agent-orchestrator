@@ -315,6 +315,7 @@
 	"chat.annotation.showMore_other": "Mostrar {{count}} más",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Añade un mensaje mientras {{agent}} se prepara",
+	"chat.queue.resumePlaceholder": "Envía un mensaje para reanudar la cola",
 	"chat.accountSwitching": "Cambiando de cuenta…",
 	"chat.controller.openElsewhere": "Está abierto en otro lugar",
 	"chat.controller.couldNotConnect": "No se pudo conectar con el agente",

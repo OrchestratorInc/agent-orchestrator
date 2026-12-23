@@ -308,6 +308,7 @@
 	"chat.annotation.showMore_other": "再显示 {{count}} 个",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 准备期间可先排队发送消息",
+	"chat.queue.resumePlaceholder": "发送消息以继续处理队列",
 	"chat.accountSwitching": "正在切换账号…",
 	"chat.controller.openElsewhere": "已在其他地方打开",
 	"chat.controller.couldNotConnect": "无法连接到代理",

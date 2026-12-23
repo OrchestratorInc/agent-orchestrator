@@ -269,6 +269,7 @@
 	"chat.annotation.showMore_other": "{{count}} tane daha gösterin",
 	"chat.removeAnnotation": "{{count}} numaralı açıklama notunu kaldır",
 	"chat.startup.queuePlaceholder": "{{agent}} hazırlanırken sonraki mesajınızı sıraya ekleyin",
+	"chat.queue.resumePlaceholder": "Sırayı sürdürmek için bir mesaj gönderin",
 	"chat.accountSwitching": "Hesap değiştiriliyor…",
 	"chat.controller.openElsewhere": "Başka bir yerde açık",
 	"chat.controller.couldNotConnect": "Aracıya bağlanılamadı",

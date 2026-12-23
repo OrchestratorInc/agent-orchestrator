@@ -868,6 +868,8 @@ export interface ChatWorkspaceProps {
 	canCancelQueuedMessage?: (message: ConversationMessage) => boolean;
 	onReorderQueuedTurns?: (turnIds: string[]) => Promise<unknown>;
 	promoteQueuedTurnPendingTurnId?: string;
+	/** The agent refused a steer for good: queued messages can start a turn, not join one. */
+	steerUnsupported?: boolean;
 	cancelQueuedTurnPendingTurnId?: string;
 	editQueuedTurnPendingTurnId?: string;
 	/** Replaces the turn settings bar, for a chat whose session does not exist yet. */
@@ -1194,6 +1196,7 @@ function ChatWorkspaceContent({
 	canCancelQueuedMessage,
 	onReorderQueuedTurns,
 	promoteQueuedTurnPendingTurnId,
+	steerUnsupported,
 	cancelQueuedTurnPendingTurnId,
 	editQueuedTurnPendingTurnId,
 	draftSettings,
@@ -1342,6 +1345,9 @@ function ChatWorkspaceContent({
 	// nothing started the queue, as when a failed turn holds it. It can be sent now,
 	// and Stop has no turn to stop.
 	const queueWaiting = turn?.state === "queued" && snapshot.controller.state === "ready" && !hasStartup && !accountMoveQueues;
+	// A turn that did not complete holds the queue until the next send. After one that
+	// did, or in Cloud, the queued message is about to start and a next one waits behind it.
+	const sendResumesQueue = queueWaiting && !session?.cloud && latestSettledTurn !== undefined && latestSettledTurn.state !== "completed";
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
@@ -2598,13 +2604,12 @@ function ChatWorkspaceContent({
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
-		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running" && !stoppingTurn;
+		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
 	// Starting the queue sends its earliest turn, which may be one the dock does not
 	// show. Offer Send now only on that turn, and not while a promotion or reorder is on its way.
 	const queueHeadTurnId = fullQueuedTurnOrder(snapshot, [])[0];
 	const canSendQueuedMessageNow =
 		Boolean(onPromoteQueuedTurn) &&
-		can(snapshot, "steer") &&
 		queueWaiting &&
 		!promoteQueuedTurnPendingTurnId &&
 		pendingQueueReorders === 0 &&
@@ -3419,7 +3424,7 @@ function ChatWorkspaceContent({
 										artifactPicker
 										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
-										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
+										willQueue={(Boolean(turn) && !sendResumesQueue) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
 											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
@@ -3464,7 +3469,7 @@ function ChatWorkspaceContent({
 										}
 										// Artifact and orchestrator welcomes use role-specific prompts until the
 										// conversation starts; every other idle chat keeps the default shortcut hint.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
+										emptyPlaceholder={sendResumesQueue ? t("chat.queue.resumePlaceholder") : conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										skillsFailed={skillsFailed}

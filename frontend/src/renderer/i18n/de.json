@@ -308,6 +308,7 @@
 	"chat.annotation.showMore_other": "{{count}} weitere anzeigen",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Folgenachricht einreihen, während {{agent}} startet",
+	"chat.queue.resumePlaceholder": "Sende eine Nachricht, um die Warteschlange fortzusetzen",
 	"chat.accountSwitching": "Konto wird gewechselt…",
 	"chat.controller.openElsewhere": "Dieser Chat ist woanders geöffnet",
 	"chat.controller.couldNotConnect": "Verbindung zum Agenten fehlgeschlagen",

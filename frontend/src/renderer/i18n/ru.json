@@ -314,6 +314,7 @@
 	"chat.annotation.showMore_other": "Показать ещё {{count}}",
 	"chat.removeAnnotation": "Удалить аннотацию {{count}}",
 	"chat.startup.queuePlaceholder": "Добавьте следующее сообщение в очередь, пока {{agent}} готовится",
+	"chat.queue.resumePlaceholder": "Отправьте сообщение, чтобы возобновить очередь",
 	"chat.accountSwitching": "Переключение аккаунта…",
 	"chat.controller.openElsewhere": "Открыт в другом месте",
 	"chat.controller.couldNotConnect": "Не удалось подключиться к агенту",

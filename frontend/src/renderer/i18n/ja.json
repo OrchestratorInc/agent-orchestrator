@@ -308,6 +308,7 @@
 	"chat.annotation.showMore_other": "さらに {{count}} 件表示",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} の準備中にメッセージを追加できます",
+	"chat.queue.resumePlaceholder": "メッセージを送信すると、キューが再開します",
 	"chat.accountSwitching": "アカウントを切り替え中…",
 	"chat.controller.openElsewhere": "別の場所で開かれています",
 	"chat.controller.couldNotConnect": "エージェントに接続できませんでした",

@@ -308,6 +308,7 @@
 	"chat.annotation.showMore_other": "{{count}}개 더 보기",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 준비 중에 다음 메시지를 대기열에 추가하세요",
+	"chat.queue.resumePlaceholder": "메시지를 보내면 대기열이 다시 시작됩니다",
 	"chat.accountSwitching": "계정 전환 중…",
 	"chat.controller.openElsewhere": "다른 곳에서 열려 있습니다",
 	"chat.controller.couldNotConnect": "에이전트에 연결할 수 없습니다",

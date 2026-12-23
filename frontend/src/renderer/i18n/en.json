@@ -344,6 +344,7 @@
 	"chat.annotation.showMore_other": "Show {{count}} more",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Queue a follow-up while {{agent}} gets ready",
+	"chat.queue.resumePlaceholder": "Send a message to resume the queue",
 	"chat.accountSwitching": "Switching account…",
 	"chat.controller.openElsewhere": "This is open elsewhere",
 	"chat.controller.couldNotConnect": "Could not connect to the agent",

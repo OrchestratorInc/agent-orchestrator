@@ -1113,9 +1113,49 @@ describe("ChatWorkspace steering", () => {
 			screen.queryByRole("button", { name: "Steer this queued message into the running turn" }),
 		).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAccessibleDescription(
+			"Send a message to resume the queue",
+		);
 
 		await userEvent.click(sendNow);
 		expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1");
+	});
+
+	it.each([
+		["failed", "Send a message to resume the queue"],
+		["interrupted", "Send a message to resume the queue"],
+		["completed", "Next message you send will be queued"],
+	] as const)("words the composer for a queued message after a turn that %s", (state, hint) => {
+		const queued = withQueuedMessages();
+		const snapshot = {
+			...queued,
+			controller: { state: "ready" as const },
+			turns: queued.turns.map((turn) => (turn.state === "running" ? { ...turn, state } : turn)),
+		};
+		render(<ChatWorkspace snapshot={snapshot} onPromoteQueuedTurn={vi.fn()} />);
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAccessibleDescription(hint);
+	});
+
+	// Starting the queue is an ordinary send, so it does not need an agent that can
+	// steer. Joining a running turn still does.
+	it.each([
+		["does not support steering", { capabilities: [] as string[] }, {}],
+		["refused a steer for good", {}, { steerUnsupported: true }],
+	])("offers Send now only while idle when the agent %s", (_reason, snapshotPatch, props) => {
+		const running = { ...withQueuedMessages(), ...snapshotPatch };
+		const { rerender } = render(<ChatWorkspace snapshot={running} onPromoteQueuedTurn={vi.fn()} {...props} />);
+		const queuedAction = (name: string) => screen.queryByRole("button", { name });
+		expect(queuedAction("Steer this queued message into the running turn")).not.toBeInTheDocument();
+		expect(queuedAction("Send this queued message now")).not.toBeInTheDocument();
+
+		const idle = {
+			...running,
+			controller: { state: "ready" as const },
+			turns: running.turns.map((turn) => (turn.state === "running" ? { ...turn, state: "failed" as const } : turn)),
+		};
+		rerender(<ChatWorkspace snapshot={idle} onPromoteQueuedTurn={vi.fn()} {...props} />);
+		expect(queuedAction("Steer this queued message into the running turn")).not.toBeInTheDocument();
+		expect(queuedAction("Send this queued message now")).toBeInTheDocument();
 	});
 
 	// Starting the queue sends its earliest turn. When that is an automation item the
