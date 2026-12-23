@@ -409,7 +409,7 @@
 	"chat.usageLimit.resumeOn": "Reanudar con {{agent}}",
 	"chat.usageLimit.approaching": "{{agent}} ha usado el {{percent}} % de su límite de uso.",
 	"chat.usageLimit.approachingResets": "{{agent}} ha usado el {{percent}} % de su límite de uso, que se restablece {{time}}.",
-	"chat.usageLimit.approachingFallback": "Si se agota, este chat cambia a {{agent}} y continúa.",
+	"chat.usageLimit.approachingFallback": "Si se agota, AO prueba tus agentes de respaldo en orden: {{agents}}.",
 	"chat.usageLimit.approachingNoFallback": "No hay ningún agente de respaldo, así que este chat se detendrá en el límite. Cambia ahora o configura uno:",
 	"chat.usageLimit.approachingWait": "Este chat se detiene en el límite hasta que se restablezca.",
 	"settings.compute.navLabel": "Cómputo",

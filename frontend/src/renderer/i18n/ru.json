@@ -408,7 +408,7 @@
 	"chat.usageLimit.resumeOn": "Продолжить в {{agent}}",
 	"chat.usageLimit.approaching": "{{agent}} израсходовал {{percent}}% лимита использования.",
 	"chat.usageLimit.approachingResets": "{{agent}} израсходовал {{percent}}% лимита использования; сброс {{time}}.",
-	"chat.usageLimit.approachingFallback": "Когда лимит закончится, этот чат переключится на {{agent}} и продолжит работу.",
+	"chat.usageLimit.approachingFallback": "Когда лимит закончится, AO попробует запасных агентов по порядку: {{agents}}.",
 	"chat.usageLimit.approachingNoFallback": "Резервный агент не задан, поэтому чат остановится на лимите. Смените агента сейчас или задайте резервного:",
 	"chat.usageLimit.approachingWait": "Этот чат остановится на лимите до его сброса.",
 	"settings.compute.navLabel": "Вычисления",

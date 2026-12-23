@@ -83,6 +83,50 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	return request, nil
 }
 
+// resumeHandoff is what became of a refused turn that a switch took to another agent.
+type resumeHandoff struct {
+	marker providerSwitchActivityDetail
+	// sent is set once the resumed request is recorded, as turn.
+	sent bool
+	turn domain.ConversationTurn
+}
+
+// resumeHandoff finds the newest switch that resumed turnID, whichever path
+// made it, and the message it sent. A zero result means no switch has.
+func (s *Service) resumeHandoff(ctx context.Context, id domain.SessionID, turnID string) (resumeHandoff, error) {
+	if s.reader == nil {
+		return resumeHandoff{}, nil
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return resumeHandoff{}, err
+	}
+	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		return resumeHandoff{}, errors.Errorf("read the switches of a refused request: %w", err)
+	}
+	for _, activity := range slices.Backward(rows.Activities) {
+		var marker providerSwitchActivityDetail
+		if json.Unmarshal(activity.Detail, &marker) != nil || marker.Event != "provider_switch" || marker.ResumeTurnID != turnID {
+			continue
+		}
+		handoff := resumeHandoff{marker: marker}
+		if marker.ResumeMessageID == "" {
+			return handoff, nil
+		}
+		message, found, err := s.store.ConversationMessageByClientID(ctx, conversation.ID, marker.ResumeMessageID)
+		if err != nil || !found {
+			return handoff, err
+		}
+		if handoff.turn, err = s.store.TurnByID(ctx, message.TurnID); err != nil {
+			return handoff, err
+		}
+		handoff.sent = true
+		return handoff, nil
+	}
+	return resumeHandoff{}, nil
+}
+
 // errSwitchCapabilityProbe marks a resume refused only because the target's
 // capabilities could not be read, which a later attempt may get past.
 var errSwitchCapabilityProbe = errors.New("agent capability check failed")

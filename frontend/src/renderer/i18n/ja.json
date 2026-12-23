@@ -402,7 +402,7 @@
 	"chat.usageLimit.resumeOn": "{{agent}} で再開",
 	"chat.usageLimit.approaching": "{{agent}} は使用上限の {{percent}}% を使用しました。",
 	"chat.usageLimit.approachingResets": "{{agent}} は使用上限の {{percent}}% を使用しました（{{time}} にリセット）。",
-	"chat.usageLimit.approachingFallback": "上限に達すると、このチャットは {{agent}} に切り替わって続行します。",
+	"chat.usageLimit.approachingFallback": "上限に達すると、AO は代替エージェントを順番に試します: {{agents}}。",
 	"chat.usageLimit.approachingNoFallback": "代替エージェントが設定されていないため、このチャットは上限で停止します。今すぐ切り替えるか、設定してください：",
 	"chat.usageLimit.approachingWait": "このチャットはリセットされるまで上限で停止します。",
 	"settings.compute.navLabel": "コンピュート",

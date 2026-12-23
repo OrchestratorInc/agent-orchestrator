@@ -58,11 +58,12 @@ describe("UsageLimitApproaching", () => {
 		expect(screen.getByRole("button", { name: "Switch automatically next time" })).toBeInTheDocument();
 	});
 
-	it("says where the chat goes when fallback agents are set", () => {
-		hostSettings.value = { limitAgentFallbacks: ["claude-code", "cursor"] };
+	it("lists the fallback agents in order without promising one that may be passed over", () => {
+		readiness.agents = [agent("claude-code"), agent("codex"), { ...agent("cursor"), authentication: { state: "unauthorized" } }];
+		hostSettings.value = { limitAgentFallbacks: ["claude-code", "cursor", "codex"] };
 		render(<UsageLimitApproaching harness="claude-code" account={account(limitWindow("five-hour", 92))} onPick={vi.fn()} />);
 
-		expect(band()).toHaveTextContent("If it runs out, this chat switches to Cursor and carries on.");
+		expect(band()).toHaveTextContent("If it runs out, AO tries your fallback agents in order: Cursor, Codex.");
 		expect(screen.queryByRole("button", { name: /^Use / })).not.toBeInTheDocument();
 	});
 

@@ -28,7 +28,8 @@ export function nearLimitWindow(account: AgentAccount | undefined, now: Date): A
  * accounts report their usage (Claude Code, Codex, Antigravity) can warn;
  * every other agent is first heard of at the limit itself.
  *
- * With fallback agents set it says where the chat goes when the limit hits.
+ * With fallback agents set it lists them in the order AO tries them. It names no
+ * single destination: an agent that cannot take the chat by then is passed over.
  * With none it offers to pick another agent now, and to set the list up.
  * Dismissed until that window resets; another window, or the next period of
  * this one, warns again.
@@ -56,14 +57,14 @@ export function UsageLimitApproaching({ harness, account, hostId, onPick }: {
 		? t("chat.usageLimit.approachingResets", { agent, percent, time: reset })
 		: t("chat.usageLimit.approaching", { agent, percent });
 	const fallbacks = settings?.limitAgentFallbacks;
-	const next = fallbacks?.find((id) => id !== harness);
+	const next = fallbacks?.filter((id) => id !== harness).map(agentLabel) ?? [];
 	const offer = fallbacks?.length === 0 && onPick && others.length > 0;
 	return (
 		<NudgeComposerBand
 			tone="warn"
 			icon={<Gauge />}
 			title={usage}
-			message={next ? t("chat.usageLimit.approachingFallback", { agent: agentLabel(next) }) : offer ? t("chat.usageLimit.approachingNoFallback") : t("chat.usageLimit.approachingWait")}
+			message={next.length > 0 ? t("chat.usageLimit.approachingFallback", { agents: new Intl.ListFormat(i18n.language, { type: "unit" }).format(next) }) : offer ? t("chat.usageLimit.approachingNoFallback") : t("chat.usageLimit.approachingWait")}
 			actions={offer ? <SwitchAgentOffer agents={others} hostId={hostId} onPick={onPick} /> : undefined}
 			onDismiss={() => setDismissed(key)}
 			dismissLabel={t("agentSwitch.dismiss")}

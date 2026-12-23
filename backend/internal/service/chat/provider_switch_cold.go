@@ -99,6 +99,7 @@ func (s *Service) commitProviderSwitch(
 			PermissionMode:          source.permissions,
 			Silent:                  !source.recordMarker,
 			ResumeTurnID:            request.ResumeTurnID,
+			ResumeMessageID:         request.ResumeMessageID,
 		}
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions

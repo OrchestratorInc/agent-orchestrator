@@ -409,7 +409,7 @@
 	"chat.usageLimit.resumeOn": "Reprendre avec {{agent}}",
 	"chat.usageLimit.approaching": "{{agent}} a utilisé {{percent}} % de sa limite d’utilisation.",
 	"chat.usageLimit.approachingResets": "{{agent}} a utilisé {{percent}} % de sa limite d’utilisation, réinitialisée {{time}}.",
-	"chat.usageLimit.approachingFallback": "S’il l’atteint, ce chat passe à {{agent}} et continue.",
+	"chat.usageLimit.approachingFallback": "S’il l’atteint, AO essaie vos agents de secours dans l’ordre : {{agents}}.",
 	"chat.usageLimit.approachingNoFallback": "Aucun agent de secours n’est défini : ce chat s’arrêtera à la limite. Changez maintenant ou définissez-en un :",
 	"chat.usageLimit.approachingWait": "Ce chat s’arrête à la limite jusqu’à sa réinitialisation.",
 	"settings.compute.navLabel": "Calcul",

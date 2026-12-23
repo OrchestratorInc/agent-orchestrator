@@ -402,7 +402,7 @@
 	"chat.usageLimit.resumeOn": "Mit {{agent}} fortsetzen",
 	"chat.usageLimit.approaching": "{{agent}} hat {{percent}} % seines Nutzungslimits verbraucht.",
 	"chat.usageLimit.approachingResets": "{{agent}} hat {{percent}} % seines Nutzungslimits verbraucht; es wird {{time}} zurückgesetzt.",
-	"chat.usageLimit.approachingFallback": "Ist es erschöpft, wechselt dieser Chat zu {{agent}} und macht weiter.",
+	"chat.usageLimit.approachingFallback": "Ist es erschöpft, versucht AO deine Ausweich-Agenten der Reihe nach: {{agents}}.",
 	"chat.usageLimit.approachingNoFallback": "Kein Ausweich-Agent festgelegt, daher stoppt dieser Chat am Limit. Jetzt wechseln oder einen festlegen:",
 	"chat.usageLimit.approachingWait": "Dieser Chat stoppt am Limit, bis es zurückgesetzt wird.",
 	"settings.compute.navLabel": "Compute",
