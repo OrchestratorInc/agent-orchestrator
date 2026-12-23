@@ -1,19 +1,23 @@
 name: Security audit
 
-# Known-vulnerability checks for the Go daemon and the npm dependency trees.
-# Runs when dependencies change, on main, and weekly so advisories published
-# after a merge still surface.
+# Known-vulnerability checks for what ships: the Go binaries, the desktop app's
+# runtime dependencies, Electron and the ACP runtime. Not part of ci-ok, so an
+# advisory published today cannot block unrelated pull requests. The weekly run
+# catches advisories published after a merge.
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - "backend/go.mod"
       - "backend/go.sum"
       - "**/package.json"
       - "**/package-lock.json"
+      - ".github/actions/setup-go-cached/action.yml"
       - ".github/workflows/security-audit.yml"
+      - "scripts/audit-shipped-deps.mjs"
   push:
     branches: [main]
+    paths: *paths
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -22,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-audit-${{ github.ref }}
+  group: security-audit-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -42,25 +46,21 @@ jobs:
         with:
           name: govulncheck
 
-      # Binary mode: govulncheck's source loader does not type-check Go 1.27
-      # code yet, and the shipped binaries are what users run. It still
-      # reports only vulnerabilities whose symbols the binary contains.
+      # Binary mode scans what users run, built with the Go version from go.mod.
       - name: Build shipped binaries
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          for cmd in ao ao-mcp ao-chat-host; do
-            go build -o "$RUNNER_TEMP/bin/$cmd" "./cmd/$cmd"
-          done
+          go build -o "$RUNNER_TEMP/bin/" ./cmd/ao ./cmd/ao-mcp ./cmd/ao-chat-host
 
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Scan
         run: |
           status=0
-          for bin in "$RUNNER_TEMP"/bin/*; do
-            echo "::group::govulncheck $(basename "$bin")"
-            "$(go env GOPATH)/bin/govulncheck" -mode=binary "$bin" || status=1
+          for bin in ao ao-mcp ao-chat-host; do
+            echo "::group::govulncheck $bin"
+            "$(go env GOPATH)/bin/govulncheck" -mode=binary "$RUNNER_TEMP/bin/$bin" || status=1
             echo "::endgroup::"
           done
           exit $status
@@ -78,29 +78,10 @@ jobs:
         with:
           node-version: 24
 
-      # Blocking: what the desktop app ships. That is the renderer's runtime
-      # dependencies plus Electron itself, which is a devDependency and so
-      # invisible to `--omit=dev`.
-      - name: Shipped desktop dependencies
-        working-directory: frontend
-        run: |
-          npm audit --omit=dev --audit-level=moderate
-          npm audit --json > "$RUNNER_TEMP/frontend-audit.json" || true
-          node -e '
-            const report = require(process.argv[1]);
-            if (report.error || !report.vulnerabilities) {
-              console.log("::error::npm audit did not return a vulnerability report");
-              process.exit(1);
-            }
-            const hit = report.vulnerabilities.electron;
-            if (hit) {
-              console.log(`::error::electron ${hit.range} has a ${hit.severity} advisory`);
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/frontend-audit.json"
+      - name: Shipped dependencies
+        run: node scripts/audit-shipped-deps.mjs
 
-      # Report only, until the existing dev and build-tool backlog is cleared:
-      # every lockfile, dev dependencies included, summarized on the run page.
+      # Report only: build and dev dependencies still have a backlog.
       - name: Full audit (all lockfiles, dev included)
         if: always()
         run: |
@@ -110,7 +91,7 @@ jobs:
             echo "| Lockfile | Critical | High | Moderate | Low |"
             echo "| --- | ---: | ---: | ---: | ---: |"
           } >> "$GITHUB_STEP_SUMMARY"
-          for dir in . frontend frontend/acp-runtime frontend/src/docs packages/cloud-client packages/mobile packages/product-ui scripts; do
+          git ls-files 'package-lock.json' '*/package-lock.json' | xargs -n1 dirname | while read -r dir; do
             (cd "$dir" && npm audit --json > "$RUNNER_TEMP/audit.json") || true
             node -e '
               const [file, dir] = process.argv.slice(1);
