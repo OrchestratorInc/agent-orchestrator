@@ -29,6 +29,7 @@ export type ConnectorCardActions = {
 	approve(values: Record<string, string>, projectId: string): Promise<void>;
 	decline(): Promise<void>;
 	openSignIn(): Promise<void>;
+	clearSignInError(): void;
 	finishSignIn(address: string): Promise<void>;
 	restart(): Promise<void>;
 };
@@ -162,7 +163,7 @@ function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { 
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [address, setAddress] = useState("");
-	const { busy, sending, error, run } = useAnswer(Boolean(model.opening));
+	const { busy, sending, error, setError, run } = useAnswer(Boolean(model.opening));
 	const typed = address.trim();
 	const finish = () => { if (typed && !busy) run("finish", actions.finishSignIn(typed)); };
 	return (
@@ -182,7 +183,11 @@ function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { 
 						accessibilityLabel="Paste the address the page ended on"
 						editable={!busy}
 						value={address}
-						onChangeText={setAddress}
+						onChangeText={(text) => {
+							setError(undefined);
+							actions.clearSignInError();
+							setAddress(text);
+						}}
 						placeholder="Paste the address the page ended on"
 						placeholderTextColor={t.textTertiary}
 						{...textSelectionColors(t)}

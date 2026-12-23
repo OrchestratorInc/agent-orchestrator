@@ -94,6 +94,7 @@ function render(model: ConnectorCardModel, over: Partial<ConnectorCardActions> =
 		approve: vi.fn(async () => {}),
 		decline: vi.fn(async () => {}),
 		openSignIn: vi.fn(async () => {}),
+		clearSignInError: vi.fn(),
 		finishSignIn: vi.fn(async () => {}),
 		restart: vi.fn(async () => {}),
 		...over,
@@ -165,6 +166,7 @@ it("finishes a sign-in from a pasted address", async () => {
 	expect(props.actions.openSignIn).toHaveBeenCalledTimes(1);
 	expect(pressable("Finish sign-in").props.disabled).toBe(true);
 	act(() => field("Paste the address the page ended on").props.onChangeText(" http://127.0.0.1:3011/oauth/mcp/callback?code=x "));
+	expect(props.actions.clearSignInError).toHaveBeenCalledTimes(1);
 	await act(async () => pressable("Finish sign-in").props.onPress());
 	expect(props.actions.finishSignIn).toHaveBeenCalledWith("http://127.0.0.1:3011/oauth/mcp/callback?code=x");
 });

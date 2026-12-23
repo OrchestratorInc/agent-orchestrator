@@ -248,6 +248,10 @@ export function useConnectorRequests({
 			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind === "signIn") await openSignIn(current.connector);
 		},
+		clearSignInError: () => {
+			const current = shownStep && stepOf(scope, shownStep.key);
+			if (current?.kind === "signIn" && current.error) setSignInLaunch(scope, current.connector, {});
+		},
 		finishSignIn: async (address) => {
 			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind !== "signIn") return;

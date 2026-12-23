@@ -235,7 +235,7 @@ describe("over a request card", () => {
 });
 
 describe("over a connector card", () => {
-	const actions = { approve: vi.fn(), decline: vi.fn(), openSignIn: vi.fn(), finishSignIn: vi.fn(), restart: vi.fn() };
+	const actions = { approve: vi.fn(), decline: vi.fn(), openSignIn: vi.fn(), clearSignInError: vi.fn(), finishSignIn: vi.fn(), restart: vi.fn() };
 	const card = () => renderer.root.findAllByType("ConnectorRequestCard" as never);
 
 	it("follows the model from request to ready", async () => {
