@@ -4081,7 +4081,8 @@ type RegisterPushDeviceRequest struct {
 	Token      string `json:"token,omitempty" description:"Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet."`
 	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
-	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
+	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; shown in OS push notifications."`
+	OnlyHost   bool   `json:"onlyHost,omitempty" description:"This phone is paired with no other host, so its push notifications leave the host's name out."`
 }
 
 // PushDeviceResponse is the stored view of a registered push device.

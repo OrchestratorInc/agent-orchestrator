@@ -62,6 +62,7 @@ import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./u
 import { useChatModelWheel } from "./useChatModelWheel";
 import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
+import { useOrchestratorChat } from "./orchestratorChatContext";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
 import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
@@ -293,7 +294,8 @@ function Composer({
 	 * timeline lays the message out for the keyboard's resting state.
 	 */
 	onSendStart?(closesKeyboard: boolean): void;
-	onSteer(text: string, typed?: string): Promise<string>;
+	/** `orSend`: goes as an ordinary message if the turn has just ended. */
+	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
@@ -506,9 +508,14 @@ function Composer({
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
-	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
+	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
+	const direct = Boolean(useOrchestratorChat().face);
+	// A message that switches its agent waits its turn.
+	const directSteer = direct && !otherAgents?.pending?.harness;
+	const primaryAction = composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
+	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -664,7 +671,8 @@ function Composer({
 		dismissAttachmentNotice();
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
-		const route = composerDeliveryRoute(intent, steerEligible);
+		// A steer stays with the agent running now, so a message that switches it waits its turn.
+		const route = composerDeliveryRoute(intent, steerEligible, direct && !receiving.current.switchTo);
 		// A plain message leaves the field the moment it is sent, as the
 		// conversation shows it at once (ChatTimeline's optimistic message); a send
 		// that fails puts it back. One with files or quotes stays until it lands,
@@ -699,7 +707,7 @@ function Composer({
 			const sentText = asksUltracode ? withUltracode(trimmed) : trimmed;
 			const typed: [] | [string] = sentText === trimmed ? [] : [trimmed];
 			const id = route === "steer"
-				? await onSteer(sentText, ...typed)
+				? await (direct && !switchTo ? onSteer(sentText, typed[0], true) : onSteer(sentText, ...typed))
 				: await onSend(sentText, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined, ...typed);
 			// The switch landed: Ultracode stays as picked for it for the messages
 			// after it, off for any agent but Claude Code, as desktop's switched()
@@ -756,7 +764,7 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
+	}, [quotes, attachments, steerEligible, direct, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
 	// The full-screen editor sends long after it opened: it calls the send that
 	// matches the draft as it is then, not as it was when the editor opened.
 	const latestSubmit = useRef(submit);
@@ -1071,7 +1079,7 @@ function Composer({
 				initialText: latestText.current,
 				placeholder,
 				fieldLabel: "Message the agent",
-				sendLabel: active || starting ? "Queue message" : "Send message",
+				sendLabel,
 				onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
 				onSend: () => { void latestSubmit.current("send"); },
 			});
@@ -1100,7 +1108,7 @@ function Composer({
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}

@@ -332,12 +332,6 @@ linters:
         text: "backend/internal/storage/sqlite' .*layering:"
         linters: [depguard]
       - path: ^internal/httpd/controllers/[^/]+\.go$
-        text: "backend/internal/storage/sqlite/store' .*layering:"
-        linters: [depguard]
-      - path: ^internal/service/chat/[^/]+\.go$
-        text: "backend/internal/storage/sqlite/store' .*layering:"
-        linters: [depguard]
-      - path: ^internal/httpd/controllers/[^/]+\.go$
         text: "backend/internal/session_manager' .*layering:"
         linters: [depguard]
       # The reflect/unsafe field-inspection test is intentional.
