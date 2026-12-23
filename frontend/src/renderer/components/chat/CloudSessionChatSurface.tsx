@@ -1407,7 +1407,7 @@ export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | u
 	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
 	if (mode === "form" && !schema) return undefined;
 	return {
-		kind: "activity", id: `cloud-input-${requestId}`, turnId: turnID, sequence: event.sequence, revision: 1,
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: payload.async === true ? undefined : turnID, sequence: event.sequence, revision: 1,
 		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
 		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
 		createdAt: event.createdAt,

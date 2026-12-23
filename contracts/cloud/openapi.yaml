@@ -24487,6 +24487,12 @@ components:
             url:
               type: string
               description: With mode url, the https URL to open.
+            async:
+              type: boolean
+              description: >-
+                The agent asked without waiting (a Codex async question): its
+                turn ends, the question stays open, and an accepted answer is
+                sent as the person's next message.
         createdAt:
           type: string
           format: date-time

@@ -7360,7 +7360,7 @@
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
 	"projectBots.chat.retry": "再試行",
-	"projectBots.chat.settingUp": "{{name}}をセットアップしています…",
+	"projectBots.chat.settingUp": "{{name}}をセットアップしています",
 	"projectBots.objective.title": "目標",
 	"projectBots.objective.placeholder": "このオーケストレーターは何を目指しますか?",
 	"projectBots.routines.title": "ルーティン",

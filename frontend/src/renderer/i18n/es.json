@@ -7618,7 +7618,7 @@
 	"projectBots.chat.waiting": "Esperando a que el orquestador termine antes de cambiarlo a Chat…",
 	"projectBots.chat.failed": "El orquestador no pudo cambiar a Chat.",
 	"projectBots.chat.retry": "Reintentar",
-	"projectBots.chat.settingUp": "Configurando {{name}}…",
+	"projectBots.chat.settingUp": "Configurando {{name}}",
 	"projectBots.objective.title": "Objetivo",
 	"projectBots.objective.placeholder": "¿Hacia qué debería trabajar este orquestador?",
 	"projectBots.routines.title": "Rutinas",

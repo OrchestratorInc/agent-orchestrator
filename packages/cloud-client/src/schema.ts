@@ -11609,6 +11609,8 @@ export interface components {
                 };
                 /** @description With mode url, the https URL to open. */
                 url?: string;
+                /** @description The agent asked without waiting (a Codex async question): its turn ends, the question stays open, and an accepted answer is sent as the person's next message. */
+                async?: boolean;
             };
             /** Format: date-time */
             createdAt: string;
