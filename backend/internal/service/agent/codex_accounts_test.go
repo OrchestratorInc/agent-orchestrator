@@ -225,6 +225,9 @@ func (f *fakeCodexLoginTerminal) OpenCommandTerminal(_ context.Context, in shell
 		if err := writePrivateFileAtomic(filepath.Join(in.Env["CODEX_HOME"], codexCredentialFilename), credential); err != nil {
 			return shellterm.ShellTerminal{}, err
 		}
+		// codex login exits after it saves the credential. On Windows, the
+		// product commits the login only after the child exits.
+		f.childExited = true
 	}
 	return f.result, nil
 }
