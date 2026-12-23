@@ -17,6 +17,8 @@ declare module "better-sqlite3" {
 		backup(filename: string): Promise<unknown>;
 		exec(source: string): this;
 		prepare(source: string): Statement;
+		transaction<T>(callback: () => T): () => T;
+		function(name: string, callback: (value: unknown) => number): this;
 		close(): void;
 	}
 
