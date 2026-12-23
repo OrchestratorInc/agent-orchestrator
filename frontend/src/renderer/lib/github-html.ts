@@ -1,3 +1,5 @@
+import type { ElementContent, Root } from "hast";
+import { rehypeGithubAlerts } from "rehype-github-alerts";
 import type { Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -8,7 +10,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
  * those read as their structure rather than as literal tags. rehype-sanitize's
  * default schema is GitHub's own allowlist; it drops scripts, styles, event
  * handlers and HTML comments (a bot's hidden state). `<picture>`/`<source>`
- * unwrap to the `<img>` inside them, so the light-mode image is the one kept.
+ * unwrap to the `<img>` inside them, after selecting a trusted theme variant.
  */
 const schema = {
 	...defaultSchema,
@@ -16,11 +18,39 @@ const schema = {
 	protocols: { ...defaultSchema.protocols, href: [...(defaultSchema.protocols?.href ?? []), "ao"] },
 };
 
-/** For PR comments and reviews: images keep their source, size and text, for the image renderer to decide on. */
-export const GITHUB_HTML_REHYPE: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, {
-	...schema,
-	attributes: { ...schema.attributes, img: ["src", "alt", "width", "height"] },
-}]];
+export function isReviewAsset(src: unknown): src is string {
+	return typeof src === "string" && /^https:\/\/storage\.googleapis\.com\/coderabbit_public_assets\/(?:[\w-]+\/)*[\w-]+\.(?:svg|gif|png)$/.test(src);
+}
+
+function prepareComment(theme: string) {
+	function prepare(child: ElementContent): ElementContent[] {
+		if (child.type !== "element") return [child];
+		if (child.tagName === "source") return [];
+		if (child.tagName === "picture") {
+			const variant = child.children.find((item) => item.type === "element" && item.tagName === "source"
+				&& item.properties.media === `(prefers-color-scheme: ${theme})`);
+			const image = child.children.find((item) => item.type === "element" && item.tagName === "img");
+			if (image?.type === "element" && isReviewAsset(image.properties.src)
+				&& variant?.type === "element" && isReviewAsset(variant.properties.srcSet)) {
+				image.properties.src = variant.properties.srcSet;
+			}
+			return child.children.flatMap(prepare);
+		}
+		child.children = child.children.flatMap(prepare);
+		return child.tagName === "p" && !child.children.length ? [] : [child];
+	}
+	return (tree: Root) => {
+		tree.children = tree.children.flatMap((child) => child.type === "doctype" ? [] : prepare(child));
+	};
+}
+
+export function commentPlugins(theme: string): Options["rehypePlugins"] {
+	return [rehypeRaw, [rehypeSanitize, {
+		...schema,
+		tagNames: [...(schema.tagNames ?? []), "picture", "source"],
+		attributes: { ...schema.attributes, img: ["src", "alt", "width", "height"], source: ["media", "srcSet"] },
+	}], [prepareComment, theme], [rehypeGithubAlerts, {}]];
+}
 
 /** For chat, which never loads remote images: an `<img>` keeps no attributes. */
 export const GITHUB_HTML_REHYPE_NO_IMAGES: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, {

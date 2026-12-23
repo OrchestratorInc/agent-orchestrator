@@ -7,7 +7,7 @@ import { PRMarkdown } from "./PRMarkdown";
 const codeRabbitBody = [
 	"<!-- This is an auto-generated comment: summarize by coderabbit.ai -->",
 	"<!-- review_stack_entry_start -->",
-	"<a href=\"https://app.coderabbit.ai/change-stack/acme/repo/pull/7\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://storage.googleapis.com/coderabbit/explain-dark.svg\"><img src=\"https://storage.googleapis.com/coderabbit/explain.svg\" alt=\"Explain Change\" height=\"32\"></picture></a>",
+	"<a href=\"https://app.coderabbit.ai/change-stack/acme/repo/pull/7\"><picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change-dark.svg\"><img src=\"https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change.svg\" alt=\"Explain Change\" height=\"32\"></picture></a>",
 	"<!-- review_stack_entry_end -->",
 	"",
 	"No actionable comments were generated in the recent review.",
@@ -27,10 +27,30 @@ describe("PRMarkdown", () => {
 		expect(text).not.toMatch(/<!--|<details|<summary|<picture|<a href|<\/a>|<img/);
 		expect(screen.getByText("No actionable comments were generated in the recent review.")).toBeInTheDocument();
 		expect(screen.getByText("Walkthrough")).toBeInTheDocument();
-		// The badge keeps its picture, as an image the viewer opens.
-		expect(screen.getByRole("button", { name: "Open image: Explain Change" })).toBeInTheDocument();
+		const badge = screen.getByRole("img", { name: "Explain Change" });
+		expect(badge.closest("a")).toHaveAttribute("href", "https://app.coderabbit.ai/change-stack/acme/repo/pull/7");
+		expect(badge).toHaveAttribute("referrerpolicy", "no-referrer");
 		// Code keeps its angle brackets.
 		expect(screen.getByText("<a>")).toBeInTheDocument();
+	});
+
+	it("renders a review alert without loading arbitrary picture sources", () => {
+		const loading = "https://storage.googleapis.com/coderabbit_public_assets/review-in-progress-v2/loading-light.gif";
+		const body = [
+			"> [!NOTE]",
+			`> <picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/tracker.gif"><img src="${loading}" alt="Loading"></picture>`,
+			">",
+			"> Processing changes.",
+			"",
+			"![Private](https://storage.googleapis.com/coderabbit_public_assets/../other/private.svg)",
+		].join("\n");
+		const { container } = render(<PRMarkdown body={body} />);
+		const alert = container.querySelector(".markdown-alert-note");
+		expect(alert).toHaveTextContent("Processing changes.");
+		expect(alert?.querySelector("img")).toHaveAttribute("src", loading);
+		expect(container.querySelector("source")).toBeNull();
+		expect(container.querySelectorAll("img")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Open image: Private" })).toBeInTheDocument();
 	});
 
 	it("keeps tags written inside double-backtick code", () => {
