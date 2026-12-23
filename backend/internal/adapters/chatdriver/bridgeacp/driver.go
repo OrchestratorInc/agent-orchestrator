@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -81,7 +83,30 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		SessionOptions:   options,
 		SessionPreamble:  acpdriver.StandingPreamble,
 		SessionCloseWait: closeWait,
+		PromptErrorFailure: func(err error, _ bool) error {
+			if recipe.RestateError == nil {
+				return nil
+			}
+			if message := recipe.RestateError(promptErrorText(err)); message != "" {
+				return ports.NewChatProviderFailure(message, "", err)
+			}
+			return nil
+		},
 	}, log)
+}
+
+// promptErrorText reads the error a failed turn returned, which AO's persistent host wraps as providerData.
+func promptErrorText(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return ""
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	if provider, ok := data["providerData"].(map[string]any); ok {
+		data = provider
+	}
+	text, _ := data["error"].(string)
+	return text
 }
 
 // sessionOptions leaves the effort optional: a model or mode without that level keeps its own.

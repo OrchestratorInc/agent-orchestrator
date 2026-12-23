@@ -78,6 +78,8 @@ type Recipe struct {
 	Stop func(ctx context.Context, provider, nativeID, cwd string) error
 	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
 	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
+	// RestateError returns what to show for a provider error the user can fix; "" shows the error as it is.
+	RestateError func(providerError string) string
 }
 
 // Recipes lists every harness the bridge serves.
@@ -442,8 +444,17 @@ var perplexityRecipe = Recipe{
 			Env: map[string]string{"PERPLEXITY_CLI_DISABLE": "update-check,opener", "PWD": t.Cwd},
 		}, nil
 	},
-	Stop:   perplexity.StopSession,
-	Models: perplexity.ListModels,
+	Stop:         perplexity.StopSession,
+	Models:       perplexity.ListModels,
+	RestateError: restatePerplexityError,
+}
+
+// restatePerplexityError matches the text because this failure has no documented code of its own.
+func restatePerplexityError(providerError string) string {
+	if !strings.Contains(providerError, "no running connection") {
+		return ""
+	}
+	return "Perplexity is not connected to this computer. Signing in is not enough: run `perplexity connect` in a terminal on it, then send your message again."
 }
 
 // appendPerplexityModel never sends an effort alone: a fork without --model moves to another mode.
