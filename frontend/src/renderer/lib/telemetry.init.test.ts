@@ -519,6 +519,8 @@ describe("PostHog identity and opt-out", () => {
 		expect(await telemetry.initTelemetry()).toBe(true);
 		await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.loaded", expect.anything()));
 		expect(posthogStub.capture).not.toHaveBeenCalledWith("ao.app.active", expect.anything());
+		// A reload while settings are pending must leave today's slot free.
+		expect(localStorage.getItem("ao.telemetry.activeSlotsByDate")).toBeNull();
 		snapshot.setArchiveOnMergeSnapshot(false);
 		snapshot.setOrchestratorModeSnapshot("v2");
 		await vi.waitFor(() =>
@@ -536,7 +538,7 @@ describe("PostHog identity and opt-out", () => {
 			mockBridge(async () => bootstrap);
 			const telemetry = await import("./telemetry");
 			expect(await telemetry.initTelemetry()).toBe(true);
-			await vi.advanceTimersByTimeAsync(5_000);
+			await vi.advanceTimersByTimeAsync(12_000);
 			await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer" })));
 			expect(posthogStub.capture).not.toHaveBeenCalledWith(
 				"ao.app.active",

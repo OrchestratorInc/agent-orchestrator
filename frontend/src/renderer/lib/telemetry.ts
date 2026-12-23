@@ -682,8 +682,8 @@ async function initialDaemonVersion(): Promise<boolean> {
 	}
 }
 
-// The daily heartbeat waits this long for the first local settings read, so it carries the Orchestrator mode.
-const HEARTBEAT_SETTINGS_WAIT_MS = 5_000;
+// Longer than the settings read's own 10 s bound; the heartbeat starts only after it, so no daily slot is held while waiting.
+const HEARTBEAT_SETTINGS_WAIT_MS = 12_000;
 
 let liveProjectClickOpensOrchestrator: boolean | undefined;
 
@@ -1979,7 +1979,7 @@ export async function initTelemetry(): Promise<boolean> {
 		bindRendererErrorHandlers();
 		const storage = telemetryStorage();
 		if (bootstrap.daysSinceInstall === 0) void sendFirstOpen();
-		startDailyActiveHeartbeat({
+		void localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS).then(() => startDailyActiveHeartbeat({
 			storage,
 			window,
 			document,
@@ -1990,7 +1990,6 @@ export async function initTelemetry(): Promise<boolean> {
 			// dropped to zero while batched events kept landing.
 			capture: async () => {
 				if (isDeniedEvent("ao.app.active")) return true;
-				await localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS);
 				return Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
@@ -2006,7 +2005,7 @@ export async function initTelemetry(): Promise<boolean> {
 					),
 				);
 			},
-		});
+		}));
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
 				postHogEventName("ao.app.loaded"),
