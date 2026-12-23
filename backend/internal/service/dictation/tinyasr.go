@@ -46,6 +46,12 @@ func (s *Service) tinyasrParaPath() string {
 }
 
 func (s *Service) installTinyASR(ctx context.Context, m modelSpec) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if available, reason := modelAvailability(m, s.host); !available {
+		return ConflictError(reason)
+	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
 	}
@@ -63,6 +69,9 @@ func (s *Service) installTinyASR(ctx context.Context, m modelSpec) error {
 		weights = append(weights, m.bytes)
 	}
 	step := s.planInstall(weights...)
+	if len(weights) == 0 {
+		step("Checking TinyASR models")
+	}
 	base := "https://huggingface.co/TelegramMessenger/TinyASR/resolve/" + tinyasrSourceVersion + "/models/"
 	if needVad {
 		step("Downloading silence detection")

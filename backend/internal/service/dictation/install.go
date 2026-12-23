@@ -93,6 +93,9 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	if m.gguf() {
 		return s.installGGUF(ctx, m)
 	}
+	if m.tinyasrPack() {
+		return s.installTinyASR(ctx, m)
+	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
 	}
