@@ -130,7 +130,7 @@ func (r Report) worseThan(old Report) bool {
 var markup = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)|</?[A-Za-z][^<>]*>|!?\[([^\[\]]*)\]\([^()]*\)`)
 
 // terminalCode is a colour or cursor code, which leaves readable letters behind without its escape character.
-var terminalCode = regexp.MustCompile(`\x1b\[[0-9:;<=>?]*[@-~]`)
+var terminalCode = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x40-\x7e]`)
 
 // CleanText makes copied text one plain line of at most limit characters: no control or invisible characters, HTML,
 // links, images or code marks.

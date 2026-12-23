@@ -150,7 +150,7 @@ func (p *printer) read(at *time.Time, stale bool, problem string) {
 }
 
 func (p *printer) windows(windows []Window) {
-	rows := [][]string{}
+	rows := make([][]string, 0, len(windows))
 	for _, w := range windows {
 		row := []string{"    " + w.Label, "unknown", "", ""}
 		switch {
@@ -184,7 +184,7 @@ func (p *printer) cloud(c Cloud) {
 	case ProblemSignInExpired:
 		p.line("  The ao login sign-in expired: run ao login again.")
 	case ProblemUnreachable:
-		p.line("  Orchestrator Cloud could not be reached.")
+		p.line("  The plan could not be read with the ao login sign-in.")
 	}
 	switch c.Status {
 	case CloudKnown:
@@ -249,7 +249,7 @@ func (p *printer) usage(u Usage) {
 }
 
 func (p *printer) quiet(quiet []Quiet) {
-	rows := [][]string{}
+	rows := make([][]string, 0, len(quiet))
 	for _, q := range quiet {
 		why, holds := "idle", "holds an agent process"
 		if q.Why == QuietDone {

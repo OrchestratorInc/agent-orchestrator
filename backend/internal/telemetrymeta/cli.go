@@ -64,7 +64,7 @@ func CLIActorType(actorType, commandPath string) string {
 		return "agent"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao artifact share", "ao artifact unshare", "ao artifact shares", "ao cloud advise", "ao cloud suggest",
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao artifact share", "ao artifact unshare", "ao artifact shares", "ao cloud advise", "ao cloud suggest", "ao budget",
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
 		"ao finding", "ao finding add", "ao finding list", "ao finding show", "ao finding accept", "ao finding dismiss", "ao finding done", "ao finding kinds",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",

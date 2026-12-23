@@ -27,25 +27,53 @@ var prsScan = Scan{
 
 const (
 	prInactiveAfter = 14 * 24 * time.Hour
-	// maxOpenPRPages and maxMergedPRPages bound the lists, at 100 pull requests a page.
-	maxOpenPRPages   = 5
-	maxMergedPRPages = 3
-	prBatch          = 20
-	repoBatch        = 50
+	// maxOpenPRs and maxMergedPRs bound the lists.
+	maxOpenPRs   = 500
+	maxMergedPRs = 300
+	prPage       = 100
+	prBatch      = 20
+	repoBatch    = 50
 	// maxMergeabilityRereads is how often a pull request whose mergeability GitHub is still working out is read again.
 	maxMergeabilityRereads = 2
 	mergeabilityWait       = 3 * time.Second
 )
 
-// prScan reads the pull requests of one person in the repositories of one owner.
+// prScan reads the pull requests of one person in the repositories of one owner, or everyone's without a person.
 type prScan struct {
 	Env
 	result        *Result
 	owner, person string
+	// all is what the scans of every owner share.
+	all *prTotals
+	// share is the owner's part of the repositories that are still to be read.
+	share func(limit int) int
 	// repos are the owner's readable repositories by RepoKey.
 	repos map[string]prRepo
 	// unchecked are the pull requests that were read without their checks.
 	unchecked []openPR
+}
+
+type prTotals struct {
+	// openLeft and mergedLeft are how many pull requests may still be read without a person.
+	openLeft, mergedLeft int
+	// denied are the repositories nobody let the scan read, by RepoKey.
+	denied map[string]bool
+	// bots counts open pull requests by bots, by their name.
+	bots map[string]int
+}
+
+// notes tell that the list is not only the person's, and what it leaves out.
+func (t *prTotals) notes(signIn string) []string {
+	notes := []string{strings.TrimSpace("No GitHub account is linked, so these are everyone's open pull requests in the project's repositories, not only the user's. " + signIn)}
+	from := make([]string, 0, len(t.bots))
+	total := 0
+	for _, name := range slices.Sorted(maps.Keys(t.bots)) {
+		from, total = append(from, fmt.Sprintf("%s %d", name, t.bots[name])), total+t.bots[name]
+	}
+	if total > 0 {
+		notes = append(notes, "Not listed: "+count(total, "open pull request")+" by bots ("+listed(from, 5)+").")
+	}
+	return notes
 }
 
 type prRepo struct {
@@ -77,22 +105,33 @@ func scanPRs(ctx context.Context, env Env) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	all := &prTotals{openLeft: maxOpenPRs, mergedLeft: maxMergedPRs, denied: map[string]bool{}, bots: map[string]int{}}
+	unread := len(env.Repos) - len(out.Skipped)
 	for _, owner := range owners {
-		s := &prScan{Env: env, result: &out, owner: owner, person: person, repos: map[string]prRepo{}}
-		names := repos[RepoKey(owner)]
+		names, of := repos[RepoKey(owner)], unread
+		s := &prScan{Env: env, result: &out, owner: owner, person: person, all: all, repos: map[string]prRepo{}}
+		s.share = func(limit int) int { return limit * len(names) / of }
+		unread -= len(names)
 		err := s.scan(ctx, names)
-		switch {
-		case errors.Is(err, ErrRequestLimit):
+		if errors.Is(err, ErrRequestLimit) {
 			s.gap("", "The scan reached its limit of requests to GitHub, so some pull requests or branches were not read.")
-			return out, nil
-		case errors.Is(err, ErrForbidden), errors.Is(err, ErrNotFound):
+			break
+		}
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
 			for _, name := range names {
 				s.unreadable(name)
 			}
-		case err != nil:
+		} else if err != nil {
 			return Result{}, err
 		}
 	}
+	if person != "" {
+		return out, nil
+	}
+	if !slices.ContainsFunc(env.Repos, func(r Repo) bool { return r.GitHub != "" && !all.denied[RepoKey(r.GitHub)] }) {
+		return Result{}, ErrSignedOut
+	}
+	out.Notes = all.notes(env.SignIn)
 	return out, nil
 }
 
@@ -111,6 +150,7 @@ func (s *prScan) gap(keyPrefix, why string) {
 }
 
 func (s *prScan) unreadable(repo string) {
+	s.all.denied[RepoKey(repo)] = true
 	s.gap(RepoKey(repo)+"#", "The GitHub account cannot read "+repo+".")
 }
 
@@ -181,28 +221,47 @@ func quoted(s string) string {
 
 type repoName struct{ NameWithOwner string }
 
-type prPage[Node any] struct {
-	Person *struct {
-		PullRequests *struct {
-			Nodes    []*Node
-			PageInfo struct {
-				HasNextPage bool
-				EndCursor   string
-			}
+type prAuthor struct {
+	Typename string `json:"__typename"`
+	Login    string
+}
+
+// who names an author and says whether it is a bot. No GitHub login can be the name it gives AO's own App.
+func (s *prScan) who(a *prAuthor) (name string, bot bool) {
+	switch {
+	case a == nil:
+		return "a deleted account", false
+	case a.Typename == "Bot" && strings.EqualFold(strings.TrimSuffix(a.Login, "[bot]"), strings.TrimSuffix(s.App, "[bot]")):
+		return appName, true
+	}
+	return CleanText(a.Login, 60), a.Typename == "Bot"
+}
+
+const appName = "AO's GitHub App"
+
+const prAuthorField = "author { __typename login }"
+
+// prLists are pull requests of a person or a repository.
+type prLists[Node any] struct {
+	PullRequests *struct {
+		Nodes    []*Node
+		PageInfo struct {
+			HasNextPage bool
+			EndCursor   string
 		}
 	}
 }
 
 // listPRs reads the person's pull requests in a state, wherever they are, the latest updated first, and reports whether
 // there are more.
-func listPRs[Node any](ctx context.Context, s *prScan, name, state, fields string, maxPages int, each func(Node)) (more bool, err error) {
+func listPRs[Node any](ctx context.Context, s *prScan, name, state, fields string, limit int, each func(Node)) (more bool, err error) {
 	query := fmt.Sprintf(`query %s($after: String) {
 person: user(login: %s) { pullRequests(states: %s, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
 nodes { %s } pageInfo { hasNextPage endCursor } } }
 }`, name, quoted(s.person), state, fields)
 	variables := map[string]any{}
-	for range maxPages {
-		var page prPage[Node]
+	for range limit / prPage {
+		var page struct{ Person *prLists[Node] }
 		missing, err := s.query(ctx, query, variables, &page)
 		if err != nil {
 			return false, err
@@ -228,10 +287,79 @@ nodes { %s } pageInfo { hasNextPage endCursor } } }
 	return true, nil
 }
 
+// listRepoPRs reads everyone's pull requests in a state in the owner's repositories, the latest updated first, up to the
+// owner's share of left, and takes them off left. A repository with few leaves room for the others. For each repository
+// that has more, by RepoKey, it returns how many were read.
+func listRepoPRs[Node any](ctx context.Context, s *prScan, name, state, fields string, left *int, each func(Node)) (more map[string]int, err error) {
+	type list struct {
+		repo, after string
+		read        int
+	}
+	var unfinished []list
+	for _, key := range slices.Sorted(maps.Keys(s.repos)) {
+		unfinished = append(unfinished, list{repo: key, after: "null"})
+	}
+	limit := s.share(*left)
+	for len(unfinished) > 0 && limit >= len(unfinished) {
+		size := min(prPage, limit/len(unfinished))
+		var next []list
+		// GitHub gives up on a query about many more than a page of pull requests.
+		for chunk := range slices.Chunk(unfinished, prPage/size) {
+			var query strings.Builder
+			fmt.Fprintf(&query, "query %s {", name)
+			for i, l := range chunk {
+				fmt.Fprintf(&query, `
+r%d: %s { pullRequests(states: %s, first: %d, after: %s, orderBy: {field: UPDATED_AT, direction: DESC}) {
+nodes { %s } pageInfo { hasNextPage endCursor } } }`, i, repositoryField(s.repos[l.repo].NameWithOwner), state, size, l.after, fields)
+			}
+			data := map[string]*prLists[Node]{}
+			missing, err := s.query(ctx, query.String()+"\n}", nil, &data)
+			if err != nil {
+				return nil, err
+			}
+			for i, l := range chunk {
+				alias, repo := "r"+strconv.Itoa(i), s.repos[l.repo].NameWithOwner
+				got, parts := data[alias], missing.of(alias)
+				if got == nil || got.PullRequests == nil {
+					if len(parts) > 0 && parts[0].Denied {
+						s.unreadable(repo)
+						delete(s.repos, l.repo)
+					} else {
+						s.gap(l.repo+"#", "GitHub did not answer for the pull requests of "+repo+".")
+					}
+					continue
+				}
+				if len(parts) > 0 {
+					s.gap(l.repo+"#", "GitHub did not answer for some pull requests of "+repo+".")
+				}
+				for _, node := range got.PullRequests.Nodes {
+					if node != nil {
+						each(*node)
+					}
+				}
+				n := len(got.PullRequests.Nodes)
+				l.read, limit, *left = l.read+n, limit-n, *left-n
+				if info := got.PullRequests.PageInfo; info.HasNextPage {
+					l.after = quoted(info.EndCursor)
+					next = append(next, l)
+				}
+			}
+		}
+		unfinished = next
+	}
+	more = map[string]int{}
+	for _, l := range unfinished {
+		more[l.repo] = l.read
+	}
+	return more, nil
+}
+
 type openPR struct {
 	Number         int
 	Repository     repoName
 	HeadRepository *repoName
+	// Author is only read without a person.
+	Author *prAuthor
 }
 
 func (pr openPR) key() string {
@@ -242,9 +370,23 @@ func (pr openPR) name() string {
 	return pr.Repository.NameWithOwner + "#" + strconv.Itoa(pr.Number)
 }
 
-func (s *prScan) scanOpen(ctx context.Context) error {
-	var open []openPR
-	more, err := listPRs(ctx, s, "ScanOpenPRs", "OPEN", "number repository { nameWithOwner } headRepository { nameWithOwner }", maxOpenPRPages, func(pr openPR) {
+const openPRFields = "number repository { nameWithOwner }"
+
+func (s *prScan) listOpen(ctx context.Context) (open []openPR, err error) {
+	if s.person == "" {
+		more, err := listRepoPRs(ctx, s, "ScanOpenPRs", "OPEN", openPRFields+" "+prAuthorField, &s.all.openLeft, func(pr openPR) {
+			if name, bot := s.who(pr.Author); bot && name != appName {
+				s.all.bots[name]++
+				return
+			}
+			open = append(open, pr)
+		})
+		for _, key := range slices.Sorted(maps.Keys(more)) {
+			s.gap(key+"#", fmt.Sprintf("Only the %d most recently updated open pull requests of %s were read.", more[key], s.repos[key].NameWithOwner))
+		}
+		return open, err
+	}
+	more, err := listPRs(ctx, s, "ScanOpenPRs", "OPEN", openPRFields+" headRepository { nameWithOwner }", maxOpenPRs, func(pr openPR) {
 		_, ours := s.repos[RepoKey(pr.Repository.NameWithOwner)]
 		if !ours && pr.HeadRepository != nil {
 			// A pull request from the project's fork to the original repository.
@@ -254,11 +396,16 @@ func (s *prScan) scanOpen(ctx context.Context) error {
 			open = append(open, pr)
 		}
 	})
+	if more {
+		s.gap("", fmt.Sprintf("Only the %d most recently updated open pull requests of the user were read.", maxOpenPRs))
+	}
+	return open, err
+}
+
+func (s *prScan) scanOpen(ctx context.Context) error {
+	open, err := s.listOpen(ctx)
 	if err != nil {
 		return err
-	}
-	if more {
-		s.gap("", fmt.Sprintf("Only the %d most recently updated open pull requests of the user were read.", 100*maxOpenPRPages))
 	}
 	for reads := 0; len(open) > 0; reads++ {
 		if reads > 0 {
@@ -301,7 +448,7 @@ const prCheckFields = `contexts(first: 100, after: %s) { nodes { __typename
 
 var prFields = `state title url isDraft updatedAt mergeable mergeStateStatus isInMergeQueue reviewDecision
 latestOpinionatedReviews(first: 20) { nodes { state } }
-reviewThreads(last: 100) { totalCount nodes { isResolved isOutdated comments(last: 1) { nodes { author { __typename login } } } } }
+reviewThreads(last: 100) { totalCount nodes { isResolved isOutdated comments(last: 1) { nodes { ` + prAuthorField + ` } } } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state ` + fmt.Sprintf(prCheckFields, "null") + ` } } } }`
 
 type prDetails struct {
@@ -324,12 +471,7 @@ type prDetails struct {
 type prThread struct {
 	IsResolved, IsOutdated bool
 	Comments               struct {
-		Nodes []struct {
-			Author *struct {
-				Typename string `json:"__typename"`
-				Login    string
-			}
-		}
+		Nodes []struct{ Author *prAuthor }
 	}
 }
 
@@ -506,6 +648,11 @@ func newestOf(newest map[string][2]int, key string) []int {
 func (s *prScan) report(pr openPR, d prDetails, checks prChecks) (Report, bool) {
 	out := Report{Key: pr.key(), Severity: Low, URL: d.URL}
 	var reasons, details []string
+	author := s.person
+	if author == "" {
+		author, _ = s.who(pr.Author)
+		details = append(details, "Opened by "+author+".")
+	}
 	because := func(kind string, severity Severity, reason, action string) {
 		out.Kinds = append(out.Kinds, kind)
 		reasons = append(reasons, reason)
@@ -526,7 +673,7 @@ func (s *prScan) report(pr openPR, d prDetails, checks prChecks) (Report, bool) 
 		}
 		because("pr.ready_to_merge", High, reason, "Ask the user whether to merge it.")
 	}
-	if waiting, from, people := d.unanswered(s.person); waiting > 0 {
+	if waiting, from, people := s.unanswered(d, author); waiting > 0 {
 		severity := Medium
 		if people {
 			severity = High
@@ -543,6 +690,9 @@ func (s *prScan) report(pr openPR, d prDetails, checks prChecks) (Report, bool) 
 	}
 	if idle := s.Now.Sub(d.UpdatedAt); idle >= prInactiveAfter {
 		because("pr.inactive", Low, fmt.Sprintf("no activity for %d days", int(idle.Hours()/24)), "Ask the user whether to finish or close it.")
+	}
+	if s.person == "" && author != appName {
+		out.Action = "Ask the user whether this pull request is theirs before offering work on it."
 	}
 	draft := ""
 	if d.IsDraft {
@@ -571,19 +721,15 @@ func (d prDetails) approved() bool {
 	return approved
 }
 
-// unanswered counts the open review threads on current code whose last word is not the person's, names who has it, and
+// unanswered counts the open review threads on current code whose last word is not the author's, names who has it, and
 // says whether one of them is not a bot.
-func (d prDetails) unanswered(person string) (n int, from []string, people bool) {
+func (s *prScan) unanswered(d prDetails, author string) (n int, from []string, people bool) {
 	authors := map[string]bool{}
 	for _, thread := range d.ReviewThreads.Nodes {
 		if thread.IsResolved || thread.IsOutdated || len(thread.Comments.Nodes) == 0 {
 			continue
 		}
-		name, bot := "a deleted account", false
-		if author := thread.Comments.Nodes[0].Author; author != nil {
-			name, bot = CleanText(author.Login, 60), author.Typename == "Bot"
-		}
-		if !strings.EqualFold(name, person) {
+		if name, bot := s.who(thread.Comments.Nodes[0].Author); !strings.EqualFold(name, author) {
 			n++
 			authors[name] = true
 			people = people || !bot
@@ -595,7 +741,9 @@ func (d prDetails) unanswered(person string) (n int, from []string, people bool)
 type mergedPR struct {
 	HeadRefName, HeadRefOid string
 	HeadRepository          *repoName
-	HeadRef                 *struct {
+	// Author is only read without a person.
+	Author  *prAuthor
+	HeadRef *struct {
 		Target                 *struct{ Oid string }
 		RefUpdateRule          *struct{ AllowsDeletions bool }
 		AssociatedPullRequests struct{ TotalCount int }
@@ -605,23 +753,37 @@ type mergedPR struct {
 const mergedPRFields = `headRefName headRefOid headRepository { nameWithOwner }
 headRef { target { oid } refUpdateRule { allowsDeletions } associatedPullRequests(states: OPEN, first: 1) { totalCount } }`
 
-type repoBranch struct{ repo, branch string }
+type repoBranch struct{ repo, branch, label string }
 
 // scanMergedBranches reports, per repository, branches with nothing on them that was not merged.
 func (s *prScan) scanMergedBranches(ctx context.Context) error {
 	var left []repoBranch
-	if _, err := listPRs(ctx, s, "ScanMergedPRs", "MERGED", mergedPRFields, maxMergedPRPages, func(pr mergedPR) {
+	add := func(pr mergedPR) {
 		if pr.HeadRef == nil || pr.HeadRef.Target == nil || pr.HeadRepository == nil {
 			return
 		}
 		repo, ours := s.repos[RepoKey(pr.HeadRepository.NameWithOwner)]
 		protected := pr.HeadRef.RefUpdateRule != nil && !pr.HeadRef.RefUpdateRule.AllowsDeletions
 		isDefault := repo.DefaultBranchRef != nil && repo.DefaultBranchRef.Name == pr.HeadRefName
-		found := repoBranch{RepoKey(repo.NameWithOwner), pr.HeadRefName}
-		if ours && !protected && !isDefault && pr.HeadRef.Target.Oid == pr.HeadRefOid && pr.HeadRef.AssociatedPullRequests.TotalCount == 0 && !slices.Contains(left, found) {
+		found := repoBranch{repo: RepoKey(repo.NameWithOwner), branch: pr.HeadRefName, label: pr.HeadRefName}
+		if s.person == "" {
+			name, _ := s.who(pr.Author)
+			found.label += " (" + name + ")"
+		}
+		if ours && !protected && !isDefault && pr.HeadRef.Target.Oid == pr.HeadRefOid && pr.HeadRef.AssociatedPullRequests.TotalCount == 0 &&
+			!slices.ContainsFunc(left, func(b repoBranch) bool { return b.repo == found.repo && b.branch == found.branch }) {
 			left = append(left, found)
 		}
-	}); err != nil {
+	}
+	var err error
+	// Most repositories have more merged pull requests than the limit, so that is no gap: the scan is only about the
+	// latest ones.
+	if s.person == "" {
+		_, err = listRepoPRs(ctx, s, "ScanMergedPRs", "MERGED", mergedPRFields+" "+prAuthorField, &s.all.mergedLeft, add)
+	} else {
+		_, err = listPRs(ctx, s, "ScanMergedPRs", "MERGED", mergedPRFields, maxMergedPRs, add)
+	}
+	if err != nil {
 		return err
 	}
 	branches := map[string][]string{}
@@ -640,15 +802,19 @@ func (s *prScan) scanMergedBranches(ctx context.Context) error {
 			// A branch that other pull requests go into is still needed, and one not known to be free may be.
 			alias := "b" + strconv.Itoa(i)
 			if base := data[alias]; base != nil && len(missing.of(alias)) == 0 && base.PullRequests.TotalCount == 0 {
-				branches[b.repo] = append(branches[b.repo], b.branch)
+				branches[b.repo] = append(branches[b.repo], b.label)
 			}
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(branches)) {
 		repo, names := s.repos[key], branches[key]
 		slices.Sort(names)
+		page := "/branches"
+		if s.person != "" {
+			page = "/branches/yours"
+		}
 		s.result.Reports = append(s.result.Reports, Report{
-			Key: key + "#merged-branches", Kinds: []string{"branch.merged"}, Severity: Low, URL: repo.URL + "/branches/yours",
+			Key: key + "#merged-branches", Kinds: []string{"branch.merged"}, Severity: Low, URL: repo.URL + page,
 			Title: fmt.Sprintf("%s: %s still on GitHub", repo.NameWithOwner, count(len(names), "merged branch")), Detail: listed(names, 10) + ".",
 			Action: "Ask the user whether to delete them.",
 		})

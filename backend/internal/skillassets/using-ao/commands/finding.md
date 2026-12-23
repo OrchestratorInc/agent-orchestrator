@@ -61,6 +61,8 @@ close or change a kind; a worker can only add and read.
   recorded as `held` and not proposed. Say so to the user. When they want them
   again, run `ao finding kinds --propose <kind>`; when they never want them,
   `--observe <kind>`.
+- A `critical` finding is always proposed, past both limits and after dismissals
+  of its kind. Only `--observe <kind>`, when the user wants that, holds it.
 - The same problem is one finding, however often it is seen. A `done` one is
   forgotten after 90 days. The inbox keeps 1000; when it is full, the oldest
   `done` ones make room, and with none left a new one is refused with an error.

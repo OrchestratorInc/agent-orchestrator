@@ -2,7 +2,8 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
+import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
+import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -11,7 +12,7 @@ import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
-import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
 export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
@@ -127,6 +128,18 @@ export function useRemoveProjectRepo(projectId: string, target: OrchestratorTarg
 }
 
 const ENSURE_CHAT_POLL_MS = 2_000;
+const ENSURE_CHAT_RETRIES = 6;
+const ENSURE_CHAT_RETRY_MAX_MS = 16_000;
+
+function ensureChatFailureIsTransient(error: unknown): boolean {
+	if (!(error instanceof CloudCpError) || error instanceof CloudCpAuthError) return false;
+	return error.status === 0 || error.status === 404 || error.status === 408 || error.status === 409 || error.status === 425 || error.status === 429 || error.status >= 500;
+}
+
+function ensureChatRetryDelay(attempt: number, error: unknown): number {
+	const backoff = Math.min(1_000 * 2 ** attempt, ENSURE_CHAT_RETRY_MAX_MS);
+	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
+}
 
 /**
  * Brings the project's orchestrator to Chat and keeps asking while a switch
@@ -157,8 +170,17 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
 				const harness = selectCloudOrchestratorHarness(connections);
-				const result = cloudEnsureChatResult(await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}));
-				if (result.state === "ready") void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
+					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
+				});
+				const result = cloudEnsureChatResult(answer);
+				if (result.state === "ready") {
+					const sessionId = result.session?.id;
+					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
+						.some(([, sessions]) => sessions?.some((session) => session.id === sessionId));
+					const projects = queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+					if (sessionId && !listed) await Promise.allSettled([projects, queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey })]);
+				}
 				return result;
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
@@ -167,7 +189,8 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 			return data;
 		},
 		enabled: enabled && Boolean(projectId),
-		retry: false,
+		retry: (failures, error) => Boolean(target.cloudOrgId) && failures < ENSURE_CHAT_RETRIES && ensureChatFailureIsTransient(error),
+		retryDelay: ensureChatRetryDelay,
 		refetchOnWindowFocus: false,
 		refetchInterval: (query) => {
 			const state = query.state.data?.state;

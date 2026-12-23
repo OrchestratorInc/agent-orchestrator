@@ -9,7 +9,7 @@ var providerHarness = map[string]string{"claude": "claude-code", "codex": "codex
 
 var adviceOrder = []string{
 	AgentLimitReached, CloudLimitReached, AgentLimitNear,
-	CloudLimitNear, CreditsUnused, QuietWorkersAdvice,
+	CloudLimitNear, QuietWorkersAdvice, CreditsUnused,
 }
 
 // advise names what matters now. Each entry's options start with what costs

@@ -64,7 +64,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 	title: string;
 }) {
 	const { t } = useTranslation();
-	const { addAt, canSend, comments, key } = queue;
+	const { addAt, canSend, comments, key, noFeedback } = queue;
 	const setDrawn = useContext(LocalMediaDrawnContext);
 	useLayoutEffect(() => {
 		setDrawn?.(true);
@@ -72,6 +72,8 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 	}, [setDrawn]);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
+	// A box left open on a file that no longer takes new comments closes.
+	if (picked && noFeedback) setPicked(null);
 	const pickedRef = useRef(picked);
 	useLayoutEffect(() => {
 		pickedRef.current = picked;
@@ -191,7 +193,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 					return true;
 				} : undefined}
 				// Only in comment mode does a click or drag open a new comment.
-				onPick={picking ? setPicked : undefined}
+				onPick={picking && !noFeedback ? setPicked : undefined}
 				// A pin standing for more threads opens each in turn, then closes.
 				onSelect={(anchorKey, anchorKeys = [anchorKey]) => {
 					const here = atAnchors(anchorKeys);

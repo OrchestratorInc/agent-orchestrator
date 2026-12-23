@@ -89,6 +89,7 @@ import (
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/budget"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
@@ -1700,6 +1701,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err != nil {
 		return err
 	}
+	usageReport := freshUsageReport{usageReportReader(store, usagePricing), usagePipeline}
+	limitHistory := usagesvc.NewLimitHistoryReader(store, agentAccountSvc)
+	cloudSuggestions := cloudsuggest.NewBroker()
+	budgetSvc := budget.New(budget.Deps{
+		Store: store, Logins: agentAccountSvc, LimitHistory: limitHistory, Usage: usageReport, Processes: memoryReader, App: cloudSuggestions, Mode: settingsSvc.OrchestratorMode,
+	})
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
@@ -1784,8 +1791,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		TerminalReplies:    agents,
 		UsageHooks:         usageHooks,
 		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:        freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
-		UsageLimitHistory:  usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
+		UsageReport:        usageReport,
+		UsageLimitHistory:  limitHistory,
+		Budget:             budgetSvc,
 		UsageLimitSetting:  store,
 		UsagePrices:        usagePrices(usagePricing),
 		SessionMemory:      memoryReader,
@@ -1820,7 +1828,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Browser:                  browserService,
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
-		CloudSuggestions:         cloudsuggest.NewBroker(),
+		CloudSuggestions:         cloudSuggestions,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

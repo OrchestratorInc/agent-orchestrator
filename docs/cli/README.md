@@ -715,7 +715,7 @@ the report. Re-running skips rows that already exist.
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
 | `ao session rename <id> <name>`     | `PATCH /api/v1/sessions/{id}`                  |
 | `ao session cleanup`                | `POST /api/v1/sessions/cleanup`                |
-| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay, view only, on the Artifacts page. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
+| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
 | `ao session history [<id>]`        | `GET /api/v1/sessions/{id}/history`; turns newest first, defaulting to the current session. |
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
@@ -727,6 +727,7 @@ the report. Re-running skips rows that already exist.
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
+| `ao budget`                         | `POST /api/v1/budget`, a read. With an `ao login` sign-in it first reads the billing summary and the person's sessions from Orchestrator Cloud and sends them along; otherwise the daemon uses what the desktop app last reported. In a session, only an Orchestrator V2 orchestrator may. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao finding add/list/show/accept/dismiss/done/kinds` | `GET`/`POST /api/v1/projects/{id}/findings`, `GET /api/v1/projects/{id}/findings/{findingId}`, `POST .../accept`, `.../dismiss`, `.../done`, `GET /api/v1/projects/{id}/finding-kinds` and `POST .../finding-kinds/{kind}`. Orchestrator V2 only. The daemon applies the limits and remembers dismissals. |
 | `ao scan prs/ci/deps`               | `POST /api/v1/projects/{id}/scans/{scan}`. Orchestrator V2 only. Reads GitHub and changes nothing there; `--record` puts the result in the findings inbox. |

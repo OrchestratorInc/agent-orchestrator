@@ -34,8 +34,8 @@ low  ci.double_runs
     "acme/web"
   ],
   "skipped": [],
-  "read": [
-    "acme/web: 28 pull request runs since 2026-02-22, 14 push runs since 2026-02-22"
+  "notes": [
+    "Read acme/web: 28 pull request runs since 2026-02-22, 14 push runs since 2026-02-22."
   ],
   "findings": [
     {

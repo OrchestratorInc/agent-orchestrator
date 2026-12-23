@@ -20,6 +20,7 @@ var aoCommands = map[string][]string{
 	"automation":   nil,
 	"automations":  nil,
 	"browser":      aoBrowserCommands,
+	"budget":       nil,
 	"call":         nil,
 	"cloud":        nil,
 	"computer":     nil,
