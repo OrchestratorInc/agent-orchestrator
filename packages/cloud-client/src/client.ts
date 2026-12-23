@@ -55,6 +55,9 @@ import type {
   CreateSecretInput,
   Secret,
   SecretList,
+  SessionCommandRun,
+  SessionCommandRunList,
+  RunSessionCommandInput,
   UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
@@ -406,6 +409,23 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), {
       method: "PUT", body: input, signal: options.signal,
     });
+  }
+
+  /** Commands people ran from a session's chat, and whether the caller may run one. */
+  listCommandRuns(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<SessionCommandRunList> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), options);
+  }
+
+  runCommand(orgId: string, sessionId: string, input: RunSessionCommandInput, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), { method: "POST", body: input, signal: options.signal });
+  }
+
+  getCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), options);
+  }
+
+  stopCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), { method: "DELETE", signal: options.signal });
   }
 
   /** Secrets never come back with their values. scope is a project id, or "me" for the caller's own. */
@@ -2071,6 +2091,10 @@ async function readJSONResponse<T>(response: Response): Promise<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function commandRunsPath(sessionId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/command-runs`;
 }
 
 /** Whose secrets: a project's, by id, or the caller's own. */

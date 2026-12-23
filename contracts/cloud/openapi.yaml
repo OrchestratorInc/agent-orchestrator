@@ -8127,6 +8127,88 @@ paths:
                 type: string
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSessionCommandRuns
+      tags: [Sessions]
+      description: >-
+        The commands people ran from the session's chat, newest first (at most
+        50). Everyone who can open the session sees them. Answers 404
+        not_found unless offering.features lists session.commandRuns.
+      responses:
+        "200":
+          description: The session's command runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRunList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: runSessionCommand
+      tags: [Sessions]
+      description: >-
+        Run one command on the session's computer, as the user the coding
+        agent runs as, recorded as the caller's. It is allowed where the
+        caller may type in the session's workspace terminal: not for a viewer,
+        in a read-only session, or where commands are denied. A command that
+        holds a hidden, direction-changing or control character is refused
+        with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes,
+        deploys, publishes, uses sudo, or downloads and runs code needs
+        confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with
+        details.reasons. A paused computer wakes only with wake: true,
+        otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in
+        a session at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunSessionCommandInput"
+      responses:
+        "201":
+          description: The run, started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs/{runId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/CommandRunId"
+    get:
+      operationId: getSessionCommandRun
+      tags: [Sessions]
+      responses:
+        "200":
+          description: The run and the end of its output so far.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: stopSessionCommandRun
+      tags: [Sessions]
+      description: >-
+        Stop a running command. Whoever may run commands in the session may
+        stop one. Stopping a command that already ended changes nothing.
+      responses:
+        "200":
+          description: The run; its state becomes stopped once the command has ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionCommandRun"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/terminal-ticket:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11446,6 +11528,13 @@ components:
       schema:
         type: string
         format: uuid
+    CommandRunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     RenderId:
       name: renderId
       in: path
@@ -13506,7 +13595,9 @@ components:
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
             API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
+            when a person can run a command the agent wrote on a session's
+            computer (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -22842,6 +22933,96 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
+    SessionCommandRunState:
+      type: string
+      enum: [running, stopping, exited, stopped, failed]
+      description: >-
+        exited: the command ended by itself, with exitCode. stopped: someone
+        stopped it, or it ran past its time limit. failed: it could not be
+        started, or its computer went away while it ran.
+    SessionCommandRun:
+      type: object
+      additionalProperties: false
+      required: [id, sessionId, command, directory, state, output, outputTruncated, startedBy, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sourceId:
+          type: string
+          description: What the client said the command came from (RunSessionCommandInput.sourceId).
+        command:
+          type: string
+        directory:
+          type: string
+          description: The folder it runs in.
+        state:
+          $ref: "#/components/schemas/SessionCommandRunState"
+        exitCode:
+          type: integer
+        output:
+          type: string
+          description: >-
+            The last of what it printed (at most 64 KiB), standard output and
+            errors together, without terminal control codes and with the
+            values of secrets AO gave the session hidden.
+        outputTruncated:
+          type: boolean
+          description: Whether it printed more than output holds.
+        message:
+          type: string
+          description: Why it failed or was stopped, when AO knows.
+        startedBy:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            userId:
+              type: string
+              format: uuid
+            name:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+    SessionCommandRunList:
+      type: object
+      additionalProperties: false
+      required: [runs, canRun]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionCommandRun"
+        canRun:
+          type: boolean
+          description: Whether the caller may run and stop commands in this session.
+    RunSessionCommandInput:
+      type: object
+      additionalProperties: false
+      required: [command]
+      properties:
+        command:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: Shell text, exactly as the person saw and confirmed it.
+        sourceId:
+          type: string
+          maxLength: 200
+          description: The client's own name for the code block it came from, so it can show the run there again.
+        confirmDangerous:
+          type: boolean
+          description: The person confirmed the reasons of COMMAND_NEEDS_CONFIRMATION.
+        wake:
+          type: boolean
+          description: Wake the session's computer when it is paused.
     SessionLiveState:
       type: object
       additionalProperties: false
