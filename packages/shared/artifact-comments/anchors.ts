@@ -54,8 +54,10 @@ function regionKey(region: ArtifactCommentRegion): string {
  */
 export function artifactCommentAnchorKey(anchor: ArtifactCommentAnchor): string {
 	switch (artifactCommentAnchorKind(anchor)) {
-		case "image":
-			return anchor.region ? `image:${regionKey(anchor.region)}` : "image:";
+		case "image": {
+			const scope = anchor.tag === "section" ? `${anchor.textHash}:` : "";
+			return anchor.region ? `image:${scope}${regionKey(anchor.region)}` : `image:${scope}`;
+		}
 		case "video": {
 			const ms = Math.round((anchor.time ?? 0) * 1000);
 			return anchor.region ? `video:${ms}:${regionKey(anchor.region)}` : `video:${ms}`;

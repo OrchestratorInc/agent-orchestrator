@@ -120,7 +120,8 @@ function usePublishing(key: string): boolean {
 	return useSyncExternalStore(subscribePending, () => pendingShares.has(key));
 }
 
-function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "sessionId" | "path" | "hostId">): string {
+function pendingKey(baseUrl: string, file: Pick<CloudShareFile, "source" | "sessionId" | "path" | "hostId">): string {
+	if (file.source === "canvas") return JSON.stringify([baseUrl, "canvas", file.sessionId, file.path]);
 	// A remote host's session ID can equal one on this computer.
 	return JSON.stringify(file.hostId ? [baseUrl, file.sessionId, file.path, file.hostId] : [baseUrl, file.sessionId, file.path]);
 }
@@ -500,12 +501,12 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 	// Kept with the file and account it is for: a button reused for another
 	// file, or after another account signs in, shows nothing published until
 	// it is checked again, never the last one's link.
-	const [state, setState] = useState<PublishedShare & { fileKey: string }>({ outdated: false, fileKey: "" });
+	const [state, setState] = useState<PublishedShare & { fileKey: string; failed?: boolean }>({ outdated: false, fileKey: "" });
 	const fileKey = file ? JSON.stringify([file, scope.account]) : "";
 	useEffect(() => {
 		if (!file) return setState({ outdated: false, fileKey });
 		let cancelled = false;
-		void (async (): Promise<PublishedShare> => {
+		void (async (): Promise<PublishedShare & { failed?: boolean }> => {
 			const inspection = await aoBridge.cloudShare.inspect(file);
 			if (!inspection.shareId) return { outdated: false };
 			const links = freshShareLinks(scope) ?? await readShareLinks(scope);
@@ -513,7 +514,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 			if (!share) return { outdated: false };
 			return { share, outdated: linkOutdated(share, inspection) };
 		})()
-			.catch((): PublishedShare => ({ outdated: false }))
+			.catch((): PublishedShare & { failed?: boolean } => ({ outdated: false, failed: true }))
 			.then((result) => {
 				if (!cancelled) setState({ ...result, fileKey });
 			});
@@ -521,7 +522,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 			cancelled = true;
 		};
 	}, [fileKey, revision]); // eslint-disable-line react-hooks/exhaustive-deps
-	return state.fileKey === fileKey ? { share: state.share, outdated: state.outdated, checked: true } : { outdated: false, checked: false };
+	return state.fileKey === fileKey ? { share: state.share, outdated: state.outdated, checked: !state.failed } : { outdated: false, checked: false };
 }
 
 /**
@@ -536,7 +537,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange, onShareChange }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -547,6 +548,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	published?: boolean;
 	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
 	onOutdatedChange?: (outdated: boolean) => void;
+	/** Told the active share link (or undefined when unpublished) once each check answers. */
+	onShareChange?: (share: CloudShareLink | undefined) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -561,6 +564,9 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
 	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
+	useEffect(() => {
+		if (checked) onShareChange?.(share);
+	}, [checked, onShareChange, share]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -592,12 +598,13 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	);
 	// Not offered where the control plane does not serve share links.
 	if (!available) return null;
+	const accessibleName = file.source === "canvas" ? publishTitle(name) : name;
 	if (video) {
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<span className="inline-flex" tabIndex={0}>
-						<Button aria-label={`${label}: ${name}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+						<Button aria-label={`${label}: ${accessibleName}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
 							{icon}
 							{iconOnly ? null : label}
 						</Button>
@@ -609,7 +616,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	}
 	const button = (
 		<Button
-			aria-label={`${label}: ${name}`}
+			aria-label={`${label}: ${accessibleName}`}
 			// Muted like the header's other actions, bright while hovered, and pressed while open.
 			className={cn(outdated && "relative", className)}
 			size={iconOnly ? "icon-sm" : "sm"}
@@ -865,8 +872,12 @@ function SharePanel({
 			// usually from somewhere else. Publishing gives it a new link.
 			const unpublished = Boolean(inspection.shareId);
 			// A file with no active link of its name is most likely a new
-			// document; the server decides for sure when it uploads.
-			const likelyNew = !links.shares.some((share) => !share.revokedAt && share.name === inspection.name);
+			// document; the server decides for sure when it uploads. Every
+			// session's canvas shares the same name, so another session's link
+			// never counts as this one's.
+			const likelyNew = file.source === "canvas"
+				? true
+				: !links.shares.some((share) => !share.revokedAt && share.name === inspection.name);
 			if (!links.unlimited && likelyNew && links.used >= links.limit) {
 				// No active link here, so this would be a new one.
 				blockedOnOpen("limit", false);

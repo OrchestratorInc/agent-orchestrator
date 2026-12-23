@@ -728,9 +728,11 @@ export function ArtifactCommentsPanel({
  * the script, say): nothing on it can be pointed at, so every thread is
  * listed, read-only, under the text it was left on, with a notice saying why.
  */
-export function ArtifactCommentsReadOnlyList({ className, comments, groups, onClose, onNaturalHeight, style }: {
+export function ArtifactCommentsReadOnlyList({ className, comments, groups, interactive = false, onClose, onNaturalHeight, sendTarget, style }: {
 	comments: ArtifactCommentsState;
 	groups: ArtifactCommentGroups;
+	interactive?: boolean;
+	sendTarget?: ArtifactCommentsSendTarget;
 	/** Leaves comment mode: there is nothing else to do here. */
 	onClose: () => void;
 	className?: string;
@@ -750,7 +752,7 @@ export function ArtifactCommentsReadOnlyList({ className, comments, groups, onCl
 			<p className="truncate border-l-2 border-border pl-2 text-caption text-muted-foreground">{group.anchor.excerpt}</p>
 			<div className="flex flex-col gap-3">
 				{group.threads.map((thread) => (
-					<ThreadView comments={comments} key={thread.id} readOnly thread={thread} version={version} viewer={viewer} />
+					<ThreadView comments={comments} key={thread.id} readOnly={!interactive} sendTarget={sendTarget} thread={thread} version={version} viewer={viewer} />
 				))}
 			</div>
 		</section>

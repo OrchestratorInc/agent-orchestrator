@@ -190,6 +190,7 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 			mode === "serve" ? "ws://localhost:*" : "",
 			...POSTHOG_ORIGINS,
 			...CLOUD_CP_WS_ORIGINS,
+			...SHARE_CONTENT_ORIGINS,
 		]
 			.filter(Boolean)
 			.join(" "),

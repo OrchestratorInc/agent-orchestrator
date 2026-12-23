@@ -95,13 +95,15 @@ export function isSharedLinkUnavailable(error: unknown): boolean {
 
 /** A shared link's row; see ArtifactRow.shared. */
 export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
-	const name = item.name;
-	const kind: ArtifactKind = /^text\/html\b/i.test(item.contentType) || /\.html?$/i.test(name)
+	const rawName = item.name;
+	const isCanvas = rawName.trim().toLowerCase() === "canvas.json";
+	const name = isCanvas ? "Canvas" : rawName;
+	const kind: ArtifactKind = /^text\/html\b/i.test(item.contentType) || /\.html?$/i.test(rawName)
 		? "html"
-		: /^text\/markdown\b/i.test(item.contentType) || /\.(md|markdown)$/i.test(name) ? "markdown" : "file";
+		: /^text\/markdown\b/i.test(item.contentType) || /\.(md|markdown)$/i.test(rawName) ? "markdown" : "file";
 	return {
 		id: `shared:${item.linkId}`,
-		path: name,
+		path: rawName,
 		name,
 		kind,
 		updatedAt: item.updatedAt,

@@ -111,6 +111,17 @@ describe("anchor kinds on the wire", () => {
 		expect(videoCommentAnchor(-5).time).toBe(0);
 		expect(videoCommentAnchor(5)).not.toHaveProperty("region");
 	});
+
+	it("scopes canvas frame image anchor keys by textHash without changing regular image anchors", () => {
+		const region = { x: 0.25, y: 0.5, w: 0.2, h: 0.1 };
+		const regularImage = imageCommentAnchor(region);
+		expect(artifactCommentAnchorKey(regularImage)).toBe("image:0.25,0.5,0.2,0.1");
+		const frameA: ArtifactCommentAnchor = { kind: "image", path: "body>section:1", tag: "section", textHash: "aaaaaaaaaaaaaaaa", excerpt: "Hero", region };
+		const frameB: ArtifactCommentAnchor = { kind: "image", path: "body>section:2", tag: "section", textHash: "bbbbbbbbbbbbbbbb", excerpt: "Pricing", region };
+		expect(artifactCommentAnchorKey(frameA)).toBe("image:aaaaaaaaaaaaaaaa:0.25,0.5,0.2,0.1");
+		expect(artifactCommentAnchorKey(frameB)).toBe("image:bbbbbbbbbbbbbbbb:0.25,0.5,0.2,0.1");
+		expect(artifactCommentAnchorKey(frameA)).not.toBe(artifactCommentAnchorKey(frameB));
+	});
 });
 
 describe("picking on a picture", () => {

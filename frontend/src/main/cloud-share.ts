@@ -1025,7 +1025,7 @@ export interface ShareUploadInput extends ShareAccessInput {
 	 * pageFileBatches), they are attached in batches, any number of them, and
 	 * an update keeps those its link already serves unchanged.
 	 */
-	page?: { files: PageFileSnapshot[]; entryPath?: string; batches?: boolean };
+	page?: { files: PageFileSnapshot[]; entryPath?: string; batches?: boolean; requireFiles?: boolean };
 }
 
 /** One file a page uses, as it was copied, and where its link serves it. */
@@ -1400,6 +1400,9 @@ async function uploadShareOnce(
 			await attachPageFiles(api, baseUrl, start.uploadToken, uploaded.tokens, signal);
 		} else if (input.page) {
 			uploaded = await uploadPageFiles(api, baseUrl, start.uploadToken, input.page.files, budget, onSent, signal);
+			if (uploaded === null && input.page.requireFiles) {
+				throw new CloudShareError("upload_failed", "Orchestrator Cloud does not support canvas frame uploads.");
+			}
 		}
 		const fileTokens = uploaded?.tokens ?? null;
 		const parts = await putSnapshotParts(api, baseUrl, start, snapshot, budget, onSent, signal);

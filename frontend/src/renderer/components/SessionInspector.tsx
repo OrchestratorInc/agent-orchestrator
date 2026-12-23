@@ -1112,7 +1112,7 @@ export const SessionInspector = memo(function SessionInspector({
 						<SessionArtifactsView active={dockedSet.has("artifacts") ? prTabState.active === panelTabId("artifacts") : isInspectorVisible && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
 					) : undefined,
 		canvas: session && canvasAvailable ? (
-						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} projectId={session.workspaceId || STANDALONE_WORKSPACE_ID} session={session} sessionId={session.id} />
 					) : undefined,
 		computerUse: computerUseSessionId && hasComputerUse ? (
 						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
