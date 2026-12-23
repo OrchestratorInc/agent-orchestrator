@@ -858,6 +858,8 @@ export interface CloudCpClient {
 	listSessionParticipants(orgId: string, sessionIds: readonly string[], options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSharedSessionParticipants[] }>;
 	/** Shares the holder's draft and caret live with the session; counts as a keystroke. */
 	publishComposerDraft(orgId: string, sessionId: string, epoch: number, text: string, cursor: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
+	/** Stops one task of the session's `backgroundTasks`; 409 when it already ended or cannot be stopped. */
+	stopBackgroundTask(orgId: string, sessionId: string, taskId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	createShareLink(orgId: string, projectId: string, body: CloudCpCreateShareLinkRequest, options?: CloudCpRequestOptions): Promise<{ link: CloudCpShareLink }>;
 	listShareLinks(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ links: CloudCpShareLink[] }>;
 	/**
@@ -1934,6 +1936,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal: o?.signal }),
 		publishComposerDraft: (orgId, sessionId, epoch, text, cursor, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/draft`, { body: { epoch, text, cursor }, signal: o?.signal }),
+		stopBackgroundTask: (orgId, sessionId, taskId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/background-tasks/${seg(taskId)}/stop`, { signal: o?.signal }),
 		createShareLink: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares`, { body, signal: o?.signal }),
 		listShareLinks: (orgId, projectId, o) =>

@@ -7144,6 +7144,41 @@ paths:
                 $ref: "#/components/schemas/ComposerLeaseAnswer"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/background-tasks/{taskId}/stop:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: taskId
+        in: path
+        required: true
+        description: The id of a task in SessionLiveState.backgroundTasks.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+    post:
+      operationId: sessionStopBackgroundTask
+      tags: [Sessions]
+      description: >-
+        Stop one background task the session's agent left running. Allowed to
+        whoever may stop the session's turn; anyone else gets 403. It never
+        wakes a paused session: a task that already ended, that the agent
+        cannot stop, or whose session has no running worker answers 409
+        BACKGROUND_TASK_NOT_STOPPABLE. The stopped task leaves
+        SessionLiveState.backgroundTasks on the live stream.
+      responses:
+        "200":
+          description: The agent stopped the task.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-settings:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -22835,6 +22870,44 @@ components:
             $ref: "#/components/schemas/SessionViewer"
         composer:
           $ref: "#/components/schemas/ComposerLeaseState"
+        backgroundTasks:
+          type: array
+          description: >-
+            Work the session's agent left running in the background, plus tasks
+            that failed moments ago, oldest first. Absent while there is none,
+            while the session is paused, and from a control plane or worker
+            that does not report it.
+          items:
+            $ref: "#/components/schemas/SessionBackgroundTask"
+    SessionBackgroundTask:
+      type: object
+      additionalProperties: false
+      description: One background task of a session's agent.
+      required: [id, kind, description, state, stoppable]
+      properties:
+        id:
+          type: string
+        runId:
+          type: string
+          description: Tells apart two runs under the same task id, when the agent reports it.
+        kind:
+          type: string
+          enum: [shell, agent, other]
+        description:
+          type: string
+          description: One line, at most 240 characters, with obvious credentials redacted before it left the sandbox.
+        state:
+          type: string
+          enum: [running, paused, completed, failed, stopped]
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        stoppable:
+          type: boolean
+          description: Whether the person reading this stream may stop the task now (sessionStopBackgroundTask).
     MergeRequest:
       type: object
       additionalProperties: false
