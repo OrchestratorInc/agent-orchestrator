@@ -118,6 +118,9 @@ type Deps struct {
 	Projects   Projects
 	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
+
+	OpenCodeDefaultModel func(stdctx.Context, domain.ProjectID) string
+
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
 	// RunLifecycle sets the review runs' time limits; zero fields take
@@ -145,6 +148,8 @@ type Engine struct {
 	launcher   Launcher
 	clock      func() time.Time
 	newID      func() string
+
+	openCodeDefaultModel func(stdctx.Context, domain.ProjectID) string
 
 	chatRecoveryDone <-chan struct{}
 
@@ -180,6 +185,8 @@ func New(d Deps) *Engine {
 		clock:        clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
+
+		openCodeDefaultModel: d.OpenCodeDefaultModel,
 
 		chatRecoveryDone: d.ChatRecoveryDone,
 		runs:             newRunLifecycleState(d.RunLifecycle, clock(), d.AwaitBootPass),
@@ -458,6 +465,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	} else if !overrideConfig.IsZero() {
 		config = mergeReviewerAgentConfig(config, overrideConfig)
 		hasConfigOverride = config != resolvedConfig
+	}
+	if harness == domain.ReviewerOpenCodeV2 && config.Model == "" && !config.DefaultModel && config.Mode == "" && e.openCodeDefaultModel != nil {
+		config.Model = e.openCodeDefaultModel(ctx, worker.ProjectID)
 	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
@@ -2286,8 +2296,9 @@ func (e *Engine) reviewerSelection(
 var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
-	if override.Model != "" {
+	if override.Model != "" || override.DefaultModel {
 		base.Model = override.Model
+		base.DefaultModel = override.DefaultModel
 	}
 	if override.Effort != "" {
 		base.Effort = override.Effort

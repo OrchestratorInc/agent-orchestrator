@@ -2304,6 +2304,48 @@ func TestReviewerSelectionMergesSessionConfigWithProjectReviewerConfig(t *testin
 	}
 }
 
+func TestTriggerRunsTheCatalogDefaultForAnUnconfiguredOpenCodeReviewer(t *testing.T) {
+	const catalogModel = "opencode-go/deepseek-v4.1-flash"
+	emptyReviewer := domain.ReviewerConfig{Harness: domain.ReviewerOpenCodeV2}
+	pinnedReviewer := domain.ReviewerConfig{
+		Harness: domain.ReviewerOpenCodeV2, AgentConfig: domain.AgentConfig{Model: "project/model"},
+	}
+	cases := []struct {
+		name    string
+		project domain.ReviewerConfig
+		saved   domain.AgentConfig
+		request domain.AgentConfig
+		want    string
+	}{
+		{name: "empty project", project: emptyReviewer, want: catalogModel},
+		{name: "project pin", project: pinnedReviewer, want: "project/model"},
+		{name: "session pin", project: pinnedReviewer, saved: domain.AgentConfig{Model: "session/model"}, want: "session/model"},
+		{name: "request pin", project: pinnedReviewer, request: domain.AgentConfig{Model: "request/model"}, want: "request/model"},
+		{name: "provider default", project: pinnedReviewer, request: domain.AgentConfig{DefaultModel: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerConfig = tc.saved
+			launcher := &fakeLauncher{}
+			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{tc.project}}}
+			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			eng.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return catalogModel }
+			source := domain.ReviewTriggerAuto
+			if !tc.request.IsZero() {
+				source = domain.ReviewTriggerManual
+			}
+			result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Config: tc.request, Source: source})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Created || launcher.gotSpec.AgentConfig.Model != tc.want {
+				t.Fatalf("review created = %v, launch model = %q, want a new review with %q", result.Created, launcher.gotSpec.AgentConfig.Model, tc.want)
+			}
+		})
+	}
+}
+
 func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 	store := &fakeStore{
 		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},

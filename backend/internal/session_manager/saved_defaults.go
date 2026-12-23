@@ -31,7 +31,7 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 	// A spawn that names no agent runs the project role's.
 	harness := effectiveHarness(cfg.Harness, cfg.Kind, project)
 	if !ok || harness == "" || cfg.AgentConfigResolved || cfg.Fork != nil || cfg.Transfer != nil ||
-		strings.TrimSpace(cfg.AgentConfig.Model) != "" || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
+		strings.TrimSpace(cfg.AgentConfig.Model) != "" || cfg.AgentConfig.DefaultModel || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
 		return cfg
 	}
 	base := effectiveAgentConfig(harness, cfg.Kind, project)
@@ -61,6 +61,45 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 		cfg.EffortFromSettings = true
 	}
 	return cfg
+}
+
+func (m *Manager) withCatalogDefaultModel(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) ports.SpawnConfig {
+	if cfg.AgentConfigResolved || cfg.Fork != nil || cfg.Transfer != nil ||
+		strings.TrimSpace(cfg.AgentConfig.Model) != "" || cfg.AgentConfig.DefaultModel || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
+		return cfg
+	}
+	harness := effectiveHarness(cfg.Harness, cfg.Kind, project)
+	if harness != domain.HarnessOpenCodeV2 {
+		return cfg
+	}
+	base := effectiveAgentConfig(harness, cfg.Kind, project)
+	if base.Model != "" || base.DefaultModel || base.Mode != "" {
+		return cfg
+	}
+	cfg.AgentConfig.Model = m.OpenCodeDefaultModel(ctx, cfg.ProjectID)
+	return cfg
+}
+
+func (m *Manager) OpenCodeDefaultModel(ctx context.Context, projectID domain.ProjectID) string {
+	if m.modelCatalog == nil {
+		return ""
+	}
+	harness := domain.HarnessOpenCodeV2
+	catalog, err := m.modelCatalog.Models(ctx, string(harness), string(projectID), false)
+	if err != nil {
+		return ""
+	}
+	var disabled []string
+	if reader, ok := m.defaults.(SavedModelDefaults); ok {
+		disabled = reader.HarnessDefault(ctx, harness).DisabledModels
+	}
+	for _, item := range catalog.Models {
+		id := strings.TrimSpace(item.ID)
+		if item.IsDefault && id != "" && item.UnavailableReason == "" && !containsString(disabled, id) {
+			return id
+		}
+	}
+	return ""
 }
 
 // savedDefaultModelAvailable reports whether a saved default model may be
