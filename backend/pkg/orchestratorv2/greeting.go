@@ -57,7 +57,8 @@ func Greeting(in GreetingInput) string {
 	} else {
 		b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
 	}
-	b.WriteString("5. If you have no question tool, end with the options as a short numbered list instead.\n\n")
+	b.WriteString("5. If you have no question tool, or it is unavailable or fails, end your message with the options as a short numbered list instead. " +
+		"Never ask the user to pick, or say you are waiting for their pick, unless the options are shown in your question or your list.\n\n")
 	b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files until the user answers.")
 	return b.String()
 }

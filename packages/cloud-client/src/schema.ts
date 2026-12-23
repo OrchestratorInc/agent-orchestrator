@@ -639,7 +639,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Returns every comment thread on one version of a share link, with its comments oldest first, for a signed-in person who can open the link: its owner, anyone for a public link, or, for a private link, someone it is shared with by verified email, team or workspace. Any other link, private or not there at all, returns 404, the same as viewArtifactShare, and access is checked before anything else, so someone who loses access gets 404 on their next poll. version defaults to the link's current version; an older version is readable, and a version the link never had returns 409 artifact_share_version_unknown. The response carries an ETag of "r<revision>-v<version>", where version is the version read: revision goes up on every comment write on the link (new thread, reply, edit, delete, resolve, reopen, sent to agent), and when the account of someone who commented on the link or resolved one of its threads is deleted, so a 304 never keeps a deleted person's ID or name. A display-name change does not change it: the new name shows from the link's next comment write. Send it back in If-None-Match and an unchanged list answers 304 with no body. Without the version parameter the version read is the current one, so a republish with different bytes changes the ETag and the next poll gets 200 with the new version. With version pinned, the ETag names only that version: a 304 means its threads are unchanged, and says nothing about currentVersion, which a client learns only from a 200 (or from an unpinned read). Clients poll this at most every 30 seconds while the comments panel is open. Authors are named by display name only, never email. */
+        /** @description Returns every comment thread on one version of a share link, with its comments oldest first, for a signed-in person who can open the link: its owner, anyone for a public link, or, for a private link, someone it is shared with by verified email, team or workspace. Any other link, private or not there at all, returns 404, the same as viewArtifactShare, and access is checked before anything else, so someone who loses access gets 404 on their next poll. version defaults to the link's current version; an older version is readable, and a version the link never had returns 409 artifact_share_version_unknown. The response carries an ETag of "r<revision>-v<version>", where version is the version read: revision goes up on every comment write on the link (new thread, reply, edit, delete, resolve, reopen, sent to agent), and when the account of someone who commented on the link or resolved one of its threads is deleted, so a 304 never keeps a deleted person's ID or name. A display-name change does not change it: the new name shows from the link's next comment write. Send it back in If-None-Match and an unchanged list answers 304 with no body. Without the version parameter the version read is the current one, so a republish with different bytes changes the ETag and the next poll gets 200 with the new version. With version pinned, the ETag names only that version: a 304 means its threads are unchanged, and says nothing about currentVersion, which a client learns only from a 200 (or from an unpinned read). Clients poll this at most every 30 seconds while the comments panel is open. Authors are named by display name only, never email. versions=all reads the threads of every version of the link together, oldest first, each with its own version; the response's version is then the current one, and its ETag is "r<revision>-v<version>-all". A control plane from before versions=all ignores it and answers the current version alone. */
         get: operations["listArtifactShareComments"];
         put?: never;
         post?: never;
@@ -10199,6 +10199,8 @@ export interface components {
             textHash: string;
             /** @description Up to 120 characters of the element's text, kept for the agent message and diagnostics. Never shown in the comments UI. */
             excerpt: string;
+            /** @description The exact text the thread was started on, when a reader selected text rather than a whole element: a viewer finds it again in the page and highlights it. Element anchors only. Not only whitespace, and no NUL. A control plane from before quote drops it. */
+            quote?: string;
             /**
              * @description What the thread is on. Absent means element: an element of an HTML or rendered Markdown page, picked by the comment bridge. lines: a line or range of lines of a text page (rows of a table page); path, tag, textHash and excerpt describe the first line and lines holds the range. image: a point or rectangle of an image (region). video: a moment of a video (time), optionally a point or rectangle of that frame (region). For image and video the path is body>img:1 or body>video:1, the tag img or video, the textHash that of empty text (e3b0c44298fc1c14) and the excerpt empty. Clients skip threads whose kind they don't know. lines only with kind lines; region only with image (required) or video (optional); time only with video (required).
              * @enum {string}
@@ -11887,6 +11889,8 @@ export interface components {
                 };
                 /** @description With mode url, the https URL to open. */
                 url?: string;
+                /** @description The agent asked without waiting (a Codex async question): its turn ends, the question stays open, and an accepted answer is sent as the person's next message. */
+                async?: boolean;
             };
             /** Format: date-time */
             createdAt: string;
@@ -13955,6 +13959,8 @@ export interface operations {
             query?: {
                 /** @description The link version to read; defaults to the current one. */
                 version?: number;
+                /** @description all for the threads of every version. Not with version: both together, or any other value, is 400. */
+                versions?: "all";
             };
             header?: {
                 /** @description The ETag of the copy the client already has. */
@@ -13968,10 +13974,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every thread on the version read, with its comments, and the link's currentVersion as of this response. */
+            /** @description Every thread on the version read (or on every version, with versions=all), with its comments, and the link's currentVersion as of this response. */
             200: {
                 headers: {
-                    /** @description "r<revision>-v<version>", quoted; version is the version read, not necessarily the current one. */
+                    /** @description "r<revision>-v<version>", quoted; version is the version read, not necessarily the current one. With versions=all, "r<revision>-v<version>-all", version the current one. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
