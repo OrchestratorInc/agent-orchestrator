@@ -12,20 +12,22 @@ import (
 //
 // Registration is the whole capability gate — a harness with no driver here cannot
 // run chat mode — so the shipped set is a release decision, not an implementation
-// detail. Every user-selectable harness except Autohand has a Chat driver: Codex uses its
+// detail. Every user-selectable harness except Autohand and ZCode has a Chat driver: Codex uses its
 // native app-server; Unreal Agent is embedded behind the persistent host; every
 // harness with a first-party ACP server uses the reusable ACP transport; and the
 // headless one-shot CLIs (Aider, Amp, Crush, Continue, memcode, Codewhale,
 // Mastra Code, Tau) run behind AO's own ACP bridge. Autohand stays TUI-only
 // until its sign-in check stops counting provider API keys its ACP adapter
-// refuses (see docs/harnesses/acp-bindings.md).
+// refuses (see docs/harnesses/acp-bindings.md), and ZCode is TUI-only by design:
+// its CLI has no structured session protocol AO can drive yet (see
+// docs/harnesses/zcode.md).
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
 
 	for _, harness := range domain.AllHarnesses {
-		if harness == domain.HarnessAutohand {
+		if harness == domain.HarnessAutohand || harness == domain.HarnessZCode {
 			if r.SupportsChat(harness) {
-				t.Errorf("%s has a chat driver; its binding is deferred", harness)
+				t.Errorf("%s has a chat driver; it is TUI-only", harness)
 			}
 			continue
 		}
