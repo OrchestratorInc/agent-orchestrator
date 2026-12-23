@@ -324,6 +324,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
 		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string }) =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
+		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
+		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, resourceForbidden: true }),
 		/** Starts the orchestrator in Chat, or switches it there; asked again until it is ready. */
 		ensureChatOrchestrator: (orgId: string, projectId: string, input: { harness?: string } = {}) =>
 			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: input }),

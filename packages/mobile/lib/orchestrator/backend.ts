@@ -8,10 +8,11 @@ import { defaultCloudAgent } from "../cloud/agents";
 import { useCloud } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
 import { CloudError } from "../cloud/errors";
-import { cloudProjectInfo } from "../cloud/mapping";
+import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
 import type { CloudProject, CloudProviderConnection } from "../cloud/types";
 import type { ServerConfig } from "../config";
 import { parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
+import { parseOrchestratorIdentity } from "./identity";
 
 /** The offering feature a control plane that makes orchestrators sends. */
 export const CLOUD_ORCHESTRATORS_FEATURE = "orchestrators";
@@ -68,7 +69,17 @@ export type CloudOrchestratorDeps = {
 /** A create whose answer was lost keeps its key, so asking again makes nothing twice. */
 const createKeys = new Map<string, string>();
 
+/** Orchestrators being opened that are known to run V2, until their chat answers. */
+const openingInV2 = new Set<string>();
+
 export function cloudOrchestrators({ client, orgId, connections, features, onProject }: CloudOrchestratorDeps): OrchestratorBackend {
+	/** Cloud runs every project as V1 until its creator chooses V2, one made as an orchestrator too. */
+	const switchToV2 = async (projectId: string) => {
+		if (openingInV2.has(projectId)) return;
+		const { project } = await client.getProject(orgId, projectId);
+		if (staysV1(project)) onProject((await client.setOrchestratorMode(orgId, projectId, "v2")).project);
+		openingInV2.add(projectId);
+	};
 	return {
 		cloud: true,
 		create: async ({ name, color, objective, objectiveTemplate }) => {
@@ -85,12 +96,15 @@ export function cloudOrchestrators({ client, orgId, connections, features, onPro
 			return project.id;
 		},
 		refused: (cause) => cause instanceof CloudError && wasRefused(cause.status),
-		listProjects: async () => (await collectPages((cursor) => client.listProjects(orgId, { cursor, standaloneAgents: "exclude" }))).map((project) => ({ ...cloudProjectInfo(project), ...(project.privateOrchestrator ? { rootManaged: true } : {}) })),
+		listProjects: async () => (await collectPages((cursor) => client.listProjects(orgId, { cursor, standaloneAgents: "exclude" }))).map((project) => ({ ...cloudProjectInfo(project), ...(project.privateOrchestrator ? { rootManaged: true, identity: parseOrchestratorIdentity(project.identity) } : {}) })),
 		saveIdentity: async (projectId, body) => onProject((await client.setOrchestratorIdentity(orgId, projectId, body)).project),
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.
 			const harness = defaultCloudAgent(connections);
-			return parseEnsureChat(await client.ensureChatOrchestrator(orgId, projectId, harness ? { harness } : {}));
+			await switchToV2(projectId);
+			const answer = parseEnsureChat(await client.ensureChatOrchestrator(orgId, projectId, harness ? { harness } : {}));
+			if (answer.state === "ready" || answer.state === "failed") openingInV2.delete(projectId);
+			return answer;
 		},
 		listRepos: async (projectId) => (await client.listProjectRepositories(orgId, projectId)).repositories.map(({ name, url, githubRepositoryId, fullName }) => ({
 			name, fixed: false, detail: fullName || url.replace(/^https:\/\/github\.com\//i, ""), ...(githubRepositoryId ? { source: githubRepositoryId } : {}),

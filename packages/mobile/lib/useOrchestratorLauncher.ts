@@ -154,7 +154,13 @@ export function useOrchestratorLauncher() {
 	/** Opens a running orchestrator, or starts or resumes one that is not. */
 	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = rowHostId(row, currentHostId);
-		const v2 = modeOf(hostId) === "v2" && Boolean(row.project.identity) && !row.project.identity?.chatUnsupported;
+		const shownV2 = modeOf(hostId) === "v2";
+		if (shownV2 && row.project.opensInV2) {
+			haptics.tap();
+			void runEnsureChat(row, hostId);
+			return;
+		}
+		const v2 = shownV2 && Boolean(row.project.identity) && !row.project.identity?.chatUnsupported;
 		// A Cloud one whose sandbox sleeps opens too: its screen wakes it.
 		const opens = row.action === "open" || (v2 && isCloudHost(hostId));
 		if (opens && row.link?.id && (!v2 || row.link.mode === "chat")) {

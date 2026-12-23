@@ -100,6 +100,11 @@ export function cloudOrchestratorIdentity(project: CloudProject): OrchestratorId
 	return project.orchestratorMode === "v2" ? parseOrchestratorIdentity(project.identity) : undefined;
 }
 
+/** The caller's own orchestrator that Cloud still runs as V1: opening it in V2 switches it. */
+export function staysV1(project: CloudProject): boolean {
+	return Boolean(project.privateOrchestrator) && project.orchestratorMode === "v1";
+}
+
 /** A cloud orchestrator as the Projects tab's orchestrator link. */
 export function cloudOrchestratorLink(session: CloudSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
@@ -123,6 +128,7 @@ export function cloudProjectInfo(project: CloudProject): ProjectInfo {
 	const identity = cloudOrchestratorIdentity(project);
 	return {
 		...(identity ? { identity } : {}),
+		...(staysV1(project) ? { opensInV2: true } : {}),
 		id: project.id,
 		name: project.displayName,
 		kind: project.standalone || !project.repositoryUrl ? "scratch" : "single_repo",

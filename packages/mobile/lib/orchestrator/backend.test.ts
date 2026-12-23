@@ -6,7 +6,7 @@ vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: vi.fn() }));
 vi.mock("../cloud/agents", () => ({ defaultCloudAgent: () => "claude-code" }));
 vi.mock("../cloud/client", () => ({ collectPages: vi.fn() }));
-vi.mock("../cloud/mapping", () => ({ cloudProjectInfo: (project: unknown) => project }));
+vi.mock("../cloud/mapping", async (original) => ({ ...(await original<typeof import("../cloud/mapping")>()), cloudProjectInfo: (project: unknown) => project }));
 
 import { canManageCloudOrchestrator, cloudOrchestrators, sameTimeZone } from "./backend";
 
@@ -23,6 +23,28 @@ describe("Cloud orchestrators", () => {
 		const keys = createOrchestrator.mock.calls.map((call) => call[2]);
 		expect(keys[1]).toBe(keys[0]);
 		expect(keys[2]).not.toBe(keys[0]);
+	});
+
+	it("moves the caller's own orchestrator to V2 before its chat starts, once while it starts, and again if it went back", async () => {
+		const project = { id: "p1", privateOrchestrator: true, orchestratorMode: "v1" };
+		const getProject = vi.fn(async () => ({ project: { ...project } }));
+		const setOrchestratorMode = vi.fn(async (_org: string, _id: string, mode: string) => { project.orchestratorMode = mode; return { project: { ...project } }; });
+		const startedAs: string[] = [];
+		const ensureChatOrchestrator = vi.fn(async () => { startedAs.push(project.orchestratorMode); return { state: startedAs.length % 2 ? "switching" : "ready", session: { id: "s1" } }; });
+		const backend = backendWith({ getProject, setOrchestratorMode, ensureChatOrchestrator });
+		await backend.ensureChat("p1");
+		await backend.ensureChat("p1");
+		expect(setOrchestratorMode).toHaveBeenCalledTimes(1);
+		expect(getProject).toHaveBeenCalledTimes(1);
+		project.orchestratorMode = "v1";
+		await backend.ensureChat("p1");
+		expect(startedAs).toEqual(["v2", "v2", "v2"]);
+	});
+
+	it("leaves a shared project's mode to its creator", async () => {
+		const setOrchestratorMode = vi.fn();
+		await backendWith({ getProject: async () => ({ project: { id: "p2", orchestratorMode: "v1" } }), setOrchestratorMode, ensureChatOrchestrator: async () => ({ state: "ready", session: { id: "s2" } }) }).ensureChat("p2");
+		expect(setOrchestratorMode).not.toHaveBeenCalled();
 	});
 
 	it("names the objective's template only to a control plane that knows it", async () => {
