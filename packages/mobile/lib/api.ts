@@ -2284,7 +2284,7 @@ export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrc
 		}),
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };
-	if (typeof data.project?.id !== "string") throw new Error("The machine didn't say which orchestrator it made.");
+	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");
 	return data.project.id;
 }
 

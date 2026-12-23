@@ -2,6 +2,8 @@
 // (starting it, or switching a Terminal UI one over) and the phone waits.
 // The desktop asks again every second until the answer is "ready".
 
+import { AoError } from "../../../shared/telemetry/ao-error";
+
 export type EnsureChatAnswer = {
 	state: "ready" | "switching" | "waiting" | "failed";
 	sessionId?: string;
@@ -54,8 +56,8 @@ export async function waitForOrchestratorChat(
 	for (;;) {
 		const step = ensureChatStep(await ask());
 		if (step.kind === "open" || step.kind === "project") return step;
-		if (step.kind === "fail") throw new Error(step.message);
-		if (now() > giveUpAt) throw new Error("The orchestrator is taking a while to open in Chat. Try again in a moment.");
+		if (step.kind === "fail") throw new AoError("ORCHESTRATOR_CHAT_OPEN_FAILED", step.message);
+		if (now() > giveUpAt) throw new AoError("ORCHESTRATOR_CHAT_OPEN_TIMEOUT", "The orchestrator is taking a while to open in Chat. Try again in a moment.");
 		await sleep(pollMs);
 	}
 }
