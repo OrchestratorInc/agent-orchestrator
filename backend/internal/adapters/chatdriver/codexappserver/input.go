@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -202,6 +203,9 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		return err
 	}
 	requestID = c.nativeID(requestID)
+	if asked, err := c.resolveAsyncQuestion(requestID, response); asked {
+		return err
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -311,4 +315,129 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 		}
 	}
 	return reply, nil
+}
+
+type asyncQuestion struct {
+	parked *parkedInput
+	answer []byte
+}
+
+// parkAsyncQuestion turns a question Codex asked without waiting (an agent
+// message carrying questions) into the same form a request_user_input asks. Its
+// turn ends at once, so the question belongs to the session, not the turn.
+func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports.ChatEvent, bool) {
+	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
+		return ports.ChatEvent{}, false
+	}
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Questions []struct {
+				Title   string   `json:"title"`
+				Options []string `json:"options"`
+			} `json:"questions"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(n.Params, &p); err != nil || p.Item.Type != string(itemAgentMessage) || p.Item.ID == "" || len(p.Item.Questions) == 0 {
+		return ports.ChatEvent{}, false
+	}
+	params := codexproto.ToolRequestUserInputParams{ThreadID: cmp.Or(p.ThreadID, c.threadID), TurnID: cmp.Or(p.TurnID, p.Item.ID), ItemID: p.Item.ID}
+	for index, question := range p.Item.Questions {
+		asked := codexproto.ToolRequestUserInputQuestion{ID: fmt.Sprintf("question_%d", index+1), Question: question.Title}
+		for _, option := range question.Options {
+			asked.Options = append(asked.Options, codexproto.ToolRequestUserInputOption{Label: option})
+		}
+		if len(asked.Options) > 0 {
+			other := true
+			asked.IsOther = &other
+		}
+		params.Questions = append(params.Questions, asked)
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return ports.ChatEvent{}, false
+	}
+	parked, input, err := parseUserInput(raw)
+	if err != nil {
+		c.log.Warn("showing an unsupported Codex question as text", "item_id", p.Item.ID, "error", err)
+		return ports.ChatEvent{}, false
+	}
+	c.mu.Lock()
+	if c.asyncQuestions == nil {
+		c.asyncQuestions = make(map[string]*asyncQuestion)
+	}
+	c.asyncQuestions[p.Item.ID] = &asyncQuestion{parked: parked}
+	c.mu.Unlock()
+	return ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, RequestID: p.Item.ID, ProviderItemID: p.Item.ID,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
+		Summary: input.Message, Input: &input,
+	}, true
+}
+
+// resolveAsyncQuestion answers a question whose turn already ended: an accepted
+// answer reaches the agent as the next user message, sent by the caller.
+func (c *conversation) resolveAsyncQuestion(requestID string, response ports.ChatInputResponse) (bool, error) {
+	c.mu.Lock()
+	question := c.asyncQuestions[requestID]
+	if question == nil {
+		c.mu.Unlock()
+		return false, nil
+	}
+	reply, err := question.parked.reply(response)
+	if err != nil {
+		c.mu.Unlock()
+		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
+	}
+	if response.Action != ports.ChatInputActionAccept {
+		delete(c.asyncQuestions, requestID)
+		c.mu.Unlock()
+		detail, _ := json.Marshal(map[string]any{"action": response.Action})
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventInputResolved, RequestID: requestID, ProviderItemID: requestID,
+			ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
+		})
+		return true, nil
+	}
+	question.answer, _ = json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	c.mu.Unlock()
+	return true, &ports.ChatInputAnswerMessage{Text: asyncAnswerText(question.parked.params.Questions, reply)}
+}
+
+func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
+	lines := make([]string, 0, len(questions))
+	for _, question := range questions {
+		answers := reply.Answers[question.ID].Answers
+		for index, answer := range answers {
+			answers[index] = strings.TrimPrefix(answer, "user_note: ")
+		}
+		answer := strings.Join(answers, "; ")
+		if len(questions) == 1 {
+			return answer
+		}
+		lines = append(lines, question.Question+" "+answer)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// closeAsyncQuestions settles the questions open when a new turn starts: the
+// one it answers with its answer, and any other as no longer answerable.
+func (c *conversation) closeAsyncQuestions() {
+	c.mu.Lock()
+	questions := c.asyncQuestions
+	c.asyncQuestions = nil
+	c.mu.Unlock()
+	for id, question := range questions {
+		detail := question.answer
+		if detail == nil {
+			detail = []byte(`{"action":"cancel"}`)
+		}
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventInputResolved, RequestID: id, ProviderItemID: id,
+			ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
+		})
+	}
 }

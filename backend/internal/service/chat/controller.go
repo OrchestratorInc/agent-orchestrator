@@ -3488,6 +3488,10 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	err := responder.ResolveInput(ctx, requestID, response)
+	var asMessage *ports.ChatInputAnswerMessage
+	if errors.As(err, &asMessage) {
+		return err
+	}
 	committed := errors.Is(err, ports.ErrChatReplyUndelivered) || errors.Is(err, ports.ErrChatReplyUnconfirmed)
 	if err != nil && !committed {
 		return errors.Errorf("resolve input %s: %w", requestID, err)

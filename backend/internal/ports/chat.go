@@ -1157,6 +1157,22 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ChatInputAnswerMessage is what ResolveInput returns for a question the agent
+// asked without waiting: its turn has ended, so the caller sends Text to the
+// agent as the next user message. The question settles once that turn starts.
+type ChatInputAnswerMessage struct {
+	Text string
+}
+
+func (m *ChatInputAnswerMessage) Error() string {
+	return "the answer goes to the agent as the next message"
+}
+
+// UserMessage is the answer as the user's next message, once per question.
+func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
+	return ChatUserMessage{Text: m.Text, Origin: domain.MessageOriginHuman, ClientMessageID: "input-answer:" + requestID}
+}
+
 // ErrChatReplyUndelivered means the answer was committed locally but the
 // provider transport refused the write. The saved answer must still be kept in
 // history, and the caller is told the delivery failed.

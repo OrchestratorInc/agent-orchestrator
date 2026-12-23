@@ -99,6 +99,7 @@ type conversation struct {
 	mu             sync.Mutex
 	pending        map[string]*parkedRequest
 	pendingInputs  map[string]*parkedInput
+	asyncQuestions map[string]*asyncQuestion
 	activeChildren map[string]bool
 	closed         bool
 	// backgroundStopping holds the terminals AO asked the app-server to
@@ -325,7 +326,11 @@ func (c *conversation) pump() {
 		// as an absolute instant and has to become a remaining duration, and a
 		// normalizer that reads the clock itself cannot be tested deterministically.
 		refusedAt, refusal := turnCompletedAt(n)
-		for _, ev := range normalizeNotification(n, now) {
+		events := normalizeNotification(n, now)
+		if asked, ok := c.parkAsyncQuestion(n, scope.ThreadID); ok {
+			events = []ports.ChatEvent{asked}
+		}
+		for _, ev := range events {
 			if refusal && ev.Err != nil {
 				// A model this account cannot use: refuse the next session on it
 				// before it starts (#4518), dated by the provider so a turn
@@ -647,6 +652,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
 	c.recordTurnReply(resp.Turn.ID)
+	c.closeAsyncQuestions()
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
 }
 
