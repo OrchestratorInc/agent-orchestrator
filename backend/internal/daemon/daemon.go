@@ -212,7 +212,10 @@ func Run(buildVersion string) (retErr error) {
 		lifecycle.Record("daemon_exit", fields)
 	}()
 
-	log, openLogFile := newDaemonLogger()
+	log, openLogFile, closeLogFile := newDaemonLogger()
+	// Registered before the other defers, so it runs after them and the log file
+	// stays open for their last lines.
+	defer func() { _ = closeLogFile() }()
 	var browserRuntimeToken string
 	if os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
 		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
@@ -1824,8 +1827,9 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
-func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
+// holds the data-dir lock (see deferredLogFile). The third result releases the
+// file. It is safe to call more than once.
+func newDaemonLogger() (*slog.Logger, func(dataDir string), func() error) {
 	file := &deferredLogFile{}
 	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	return log, func(dataDir string) {
@@ -1835,7 +1839,7 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 			return
 		}
 		file.attach(rotating)
-	}
+	}, file.Close
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
