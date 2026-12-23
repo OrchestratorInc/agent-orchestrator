@@ -111,7 +111,7 @@ function SessionDeviceContent() {
 		setHeld((current) => withOpenedLease(current, opened));
 		setPollEpoch((epoch) => epoch + 1);
 	};
-	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={onOpened} />;
+	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={onOpened} releases={releases} />;
 	return <DeviceLive
 		key={lease.device.platform}
 		config={config}
@@ -140,10 +140,11 @@ function SessionDeviceContent() {
  * another session holds says so and cannot be taken. A new one can be made too,
  * when the machine can.
  */
-function DevicePicker({ config, sessionID, onOpened }: {
+function DevicePicker({ config, sessionID, onOpened, releases }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	sessionID: string;
 	onOpened: (lease: SessionDeviceLease) => void;
+	releases: ReleaseGuard;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -168,8 +169,9 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	const open = (key: string, device: Parameters<typeof openSessionDevice>[2]) => {
 		setOpening(key);
 		setOpenError(undefined);
+		const stillHeld = releases.heldSince(device.platform);
 		void openSessionDevice(config, sessionID, device)
-			.then((lease) => { if (lease) onOpened(lease); })
+			.then((lease) => { if (lease && stillHeld()) onOpened(lease); })
 			.catch((cause) => setOpenError(userFacingError(cause)))
 			.finally(() => setOpening(undefined));
 	};
