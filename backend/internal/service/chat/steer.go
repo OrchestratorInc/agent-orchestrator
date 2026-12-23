@@ -581,6 +581,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		c.log.Error("failed to record steered batch acceptance", "error", err)
 	}
 	c.reportDispatched(append(queuedClientIDs(batch), msg.ClientMessageID)...)
+	c.cancelUnwaitedAskQuestions(context.WithoutCancel(ctx), msg)
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
 		SourceTurnIDs: queuedBatchIDs(batch),
