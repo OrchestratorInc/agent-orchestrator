@@ -5819,13 +5819,13 @@ describe("agent browser runtime", () => {
 			running(agent);
 			agent.emitConsoleMessage(0, report());
 			await settle();
-			const opening = invoke("browser:openTab", { viewId, url: viewer, show: true });
+			const opening = invoke("browser:openTab", { viewId, url: viewer, show: true, address: "https://example.com/" });
 			await vi.waitFor(() => expect(agent.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining("newtab")));
 			const listed = [{ id: "R1", title: "Starfish", url: "https://en.wikipedia.org/wiki/Starfish" }, { id: "R2", title: "", url: "about:blank" }];
 			agent.emitConsoleMessage(0, report({ tabs: listed }));
 			await opening;
 			expect(await tabs()).toMatchObject([{ id: "t1", active: false }, { id: "a1", active: false }, { id: "a2", active: true }]);
-			await invoke("browser:navigate", { viewId, url: "https://example.com/" });
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			const page = views[2].webContents;
 			const navigated = () => page.executeJavaScript.mock.calls.filter(([script]) => String(script).includes("navigate("));
 			await vi.waitFor(() => expect(page.getURL()).toContain("tab=R2"));

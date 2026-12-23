@@ -1757,8 +1757,15 @@ export function createBrowserViewHost(
       const url = new URL(from.view.webContents.getURL());
       url.searchParams.set("tab", id);
       const asked = page.url ? undefined : session.personAgentPages?.shift();
-      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page).catch(() => undefined);
-      asked?.();
+      if (asked) clearTimeout(asked.timer);
+      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page).then(
+        () => {
+          const opened = [...session.tabs.values()].find((tab) => tab.agentTab === id);
+          if (opened) asked?.resolve(opened);
+          else asked?.reject(cloudTabClosed());
+        },
+        (error) => asked?.reject(error),
+      );
     }
     // A tab without a viewer hears nothing from its page: it goes once no
     // viewer lists the page. Each list is as of its viewer's last report, so
@@ -1781,9 +1788,11 @@ export function createBrowserViewHost(
     );
   };
 
+  const cloudTabClosed = () => browserError("BROWSER_TARGET_UNAVAILABLE", "The Cloud browser's tab closed");
+
   // Rejects when the sandbox's browser did not start: its viewer then has no
   // script, and a tab opened for it goes again.
-  const showAgentBrowser = async (session: BrowserSessionEntry, url: string): Promise<void> => {
+  const showAgentBrowser = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
     const agentTabs = () => [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
     const existing = agentTabs().find((tab) => tab.tabId === session.activeTabId) ?? agentTabs()[0];
     let shown = existing;
@@ -1791,7 +1800,7 @@ export function createBrowserViewHost(
       const viewer = new URL(url);
       if (existing.agentTab) viewer.searchParams.set("tab", existing.agentTab);
       const load = existing.viewer !== undefined || !(await viewerRuns(existing));
-      if (session.tabs.get(existing.tabId) !== existing) return;
+      if (session.tabs.get(existing.tabId) !== existing) throw cloudTabClosed();
       existing.viewer = undefined;
       activateTab(session, existing.tabId);
       if (load) await withBrowserOperation(session, () => navigateEntry(existing, viewer.href));
@@ -1800,32 +1809,31 @@ export function createBrowserViewHost(
       shown = agentTabs()[0];
       await opening;
     }
-    if (!shown || session.tabs.get(shown.tabId) !== shown || (await viewerRuns(shown))) return;
+    const runs = shown !== undefined && (await viewerRuns(shown));
+    if (!shown || session.tabs.get(shown.tabId) !== shown) throw cloudTabClosed();
+    if (runs) return shown;
     if (!existing) await closeAgentTab(session, shown.tabId, false);
     throw browserError("NAVIGATION_FAILED", "The Cloud browser did not start");
   };
 
   // The viewer's own + button is the one way in that every sandbox image has.
-  const openPersonAgentPage = async (session: BrowserSessionEntry, url: string): Promise<void> => {
+  const openPersonAgentPage = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
     const connected = [...session.tabs.values()].filter((tab) => tab.remote?.tabs.length || tab.remote?.closed);
     const via = connected.find((tab) => tab.tabId === session.activeTabId) ?? connected[0];
     if (!via || !(await viewerRuns(via))) return showAgentBrowser(session, url);
     const waiting = (session.personAgentPages ??= []);
-    let asked!: () => void;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const opened = new Promise<void>((resolve, reject) => {
-      asked = resolve;
-      timer = setTimeout(() => reject(browserError("NAVIGATION_FAILED", "The Cloud browser did not open a tab")), 8_000);
-    });
-    waiting.push(asked);
-    try {
+    return new Promise<BrowserEntry>((resolve, reject) => {
+      const asked = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          waiting.splice(waiting.indexOf(asked), 1);
+          reject(browserError("NAVIGATION_FAILED", "The Cloud browser did not open a tab"));
+        }, 8_000),
+      };
+      waiting.push(asked);
       void via.view.webContents.executeJavaScript('document.getElementById("newtab").click()').catch(() => undefined);
-      await opened;
-    } finally {
-      clearTimeout(timer);
-      const index = waiting.indexOf(asked);
-      if (index >= 0) waiting.splice(index, 1);
-    }
+    });
   };
 
   // The one way an agent tab closes, whoever closes it. agent-browser never

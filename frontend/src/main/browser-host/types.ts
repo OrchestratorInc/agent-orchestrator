@@ -183,6 +183,8 @@ export type BrowserOpenTabInput = {
   url?: string;
   preview?: boolean;
   show?: boolean;
+  // With show: loads in the sandbox page that opens, whatever tab is in front by then.
+  address?: string;
 };
 
 export type BrowserShortcutInput = {
@@ -631,7 +633,11 @@ export type BrowserSessionEntry = {
   // A Cloud session: the person's new tabs open in the sandbox's browser.
   newTabsInCloud?: boolean;
   // New sandbox pages the person asked for that no viewer has listed yet.
-  personAgentPages?: Array<() => void>;
+  personAgentPages?: Array<{
+    resolve: (entry: BrowserEntry) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>;
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;

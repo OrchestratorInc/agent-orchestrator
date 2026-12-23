@@ -2044,8 +2044,19 @@ describe("useBrowserView", () => {
 				expect(lookup).toHaveBeenLastCalledWith("https://cp.example", "org-1", "ses-1", true);
 				expect(browser.openTab.mock.calls).toEqual([[{ viewId: cloudViewId, url: agentUrl, show: true }]]);
 				await act(() => result.current.navigateFromAddress!("https://example.com/"));
-				expect(browser.openTab).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: agentUrl, show: true });
-				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "https://example.com/" });
+				expect(browser.openTab).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: agentUrl, show: true, address: "https://example.com/" });
+				expect(browser.navigate).not.toHaveBeenCalled();
+			});
+
+			it("opens nothing here while the Cloud connection is not ready", async () => {
+				const browser = setupBridge();
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "", tabs: [] });
+				const { result } = renderHook(() => useBrowserView({ sessionId: "ses-1", isCloudSession: true, active: true, poppedOut: false }));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(async () => expect(await result.current.openTab()).toBe(false));
+				await act(() => result.current.navigateFromAddress!("https://example.com/"));
+				expect(browser.openTab).not.toHaveBeenCalled();
+				expect(browser.navigate).not.toHaveBeenCalled();
 			});
 
 			it("opens nothing here while the sandbox's browser is unavailable", async () => {

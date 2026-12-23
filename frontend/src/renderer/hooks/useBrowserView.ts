@@ -1307,14 +1307,14 @@ export function useBrowserView({
 	);
 
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
+	const cloudSession = Boolean(cloudAgentBrowser || isCloudSession) && !sessionEnded;
 	const cloudSessionRef = useRef(cloudSession);
 	cloudSessionRef.current = cloudSession;
 	useEffect(() => {
 		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
 	}, [cloudSession, hasNativeBrowser, viewId]);
 	const openTab = useCallback(
-		async (url?: string, preview?: boolean) => {
+		async (url?: string, preview?: boolean, address?: string) => {
 			if (!hasNativeBrowser || transientClosedRef.current) return false;
 			let viewId = viewIdRef.current;
 			if (!viewId) {
@@ -1328,12 +1328,15 @@ export function useBrowserView({
 				setViewId(viewId);
 				setNavState(ensured);
 			}
-			if (cloudSession && cloudAgentBrowser && !url) {
-				const { baseUrl, orgId, sessionId: cloudSessionId } = cloudAgentBrowser;
-				const agentUrl = await aoBridge.cloudCp.agentBrowserUrl(baseUrl, orgId, cloudSessionId, true).catch(() => "");
+			if (cloudSession && !url) {
+				const agentUrl = cloudAgentBrowser
+					? await aoBridge.cloudCp
+						.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
+						.catch(() => "")
+					: "";
 				if (viewIdRef.current !== viewId || !cloudSessionRef.current) return false;
 				const opened = agentUrl && agentUrl !== "forbidden"
-					? await window.ao!.browser.openTab({ viewId, url: agentUrl, show: true }).catch(() => undefined)
+					? await window.ao!.browser.openTab({ viewId, url: agentUrl, show: true, ...(address ? { address } : {}) }).catch(() => undefined)
 					: undefined;
 				if (viewIdRef.current !== viewId) return false;
 				if (opened) {
@@ -1521,7 +1524,7 @@ export function useBrowserView({
 			}
 			if (!cloudSession) return navigate(url);
 			if (!id) {
-				if (await openTab()) await navigate(url);
+				await openTab(undefined, undefined, url);
 				return;
 			}
 			const expectedActiveTabId = tabsStateRef.current.activeTabId;
@@ -1539,7 +1542,7 @@ export function useBrowserView({
 				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
-			if (await openTab()) await navigate(url);
+			await openTab(undefined, undefined, url);
 		},
 		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded],
 	);

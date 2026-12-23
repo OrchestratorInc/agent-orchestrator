@@ -96,7 +96,7 @@ export type BrowserIpcContext = {
     operation: BrowserDevToolsInput["operation"],
     placement?: BrowserDevToolsPlacement,
   ) => Promise<unknown>;
-  openPersonAgentPage: (session: BrowserSessionEntry, url: string) => Promise<void>;
+  openPersonAgentPage: (session: BrowserSessionEntry, url: string) => Promise<BrowserEntry>;
   openAgentTab: (
     session: BrowserSessionEntry,
     url: string,
@@ -555,7 +555,9 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     if (url && options.isAgentBrowserUrl?.(url)) {
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
       if (input.show) {
-        await openPersonAgentPage(session, url);
+        const entry = await openPersonAgentPage(session, url);
+        const { address } = input;
+        if (address) await withBrowserOperation(session, () => navigateEntry(entry, address));
         return listTabs(session);
       }
       if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
