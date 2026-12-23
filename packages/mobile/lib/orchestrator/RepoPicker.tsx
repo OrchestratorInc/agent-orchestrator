@@ -106,11 +106,13 @@ export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey,
 	const styles = useThemedStyles(makeStyles);
 	const [query, setQuery] = useState("");
 	const link = linkPick(query);
-	const repos = source.repos.filter((repo) => !taken?.has(repo.fullName.toLowerCase()));
+	const otherAccount = (pick: Pick<GitHubPick, "detail">) => Boolean(owner) && repoOwner(pick) !== owner;
+	const addable = source.repos.filter((repo) => !taken?.has(repo.fullName.toLowerCase()));
+	// Only the first few show, so the ones it can take come first; not while ticking, when rows would move under the finger.
+	const repos = picks || !owner ? addable : [...addable].sort((a, b) => Number(otherAccount({ detail: a.fullName })) - Number(otherAccount({ detail: b.fullName })));
 	const found = open ? shownRepositories(repos, link?.detail ?? query).map(gitHubPick) : [];
 	const rows = open && !cloud && link && !found.some((pick) => pick.key === link.key) ? [link, ...found] : found;
 	const rest = (picks ?? []).filter((pick) => !rows.some((row) => row.key === pick.key));
-	const otherAccount = (pick: GitHubPick) => Boolean(owner) && repoOwner(pick) !== owner;
 	const row = (pick: GitHubPick) => (
 		<RepoRow
 			key={pick.key}
