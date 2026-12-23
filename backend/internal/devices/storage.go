@@ -140,7 +140,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 			if ctx.Err() != nil {
 				return swept
 			}
-			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) || writtenSince(dir, recent) {
+			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) || writtenSince(ctx, dir, recent) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {
@@ -163,7 +163,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 				return swept
 			}
 			dir := filepath.Join(derived, entry.Name())
-			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) || writtenSince(dir, recent) {
+			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) || writtenSince(ctx, dir, recent) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return derivedDataGone(ctx, dir, roots, t.stale, t.live) }) {
@@ -465,11 +465,12 @@ func strictlyInside(root, path string) bool {
 
 // writtenSince reports whether anything in dir, the folder itself included,
 // was written after t. It stops at the first such entry. An entry it cannot
-// read may hide a recent write, so it counts as one.
-func writtenSince(dir string, t time.Time) bool {
+// read, or did not reach before ctx ended, may hide a recent write, so it
+// counts as one.
+func writtenSince(ctx context.Context, dir string, t time.Time) bool {
 	found := false
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil {
+		if err == nil && ctx.Err() == nil {
 			var info fs.FileInfo
 			if info, err = d.Info(); err == nil && !info.ModTime().After(t) {
 				return nil

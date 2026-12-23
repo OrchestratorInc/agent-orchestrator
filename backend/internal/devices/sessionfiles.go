@@ -312,7 +312,11 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(dir) })
 	// An install or a build may write deep inside without its folder changing.
 	recent := s.cfg.Now().Add(-writingFor)
-	if slices.ContainsFunc(dirs, func(dir string) bool { return writtenSince(dir, recent) }) {
+	written := slices.ContainsFunc(dirs, func(dir string) bool { return writtenSince(ctx, dir, recent) })
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if written {
 		return errFilesInUse
 	}
 	s.emptySweptDir()
@@ -322,6 +326,9 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 			break
 		}
 		if !deletable(dir) {
+			if err = ctx.Err(); err != nil {
+				break
+			}
 			continue
 		}
 		aside, moveErr := s.moveAside(dir)

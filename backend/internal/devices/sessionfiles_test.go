@@ -296,6 +296,44 @@ func TestDeleteSessionFilesAsksGitAgainBeforeEachFolder(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionFilesCancelledIsNotASuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		looking bool
+	}{{"while looking", true}, {"while deleting", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			lab := filesLab(t)
+			svc := lab.service()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			asked, stopAt := 0, 1
+			if !tc.looking {
+				stopAt += len(installedDirs(ctx, lab.worktree))
+			}
+			holdsWork = func(ctx context.Context, _, _ string) bool {
+				if asked++; asked >= stopAt {
+					cancel()
+				}
+				return ctx.Err() != nil
+			}
+			if err := svc.deleteSessionFiles(ctx, "s-1"); !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want the cancellation", err)
+			}
+			if !exists(filepath.Join(lab.worktree, "node_modules")) || !exists(lab.app("ios", "build")) {
+				t.Fatal("deleted a folder after the request was cancelled")
+			}
+		})
+	}
+}
+
+func TestWrittenSinceCancelledCountsAsWritten(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !writtenSince(ctx, t.TempDir(), time.Now().Add(time.Hour)) {
+		t.Fatal("an unfinished look counted as quiet")
+	}
+}
+
 func TestDeleteSessionFilesSaysWhenTheMovedFolderStays(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("needs a folder that cannot be emptied")
