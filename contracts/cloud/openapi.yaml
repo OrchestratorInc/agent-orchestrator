@@ -18331,8 +18331,8 @@ components:
         requestId, turnId, mode (form or url), message, and for a form the
         requested JSON schema (schema), for a url the url to open. Only accept
         carries content (a form's answers; URL consent sends none). Its
-        chat.input_resolved event carries requestId, turnId, action and the
-        accepted content.
+        chat.input_resolved event carries requestId, turnId, action, the
+        accepted content and who answered.
       oneOf:
         - type: object
           additionalProperties: false
@@ -25106,6 +25106,12 @@ components:
               type: object
               description: With accept on a form, the answers given.
               additionalProperties: true
+            authorUserId:
+              type: string
+              format: uuid
+              description: >-
+                The person who answered. Absent when no person did, and on
+                answers given before this was recorded.
         createdAt:
           type: string
           format: date-time

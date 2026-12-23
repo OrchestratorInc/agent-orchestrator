@@ -8734,7 +8734,7 @@ export interface components {
         ChatApprovalDecisionInput: {
             decisionId: string;
         };
-        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action and the accepted content. */
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action, the accepted content and who answered. */
         ChatInputResolveInput: {
             /** @constant */
             action: "accept";
@@ -11982,6 +11982,11 @@ export interface components {
                 content?: {
                     [key: string]: unknown;
                 };
+                /**
+                 * Format: uuid
+                 * @description The person who answered. Absent when no person did, and on answers given before this was recorded.
+                 */
+                authorUserId?: string;
             };
             /** Format: date-time */
             createdAt: string;
