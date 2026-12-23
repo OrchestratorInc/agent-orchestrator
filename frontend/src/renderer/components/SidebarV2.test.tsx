@@ -1003,7 +1003,7 @@ describe("Sessions view menu (group by, density)", () => {
 		// The menu button shares the row's highlight host and sits on the name's line.
 		const menuButton = within(row).getByRole("button", { name: "Orchestrator actions for Project One" });
 		expect(menuButton.closest(".group\\/nav-row")).toBe(row);
-		expect(menuButton).toHaveClass("top-1");
+		expect(menuButton).toHaveClass("right-1.5");
 		expect(row.querySelector("[data-orchestrator-meta]")).toHaveClass("flex-col");
 
 		await user.hover(row.querySelector("[data-orchestrator-open]")!);

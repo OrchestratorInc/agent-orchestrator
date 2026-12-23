@@ -1207,11 +1207,13 @@ export const SidebarV2 = memo(function SidebarV2({
 	// Detailed rows name their project where the list does not group by it.
 	const projectByKey = useMemo(() => {
 		const map = new Map<string, SessionRowProject>();
-		for (const workspace of projectWorkspaces) {
-			map.set(workspace.id, { name: workspace.name, seed: workspace.path || workspace.id, avatarUrl: projectAvatars.get(projectAvatarKey(workspace)) });
-		}
-		for (const workspace of remoteWorkspaces) {
-			map.set(sessionUiKey(workspace.id, workspace.hostId), { name: workspace.name, seed: workspace.path || workspace.id });
+		for (const workspace of [...projectWorkspaces, ...remoteWorkspaces]) {
+			map.set(sessionUiKey(workspace.id, workspace.hostId), {
+				name: workspace.name,
+				seed: workspace.path || workspace.id,
+				avatarUrl: workspace.hostId ? undefined : projectAvatars.get(projectAvatarKey(workspace)),
+				botColor: isProjectBotWorkspace(workspace) ? workspace.identity?.color : undefined,
+			});
 		}
 		return map;
 	}, [projectAvatars, projectWorkspaces, remoteWorkspaces]);
@@ -3212,6 +3214,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		hideRow: () => onRemove(rowKey),
 		onRemove: () => onRemoveProject(project),
 	});
+	const actionPosition = detailText ? "top-1.5" : "inset-y-0 my-auto";
 	const restingMarkClass = cn(
 		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
 		menuOpen && "invisible",
@@ -3233,7 +3236,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						<div
 							className={cn(
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
-								"group/orch-row flex h-12 items-center rounded-lg pr-16",
+								"group/orch-row flex h-12 items-center rounded-lg pr-14",
 								DETAILED_ROW_REACH_CLASS,
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
@@ -3308,7 +3311,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							{!project.standaloneAgent ? (
 								<Button
 									aria-label={t("shell.openProjectDashboard", { name: bot.name })}
-									className={cn("absolute right-9 top-1 z-[1] size-5", ROW_ACTION_BUTTON_CLASS)}
+									className={cn("absolute right-8 z-[1] size-5", actionPosition, ROW_ACTION_BUTTON_CLASS)}
 									onClick={openBoard}
 									size="none"
 									title={t("shell.openDashboard")}
@@ -3319,15 +3322,18 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</Button>
 							) : null}
 							<span
-								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5"
+								className={cn(
+									"pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end",
+									!detailText && "justify-center",
+								)}
 								data-orchestrator-meta=""
 							>
 								{pinned ? (
-									<Pin aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", restingMarkClass)} data-orchestrator-pin-mark="" />
+									<Pin aria-hidden="true" className={cn("size-icon-sm my-0.5 shrink-0 text-muted-foreground", restingMarkClass)} data-orchestrator-pin-mark="" />
 								) : displayTimeIso ? (
 									<time
 										className={cn(
-											"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
+											"flex h-5 min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
 											restingMarkClass,
 										)}
 										data-session-message-age=""
@@ -3360,7 +3366,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<Button
 										aria-label={t("shell.orchestratorActions", { name: bot.name })}
 										className={cn(
-											"absolute right-1.5 top-1 z-[1] size-5 opacity-0",
+											"absolute right-1.5 z-[1] size-5 opacity-0",
+											actionPosition,
 											showRowActions && "group-hover/orch-row:opacity-100 focus-visible:opacity-100",
 											menuOpen && "opacity-100",
 											ROW_ACTION_BUTTON_CLASS,
@@ -3701,7 +3708,7 @@ function compareListEntries(a: SidebarListEntry, b: SidebarListEntry): number {
 }
 
 /** The project a Detailed row names on its second line. */
-type SessionRowProject = { name: string; seed: string; avatarUrl?: string };
+type SessionRowProject = { name: string; seed: string; avatarUrl?: string; botColor?: string };
 
 /** How the Sessions list draws its rows, set from the ⋯ menu. */
 type SessionRowDisplay = {
@@ -4043,7 +4050,9 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("remote.standalone"));
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
-			{project ? (
+			{project?.botColor ? (
+				<BotMascot color={project.botColor} size="xs" className="size-icon-sm" />
+			) : project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
 			) : null}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
