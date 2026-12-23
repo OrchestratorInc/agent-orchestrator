@@ -2442,6 +2442,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/linked-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the projects that also run in other places, with their sessions there */
+        get: operations["listLinkedProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mobile/browser-control": {
         parameters: {
             query?: never;
@@ -3160,6 +3177,23 @@ export interface paths {
         put?: never;
         /** Initialize a selected folder as a Git repository with an initial commit */
         post: operations["initializeProjectRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/sync-nudge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask AO Cloud now for changes to linked projects */
+        post: operations["nudgeProjectSync"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11292,6 +11326,39 @@ export interface components {
             title?: string;
             url: string;
         };
+        LinkedProject: {
+            cloudProjectId: string;
+            /** Format: date-time */
+            linkedAt: string;
+            orgId: string;
+            places: components["schemas"]["LinkedProjectPlace"][];
+            projectId: string;
+            sessions: components["schemas"]["RemoteSession"][];
+            /**
+             * Format: date-time
+             * @description When AO Cloud last answered for this project.
+             */
+            syncedAt: string;
+        };
+        LinkedProjectPlace: {
+            /** @description The project's id on that computer. */
+            localProjectId?: string;
+            name: string;
+            /** @description cloud, or a computer's hostId. */
+            place: string;
+            /** @description False when that computer, or this one, has been quiet. Its sessions may still be running. */
+            reachable: boolean;
+            /**
+             * Format: date-time
+             * @description When its state was last known. Absent when that computer has not synced yet.
+             */
+            syncedAt?: null | string;
+        };
+        LinkedProjectsResponse: {
+            /** @description This computer's place. */
+            hostId: string;
+            projects: components["schemas"]["LinkedProject"][];
+        };
         ListAccessActionsResponse: {
             actions: components["schemas"]["AccessActionResponse"][];
         };
@@ -11412,6 +11479,7 @@ export interface components {
         };
         ListSessionsResponse: {
             archived?: components["schemas"]["SessionArchiveSummary"];
+            elsewhere?: number;
             nextCursor?: string;
             /** @enum {string} */
             prState?: "open" | "draft" | "merged" | "closed";
@@ -12287,6 +12355,28 @@ export interface components {
             supported: boolean;
             version: string;
         };
+        RemoteSession: {
+            branch?: string;
+            /** Format: date-time */
+            createdAt: string;
+            ended?: boolean;
+            harness: string;
+            id: string;
+            kind: string;
+            lastReport?: components["schemas"]["SessionCardReport"];
+            parent?: components["schemas"]["SessionRef"];
+            place: string;
+            placeName: string;
+            pullRequests?: components["schemas"]["SessionCardPullRequest"][];
+            reachable: boolean;
+            reportsHere?: boolean;
+            status: string;
+            /** Format: date-time */
+            syncedAt?: null | string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         RemoveProjectResult: {
             projectId: string;
             removedStorageDir: boolean;
@@ -12678,6 +12768,8 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            /** @description Where the session runs, for a project that also runs in other places: cloud, a computer's name or hostId, here, or empty for wherever a session with this id runs. Absent means here. */
+            place?: null | string;
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -12685,7 +12777,12 @@ export interface components {
         SendSessionMessageResponse: {
             message: string;
             ok: boolean;
+            /** @description Set when the session runs in another place: cloud, or a computer's hostId. */
+            place?: string;
+            placeName?: string;
             sessionId: string;
+            /** @description With place: delivered, or waiting until that computer syncs. */
+            state?: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };
@@ -12807,6 +12904,18 @@ export interface components {
             remoteBranch?: string;
             remoteHead?: string;
             unpushed: number;
+        };
+        SessionCardPullRequest: {
+            number: number;
+            state: string;
+            url: string;
+        };
+        SessionCardReport: {
+            /** Format: date-time */
+            at: string;
+            id: string;
+            state: string;
+            text: string;
         };
         SessionConnectorResponse: {
             /**
@@ -13145,6 +13254,10 @@ export interface components {
             startedAt?: null | string;
             /** @enum {string} */
             status: "pending" | "running" | "done";
+        };
+        SessionRef: {
+            place: string;
+            sessionId: string;
         };
         SessionResponse: {
             session: components["schemas"]["ControllersSessionView"];
@@ -23730,6 +23843,47 @@ export interface operations {
             };
         };
     };
+    listLinkedProjects: {
+        parameters: {
+            query?: {
+                /** @description Only this project. */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedProjectsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setMobileBrowserRemoteAccess: {
         parameters: {
             query?: never;
@@ -26292,6 +26446,33 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    nudgeProjectSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39565,6 +39746,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -39585,6 +39775,15 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

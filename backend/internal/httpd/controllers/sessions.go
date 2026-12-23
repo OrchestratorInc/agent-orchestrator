@@ -38,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
@@ -230,6 +231,7 @@ type SessionsController struct {
 	DataDir                  string
 	Usage                    UsageHookRecorder
 	Attachments              *attachmentstore.Store
+	Places                   LinkedProjectService // nil sends only on this computer
 	PreviewServer            ManagedPreviewServer
 	Capabilities             SessionCapabilityValidator
 	ShellPreviewCapabilities ShellPreviewCapabilityValidator
@@ -409,11 +411,19 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	elsewhere := 0
+	if c.Places != nil {
+		if elsewhere, err = c.Places.Running(r.Context(), filter.ProjectID); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
 	// Every client polls this list; one that has not changed costs a 304.
 	writeJSONWithETag(w, r, ListSessionsResponse{
 		Sessions:   views,
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
+		Elsewhere:  elsewhere,
 		PRState:    filter.PRState,
 		Total:      page.Total,
 		Version:    page.Version,
@@ -2785,6 +2795,10 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if text, token := relayed(r, in.Message); token {
 		in.Message, in.SenderSessionID = text, ""
 	}
+	if in.Place != "" && in.Attachment != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "ATTACHMENT_NOT_ALLOWED", "A message with a place cannot carry an attachment", nil)
+		return
+	}
 	var attachment *ports.SpawnAttachment
 	if in.Attachment != nil {
 		decoded, attachErr := decodeAttachment(*in.Attachment, 0)
@@ -2795,6 +2809,10 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		attachment = &decoded
 	}
 	message := domain.SanitizeControlChars(in.Message)
+	fromHere := in.Attachment == nil && (in.SenderSessionID != "" || in.SenderName != "") && requestscope.CredentialFrom(r.Context()).Kind == ""
+	if (in.Place != "" || fromHere) && c.sentElsewhere(w, r, in, message) {
+		return
+	}
 	name := senderName(r, in.SenderName, in.SenderSessionID)
 	var err error
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {

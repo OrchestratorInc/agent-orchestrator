@@ -786,6 +786,9 @@ type ListSessionsResponse struct {
 	// same project and kind filters would have matched, so a client can show
 	// the archive's size without downloading it.
 	Archived *SessionArchiveSummary `json:"archived,omitempty"`
+	// Elsewhere is how many more sessions the linked projects run in other
+	// places. They are not in sessions: GET /linked-projects lists them.
+	Elsewhere int `json:"elsewhere,omitempty"`
 	// PRState echoes the prState filter the list applied, so a client can tell
 	// a daemon that filtered from one that ignored the parameter.
 	PRState domain.PRState `json:"prState,omitempty" enum:"open,draft,merged,closed"`
@@ -1725,7 +1728,8 @@ type SendSessionMessageRequest struct {
 	Message         string `json:"message" minLength:"1" maxLength:"4096"`
 	// UserAuthored marks content written directly by the user but delivered via
 	// AO's automation relay, such as inline document feedback.
-	UserAuthored bool `json:"userAuthored,omitempty"`
+	UserAuthored bool   `json:"userAuthored,omitempty"`
+	Place        string `json:"place,omitempty" description:"Where the session runs, for a project that also runs in other places: cloud, a computer's name or hostId, or here. Without it, a request from this computer that names its sender reaches the session wherever it runs; every other request reaches this computer's."`
 	// Attachment is an optional inline image (e.g. a browser-annotation
 	// snapshot) delivered alongside the message. The daemon writes it into the
 	// session worktree and appends a path reference to the message.
@@ -1736,6 +1740,9 @@ type SendSessionMessageRequest struct {
 type SendSessionMessageResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
+	Place     string           `json:"place,omitempty" description:"Set when the session runs in another place: cloud, or a computer's hostId."`
+	PlaceName string           `json:"placeName,omitempty"`
+	State     string           `json:"state,omitempty" description:"With place: delivered, or waiting until that computer syncs."`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
 }

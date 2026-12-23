@@ -771,6 +771,44 @@ type Project struct {
 	IdentityRevision int64
 }
 
+type ProjectLink struct {
+	ProjectID        domain.ProjectID
+	OrgID            string
+	CloudProjectID   string
+	SentRevision     int64
+	SentHash         string
+	Version          string
+	Computers        string
+	SyncAfterSeconds int64
+	LinkedAt         time.Time
+	SyncedAt         time.Time
+}
+
+type ProjectMessage struct {
+	ID         string
+	Result     domain.ProjectMessageResult
+	Reason     string
+	ReceivedAt time.Time
+}
+
+type RemoteSessionCard struct {
+	ProjectID domain.ProjectID
+	Place     string
+	SessionID string
+	Position  int64
+	Card      string
+}
+
+type RemoteSessionReport struct {
+	ProjectID domain.ProjectID
+	Place     string
+	SessionID string
+	ReportID  string
+	State     string
+	Text      string
+	HandledAt time.Time
+}
+
 type Report struct {
 	ID                     string
 	SessionID              string

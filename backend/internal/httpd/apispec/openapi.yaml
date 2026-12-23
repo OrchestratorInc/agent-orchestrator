@@ -6906,6 +6906,39 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
+  /api/v1/linked-projects:
+    get:
+      operationId: listLinkedProjects
+      parameters:
+      - description: Only this project.
+        in: query
+        name: project
+        schema:
+          description: Only this project.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinkedProjectsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the projects that also run in other places, with their sessions
+        there
+      tags:
+      - projects
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -8859,6 +8892,21 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Initialize a selected folder as a Git repository with an initial commit
+      tags:
+      - projects
+  /api/v1/projects/sync-nudge:
+    post:
+      operationId: nudgeProjectSync
+      responses:
+        "202":
+          description: Accepted
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask AO Cloud now for changes to linked projects
       tags:
       - projects
   /api/v1/prs/{id}/attachment-access:
@@ -19991,6 +20039,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -20009,6 +20063,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
       summary: Send a message to a running session's agent
       tags:
       - sessions
@@ -32681,6 +32741,77 @@ components:
       required:
       - url
       type: object
+    LinkedProject:
+      properties:
+        cloudProjectId:
+          type: string
+        linkedAt:
+          format: date-time
+          type: string
+        orgId:
+          type: string
+        places:
+          items:
+            $ref: '#/components/schemas/LinkedProjectPlace'
+          type: array
+        projectId:
+          type: string
+        sessions:
+          items:
+            $ref: '#/components/schemas/RemoteSession'
+          type: array
+        syncedAt:
+          description: When AO Cloud last answered for this project.
+          format: date-time
+          type: string
+      required:
+      - projectId
+      - orgId
+      - cloudProjectId
+      - linkedAt
+      - syncedAt
+      - places
+      - sessions
+      type: object
+    LinkedProjectPlace:
+      properties:
+        localProjectId:
+          description: The project's id on that computer.
+          type: string
+        name:
+          type: string
+        place:
+          description: cloud, or a computer's hostId.
+          type: string
+        reachable:
+          description: False when that computer, or this one, has been quiet. Its
+            sessions may still be running.
+          type: boolean
+        syncedAt:
+          description: When its state was last known. Absent when that computer has
+            not synced yet.
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - place
+      - name
+      - reachable
+      type: object
+    LinkedProjectsResponse:
+      properties:
+        hostId:
+          description: This computer's place.
+          type: string
+        projects:
+          items:
+            $ref: '#/components/schemas/LinkedProject'
+          type: array
+      required:
+      - hostId
+      - projects
+      type: object
     ListAccessActionsResponse:
       properties:
         actions:
@@ -33031,6 +33162,8 @@ components:
       properties:
         archived:
           $ref: '#/components/schemas/SessionArchiveSummary'
+        elsewhere:
+          type: integer
         nextCursor:
           type: string
         prState:
@@ -35192,6 +35325,61 @@ components:
       - supported
       - state
       type: object
+    RemoteSession:
+      properties:
+        branch:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        ended:
+          type: boolean
+        harness:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        lastReport:
+          $ref: '#/components/schemas/SessionCardReport'
+        parent:
+          $ref: '#/components/schemas/SessionRef'
+        place:
+          type: string
+        placeName:
+          type: string
+        pullRequests:
+          items:
+            $ref: '#/components/schemas/SessionCardPullRequest'
+          type: array
+        reachable:
+          type: boolean
+        reportsHere:
+          type: boolean
+        status:
+          type: string
+        syncedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - kind
+      - title
+      - harness
+      - status
+      - place
+      - createdAt
+      - updatedAt
+      - placeName
+      - reachable
+      type: object
     RemoveProjectResult:
       properties:
         projectId:
@@ -36201,6 +36389,12 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        place:
+          description: 'Where the session runs, for a project that also runs in other
+            places: cloud, a computer''s name or hostId, or here. Without it, a request
+            from this computer that names its sender reaches the session wherever
+            it runs; every other request reaches this computer''s.'
+          type: string
         senderName:
           maxLength: 60
           type: string
@@ -36217,7 +36411,16 @@ components:
           type: string
         ok:
           type: boolean
+        place:
+          description: 'Set when the session runs in another place: cloud, or a computer''s
+            hostId.'
+          type: string
+        placeName:
+          type: string
         sessionId:
+          type: string
+        state:
+          description: 'With place: delivered, or waiting until that computer syncs.'
           type: string
         url:
           description: Web address that opens this session in the Orchestrator app
@@ -36597,6 +36800,36 @@ components:
       - unpushed
       - behind
       - conflicts
+      type: object
+    SessionCardPullRequest:
+      properties:
+        number:
+          type: integer
+        state:
+          type: string
+        url:
+          type: string
+      required:
+      - url
+      - number
+      - state
+      type: object
+    SessionCardReport:
+      properties:
+        at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        state:
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - state
+      - text
+      - at
       type: object
     SessionConnectorResponse:
       properties:
@@ -37501,6 +37734,16 @@ components:
       required:
       - id
       - status
+      type: object
+    SessionRef:
+      properties:
+        place:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - place
+      - sessionId
       type: object
     SessionResponse:
       properties:

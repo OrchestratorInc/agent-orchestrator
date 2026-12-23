@@ -1,0 +1,117 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+)
+
+// maxProjectSyncAnswer bounds an answer: cards of a few linked projects.
+const maxProjectSyncAnswer = 16 << 20
+
+// cloudProjects calls AO Cloud's project routes for this machine.
+type cloudProjects struct {
+	client          *http.Client
+	controlPlaneURL string
+	hostID          string
+	statePath       string
+}
+
+func (c cloudProjects) Account() (string, bool) {
+	state, err := mobilebridge.Load(c.statePath)
+	if err != nil {
+		return "unreadable", false
+	}
+	return state.AccountTokenHash, state.Enabled && c.controlPlaneURL != "" && c.hostID != ""
+}
+
+func (c cloudProjects) Sync(ctx context.Context, in linkedproject.SyncInput) (linkedproject.SyncAnswer, error) {
+	var out linkedproject.SyncAnswer
+	err := c.post(ctx, "sync", in, &out)
+	if refusal := (*apierr.Error)(nil); errors.As(err, &refusal) && refusal.Kind == apierr.KindNotFound {
+		return out, linkedproject.ErrUnsupported
+	}
+	return out, err
+}
+
+func (c cloudProjects) Send(ctx context.Context, in linkedproject.MessageInput) (linkedproject.MessageReceipt, error) {
+	var out linkedproject.MessageReceipt
+	return out, c.post(ctx, "messages", in, &out)
+}
+
+func (c cloudProjects) post(ctx context.Context, route string, in, out any) error {
+	state, err := mobilebridge.Load(c.statePath)
+	if err != nil {
+		return err
+	}
+	if state.AccountTokenHash == "" || !state.Enabled {
+		return apierr.Conflict("REMOTE_ACCESS_OFF", "This computer is not connected to AO Cloud. Sign in with `ao login` and turn on remote access.", nil)
+	}
+	target, err := mobilebridge.ControlPlaneTarget(c.controlPlaneURL, "/api/cloud/v1/remote-hosts/"+url.PathEscape(c.hostID)+"/projects/"+route)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	response, err := mobilebridge.DoHostRequest(c.client, req, body, state.AccountTokenHash, c.statePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	answer := io.LimitReader(response.Body, maxProjectSyncAnswer)
+	if response.StatusCode/100 == 2 {
+		return json.NewDecoder(answer).Decode(out)
+	}
+	var refusal struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	_ = json.NewDecoder(answer).Decode(&refusal)
+	kinds := map[int]apierr.Kind{
+		http.StatusBadRequest:      apierr.KindInvalid,
+		http.StatusForbidden:       apierr.KindForbidden,
+		http.StatusNotFound:        apierr.KindNotFound,
+		http.StatusConflict:        apierr.KindConflict,
+		http.StatusTooManyRequests: apierr.KindTooManyRequests,
+	}
+	kind, known := kinds[response.StatusCode]
+	if known && refusal.Code == "" && response.StatusCode == http.StatusNotFound {
+		refusal.Code, refusal.Message = "PROJECT_COMPUTERS_DISABLED", "AO Cloud does not link projects to computers yet."
+	}
+	if !known || refusal.Code == "" {
+		return errors.Errorf("control plane returned %d %s", response.StatusCode, refusal.Code)
+	}
+	return apierr.New(kind, refusal.Code, domain.SanitizeControlChars(refusal.Message), nil)
+}
+
+type placeMessageSender interface {
+	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
+}
+
+// deliverPlaceMessage gives a session a message from another place under an id,
+// so that the same message never starts two turns.
+func deliverPlaceMessage(sessions placeMessageSender) func(context.Context, domain.SessionID, string, string) error {
+	return func(ctx context.Context, id domain.SessionID, text, messageID string) error {
+		err := sessions.SendWithClientMessageID(ctx, id, text, messageID)
+		if errors.Is(err, sessionmanager.ErrNotFound) || errors.Is(err, sessionmanager.ErrTerminated) {
+			return errors.Join(linkedproject.ErrSessionEnded, err)
+		}
+		return err
+	}
+}

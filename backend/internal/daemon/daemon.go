@@ -99,6 +99,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/linkedproject"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
@@ -1124,7 +1125,20 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+	placeSender, ok := sessMgr.(placeMessageSender)
+	if !ok {
+		return errors.New("wire linked projects: session manager cannot deliver messages")
+	}
+	linkedProjects := linkedproject.New(linkedproject.Deps{
+		Store: store, Sessions: sessionSvc, HostID: hostIdentity.HostID, Logger: log,
+		Cloud:   cloudProjects{client: newHostClient(), controlPlaneURL: cfg.CloudControlPlaneURL, hostID: hostIdentity.HostID, statePath: mobilebridge.Path(cfg.DataDir)},
+		Deliver: deliverPlaceMessage(placeSender),
+	})
+	reportCreated := func(ctx context.Context, rec domain.ReportRecord) {
+		orchestratorEvents.ReportCreated(ctx, rec)
+		linkedProjects.ProjectChanged(rec.ProjectID)
+	}
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: reportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
 		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
 			active := true
 			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
@@ -1175,13 +1189,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
 	healthDone := healthLoop.Start(ctx)
+	unsubscribeLinkedProjects := cdcPipe.Broadcaster.Subscribe(linkedProjects.Observe)
+	linkedProjectsDone := linkedProjects.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
+		unsubscribeLinkedProjects()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
 		<-botMentionsDone
+		<-linkedProjectsDone
 		<-healthDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
@@ -1764,6 +1782,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
 		BotMentions:        botMentions,
+		LinkedProjects:     linkedProjects,
 		ConversationSearch: store,
 		TaskStatus:         taskStatus,
 		Settings:           settingsSvc,

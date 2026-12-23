@@ -762,6 +762,14 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateReportRequest":              "CreateReportRequest",
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
+	"ControllersLinkedProjectsResponse":           "LinkedProjectsResponse",
+	"DomainSessionCard":                           "SessionCard",
+	"DomainSessionCardPullRequest":                "SessionCardPullRequest",
+	"DomainSessionCardReport":                     "SessionCardReport",
+	"DomainSessionRef":                            "SessionRef",
+	"DomainRemoteSession":                         "RemoteSession",
+	"LinkedprojectPlace":                          "LinkedProjectPlace",
+	"LinkedprojectProject":                        "LinkedProject",
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
@@ -1142,6 +1150,7 @@ func operations() []operation {
 	ops := append([]operation{}, eventOperations()...)
 	ops = append(ops, agentOperations()...)
 	ops = append(ops, projectOperations()...)
+	ops = append(ops, linkedProjectOperations()...)
 	ops = append(ops, sessionOperations()...)
 	ops = append(ops, automationOperations()...)
 	ops = append(ops, prOperations()...)
@@ -4560,6 +4569,26 @@ func eventOperations() []operation {
 // projectOperations declares the canonical /projects operations. The set must
 // stay 1:1 with the routes ProjectsController.Register mounts —
 // TestRouteSpecParity fails the build otherwise.
+func linkedProjectOperations() []operation {
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/linked-projects", id: "listLinkedProjects", tag: "projects",
+		summary:    "List the projects that also run in other places, with their sessions there",
+		pathParams: []any{controllers.LinkedProjectsQuery{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.LinkedProjectsResponse{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/sync-nudge", id: "nudgeProjectSync", tag: "projects",
+		summary: "Ask AO Cloud now for changes to linked projects",
+		resps: []respUnit{
+			{http.StatusAccepted, nil},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}}
+}
+
 func projectOperations() []operation {
 	return []operation{
 		{
@@ -6280,12 +6309,15 @@ func sessionOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.SendSessionMessageResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				// Conflict: the session is terminated, or paused on a permission
 				// decision (SESSION_AWAITING_DECISION) — the guarded send refuses
-				// to paste into a pending dialog.
+				// to paste into a pending dialog. Or its id names sessions in
+				// several places (SESSION_IN_SEVERAL_PLACES).
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 			},
 		},
 		{
