@@ -210,6 +210,7 @@ func TestPreLaunchInstallsSelectedReviewerHooksAndTrustsWorkspace(t *testing.T) 
 	if err := r.PreLaunch(context.Background(), ports.ReviewInvocation{
 		ReviewerID:    "review-w1",
 		WorkspacePath: "/ws/w1",
+		AccountEnv:    map[string]string{"CLAUDE_CONFIG_DIR": "/account"},
 	}); err != nil {
 		t.Fatalf("PreLaunch: %v", err)
 	}
@@ -218,6 +219,9 @@ func TestPreLaunchInstallsSelectedReviewerHooksAndTrustsWorkspace(t *testing.T) 
 	}
 	if len(agent.prelaunch) != 1 || agent.prelaunch[0].WorkspacePath != "/ws/w1" || agent.prelaunch[0].SessionID == "" {
 		t.Fatalf("prelaunch = %#v, want trusted workspace with pinned session id", agent.prelaunch)
+	}
+	if agent.prelaunch[0].Env["CLAUDE_CONFIG_DIR"] != "/account" {
+		t.Fatalf("prelaunch env = %v, want the reviewer's account", agent.prelaunch[0].Env)
 	}
 }
 

@@ -911,7 +911,9 @@ func TestLauncherSpawnRunsReviewerPreLaunch(t *testing.T) {
 	rt := &fakeRuntime{}
 	l := newTestLauncher(t, reviewer, rt)
 
-	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+	spec := launchSpec()
+	spec.AccountEnv = map[string]string{"CLAUDE_CONFIG_DIR": "/account"}
+	if _, err := l.Spawn(context.Background(), spec); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
 	if !reviewer.prelaunched {
@@ -922,6 +924,9 @@ func TestLauncherSpawnRunsReviewerPreLaunch(t *testing.T) {
 	}
 	if rt.createCfg.WorkspacePath == "" {
 		t.Fatal("runtime should still be created after pre-launch")
+	}
+	if reviewer.gotPre.AccountEnv["CLAUDE_CONFIG_DIR"] != "/account" {
+		t.Fatalf("prelaunch account env = %v", reviewer.gotPre.AccountEnv)
 	}
 }
 
