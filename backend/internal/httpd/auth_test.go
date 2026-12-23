@@ -259,8 +259,12 @@ func TestRotatedPasswordCanRecoverFromStaleClientLockout(t *testing.T) {
 }
 
 func TestRetiredPasswordDoesNotResetLockout(t *testing.T) {
+	stored, err := mobilebridge.HashRetiredPassword("oldpass1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	state := &authState{}
-	state.setHash(mobilebridge.HashPassword("oldpass1"))
+	state.setHash(stored)
 	state.setHash(mobilebridge.HashPassword("newpass1"))
 	lock := newLockout(time.Now)
 	h := authMiddleware(state, lock, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

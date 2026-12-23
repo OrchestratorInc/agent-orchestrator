@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -186,17 +187,33 @@ func HashRetiredPassword(pw string) (string, error) {
 	return string(hash), err
 }
 
-// RetiredPasswordMatches is exclusively for exempting stale retries from lockout.
-// It must never authorize a request.
-func RetiredPasswordMatches(hash, candidate string) bool {
+// RetiredPassword recognizes stale retries for lockout accounting only.
+type RetiredPassword struct {
+	mu   sync.Mutex
+	hash string
+}
+
+// NewRetiredPassword accepts a stored verifier or an in-memory digest.
+func NewRetiredPassword(hash string) *RetiredPassword {
+	return &RetiredPassword{hash: hash}
+}
+
+// Matches replaces a verified bcrypt hash with a process-local digest until eviction.
+func (p *RetiredPassword) Matches(candidate string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	switch {
-	case strings.HasPrefix(hash, "live:"):
-		return PasswordMatches(hash, candidate)
-	case len(hash) == sha256.Size*2:
+	case strings.HasPrefix(p.hash, "live:"):
+		return PasswordMatches(p.hash, candidate)
+	case len(p.hash) == sha256.Size*2:
 		// Read-only compatibility with the old on-disk SHA-256 digest.
-		return TokenMatches(hash, candidate)
+		return TokenMatches(p.hash, candidate)
 	default:
-		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(candidate)) == nil
+		if bcrypt.CompareHashAndPassword([]byte(p.hash), []byte(candidate)) != nil {
+			return false
+		}
+		p.hash = HashPassword(candidate)
+		return true
 	}
 }
 
