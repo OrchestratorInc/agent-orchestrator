@@ -296,6 +296,30 @@ func TestDeleteSessionFilesAsksGitAgainBeforeEachFolder(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionFilesLooksForWritesAgainBeforeEachFolder(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	packages := filepath.Join(lab.worktree, "node_modules")
+	asked := 0
+	holdsWork = func(_ context.Context, _, dir string) bool {
+		if filepath.Base(dir) == "node_modules" && filepath.Base(filepath.Dir(dir)) == filepath.Base(lab.worktree) {
+			if asked++; asked == 2 {
+				file := filepath.Join(packages, "lib", "android", "build", "x")
+				if err := os.Chtimes(file, storageNow, storageNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return false
+	}
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" {
+		t.Fatalf("err = %v, want the folder in use", err)
+	}
+	if asked != 2 || !exists(packages) {
+		t.Fatal("deleted packages written to after the first look")
+	}
+}
+
 func TestDeleteSessionFilesCancelledIsNotASuccess(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
