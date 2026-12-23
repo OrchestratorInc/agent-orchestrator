@@ -43,6 +43,8 @@ const (
 	// update-when-idle run to finish instead of failing. It stays under the
 	// API request timeout, so a spawn request answers either way.
 	harnessUseWait = 45 * time.Second
+	// switchWait is how long a downloaded update lets new launches go first.
+	switchWait = 5 * time.Minute
 )
 
 // EventHarnessResumeFailed records sessions an update stopped but could not

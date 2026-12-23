@@ -1072,8 +1072,9 @@ func (s *Service) allowLaunches(target Target) (hold func()) {
 	gate := s.harnessGate(domain.AgentHarness(target))
 	gate.Unlock()
 	return sync.OnceFunc(func() {
-		for !gate.TryLock() {
-			time.Sleep(25 * time.Millisecond)
+		// Lock also blocks new launches, for as long as the slowest one in progress.
+		if !tryLockFor(gate, switchWait) {
+			gate.Lock()
 		}
 	})
 }
@@ -1509,9 +1510,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
+	inTime := false
 	holdLaunches := func() {}
 	if plan.launchDuringInstall {
-		holdLaunches = s.allowLaunches(plan.Target)
+		hold := s.allowLaunches(plan.Target)
+		holdLaunches = func() {
+			inTime = inTime || ctx.Err() == nil
+			hold()
+		}
 	}
 	var runErr error
 	cleanupFailed := false
@@ -1566,7 +1572,8 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	holdLaunches()
 	stopProgress()
-	if interrupted() {
+	// The wait for launches does not count toward the install timeout.
+	if (!inTime || parent.Err() != nil) && interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
