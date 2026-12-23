@@ -122,6 +122,8 @@ const (
 )
 
 func openCodeExportFixture(sourceDir string) string {
+	// The path goes into JSON text, so a Windows path needs its backslashes escaped.
+	sourceDir = strings.ReplaceAll(sourceDir, `\`, `\\`)
 	return `{"info":{"id":"` + ocSourceID + `","slug":"cosmic-otter","projectID":"842266f1","directory":"` + sourceDir + `",` +
 		`"title":"Exact KIWI reply","version":"1.19.3","time":{"created":1762324000000,"updated":1762324100000},"revert":{"messageID":"` + ocMsg2 + `"}},` +
 		`"messages":[` +

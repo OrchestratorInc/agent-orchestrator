@@ -15,7 +15,7 @@ func TestOpenCodeNativeSessionConfigDir(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"explicit data dir": {map[string]string{"OPENCODE_DATA_DIR": "/custom/oc"}, "/custom/oc"},
+		"explicit data dir": {map[string]string{"OPENCODE_DATA_DIR": "/custom/oc"}, filepath.FromSlash("/custom/oc")},
 		"xdg data home":     {map[string]string{"XDG_DATA_HOME": "/xdg"}, filepath.Join("/xdg", "opencode")},
 		"home default":      {map[string]string{"HOME": "/home/me"}, filepath.Join("/home/me", ".local", "share", "opencode")},
 	} {
