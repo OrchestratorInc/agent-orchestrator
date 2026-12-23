@@ -8432,7 +8432,9 @@ const TurnGroup = memo(function TurnGroup({
 	};
 	const body: ReactNode[] = renderWorkerRuns(humanRuns);
 	const tail = workedRuns.at(-1);
-	const tailIsReply = group.live && tail?.kind === "single" && tail.items[0].kind === "message" && tail.items[0].role === "assistant";
+	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
+	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) &&
+		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
 	// retry shows in the same row. The setup checklist shares it too, so the handoff
@@ -8569,19 +8571,21 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			<AnimatePresence initial={false} mode="popLayout">
-				{workingRow ? (
-					<LiveRowPresence
-						key="turn-working"
-						reducedMotion={Boolean(reducedMotion)}
-						// Under a reply, sit where that reply's action row will (its 4px
-						// gap, not the turn's 10px).
-						className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
-					>
-						{workingRow}
-					</LiveRowPresence>
-				) : null}
-			</AnimatePresence>
+			{!replyReplacesStatus ? (
+				<AnimatePresence initial={false} mode="popLayout">
+					{workingRow ? (
+						<LiveRowPresence
+							key="turn-working"
+							reducedMotion={Boolean(reducedMotion)}
+							// Under a reply, sit where that reply's action row will (its 4px
+							// gap, not the turn's 10px).
+							className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
+						>
+							{workingRow}
+						</LiveRowPresence>
+					) : null}
+				</AnimatePresence>
+			) : null}
 			{/* Both of these are current state of the turn rather than steps in it, which
 			    is why they sit at its end, under the live row: a checklist that ticks
 			    itself off and a file list that grows both change while the reader
@@ -9507,7 +9511,7 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	if (!above) return { gap: 0, joined: false };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
-	const first = group.items.map(bubbleSide).find(Boolean);
+	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
 	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
 	if (first === "user" && last === "user") return { gap: 4, joined: true };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };

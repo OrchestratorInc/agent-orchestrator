@@ -5005,6 +5005,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	user-select: none;
 }
 
+:root:not([data-theme="light"]) .chat-bot-reaction > button {
+	background: var(--color-surface);
+}
+
 [data-bubble-row] > .chat-bot-reaction > button {
 	position: absolute;
 	top: 0;

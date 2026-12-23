@@ -2636,7 +2636,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("Ran lint")).not.toBeInTheDocument();
 	});
 
-	it("leaves a bubbles chat's running steps to the live row, keeping what the agent says", () => {
+	it("replaces the thinking row with the first visible reply in a bubbles chat", () => {
 		const turnId = "live-bubbles";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, summary: string) => ({
@@ -2647,7 +2647,7 @@ describe("ChatWorkspace timeline", () => {
 		const snapshot: ConversationSnapshot = {
 			...chatFixtureEmpty,
 			controller: { state: "busy" },
-			latestSequence: 4,
+			latestSequence: 5,
 			turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
 			items: [
 				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
@@ -2657,20 +2657,23 @@ describe("ChatWorkspace timeline", () => {
 				{ kind: "message", id: "more", turnId, sequence: 5, revision: 0, role: "assistant", origin: "provider", text: "Both are up.", streaming: false, createdAt: at },
 			],
 		};
-		render(
+		const chat = (state: ConversationSnapshot) => (
 			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
 				<BubbleReplies.Provider value>
-					<ChatWorkspace snapshot={snapshot} />
+					<ChatWorkspace snapshot={state} />
 				</BubbleReplies.Provider>
-			</LiveWorkingMarkOverride.Provider>,
+			</LiveWorkingMarkOverride.Provider>
 		);
+		const view = render(chat({ ...snapshot, latestSequence: 4, items: snapshot.items.slice(0, 4) }));
+		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
+		view.rerender(chat(snapshot));
+		expect(document.querySelector("[data-turn-live-row]")).toBeNull();
+		expect(screen.getByText("Both are up.")).toBeInTheDocument();
 		// No face beside a bot's bubbles.
 		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
 		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
-		// The live edge is the bot's working bubble: no timer and no step.
-		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
