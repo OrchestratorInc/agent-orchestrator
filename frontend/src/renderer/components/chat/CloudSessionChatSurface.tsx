@@ -2287,7 +2287,6 @@ export function CloudSessionChatSurface({
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
-	onSubagentsAvailableChange,
 }: {
 	session: WorkspaceSession;
 	/**
@@ -2313,7 +2312,6 @@ export function CloudSessionChatSurface({
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
 	onRevealSubagents?: () => void;
-	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -3623,11 +3621,15 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const reportSubagents = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
+		[session.id],
+	);
 	const subagentPanel = useMemo(
-		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+		() => subagentContainer === undefined || !onRevealSubagents
 			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
-		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer],
 	);
 	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready), readOnly, toSnapshot);
 	useCloudSubagentStarts(session, snapshot.items);

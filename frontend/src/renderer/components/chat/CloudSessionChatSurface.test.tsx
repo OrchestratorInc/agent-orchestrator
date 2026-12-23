@@ -4430,11 +4430,12 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
 		const container = document.createElement("div");
 		const reveal = vi.fn();
-		const report = vi.fn();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
-			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
+			subagentContainer={container} onRevealSubagents={reveal} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal }));
+		cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel.onAvailableChange(true);
+		expect(useUiStore.getState().inspectorSessions[session.id]?.subagentsAvailable).toBe(true);
 	});
 
 	it("shows a plan-paused session's strip, with its reset and Stop auto-resume, over an earlier refusal's notice", async () => {

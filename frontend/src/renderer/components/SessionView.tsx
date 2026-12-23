@@ -92,10 +92,10 @@ import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
-import { SessionFileExplorer } from "./SessionFileExplorer";
+import { SessionFiles } from "./SessionFiles";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
-import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
+import { CloudFileContentPane } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { planHoldsOpenWake } from "../lib/cloud-plan-pause";
@@ -218,7 +218,7 @@ import { isMacPlatform } from "../lib/platform";
 import { useShell } from "../lib/shell-context";
 import { cn } from "../lib/utils";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, sessionWorkspaceReady, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
+import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
@@ -3419,10 +3419,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
-	const reportSubagentsAvailable = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
-		[uiSessionId],
-	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -4024,7 +4020,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenLinkInBrowser={browserView.openLink}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
-									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
 								</>
 							) : null}
@@ -4372,25 +4367,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							browserPoppedOut={browserPoppedOut}
 							filesView={
 								inspectorView === "files" && session ? (
-									session.cloud ? (
-										<CloudWorkspaceDiff annotation={fileAnnotation} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
-									) : (
-										<SessionFileExplorer
-											hostId={hostId}
-											onOpenFile={openCenterFile}
-											onSplitChange={setFilesSplit}
-											onToggleMaximized={handleToggleFilesPopOut}
-											checkedOutBranch={session.branch}
-											projectKind={filesKind}
-											session={session}
-											sessionId={session.id}
-											split={filesSplit}
-											workspacePending={!sessionWorkspaceReady(session)}
-											threadRequest={shownThreadRequest}
-											onThreadRequestHandled={handleThreadRequestHandled}
-											onThreadRequestMissed={handleThreadRequestMissed}
-										/>
-									)
+									<SessionFiles
+										annotation={fileAnnotation}
+										hostId={hostId}
+										onOpenFile={openCenterFile}
+										onSplitChange={setFilesSplit}
+										onToggleMaximized={handleToggleFilesPopOut}
+										projectKind={filesKind}
+										session={session}
+										split={filesSplit}
+										threadRequest={shownThreadRequest}
+										onThreadRequestHandled={handleThreadRequestHandled}
+										onThreadRequestMissed={handleThreadRequestMissed}
+									/>
 								) : null
 							}
 							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
@@ -4526,26 +4515,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				? createPortal(
 						<SessionFilesPopOut onClose={() => handleToggleFilesPopOut(false)}>{(topbarHost) =>
 							<FilesTopbarHostContext.Provider value={topbarHost}>
-								{session.cloud ? (
-									<CloudWorkspaceDiff annotation={fileAnnotation} isMaximized onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
-								) : (
-									<SessionFileExplorer
- onOpenFile={openCenterFile}
-										hostId={hostId}
-										isMaximized
-										onSplitChange={setFilesSplit}
-										onToggleMaximized={handleToggleFilesPopOut}
-										checkedOutBranch={session.branch}
-										projectKind={filesKind}
-										session={session}
-										sessionId={session.id}
-										split={filesSplit}
-										workspacePending={!sessionWorkspaceReady(session)}
-										threadRequest={shownThreadRequest}
-										onThreadRequestHandled={handleThreadRequestHandled}
-										onThreadRequestMissed={handleThreadRequestMissed}
-									/>
-								)}
+								<SessionFiles
+									annotation={fileAnnotation}
+									hostId={hostId}
+									isMaximized
+									onOpenFile={openCenterFile}
+									onSplitChange={setFilesSplit}
+									onToggleMaximized={handleToggleFilesPopOut}
+									projectKind={filesKind}
+									session={session}
+									split={filesSplit}
+									threadRequest={shownThreadRequest}
+									onThreadRequestHandled={handleThreadRequestHandled}
+									onThreadRequestMissed={handleThreadRequestMissed}
+								/>
 							</FilesTopbarHostContext.Provider>
 						}</SessionFilesPopOut>,
 						document.body,
