@@ -19,7 +19,7 @@ func WriteScript(t testing.TB, path, shBody, cmdBody string) string {
 		path += ".cmd"
 		body = strings.ReplaceAll(strings.ReplaceAll(cmdBody, "\r\n", "\n"), "\n", "\r\n")
 	}
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec // A fake command must be executable.
 		t.Fatal(err)
 	}
 	return path
