@@ -6,7 +6,7 @@ import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
 import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
-import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
+import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
@@ -101,7 +101,7 @@ export function sidebarOrchestrators(
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = new Set(orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt));
+	const projectIds = new Set([...bots.filter((project) => !project.shared).map(key), ...(orchestratorProjectIds ?? [])]);
 	for (const owner of workerOwners.values()) projectIds.add(key(owner));
 	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);

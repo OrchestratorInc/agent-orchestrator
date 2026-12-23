@@ -775,7 +775,7 @@ describe("Sessions and orchestrators", () => {
 		});
 	});
 
-	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {
+	it("lists every orchestrator in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
 		const nova: WorkspaceSummary = { ...workspace, identity, sessions: [{ ...session, isTerminated: true, status: "terminated" }] };
@@ -784,7 +784,7 @@ describe("Sessions and orchestrators", () => {
 		const remove = renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
-		expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
+		expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeInTheDocument();
 		expect(section.querySelector('[data-orchestrator-row="plain"]')).toBeNull();
 		expect(section.querySelector("[data-orchestrator-menu]")).toBeInTheDocument();
 
@@ -929,17 +929,23 @@ describe("Sessions and orchestrators", () => {
 		expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-c"]);
 	});
 
-	it("keeps a pinned orchestrator listed after it leaves the recently used ones", () => {
-		const messaged = (id: string, at: string): WorkspaceSummary => ({
+	it("lists every orchestrator on this computer and connected machines, however long ago or never messaged", () => {
+		const messaged = (id: string, at?: string, hostId?: string): WorkspaceSummary => ({
 			...botProject(id),
 			id,
 			path: `/tmp/${id}`,
-			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
+			...(hostId ? { hostId } : {}),
+			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", ...(at ? { lastUserMessageAt: at } : {}) }],
 		});
-		useSidebarViewStore.setState({ orchestratorProjectIds: null, pinnedOrchestratorIds: ["proj-old"] });
-		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
-		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-old", "proj-a"]);
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-a"], orchestratorSort: "name" });
+		renderSidebar({
+			workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
+			remoteWorkspaces: [messaged("proj-mac", undefined, "box-b")],
+		});
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-a", "proj-mac", "proj-old"]);
 	});
+
 
 	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {
 		const user = userEvent.setup();
@@ -1047,7 +1053,7 @@ describe("Sessions and orchestrators", () => {
 		expect(rows()).toEqual(["proj-0", "proj-1"]);
 	});
 
-	it("preloads recent orchestrators and confirms deletion from the actions menu", async () => {
+	it("lists older orchestrators and confirms deletion from the actions menu", async () => {
 		const user = userEvent.setup();
 		const messaged = (id: string, at: string): WorkspaceSummary => ({
 			...botProject(id),
@@ -1058,7 +1064,7 @@ describe("Sessions and orchestrators", () => {
 		useSidebarViewStore.setState({ orchestratorProjectIds: null });
 		const remove = renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
-		expect(rows()).toEqual(["proj-a", "proj-b"]);
+		expect(rows()).toEqual(["proj-a", "proj-b", "proj-old"]);
 
 		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Orchestrator actions for proj-a" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Delete" }));

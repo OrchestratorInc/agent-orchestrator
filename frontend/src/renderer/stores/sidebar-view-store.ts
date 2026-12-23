@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import { sessionUiKey } from "../lib/hosts";
-import { isOrchestratorSession, newestActiveOrchestrator, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
+import { newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
 
 /** Compact: one line per session. Detailed: a second line with project and agent. */
 export type SidebarDensity = "compact" | "detailed";
@@ -55,7 +54,6 @@ function readNumberRecord(key: string): Record<string, number> {
 }
 
 /** How far behind the latest orchestrator message a project still counts as in use. */
-const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
 
 export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt?: number): number {
 	const orchestrator = newestActiveOrchestrator(project.sessions);
@@ -70,38 +68,11 @@ export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt
 	return Math.max(serverAt, optimisticAt ?? 0);
 }
 
-/**
- * The projects whose orchestrator the person was using: messaged within four
- * weeks of their latest orchestrator message, so a break does not empty the
- * list. Cloud sessions carry no message time, so a live Cloud orchestrator
- * counts from its last update.
- */
-export function recentOrchestratorProjectIds(
-	projects: readonly WorkspaceSummary[],
-	activityAt?: Readonly<Record<string, number>>,
-): string[] {
-	const used = projects.flatMap((project) => {
-		// A shared project's orchestrator belongs to someone else.
-		if (project.shared) return [];
-		const key = sessionUiKey(project.id, project.hostId);
-		const orchestrators = project.sessions.filter(isOrchestratorSession);
-		const messaged = Math.max(0, ...orchestrators.map((session) => Date.parse(session.lastUserMessageAt ?? "") || 0));
-		const cloudUpdated = Math.max(0, ...orchestrators.map((session) =>
-			session.cloud && sessionIsActive(session) ? Date.parse(session.updatedAt) || 0 : 0));
-		const optimistic = activityAt?.[key] ?? 0;
-		const at = Math.max(messaged, cloudUpdated, optimistic);
-		return at > 0 ? [{ id: key, messaged: Math.max(messaged, optimistic), at }] : [];
-	});
-	// An update is not a message: it places the window only when nothing was messaged.
-	const latest = Math.max(0, ...used.map((entry) => entry.messaged)) || Math.max(0, ...used.map((entry) => entry.at));
-	return used.filter((entry) => latest - entry.at <= RECENT_ORCHESTRATOR_MS).map((entry) => entry.id);
-}
-
 type SidebarViewState = {
 	density: SidebarDensity;
 	/**
-	 * Projects on the Orchestrators list, in the order added. Null until the person
-	 * edits it; the list shows {@link recentOrchestratorProjectIds} until then.
+	 * Projects added to the Orchestrators list, in the order added. Every
+	 * orchestrator the person owns is listed anyway; this keeps shared ones.
 	 */
 	orchestratorProjectIds: string[] | null;
 	orchestratorOrder: string[];
