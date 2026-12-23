@@ -49,8 +49,19 @@ WHERE id = 1;
 -- name: SetAccountHandoff :exec
 UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
 
--- name: SetBotsExperience :exec
-UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;
+-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetArchiveOnMerge :exec
 UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetStandaloneDefault :exec
+UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetOrchestratorNotifications :exec
+UPDATE app_settings
+SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
+WHERE id = 1;

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Search } from "@/components/app-icons";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
@@ -11,12 +11,14 @@ import { LOCAL_HOST } from "../../../lib/hosts";
 import { groupModelProviders } from "../../../lib/model-providers";
 import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
+import { modelFilterEscapeProps } from "./modelFilterEscape";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Switch } from "../../ui/switch";
 import { KEY_FIELD_CLASS } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS, HarnessStatusDot } from "./harness-ui";
+import { HarnessDefaultModelRow } from "./DefaultModelSettings";
 
 const MODELS_PAGE_SIZE = 10;
 
@@ -223,6 +225,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</span>;
 	};
 	return <div className="flex min-h-0 flex-1 flex-col gap-3">
+		{/* A custom endpoint saves its own default model with Make default; a default
+		    saved here still wins over it, so it stays shown until it is cleared. */}
+		{!endpointDefaults || settings?.harnessDefaults?.[agentId]?.defaultModel || settings?.harnessDefaults?.[agentId]?.defaultEffort
+			? <HarnessDefaultModelRow agentId={agentId} hostId={hostId} /> : null}
 		{showProviders ? <div className="shrink-0 space-y-2">
 			<h3 className="text-sm font-medium text-settings-label">{t("settings.harness.models.provider")}</h3>
 			<SettingsOptionMenu
@@ -260,7 +266,8 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
 			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
-				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }} />
+				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
+				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
 		</label> : null}
 		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 		{catalog.isPending ? null
@@ -278,20 +285,18 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 							{model.contextWindow ? <span>{t("settings.harness.models.context")}: {new Intl.NumberFormat(i18n.resolvedLanguage).format(model.contextWindow)}</span> : null}
 						</span> : null}
 					</span>
-					{endpointDefaults && !model.isDefault && isConcreteModelID(model.id) && idsOf(model.id).some(isModelEnabled) ? <Button type="button" size="xs" variant="ghost"
+					{endpointDefaults && !model.isDefault && isConcreteModelID(model.id) && idsOf(model.id).some(isModelEnabled) ? <Button loading={pendingDefault === model.id} loadingLabel={t("settings.agentAccounts.saving")} type="button" size="xs" variant="ghost"
 						className="shrink-0"
 						aria-label={t("settings.harness.models.makeDefaultFor", { model: agentModelDisplayLabel(agentId, model.label) })}
 						disabled={Boolean(pendingDefault)}
 						onClick={() => void makeDefault(model.id)}>
-						{pendingDefault === model.id ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.makeDefault")}
 					</Button> : null}
-					{endpointUnlisted && !model.isDefault && endpointModelIds.includes(model.id) ? <Button type="button" size="xs" variant="destructive-ghost"
+					{endpointUnlisted && !model.isDefault && endpointModelIds.includes(model.id) ? <Button loading={pendingDefault === `remove:${model.id}`} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="xs" variant="destructive-ghost"
 						className="shrink-0"
 						aria-label={t("settings.harness.models.removeModelFor", { model: agentModelDisplayLabel(agentId, model.label) })}
 						disabled={Boolean(pendingDefault)}
 						onClick={() => void removeEndpointModel(model.id)}>
-						{pendingDefault === `remove:${model.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.removeModel")}
 					</Button> : null}
 					{model.efforts?.length ? <span className="shrink-0 text-right text-xs text-settings-muted">
@@ -312,8 +317,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={typedModel} disabled={Boolean(pendingDefault)}
 					autoComplete="off" spellCheck={false} maxLength={256}
 					onChange={(event) => setModelDraft({ scope, value: event.target.value.replace(/[\s,]/g, "") })} />
-				<Button type="submit" variant="secondary" disabled={!canAddModel}>
-					{pendingDefault?.startsWith("add:") ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+				<Button loading={pendingDefault?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAddModel}>
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>

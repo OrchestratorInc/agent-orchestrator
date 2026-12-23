@@ -995,6 +995,7 @@ type WorkspaceHookConfig struct {
 	SystemPrompt     string
 	SystemPromptFile string
 	WorkspacePath    string
+	ChatMode         bool
 	// Restore fields are empty for fresh launches. NativeSessionID is the exact
 	// selected identity after imported-session preparation, never a guessed id;
 	// ImportConfigDir is set only while that identity is an import's.

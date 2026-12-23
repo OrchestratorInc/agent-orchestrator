@@ -798,6 +798,47 @@ describe("ACP session config options", () => {
 		expect(screen.queryByRole("button", { name: "Permission mode" })).not.toBeInTheDocument();
 	});
 
+	it("shows no permission control when the chat's permissions are fixed", () => {
+		const { rerender } = render(
+			<TurnSettingsBar
+				models={[]}
+				settings={{}}
+				configOptions={[OPTIONS[0], OPTIONS[2]]}
+				onChangeConfigOption={vi.fn()}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent("Opus 5");
+		expect(screen.queryByRole("button", { name: "Permission mode" })).not.toBeInTheDocument();
+
+		rerender(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{}}
+				onChange={vi.fn()}
+				onRememberPermissions={vi.fn()}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+
+		// Plan stays; the permission control does not come back beside it.
+		rerender(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{ planMode: true }}
+				onChange={vi.fn()}
+				onRememberPermissions={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+		expect(screen.queryByText("Remember for this project")).not.toBeInTheDocument();
+	});
+
 	it("keeps plan and agent modes out of the permissions menu", async () => {
 		const user = userEvent.setup();
 		render(
@@ -1155,6 +1196,82 @@ describe("remember project permissions", () => {
 		expect(alert).toHaveAttribute("tabindex", "0");
 		act(() => alert.focus());
 		expect(await screen.findByRole("tooltip")).toHaveTextContent(`${message} · Could not save project default`);
+	});
+
+	it("says why the agent refused Auto and which mode runs instead", async () => {
+		const user = userEvent.setup();
+		const onChangeConfigOption = vi.fn();
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [
+			{ value: "auto", name: "Auto", permissionMode: "auto", unavailableReason: "Turned off in Claude's settings" },
+			{ value: "default", name: "Manual", permissionMode: "default" },
+		] };
+		const { rerender } = render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "auto" }} configOptions={[option]} onChangeConfigOption={onChangeConfigOption} />);
+		const trigger = screen.getByRole("button", { name: "Mode" });
+		expect(trigger).toHaveTextContent("Manual");
+		await user.click(trigger);
+		expect(screen.getByRole("note")).toHaveTextContent("Auto isn't available; using Manual.");
+		const auto = screen.getByRole("menuitemradio", { name: /Auto/ });
+		expect(auto).toHaveTextContent("Turned off in Claude's settings");
+		expect(auto).toHaveAttribute("aria-disabled", "true");
+		rerender(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "default" }} configOptions={[option]} onChangeConfigOption={onChangeConfigOption} />);
+		expect(screen.queryByRole("note")).not.toBeInTheDocument();
+	});
+
+	it("remembers a Claude mode for this project or for all projects from one choice", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn(async () => undefined);
+		const rememberForAll = vi.fn(async () => undefined);
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "bypassPermissions", choices: [
+			{ value: "auto", name: "Auto", permissionMode: "auto" },
+			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		] };
+		const props = { models: [], harness: "claude-code", settings: { approvalMode: "bypass-permissions" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
+		const { rerender } = render(<TurnSettingsBar {...props} />);
+		await user.click(screen.getByRole("button", { name: "Mode" }));
+		expect(screen.queryByRole("switch", { name: "Remember for this project" })).not.toBeInTheDocument();
+		const segment = (name: string) => screen.getByRole("menuitemradio", { name });
+		expect(segment("Off")).toHaveAttribute("aria-checked", "true");
+
+		await user.click(segment("This project"));
+		expect(remember).toHaveBeenLastCalledWith("bypass-permissions");
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="bypass-permissions" />);
+		expect(segment("This project")).toHaveAttribute("aria-checked", "true");
+
+		await user.click(segment("All projects"));
+		expect(rememberForAll).toHaveBeenLastCalledWith("bypass-permissions");
+		expect(remember).toHaveBeenLastCalledWith(null);
+		rerender(<TurnSettingsBar {...props} appPermissionMode="bypass-permissions" />);
+		expect(segment("All projects")).toHaveAttribute("aria-checked", "true");
+
+		await user.click(segment("Off"));
+		expect(rememberForAll).toHaveBeenLastCalledWith(null);
+		expect(remember).toHaveBeenCalledTimes(2);
+	});
+
+	it("clears a project's other saved mode for All projects, and both saves for Off", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn(async () => undefined);
+		const rememberForAll = vi.fn(async () => undefined);
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "bypassPermissions", choices: [
+			{ value: "auto", name: "Auto", permissionMode: "auto" },
+			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		] };
+		const props = { models: [], harness: "claude-code", settings: { approvalMode: "bypass-permissions" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
+		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="auto" appPermissionMode="bypass-permissions" />);
+		await user.click(screen.getByRole("button", { name: "Mode" }));
+		const segment = (name: string) => screen.getByRole("menuitemradio", { name });
+		expect(segment("Off")).toHaveAttribute("aria-checked", "true");
+		await user.click(segment("All projects"));
+		expect(rememberForAll).toHaveBeenLastCalledWith("bypass-permissions");
+		expect(remember).toHaveBeenLastCalledWith(null);
+
+		remember.mockClear();
+		rememberForAll.mockClear();
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="bypass-permissions" appPermissionMode="bypass-permissions" />);
+		expect(segment("This project")).toHaveAttribute("aria-checked", "true");
+		await user.click(segment("Off"));
+		expect(remember).toHaveBeenCalledWith(null);
+		expect(rememberForAll).toHaveBeenCalledWith(null);
 	});
 
 	it("matches the remembered mode against the provider mode instead of stale native settings", async () => {
@@ -1723,6 +1840,38 @@ describe("Cursor's live Agent/Plan/Ask mode catalog", () => {
 		expect(screen.getAllByRole("button", { name: "Model mode for the next turn" })).toHaveLength(1);
 		expect(screen.queryByRole("button", { name: "Mode" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("switch", { name: "Plan Mode" })).not.toBeInTheDocument();
+	});
+
+	it("does not render a duplicate Plan pill in unified mode when the standalone picker is on Plan", () => {
+		const agentSwitch = { projectId: "p", onPendingChange: vi.fn() };
+		const { rerender } = render(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{}}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "plan" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Model mode for the next turn" })).toHaveTextContent("Plan");
+		expect(screen.queryByRole("button", { name: "Plan mode is on. Turn it off" })).not.toBeInTheDocument();
+
+		rerender(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{ planMode: true }}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "agent" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Plan mode is on. Turn it off" })).toBeInTheDocument();
 	});
 });
 
@@ -2330,5 +2479,45 @@ describe("agy acp approval under AO's auto tiers", () => {
 		await user.click(picker);
 		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
 		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "default" });
+	});
+
+	it("checks Auto-approve and describes full auto-approval when an agy session uses AO's approval picker in bypass-permissions", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="agy"
+				models={[]}
+				settings={{ approvalMode: "bypass-permissions" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+			/>,
+		);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		const autoRow = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
+		expect(autoRow).toHaveAttribute("aria-checked", "true");
+		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
+	});
+
+	it("shows agy's own tiers when switching a bypass chat to agy, with Auto-approve on", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ approvalMode: "bypass-permissions" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", pending: { harness: "agy" }, onPendingChange: vi.fn() }}
+			/>,
+		);
+		const picker = screen.getByRole("button", { name: /^Approval policy for / });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		expect(screen.queryByRole("menuitemradio", { name: /Bypass permissions/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: /Ask for approval/ })).toBeInTheDocument();
+		const autoRow = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
+		expect(autoRow).toHaveAttribute("aria-checked", "true");
+		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
 	});
 });

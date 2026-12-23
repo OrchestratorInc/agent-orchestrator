@@ -65,11 +65,12 @@ func (s *moveStore) SessionMovedTo(_ context.Context, id domain.SessionID) (doma
 
 type moveWorkspace struct {
 	*fakeWorkspace
-	bundle   func(path string) error
-	head     string
-	released []string
-	apply    func(ports.WorkspaceInfo)
-	check    func()
+	bundle     func(path string) error
+	head       string
+	released   []string
+	apply      func(ports.WorkspaceInfo)
+	check      func()
+	checkedOut string
 }
 
 func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo, _ string) error {
@@ -79,11 +80,14 @@ func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo
 	return nil
 }
 
-func (w *moveWorkspace) CheckTransfer(context.Context, ports.WorkspaceInfo) error {
+func (w *moveWorkspace) CheckTransfer(_ context.Context, info ports.WorkspaceInfo) (string, error) {
 	if w.check != nil {
 		w.check()
 	}
-	return nil
+	if w.checkedOut != "" {
+		return w.checkedOut, nil
+	}
+	return info.Branch, nil
 }
 func (w *moveWorkspace) BundleTransfer(_ context.Context, _ ports.WorkspaceInfo, _, _, bundlePath string) (string, bool, bool, error) {
 	return strings.Repeat("a", 40), true, true, w.bundle(bundlePath)
@@ -269,6 +273,56 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 	}
 	if strings.Contains(string(got), "/ws/mer-1") || !strings.Contains(string(got), codexID) {
 		t.Fatalf("carried rollout = %q; want it with the working folder replaced", got)
+	}
+
+	dest, dst, ws, _ := newMoveManager(t)
+	agent := &recordingAgent{}
+	dest.agents = singleAgent{agent: nativeConfigAgent{recordingAgent: agent, dir: t.TempDir()}}
+	origin := "https://github.com/o/r"
+	dst.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+	ws.path, ws.head = t.TempDir(), transfer.HeadSHA
+	transfer.RepoKey, transfer.Mode = domain.TransferRepoKey(origin), domain.SessionModeChat
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := dest.StoreTransferArchive(transfer.TransferID, f); err != nil {
+		t.Fatal(err)
+	}
+	const note = "This session just moved to another computer."
+	received, err := dest.ReceiveTransfer(ctx, "web", transfer, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.Metadata.AgentSessionID != codexID {
+		t.Fatalf("received conversation %q, want %q", received.Metadata.AgentSessionID, codexID)
+	}
+	if agent.lastRestore.Prompt != "" || received.Metadata.LatestUserPrompt != "" || !received.Metadata.LatestUserPromptAt.IsZero() {
+		t.Fatal("the move note became a checkpoint before Codex replayed its history")
+	}
+	transitions := newTransitionStore()
+	transitions.fakeStore = dst.fakeStore
+	dest.store = transitions
+	switchChat := ReceiveEffect{Key: "chat", Apply: func(bool) string {
+		transitions.transitions["switch"] = domain.SessionInterfaceTransition{
+			ID: "switch", SessionID: received.ID, Phase: domain.SessionInterfaceTransitionRequested,
+		}
+		return ""
+	}}
+	transitions.activeErr = errors.New("queue unavailable")
+	resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
+	if err != nil || !resumed || len(warnings) != 1 || !strings.Contains(warnings[0], "queue unavailable") {
+		t.Fatalf("failed queue: resumed %v, warnings %v, err %v", resumed, warnings, err)
+	}
+	transitions.activeErr = nil
+	for range 2 {
+		resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
+		if err != nil || !resumed || len(warnings) != 0 {
+			t.Fatalf("confirm receive: resumed %v, warnings %v, err %v", resumed, warnings, err)
+		}
+	}
+	pending, err := transitions.ListPendingSessionInterfaceTransitionMessages(ctx, "switch")
+	if err != nil || len(pending) != 1 || pending[0].Message != note || pending[0].AuthoredByUser {
+		t.Fatalf("queued move note: %+v, err %v", pending, err)
 	}
 }
 
@@ -524,6 +578,28 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 	}
 }
 
+func TestPrepareTransferCarriesTheCheckedOutBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	m.agents = fakeAgents{}
+	ws.checkedOut = "main"
+	if _, err := m.PrepareTransfer(ctx, "mer-1", "trdefault", toB, false); !errors.Is(err, ErrTransferDefaultBranch) {
+		t.Fatalf("prepare on the default branch = %v, want ErrTransferDefaultBranch", err)
+	}
+	ws.checkedOut = "ao/mer-1/fix-login"
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trtopic00", toB, false)
+	if err != nil || tr.Branch != "ao/mer-1/fix-login" {
+		t.Fatalf("prepare = branch %q, %v; want the checked-out branch", tr.Branch, err)
+	}
+	done := toB
+	done.SessionID = "web-3"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trtopic00", done); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.sessions["mer-1"].Metadata.Branch; got != "ao/mer-1/fix-login" || !slices.Equal(ws.released, []string{"ao/mer-1/fix-login"}) {
+		t.Fatalf("source branch %q, released %v; want the moved branch", got, ws.released)
+	}
+}
+
 // An orchestrator moves without its branch: it starts on the destination's own
 // orchestrator branch, and only when that project has no live orchestrator.
 func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
@@ -532,6 +608,7 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	rec := store.sessions["mer-1"]
 	rec.Kind = domain.KindOrchestrator
 	store.sessions["mer-1"] = rec
+	ws.checkedOut = "main"
 	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
 	if err != nil {
 		t.Fatal(err)
@@ -682,5 +759,42 @@ func TestCancelReceiveRequiresChatShutdown(t *testing.T) {
 	chat.live = false
 	if err := m.CancelReceive(ctx, "trfirst00"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	rename := []domain.RepositoryRename{{Host: "github.com", OldName: "untrivial-ai/agent-orchestrator", Name: "orchestratorinc/agent-orchestrator"}}
+	store.renames = rename
+	store.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", RepoOriginURL: "https://github.com/Untrivial-ai/agent-orchestrator.git"}
+	sent, err := m.PrepareTransfer(ctx, "mer-1", "trrename1", toB, false)
+	if err != nil || sent.RepoKey != "github.com/untrivial-ai/agent-orchestrator" || sent.CurrentRepoKey != "github.com/orchestratorinc/agent-orchestrator" {
+		t.Fatalf("prepare keys = %q, %q, %v; want the old and the current name", sent.RepoKey, sent.CurrentRepoKey, err)
+	}
+
+	m.agents = singleAgent{agent: &recordingAgent{}}
+	ws.head = strings.Repeat("a", 40)
+	for i, tc := range []struct {
+		origin  string
+		renames []domain.RepositoryRename
+		keys    [2]string
+		want    error
+	}{
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", rename, [2]string{"github.com/orchestratorinc/agent-orchestrator"}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", rename, [2]string{"github.com/untrivial-ai/agent-orchestrator"}, nil},
+		{"https://github.com/acme/web.git", rename, [2]string{sent.RepoKey, sent.CurrentRepoKey}, ErrTransferRepoMismatch},
+	} {
+		id := "web" + string(rune('a'+i))
+		store.renames = tc.renames
+		store.projects[id] = domain.ProjectRecord{ID: id, Path: "/repo/" + id, RepoOriginURL: tc.origin}
+		_, err := m.ReceiveTransfer(ctx, domain.ProjectID(id), domain.SessionTransfer{
+			TransferID: "trrecv00" + string(rune('a'+i)), RepoKey: tc.keys[0], CurrentRepoKey: tc.keys[1], Branch: "feat/x", HeadSHA: ws.head,
+			Harness: domain.HarnessCodex, HandoffNote: "NOTE",
+		}, "")
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("case %d: receive into %s = %v, want %v", i, tc.origin, err, tc.want)
+		}
 	}
 }

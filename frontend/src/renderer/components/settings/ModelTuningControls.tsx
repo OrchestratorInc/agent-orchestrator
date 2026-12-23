@@ -13,6 +13,8 @@ export type ModelTuningControlsProps = {
 	effort: string;
 	/** Supported launch efforts when no model override is selected. */
 	effortsWithoutModel?: readonly string[];
+	/** The effort a session starts at when neither is selected. */
+	defaultEffortWithoutModel?: string;
 	onEffortChange: (value: string) => void;
 	onEffortReset?: (value: string) => void;
 	onValidityChange?: (valid: boolean) => void;
@@ -35,6 +37,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		model,
 		effort,
 		effortsWithoutModel,
+		defaultEffortWithoutModel,
 		onEffortChange,
 		onEffortReset = onEffortChange,
 		onValidityChange,
@@ -49,7 +52,7 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 	const selected =
 		(concreteModel ? models?.find((item) => item.id === concreteModel) : undefined) ??
 		(concreteModel === "" ? models?.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined) ??
-		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel] } : undefined);
+		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel], defaultEffort: defaultEffortWithoutModel } : undefined);
 	// Only a listed model that reports `efforts` has known capabilities. Missing
 	// `efforts` (a gateway or off-catalog model) stays lenient, as does a model the
 	// loaded catalog does not list.

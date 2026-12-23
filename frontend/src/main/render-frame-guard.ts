@@ -1,4 +1,4 @@
-import { isAgentPageUrl } from "../shared/agent-page-url";
+import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
 
 const TRACKED_ARTIFACT_FRAME_PREFIXES = ["ao-artifact-frame-", "ao-cloud-frame-"];
 
@@ -37,7 +37,8 @@ export function cloudArtifactPrefix(url: URL): string | undefined {
  * Whether a subframe showing an agent page may not navigate to targetUrl.
  * The page's scripts can set their own frame's location; a frame that is a
  * render, or an HTML artifact framed in the chat, stays on that page (hash
- * changes only). A cloud artifact file may open another file of its session,
+ * changes only), as does a cloud session's render page on its control
+ * plane. A cloud artifact file may open another file of its session,
  * under the same access prefix, and nothing else. isRemoteRender names a
  * remote host's render on its proxy's render origin, held like a render.
  */
@@ -57,7 +58,7 @@ export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: strin
 			return true;
 		}
 	}
-	if (!isAgentPageUrl(currentUrl) && !isRemoteRender(currentUrl)) return false;
+	if (!isAgentPageUrl(currentUrl) && !isCloudRenderPageUrl(currentUrl) && !isRemoteRender(currentUrl)) return false;
 	const current = new URL(currentUrl);
 	try {
 		const target = new URL(targetUrl);

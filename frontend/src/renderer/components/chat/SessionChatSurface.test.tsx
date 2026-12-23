@@ -111,7 +111,7 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
-	connectorsMenu: undefined as ReactNode,
+	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
@@ -216,7 +216,7 @@ vi.mock("./ChatWorkspace", async () => {
 			welcomeHeading,
 			onRollback,
 		}: {
-			connectorsMenu?: ReactNode;
+			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;
@@ -314,6 +314,7 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
 import {
@@ -1173,17 +1174,33 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 
-	it("sends a message back to the agent still running when a switch is queued ahead of it", async () => {
-		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, { ...queued, switchTo: "codex" }]);
+	it("applies a picker change while the first queued send awaits acknowledgement", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }]);
+		const send = Promise.withResolvers<{ turnId: string; state: string }>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		// No agent is picked: the composer shows Claude Code, which the queue would leave for Codex.
 		await act(async () => {
-			await sideMocks.workspaceSend?.("Stay on Claude", undefined, "for-claude");
+			void sideMocks.workspaceSend?.("First follow-up", undefined, "follow-up");
 		});
-		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
-			clientMessageId: "for-claude",
-			providerSwitch: expect.objectContaining({ targetHarness: "claude-code", queueWhenBusy: true }),
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		await act(async () => send.resolve({ turnId: "waiting", state: "queued" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
 		}));
+	});
+
+	it("updates waiting messages when the composer changes without sending another message", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
+		}));
+		await act(async () => sideMocks.agentSwitch?.onPendingChange(undefined));
+		expect(providerSwitchMock).toHaveBeenLastCalledWith(expect.objectContaining({
+			targetHarness: "claude-code", queueWhenBusy: true,
+		}));
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
@@ -2231,13 +2248,22 @@ describe("SessionChatSurface link routing", () => {
 	});
 
 	it("offers the interface switch when the conversation cannot be loaded", () => {
+		vi.useFakeTimers();
+		const reportSetUp = vi.fn();
 		conversationState.snapshot = undefined;
 		conversationState.error = "Could not load this conversation.";
 		render(
 			<Wrapper client={new QueryClient()}>
-				<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				<ReportChatSetUp.Provider value={reportSetUp}>
+					<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				</ReportChatSetUp.Provider>
 			</Wrapper>,
 		);
+		// A loader over this screen is cleared after a wait, so the error can be read.
+		expect(reportSetUp).not.toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(reportSetUp).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 		expect(screen.getByText("Could not load this conversation.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Switch to terminal UI" })).toBeInTheDocument();
 	});

@@ -325,13 +325,11 @@ describe("telemetry sanitizers", () => {
 		expect(config.disable_scroll_properties).toBe(true);
 	});
 
-	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
+	it("does not autocapture clicks and configures replay safely while defaulting it off", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
-		expect(config.autocapture).toEqual({
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		});
+		expect(config.autocapture).toBe(false);
+		expect(config.rageclick).toBe(false);
 		expect(config.mask_all_text).toBe(true);
 		expect(config.mask_all_element_attributes).toBe(true);
 

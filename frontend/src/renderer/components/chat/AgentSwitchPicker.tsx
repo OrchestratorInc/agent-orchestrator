@@ -9,9 +9,9 @@ import type { TFunction } from "i18next";
 import { Brain, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
+import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
-import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
+import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
@@ -205,11 +205,15 @@ function variantSource(
 	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
 	t: TFunction,
 ): PickerSource {
-	const families = collapseModelVariants(models);
+	const listed = collapseModelVariants(models);
+	const offered = new Map(collapseModelVariants(models.filter((model) => !model.unavailableReason)).map((entry) => [entry.id, entry]));
+	const families = listed.map((entry) => offered.get(entry.id) ?? entry);
 	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
-	const unavailable = new Set(models.filter((model) => model.unavailableReason).map((model) => model.id));
-	const selected = findModelVariant(families, selectedId);
-	const family = selected?.family;
+	const reasons = new Map(models.flatMap((model) => (model.unavailableReason ? [[model.id, model.unavailableReason] as const] : [])));
+	const unavailable = (id: string) => reasons.has(id);
+	const familyReason = (entry: (typeof families)[number]) => entry.variants.every((candidate) => unavailable(candidate.id)) ? reasons.get(entry.defaultVariant.id) : undefined;
+	const selected = findModelVariant(listed, selectedId);
+	const family = families.find((entry) => entry.id === selected?.family.id);
 	const variant = selected?.variant;
 	const choose = onPick && family
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
@@ -219,16 +223,18 @@ function variantSource(
 		// unless that variant cannot run now.
 		models: families.map((entry) => ({
 			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
-			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable.has(id)),
+			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable(id)),
+			unavailableReason: familyReason(entry),
 		})),
 		modelId: family?.id,
 		sendId: variant?.id,
 		modelLabel: family?.label ?? fallbackLabel,
 		onPickModel: onPick && ((id) => {
 			const next = families.find((entry) => entry.id === id);
+			if (next && familyReason(next)) return;
 			if (next) return onPick(next.defaultVariant, next.label);
 			// A variant's own id picks that variant, where it can run.
-			const found = unavailable.has(id) ? undefined : findModelVariant(families, id);
+			const found = unavailable(id) ? undefined : findModelVariant(families, id);
 			if (found) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
@@ -348,6 +354,11 @@ export function AgentModelPicker({
 	// where the caller, like a new chat in a Cloud project, names no view.
 	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
+	const uncheckedTargets = useMemo(() => !readiness || choices || terminal ? [] : chatTargets.filter((id) => {
+		const agent = readiness.find((candidate) => candidate.id === id);
+		return id !== currentHarness && (!agent || agent.installation.state === "unknown" || agent.authentication.state === "unknown");
+	}), [chatTargets, choices, currentHarness, readiness, terminal]);
+	useEnsureAgentReadiness({ agentIds: uncheckedTargets, enabled: open && uncheckedTargets.length > 0, hostId });
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
 	const lastModels = useLastModels();
@@ -424,10 +435,10 @@ export function AgentModelPicker({
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
 	const settable = !terminal || Boolean(pending);
 	// A catalog that could not be read says why, instead of an empty model list.
-	const shownCatalog = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable }).data;
-	const modelsProblem = !settable || source.models.some((model) => model.id)
-		? undefined
-		: catalogProblem(shownCatalog);
+	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable });
+	const shownCatalog = shownCatalogQuery.data;
+	const hasModels = source.models.some((model) => model.id);
+	const modelsProblem = settable && !hasModels ? catalogProblem(shownCatalog) : undefined;
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
 	const savedLabel = !loadingModels || !savedCatalog ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
@@ -521,6 +532,7 @@ export function AgentModelPicker({
 		? (leadRow ? [leadRow, ...shownModels.filter((model) => model !== leadRow)] : shownModels)
 			.map((model) => ({ id: `${shownHarness} ${model.id}`, label: model.label, harness: shownHarness, model }))
 		: [];
+	const showGroupHeadings = new Set(browseRows.map((row) => row.model?.group || "")).size > 1;
 	// Rows are memoized, so a keystroke only renders the ones that appear or change.
 	const pickRef = useRef<(event: Event, harness: string, id: string) => void>(() => {});
 	pickRef.current = (event, harness, id) => { stayOpen(event); pickModel(harness, id); };
@@ -552,6 +564,8 @@ export function AgentModelPicker({
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
 	// Only while there is nothing to show yet: a reload after a pick keeps the rows in place.
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
+	const modelsLoadingRow = open && settable && !waiting && !modelsProblem && !hasModels
+		&& ((!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog));
 	// Two or more accounts for this agent: the bottom row gets the account switcher.
 	const showAccount = Boolean(agentSwitch.account && !pending && agentSwitch.account.options.length > 1);
 	// With two or more accounts the chip's logo carries a dot in the color of the account in use.
@@ -806,9 +820,8 @@ export function AgentModelPicker({
 										const model = row.model;
 										if (!model) return null;
 										const active = model.id === source.modelId;
-										// The model listed first sits above the group headings; the rest keep theirs.
 										const previous = listed[index - 1];
-										const heading = model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
+										const heading = showGroupHeadings && model.group && model !== leadRow && model.group !== previous?.model?.group;
 										return (
 											<Fragment key={row.id}>
 												{heading ? (
@@ -827,7 +840,7 @@ export function AgentModelPicker({
 												>
 													{model.unavailableReason ? (
 														<span className="min-w-0">
-															<span className="block truncate">{model.label}</span>
+															<span className="block truncate text-muted-foreground">{model.label}</span>
 															<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
@@ -840,6 +853,12 @@ export function AgentModelPicker({
 							) : null}
 							{!settable ? (
 								<p className="px-2 py-1.5 text-xs text-muted-foreground">{t("agentSwitch.switchAnother")}</p>
+							) : null}
+							{modelsLoadingRow ? (
+								<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
+									<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
+									{t("settings.models.loading")}
+								</OptionMenuItem>
 							) : null}
 							{modelsProblem ? (
 								<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
@@ -1249,7 +1268,7 @@ const SearchRow = memo(function SearchRow({ row, optionId, active, searchActive,
 			// Indented to start under its agent's name, past the agent's mark, so it reads as that agent's.
 			className="pl-[26px] text-xs text-foreground"
 		>
-			<span className="min-w-0 truncate" title={row.model.unavailableReason}>{row.model.label}</span>
+			<span className={cn("min-w-0 truncate", row.model.unavailableReason && "text-muted-foreground")} title={row.model.unavailableReason}>{row.model.label}</span>
 			{/* Drawn as the group's heading; read with the row, so a match names its agent. */}
 			<span className="sr-only">{t("agentSwitch.favoriteAgent", { agent: agentLabel(row.harness) })}</span>
 		</OptionMenuItem>
