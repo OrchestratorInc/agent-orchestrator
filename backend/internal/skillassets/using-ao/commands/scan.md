@@ -6,7 +6,8 @@ in a checkout. Only for Orchestrator V2.
 ## Syntax
 
 ```text
-ao scan prs [--record] [--orchestrator <id>] [--json]
+ao scan prs  [--record] [--orchestrator <id>] [--json]
+ao scan deps [--record] [--orchestrator <id>] [--json]
 ```
 
 It prints the findings, the worst first. With `--record` they also go to the
@@ -43,3 +44,50 @@ most recently updated merged ones.
 
 Merging, closing and deleting branches stay the user's decision: offer it, and act
 only on a yes.
+
+## `ao scan deps`
+
+Dependencies with known vulnerabilities, in the project's GitHub repositories.
+One package is one finding per repository, however many files and advisories:
+
+| Kind | Severity | When |
+|---|---|---|
+| `dependency.malware` | critical | The package itself is malicious |
+| `dependency.critical` | critical | It has a critical vulnerability, or one that is likely to be exploited |
+| `dependency.high` | high | The worst one is high |
+| `dependency.less_urgent` | medium, low | One per repository: the packages with nothing worse, and what they need to go to |
+
+- "Likely to be exploited" is an EPSS of 50% or more: more likely than not within
+  30 days.
+- The order is: malware, likely to be exploited, severity, run time before
+  development, a fix exists, direct before brought in by another package.
+- `Next` has the smallest version without any of the known vulnerabilities, for
+  each version in use. It says so when no fix exists yet.
+- The scan never knows whether the vulnerable code is called. Do not tell the user
+  that a vulnerability does not matter because of that.
+
+### Where it looks
+
+It reads the open Dependabot alerts, up to 1000 per repository. Alerts that a person
+or a rule dismissed on GitHub stay out. When the alerts are off, or the GitHub
+account may not see them, it compares GitHub's list of the packages on the default
+branch with GitHub's public advisories. That finds the same vulnerabilities, and also
+the dismissed ones, but the finding cannot say in which file a package is or whether
+it is for development only. Find that out in the repository before you call one
+urgent. An administrator can switch the alerts on for free, under Advanced Security in
+the repository's settings.
+
+`0 findings` counts only for what was checked. What to do about the usual gaps:
+
+- No list of the packages either: offer the link to switch the dependency graph on.
+- The list of packages is too large: only the alerts can cover that repository.
+- `Not clear whether` a vulnerable version is used: the list gives no version, as for
+  a GitHub Action used by its commit. Look it up in the repository.
+- Not on GitHub: offer a worker that runs the audit of the package manager, such as
+  `npm audit`, `pip-audit` or `govulncheck`, and reports only what is urgent.
+
+### Fixing
+
+Propose one worker for one finding, or one for all the less urgent ones. Have it run
+the tests, since a new major version can break things. When Dependabot has already
+opened a pull request, start from that. Tell the user about malware at once.

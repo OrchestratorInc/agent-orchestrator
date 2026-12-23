@@ -1,0 +1,64 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "com.github.acme/web",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/web@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

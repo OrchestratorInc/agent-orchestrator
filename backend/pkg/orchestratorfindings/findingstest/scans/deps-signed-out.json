@@ -1,0 +1,20 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "status": 401,
+   "body": {
+    "message": "Bad credentials"
+   }
+  }
+ ]
+}

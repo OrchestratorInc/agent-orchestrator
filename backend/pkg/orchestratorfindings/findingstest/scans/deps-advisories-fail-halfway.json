@@ -1,0 +1,3029 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "package-000",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-000@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-001",
+       "SPDXID": "SPDXRef-1",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-001@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-002",
+       "SPDXID": "SPDXRef-2",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-002@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-003",
+       "SPDXID": "SPDXRef-3",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-003@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-004",
+       "SPDXID": "SPDXRef-4",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-004@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-005",
+       "SPDXID": "SPDXRef-5",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-005@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-006",
+       "SPDXID": "SPDXRef-6",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-006@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-007",
+       "SPDXID": "SPDXRef-7",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-007@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-008",
+       "SPDXID": "SPDXRef-8",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-008@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-009",
+       "SPDXID": "SPDXRef-9",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-009@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-010",
+       "SPDXID": "SPDXRef-10",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-010@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-011",
+       "SPDXID": "SPDXRef-11",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-011@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-012",
+       "SPDXID": "SPDXRef-12",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-012@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-013",
+       "SPDXID": "SPDXRef-13",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-013@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-014",
+       "SPDXID": "SPDXRef-14",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-014@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-015",
+       "SPDXID": "SPDXRef-15",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-015@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-016",
+       "SPDXID": "SPDXRef-16",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-016@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-017",
+       "SPDXID": "SPDXRef-17",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-017@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-018",
+       "SPDXID": "SPDXRef-18",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-018@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-019",
+       "SPDXID": "SPDXRef-19",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-019@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-020",
+       "SPDXID": "SPDXRef-20",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-020@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-021",
+       "SPDXID": "SPDXRef-21",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-021@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-022",
+       "SPDXID": "SPDXRef-22",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-022@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-023",
+       "SPDXID": "SPDXRef-23",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-023@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-024",
+       "SPDXID": "SPDXRef-24",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-024@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-025",
+       "SPDXID": "SPDXRef-25",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-025@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-026",
+       "SPDXID": "SPDXRef-26",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-026@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-027",
+       "SPDXID": "SPDXRef-27",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-027@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-028",
+       "SPDXID": "SPDXRef-28",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-028@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-029",
+       "SPDXID": "SPDXRef-29",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-029@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-030",
+       "SPDXID": "SPDXRef-30",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-030@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-031",
+       "SPDXID": "SPDXRef-31",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-031@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-032",
+       "SPDXID": "SPDXRef-32",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-032@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-033",
+       "SPDXID": "SPDXRef-33",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-033@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-034",
+       "SPDXID": "SPDXRef-34",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-034@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-035",
+       "SPDXID": "SPDXRef-35",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-035@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-036",
+       "SPDXID": "SPDXRef-36",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-036@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-037",
+       "SPDXID": "SPDXRef-37",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-037@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-038",
+       "SPDXID": "SPDXRef-38",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-038@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-039",
+       "SPDXID": "SPDXRef-39",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-039@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-040",
+       "SPDXID": "SPDXRef-40",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-040@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-041",
+       "SPDXID": "SPDXRef-41",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-041@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-042",
+       "SPDXID": "SPDXRef-42",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-042@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-043",
+       "SPDXID": "SPDXRef-43",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-043@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-044",
+       "SPDXID": "SPDXRef-44",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-044@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-045",
+       "SPDXID": "SPDXRef-45",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-045@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-046",
+       "SPDXID": "SPDXRef-46",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-046@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-047",
+       "SPDXID": "SPDXRef-47",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-047@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-048",
+       "SPDXID": "SPDXRef-48",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-048@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-049",
+       "SPDXID": "SPDXRef-49",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-049@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-050",
+       "SPDXID": "SPDXRef-50",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-050@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-051",
+       "SPDXID": "SPDXRef-51",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-051@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-052",
+       "SPDXID": "SPDXRef-52",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-052@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-053",
+       "SPDXID": "SPDXRef-53",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-053@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-054",
+       "SPDXID": "SPDXRef-54",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-054@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-055",
+       "SPDXID": "SPDXRef-55",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-055@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-056",
+       "SPDXID": "SPDXRef-56",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-056@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-057",
+       "SPDXID": "SPDXRef-57",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-057@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-058",
+       "SPDXID": "SPDXRef-58",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-058@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-059",
+       "SPDXID": "SPDXRef-59",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-059@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-060",
+       "SPDXID": "SPDXRef-60",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-060@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-061",
+       "SPDXID": "SPDXRef-61",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-061@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-062",
+       "SPDXID": "SPDXRef-62",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-062@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-063",
+       "SPDXID": "SPDXRef-63",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-063@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-064",
+       "SPDXID": "SPDXRef-64",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-064@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-065",
+       "SPDXID": "SPDXRef-65",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-065@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-066",
+       "SPDXID": "SPDXRef-66",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-066@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-067",
+       "SPDXID": "SPDXRef-67",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-067@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-068",
+       "SPDXID": "SPDXRef-68",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-068@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-069",
+       "SPDXID": "SPDXRef-69",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-069@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-070",
+       "SPDXID": "SPDXRef-70",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-070@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-071",
+       "SPDXID": "SPDXRef-71",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-071@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-072",
+       "SPDXID": "SPDXRef-72",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-072@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-073",
+       "SPDXID": "SPDXRef-73",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-073@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-074",
+       "SPDXID": "SPDXRef-74",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-074@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-075",
+       "SPDXID": "SPDXRef-75",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-075@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-076",
+       "SPDXID": "SPDXRef-76",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-076@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-077",
+       "SPDXID": "SPDXRef-77",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-077@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-078",
+       "SPDXID": "SPDXRef-78",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-078@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-079",
+       "SPDXID": "SPDXRef-79",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-079@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-080",
+       "SPDXID": "SPDXRef-80",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-080@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-081",
+       "SPDXID": "SPDXRef-81",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-081@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-082",
+       "SPDXID": "SPDXRef-82",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-082@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-083",
+       "SPDXID": "SPDXRef-83",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-083@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-084",
+       "SPDXID": "SPDXRef-84",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-084@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-085",
+       "SPDXID": "SPDXRef-85",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-085@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-086",
+       "SPDXID": "SPDXRef-86",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-086@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-087",
+       "SPDXID": "SPDXRef-87",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-087@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-088",
+       "SPDXID": "SPDXRef-88",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-088@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-089",
+       "SPDXID": "SPDXRef-89",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-089@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-090",
+       "SPDXID": "SPDXRef-90",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-090@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-091",
+       "SPDXID": "SPDXRef-91",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-091@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-092",
+       "SPDXID": "SPDXRef-92",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-092@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-093",
+       "SPDXID": "SPDXRef-93",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-093@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-094",
+       "SPDXID": "SPDXRef-94",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-094@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-095",
+       "SPDXID": "SPDXRef-95",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-095@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-096",
+       "SPDXID": "SPDXRef-96",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-096@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-097",
+       "SPDXID": "SPDXRef-97",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-097@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-098",
+       "SPDXID": "SPDXRef-98",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-098@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-099",
+       "SPDXID": "SPDXRef-99",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-099@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-100",
+       "SPDXID": "SPDXRef-100",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-100@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-101",
+       "SPDXID": "SPDXRef-101",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-101@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-102",
+       "SPDXID": "SPDXRef-102",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-102@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-103",
+       "SPDXID": "SPDXRef-103",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-103@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-104",
+       "SPDXID": "SPDXRef-104",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-104@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-105",
+       "SPDXID": "SPDXRef-105",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-105@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-106",
+       "SPDXID": "SPDXRef-106",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-106@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-107",
+       "SPDXID": "SPDXRef-107",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-107@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-108",
+       "SPDXID": "SPDXRef-108",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-108@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-109",
+       "SPDXID": "SPDXRef-109",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-109@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-110",
+       "SPDXID": "SPDXRef-110",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-110@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-111",
+       "SPDXID": "SPDXRef-111",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-111@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-112",
+       "SPDXID": "SPDXRef-112",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-112@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-113",
+       "SPDXID": "SPDXRef-113",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-113@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-114",
+       "SPDXID": "SPDXRef-114",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-114@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-115",
+       "SPDXID": "SPDXRef-115",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-115@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-116",
+       "SPDXID": "SPDXRef-116",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-116@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-117",
+       "SPDXID": "SPDXRef-117",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-117@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-118",
+       "SPDXID": "SPDXRef-118",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-118@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "package-119",
+       "SPDXID": "SPDXRef-119",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/package-119@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/web",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/web@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-1",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-2",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-3",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-4",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-5",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-6",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-7",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-8",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-9",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-10",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-11",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-12",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-13",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-14",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-15",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-16",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-17",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-18",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-19",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-20",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-21",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-22",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-23",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-24",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-25",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-26",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-27",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-28",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-29",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-30",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-31",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-32",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-33",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-34",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-35",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-36",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-37",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-38",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-39",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-40",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-41",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-42",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-43",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-44",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-45",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-46",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-47",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-48",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-49",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-50",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-51",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-52",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-53",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-54",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-55",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-56",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-57",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-58",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-59",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-60",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-61",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-62",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-63",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-64",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-65",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-66",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-67",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-68",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-69",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-70",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-71",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-72",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-73",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-74",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-75",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-76",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-77",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-78",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-79",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-80",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-81",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-82",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-83",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-84",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-85",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-86",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-87",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-88",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-89",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-90",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-91",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-92",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-93",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-94",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-95",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-96",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-97",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-98",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-99",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-100",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-101",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-102",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-103",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-104",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-105",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-106",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-107",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-108",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-109",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-110",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-111",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-112",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-113",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-114",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-115",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-116",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-117",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-118",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-119",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\"package-099\"",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a5": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a6": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a7": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "package-007"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-kkkk-0000-0001",
+         "summary": "package-007 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a8": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a9": null,
+     "a10": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a11": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a12": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a13": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a14": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a15": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a16": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a17": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a18": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a19": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a20": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a21": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a22": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a23": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a24": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a25": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a26": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a27": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a28": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a29": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a30": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a31": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a32": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a33": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a34": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a35": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a36": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a37": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a38": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a39": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a40": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a41": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a42": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a43": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a44": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a45": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a46": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a47": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a48": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a49": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a50": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a51": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a52": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a53": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a54": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a55": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a56": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a57": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a58": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a59": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a60": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a61": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a62": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a63": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a64": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a65": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a66": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a67": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a68": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a69": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a70": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a71": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a72": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a73": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a74": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a75": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a76": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a77": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a78": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a79": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a80": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a81": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a82": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a83": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a84": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a85": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a86": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a87": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a88": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a89": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a90": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a91": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a92": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a93": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a94": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a95": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a96": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a97": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a98": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a99": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     }
+    },
+    "errors": [
+     {
+      "type": "RESOURCE_LIMITS_EXCEEDED",
+      "path": [
+       "a9",
+       "nodes",
+       4,
+       "package",
+       "name"
+      ],
+      "message": "Resource limits for this query exceeded."
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\"package-100\"",
+   "status": 502,
+   "body": {
+    "message": "Bad gateway"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-009\"",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a5": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a6": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a7": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a8": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a9": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a10": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a11": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "package-110"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-kkkk-0000-0002",
+         "summary": "package-110 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a12": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a13": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a14": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a15": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a16": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a17": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a18": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a19": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-119\"",
+   "status": 502,
+   "body": {
+    "message": "Bad gateway"
+   }
+  }
+ ]
+}

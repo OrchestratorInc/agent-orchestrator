@@ -1,0 +1,92 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "api",
+   "gitHub": "acme/api"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 1,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "package-1"
+          },
+          "vulnerableVersionRange": "< 2.0.0",
+          "firstPatchedVersion": {
+           "identifier": "2.0.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-eeee-0000-0001",
+          "summary": "package-1 problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "package-1"
+             },
+             "vulnerableVersionRange": "< 2.0.0",
+             "firstPatchedVersion": {
+              "identifier": "2.0.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"api\"",
+   "status": 403,
+   "headers": {
+    "X-RateLimit-Remaining": "0",
+    "X-RateLimit-Reset": "1772442300"
+   },
+   "body": {
+    "message": "API rate limit exceeded"
+   }
+  }
+ ]
+}

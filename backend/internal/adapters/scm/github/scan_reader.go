@@ -27,7 +27,31 @@ func NewScanReader(opts ProviderOptions) (*ScanReader, error) {
 	if err != nil {
 		return nil, err
 	}
+	limited := *provider.client.http
+	limited.Transport = limitedAnswers{limited.Transport}
+	provider.client.http = &limited
 	return &ScanReader{client: provider.client}, nil
+}
+
+// maxScanAnswer is the most a scan reads of one answer from GitHub, in bytes.
+const maxScanAnswer = 32 << 20
+
+// limitedAnswers fails to read an answer past maxScanAnswer.
+type limitedAnswers struct {
+	next http.RoundTripper
+}
+
+func (t limitedAnswers) RoundTrip(req *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = http.MaxBytesReader(nil, resp.Body, maxScanAnswer)
+	return resp, nil
 }
 
 // Get implements orchestratorfindings.GitHub.
@@ -89,7 +113,10 @@ func missingParts(err error) error {
 
 func scanReadError(err error) error {
 	var limited *RateLimitError
+	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.As(err, &tooLarge):
+		return errors.Errorf("%w: %w", orchestratorfindings.ErrTooLarge, err)
 	case errors.As(err, &limited):
 		reset := limited.ResetAt
 		if limited.RetryAfter > 0 {

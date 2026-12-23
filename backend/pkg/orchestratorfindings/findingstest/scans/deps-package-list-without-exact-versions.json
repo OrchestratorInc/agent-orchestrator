@@ -1,0 +1,764 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "acme/download",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "0057852bfaa89a56745cba8c7296529d2fc39830",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:githubactions/acme/download@0057852bfaa89a56745cba8c7296529d2fc39830"
+        }
+       ]
+      },
+      {
+       "name": "acme/upload",
+       "SPDXID": "SPDXRef-1",
+       "versionInfo": "4.*.*",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:githubactions/acme/upload@4.*.*"
+        }
+       ]
+      },
+      {
+       "name": "acme/quiet",
+       "SPDXID": "SPDXRef-2",
+       "versionInfo": "0057852bfaa89a56745cba8c7296529d2fc39830",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:githubactions/acme/quiet@0057852bfaa89a56745cba8c7296529d2fc39830"
+        }
+       ]
+      },
+      {
+       "name": "newer",
+       "SPDXID": "SPDXRef-3",
+       "versionInfo": ">= 3.0,< 4",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/newer@>= 3.0,< 4"
+        }
+       ]
+      },
+      {
+       "name": "maybe",
+       "SPDXID": "SPDXRef-4",
+       "versionInfo": ">= 2.0,< 4",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/maybe@>= 2.0,< 4"
+        }
+       ]
+      },
+      {
+       "name": "caret",
+       "SPDXID": "SPDXRef-5",
+       "versionInfo": "^2.5.1",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/caret@^2.5.1"
+        }
+       ]
+      },
+      {
+       "name": "nothing",
+       "SPDXID": "SPDXRef-6",
+       "versionInfo": "",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:pypi/nothing@"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part0",
+       "SPDXID": "SPDXRef-7",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part0@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part1",
+       "SPDXID": "SPDXRef-8",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part1@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part2",
+       "SPDXID": "SPDXRef-9",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part2@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part3",
+       "SPDXID": "SPDXRef-10",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part3@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part4",
+       "SPDXID": "SPDXRef-11",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part4@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part5",
+       "SPDXID": "SPDXRef-12",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part5@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "Acme.Part6",
+       "SPDXID": "SPDXRef-13",
+       "versionInfo": ">= 0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:nuget/Acme.Part6@>= 0"
+        }
+       ]
+      },
+      {
+       "name": "odd",
+       "SPDXID": "SPDXRef-14",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/odd@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "elsewhere",
+       "SPDXID": "SPDXRef-15",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npx/elsewhere@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/web",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/web@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-1",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-2",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-3",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-4",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-5",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-6",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-7",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-8",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-9",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-10",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-11",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-12",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-13",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-14",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-15",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "ACTIONS",
+         "name": "acme/download"
+        },
+        "vulnerableVersionRange": ">= 4.0.0, < 4.1.3",
+        "firstPatchedVersion": {
+         "identifier": "4.1.3"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0001",
+         "summary": "acme/download problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "ACTIONS",
+         "name": "acme/upload"
+        },
+        "vulnerableVersionRange": "< 3.0.0",
+        "firstPatchedVersion": {
+         "identifier": "3.0.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0002",
+         "summary": "acme/upload problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "newer"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0003",
+         "summary": "newer problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "maybe"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0003",
+         "summary": "maybe problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a5": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "caret"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0003",
+         "summary": "caret problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a6": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "nothing"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0003",
+         "summary": "nothing problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a7": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part0"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part0 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a8": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part1"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part1 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a9": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part2"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part2 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a10": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part3"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part3 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a11": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part4"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part4 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a12": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part5"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part5 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a13": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NUGET",
+         "name": "Acme.Part6"
+        },
+        "vulnerableVersionRange": "< 2.5.0",
+        "firstPatchedVersion": {
+         "identifier": "2.5.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0004",
+         "summary": "Acme.Part6 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a14": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "odd"
+        },
+        "vulnerableVersionRange": "everything before 2",
+        "firstPatchedVersion": {
+         "identifier": "2.0.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0005",
+         "summary": "odd problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "odd"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-jjjj-0000-0006",
+         "summary": "odd problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

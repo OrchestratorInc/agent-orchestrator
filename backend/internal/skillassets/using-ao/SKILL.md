@@ -31,7 +31,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `report` | Persist a meaningful worker report | Completion, blockers, waits and outputs (V2: done, blocked, waiting; V1 also checkpoints) | [commands/report.md](commands/report.md) |
 | `follow-up` | Be woken later, when a worker reports or when a PR changes (V2 orchestrators) | Checking back on a worker at a set time, or watching a PR for replies, commits, CI or merge | [commands/follow-up.md](commands/follow-up.md) |
 | `routine` | Add, list or remove scheduled orchestrator wakes (V2) | Only when the user asks for a recurring check, such as a morning brief | [commands/routine.md](commands/routine.md) |
-| `scan` | Look for work a project needs, such as pull requests that wait for something (V2 orchestrators) | Finding out what needs attention, without changing anything | [commands/scan.md](commands/scan.md) |
+| `scan` | Look for work a project needs, such as pull requests that wait for something or vulnerable dependencies (V2 orchestrators) | Finding out what needs attention, without changing anything | [commands/scan.md](commands/scan.md) |
 | `finding` | The inbox of problems found in a project, and what the user said to each (V2 orchestrators) | Recording a problem you noticed, or reading what is open | [commands/finding.md](commands/finding.md) |
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
 | `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |

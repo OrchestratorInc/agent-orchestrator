@@ -1,0 +1,365 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "hidden",
+   "gitHub": "acme/hidden"
+  },
+  {
+   "name": "off",
+   "gitHub": "acme/off"
+  },
+  {
+   "name": "old",
+   "gitHub": "acme/old"
+  },
+  {
+   "name": "secret",
+   "gitHub": "acme/secret"
+  },
+  {
+   "name": "app",
+   "gitHub": "acme/app"
+  },
+  {
+   "name": "slow",
+   "gitHub": "acme/slow"
+  },
+  {
+   "name": "half",
+   "gitHub": "acme/half"
+  },
+  {
+   "name": "lab",
+   "gitHub": ""
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 1,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "matcher"
+          },
+          "vulnerableVersionRange": "< 1.2.0",
+          "firstPatchedVersion": {
+           "identifier": "1.2.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-ffff-0000-0001",
+          "summary": "matcher problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "matcher"
+             },
+             "vulnerableVersionRange": "< 1.2.0",
+             "firstPatchedVersion": {
+              "identifier": "1.2.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "r",
+       "vulnerabilityAlerts",
+       "nodes",
+       0,
+       "dependabotUpdate"
+      ],
+      "message": "Something went wrong"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"hidden\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/hidden",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/hidden/dependabot/alerts?per_page=1&state=open",
+   "status": 403,
+   "body": {
+    "message": "You are not authorized to perform this operation."
+   }
+  },
+  {
+   "on": "GET /repos/acme/hidden/dependency-graph/sbom",
+   "status": 403,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"off\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/off",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/off/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"old\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/old",
+      "isArchived": true,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"secret\"",
+   "body": {
+    "data": {
+     "r": null
+    },
+    "errors": [
+     {
+      "type": "NOT_FOUND",
+      "path": [
+       "r"
+      ],
+      "message": "Could not resolve to a Repository with the name 'acme/secret'."
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"app\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/app",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": null,
+      "vulnerabilityAlerts": null
+     }
+    },
+    "errors": [
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "r",
+       "hasVulnerabilityAlertsEnabled"
+      ],
+      "message": "Resource not accessible by integration"
+     },
+     {
+      "type": "FORBIDDEN",
+      "path": [
+       "r",
+       "vulnerabilityAlerts"
+      ],
+      "message": "Resource not accessible by integration"
+     }
+    ]
+   }
+  },
+  {
+   "on": "GET /repos/acme/app/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"slow\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/slow",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": null
+     }
+    },
+    "errors": [
+     {
+      "path": [
+       "r",
+       "vulnerabilityAlerts"
+      ],
+      "message": "Something went wrong"
+     }
+    ]
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"half\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/half",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 2,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.0.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "brace"
+          },
+          "vulnerableVersionRange": "< 1.2.0",
+          "firstPatchedVersion": {
+           "identifier": "1.2.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-ffff-0000-0002",
+          "summary": "brace problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "brace"
+             },
+             "vulnerableVersionRange": "< 1.2.0",
+             "firstPatchedVersion": {
+              "identifier": "1.2.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        null
+       ]
+      }
+     }
+    },
+    "errors": [
+     {
+      "path": [
+       "r",
+       "vulnerabilityAlerts",
+       "nodes",
+       1
+      ],
+      "message": "Something went wrong"
+     }
+    ]
+   }
+  }
+ ]
+}

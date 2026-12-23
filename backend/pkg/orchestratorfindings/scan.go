@@ -13,7 +13,7 @@ import (
 // Scans are the scans of `ao scan`, in the order its help lists them.
 //
 // To add one: write it in a file of its own, add it here, and add recorded cases under findingstest/scans.
-var Scans = []Scan{prsScan}
+var Scans = []Scan{prsScan, depsScan}
 
 // maxScanFindings is the most findings one scan reports.
 const maxScanFindings = 200

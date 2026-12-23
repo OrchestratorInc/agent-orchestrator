@@ -1,0 +1,17 @@
+0 findings in acme/web.
+Left out: acme/web (no dependency files that GitHub reads).
+
+== json
+{
+  "scan": "deps",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web"
+  ],
+  "skipped": [
+    "acme/web (no dependency files that GitHub reads)"
+  ],
+  "findings": [],
+  "complete": true,
+  "gaps": []
+}

@@ -1,0 +1,192 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "api",
+   "gitHub": "acme/api"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "shared",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "1.0.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/shared@1.0.0"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/web",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/web@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   },
+   "size": 41943040
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"api\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/api",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/api/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "shared",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "1.2.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/shared@1.2.0"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/api",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/api@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "shared"
+        },
+        "vulnerableVersionRange": "< 1.2.1",
+        "firstPatchedVersion": {
+         "identifier": "1.2.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-iiii-0000-0001",
+         "summary": "shared problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
