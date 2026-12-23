@@ -5,9 +5,8 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AoError } from "../../shared/telemetry/ao-error";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
@@ -70,13 +69,7 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
-import { useOrchestratorNames, useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
-import { askOrchestrator, type AskTarget } from "../lib/orchestrator/askOrchestrator";
-import { machineOrchestrators, useCloudOrchestrators } from "../lib/orchestrator/backend";
-import { sendCloudShare } from "../lib/share/sendCloudShare";
-import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
-import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
-import { AskTargetSwitch } from "../lib/orchestrator/AskTargetSwitch";
+import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
@@ -232,33 +225,7 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
-	// With Orchestrator V2 a project is its orchestrator: New task asks it by default,
-	// and it decides who does the work. Starting a worker directly stays one tap away.
-	const pickedProject = projectId ? projects.find((item) => item.id === projectId) : undefined;
 	const nameOf = useOrchestratorNames();
-	const askTarget = useOrchestratorPresentation(selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
-	const [startWorker, setStartWorker] = useState(false);
-	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
-	const asking = askable && !startWorker;
-	const cloudOrchestrators = useCloudOrchestrators();
-	const cloudFiles = useRef<{ request: string; sessionId: string; memo: ShareSendMemo }>(undefined);
-	const askTargetFor = (requestId: string): AskTarget | undefined => {
-		if (!cloudSelected) return config ? { ensureChat: machineOrchestrators(config).ensureChat, send: (message, memo, onStaged) => sendShare(config, message, memo, onStaged) } : undefined;
-		const orgId = cloudState.org?.id;
-		if (!cloudOrchestrators || !orgId) return undefined;
-		const chat = cloud?.orchestrators.find((item) => item.projectId === projectId && item.mode === "chat");
-		return {
-			ensureChat: cloudOrchestrators.ensureChat,
-			chatSessionId: chat?.id,
-			send: (message) => {
-				// Uploaded once: a retry of the same message names the same files.
-				const kept = cloudFiles.current;
-				const memo = kept?.request === requestId && kept.sessionId === message.sessionId ? kept.memo : {};
-				cloudFiles.current = { request: requestId, sessionId: message.sessionId, memo };
-				return sendCloudShare(cloudState.client, { ...message, orgId, maxBytes: cloudAttachmentLimit(cloudState.org) }, cloudUploadDeps, memo);
-			},
-		};
-	};
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -365,11 +332,10 @@ function SpawnPage() {
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
 		...(approvalChoice ? { approvalMode: approvalChoice } : {}),
-		...(startWorker ? { startWorker: true } : {}),
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, startWorker, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -404,7 +370,6 @@ function SpawnPage() {
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
-		if (picked.startWorker) setStartWorker(true);
 		if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);
 		if (picked.accountId && picked.accountHarness) setRestoredAccount({ hostId: restoredHostId.current, harness: picked.accountHarness, accountId: picked.accountId });
 	};
@@ -484,7 +449,6 @@ function SpawnPage() {
 		setFast(false);
 		setUltracode(false);
 		setRestoredAccount(null);
-		setStartWorker(false);
 		restoreDraft();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountKnown, draftAccountId]);
@@ -703,14 +667,14 @@ function SpawnPage() {
 	// Cloud takes files where the organization's plan does, on the task's first
 	// Chat message; elsewhere attaching is off rather than refused after a pick.
 	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
-	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && (asking || mode === "chat"));
+	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
 	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
 	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
 	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
 	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
 	const cloudFileNotice = !cloudSelected || attachments.length === 0 || !cloudState.org ? undefined
 		: cloudFileLimit === undefined ? "Cloud doesn't take files on this plan. Remove them to start."
-		: !asking && mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
+		: mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
 		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
 		: undefined;
 	const cloudNotices = [
@@ -1183,10 +1147,6 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async (prompt: string) => {
-		if (asking) {
-			await onAsk(prompt);
-			return;
-		}
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1338,64 +1298,6 @@ function SpawnPage() {
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
-	const onAsk = async (prompt: string) => {
-		if (!selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
-		if (pickingAttachments.current) {
-			setAttachmentError("Wait for attachments to finish loading.");
-			return;
-		}
-		setBusy(true);
-		holding.current = true;
-		setError(null);
-		try {
-			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
-			// Sent again unchanged it keeps its id, so a lost answer never sends it twice. A
-			// refusal keeps it too: it says nothing of an earlier try whose answer was lost.
-			const payload = JSON.stringify({ ask: true, hostId: selectedHostId, projectId, prompt: prompt.trim() });
-			let sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
-				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` };
-			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
-			requestRef.current = sent;
-			if (await saveBeforeStart(draftSaver, { ...draft, request: sent }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-			const target = askTargetFor(sent.id);
-			if (!target) throw new AoError("ORCHESTRATOR_UNREACHABLE", `${askTarget.name} can't be reached right now. Try again in a moment.`);
-			const result = await askOrchestrator(target, {
-				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
-				onStaged: async (staged) => {
-					// The account changed while the files went up: the draft is no longer this one's.
-					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-					sent = { ...sent, staged };
-					requestRef.current = sent;
-					const keep = () => keepStagedFiles(sent);
-					await keep().catch(keep).catch(() => {});
-				},
-			});
-			holding.current = false;
-			if (result.kind === "project") {
-				// Its agent can't chat: it is a project here, and the task starts a worker.
-				setStartWorker(true);
-				setError(`${askTarget.name} can't take messages in Chat. Start a worker instead.`);
-				setBusy(false);
-				return;
-			}
-			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
-			rememberLastProject(selectedHostId, projectId);
-			if (!navigation.isFocused()) {
-				setBusy(false);
-				return;
-			}
-			haptics.success();
-			router.replace({ pathname: "/session/[id]", params: { id: result.sessionId, projectId, hostId: selectedHostId } });
-		} catch (e) {
-			holding.current = false;
-			haptics.error();
-			setError(cloudSelected ? userFacingError(e) : e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
-			setBusy(false);
-		}
-	};
-
 	const unlistedProject = projectId && projectId !== STANDALONE_PROJECT && projectId !== NEW_CLOUD_PROJECT && !projects.some((item) => item.id === projectId)
 		? [{ id: projectId, label: projectId, icon: "folder" as const }]
 		: [];
@@ -1430,7 +1332,6 @@ function SpawnPage() {
 					</View> : null}
 				</View> : null}
 
-				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
 				<SpawnComposerControls
 					hosts={hostOptions}
 					hostId={selectedHostId}
@@ -1473,7 +1374,7 @@ function SpawnPage() {
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
 					onLoadSkills={loadSkills}
-					placeholder={asking ? `Ask ${askTarget.name}…` : harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
+					placeholder={harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {
@@ -1484,8 +1385,6 @@ function SpawnPage() {
 						})}
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
-					sendLabel={asking ? "Send" : undefined}
-					hideRunSettings={asking}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
