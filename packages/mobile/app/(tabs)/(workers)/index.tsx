@@ -51,7 +51,11 @@ import {
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
-import { useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useExperiment } from "../../../lib/experiments/store";
+import { orchestratorRows as v2OrchestratorRows } from "../../../lib/orchestrator/orchestratorList";
+import { useReadLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
 import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
@@ -106,9 +110,12 @@ export default function FleetScreen() {
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
+	const projectRows = useMemo(() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data), [cloud, hostStates]);
+	const v2On = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const modeOf = useOrchestratorModes();
+	useReadLatestMessages(useMemo(() => (v2On ? v2OrchestratorRows(projectRows, modeOf) : []), [modeOf, projectRows, v2On]));
 	const orchestratorRows = useMemo(() => {
-		const next = hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
-			.flatMap((section) => section.data)
+		const next = projectRows
 			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
 			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
 		const prev = prevOrchestratorRows.current;
@@ -125,6 +132,8 @@ export default function FleetScreen() {
 					row.action === other.action &&
 					row.link?.id === other.link?.id &&
 					row.link?.status === other.link?.status &&
+					row.link?.unread === other.link?.unread &&
+					row.link?.readAt === other.link?.readAt &&
 					row.link?.hasRuntime === other.link?.hasRuntime &&
 					row.link?.isTerminal === other.link?.isTerminal
 				);
@@ -134,7 +143,7 @@ export default function FleetScreen() {
 		}
 		prevOrchestratorRows.current = next;
 		return next;
-	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
+	}, [projectRows, workerEnvironmentId, workerProjectId]);
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),

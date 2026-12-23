@@ -27,8 +27,8 @@ describe("orchestratorListSections", () => {
 		const linux = row("infra", "linux", null);
 		const { orchestrators, projects } = orchestratorListSections([older, linux, newer], v2);
 		expect(orchestrators.map((entry) => [entry.name, entry.preview, entry.unread, entry.look])).toEqual([
-			["release bot", "Ship tonight?", false, "violet.listener"],
-			["site bot", "Reviewed #812.", true, "violet.listener"],
+			["release bot", "Ship tonight?", undefined, "violet.listener"],
+			["site bot", "Reviewed #812.", "1", "violet.listener"],
 		]);
 		expect(projects).toEqual([linux]);
 	});
@@ -40,7 +40,7 @@ describe("orchestratorListSections", () => {
 			row("d", "mac", { status: "idle", latestMessage: "Hiii", activityAt: "2026-12-21T09:00:00Z" }),
 			row("e", "mac", null),
 		], v2, new Map([
-			['["mac","a-1"]', { text: "Where are we?", at: "2026-12-21T12:30:00Z" }],
+			['["mac","a-1"]', { text: "Where are we?", at: "2026-12-21T12:30:00Z", replies: [], truncated: false }],
 			['["mac","b-1"]', null],
 			['["mac","c-1"]', null],
 		]));

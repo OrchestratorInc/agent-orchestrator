@@ -87,6 +87,7 @@ import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
+import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
@@ -315,6 +316,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
 	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
+	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
+	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
+	const readingId = focused ? session?.id : undefined;
+	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the

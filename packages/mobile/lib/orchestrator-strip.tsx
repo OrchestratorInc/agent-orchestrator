@@ -17,6 +17,9 @@ import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 import { orchestratorListState } from "./orchestrator/orchestratorList";
+import { UnreadCount } from "./orchestrator/UnreadCount";
+import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
+import { useLatestMessage } from "./orchestrator/useLatestMessages";
 import { useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
@@ -575,6 +578,8 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	const presentation = useOrchestratorPresentation(row.project.hostId, row.project.name, row.project.identity);
 	const face = presentation.kind === "orchestrator" ? presentation : undefined;
 	const name = presentation.name;
+	const replies = unreadReplies(row, useLatestMessage(row.project.hostId, face ? row.link?.id : undefined), useCloudReadMarks());
+	const unread = face && replies.count ? unreadLabel(replies) : undefined;
 	// Per source, as the picture moves from its URL to its kept file: once any
 	// has drawn, the initials stay hidden while the next one loads.
 	const [loadedUri, setLoadedUri] = useState<string | undefined>(() => (picture && drawnPictures.has(picture) ? picture : undefined));
@@ -583,7 +588,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
+			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}${unread ? `, ${unread} unread` : ""}`}
 			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -651,8 +656,10 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 								<CloudMark size={18} color={t.textSecondary} halo={t.bgBase} />
 							</View>
 						) : null}
-						<View style={styles.dotSlot}>
-							{running ? (
+						<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
+							{unread ? (
+								<UnreadCount label={unread} />
+							) : running ? (
 								<Dot color={status.color} size={8} breathing={status.breathing} />
 							) : (
 								<View style={styles.hollowDot} />
@@ -718,6 +725,7 @@ const makeStyles = (t: Theme) =>
 			borderRadius: radius.pill,
 			backgroundColor: t.bgBase,
 		},
+		unreadSlot: { top: -6, right: -6 },
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
 		// Under the name, closer than the tile's gap: one label in two lines.

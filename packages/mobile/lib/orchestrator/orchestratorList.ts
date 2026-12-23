@@ -7,6 +7,7 @@ import { orchestratorState } from "../orchestratorView";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 import { orchestratorPresentation } from "./identity";
 import type { LatestMessage } from "./latestMessage";
+import { unreadLabel, unreadReplies, type useCloudReadMarks } from "./unreadReplies";
 
 export type OrchestratorListState = "working" | "needs-you" | "idle" | "off";
 
@@ -18,7 +19,8 @@ export type OrchestratorListRow = {
 	preview: string;
 	/** When it last moved, for the order and the time; null when it never ran. */
 	at: string | null;
-	unread: boolean;
+	/** How many replies are unread, as its badge shows them. */
+	unread?: string;
 	state: OrchestratorListState;
 };
 
@@ -103,7 +105,7 @@ export function orchestratorRows(rows: readonly HostedProjectRow[], modeOf: (hos
  * Splits a fleet's project rows: those a V2 machine shows as orchestrators,
  * newest first, and the rest in their own order.
  */
-export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode, latestOf?: ReadonlyMap<string, LatestMessage | null>): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
+export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode, latestOf?: ReadonlyMap<string, LatestMessage | null>, cloudMarks?: ReturnType<typeof useCloudReadMarks>): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
 	const orchestrators: OrchestratorListRow[] = [];
 	const projects: HostedProjectRow[] = [];
 	for (const row of rows) {
@@ -115,6 +117,7 @@ export function orchestratorListSections(rows: readonly HostedProjectRow[], mode
 		const state = orchestratorListState(row.link);
 		const latest = row.link?.id ? latestOf?.get(hostedRowKey(row.project.hostId, row.link.id)) : undefined;
 		const activityAt = row.link?.activityAt ?? row.activityAt ?? null;
+		const unread = unreadReplies(row, latest, cloudMarks);
 		orchestrators.push({
 			row,
 			name: presentation.name,
@@ -122,7 +125,7 @@ export function orchestratorListSections(rows: readonly HostedProjectRow[], mode
 			character: presentation.character,
 			preview: previewOf(row, latest),
 			at: latest && timeOf(latest.at) > timeOf(activityAt) ? latest.at : activityAt,
-			unread: Boolean(row.link?.unread),
+			...(unread.count ? { unread: unreadLabel(unread) } : {}),
 			state,
 		});
 	}

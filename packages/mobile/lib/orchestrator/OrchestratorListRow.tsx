@@ -9,6 +9,7 @@ import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, iconSize, space, type } from "../tokens";
+import { UnreadCount } from "./UnreadCount";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
 import type { OrchestratorListRow as Entry } from "./orchestratorList";
 
@@ -34,7 +35,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const time = entry.at ? relativeTime(entry.at) : "";
 	const doing = entry.state === "working" ? { word: "Working", color: t.green } : entry.state === "needs-you" ? { word: "Needs you", color: t.amber } : undefined;
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, doing?.word, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? `${entry.unread} unread` : undefined, doing?.word, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}
@@ -57,13 +58,15 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
 					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
 					<View style={styles.trailing}>
-						{entry.unread ? <View testID="orchestrator-row-unread" style={styles.unreadDot} /> : null}
 						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> 
 							: doing ? <Text style={[styles.time, { color: doing.color }]}>{doing.word}</Text>
 							: time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
 					</View>
 				</View>
-				{entry.preview ? <Text style={[styles.preview, entry.unread && styles.previewUnread]} numberOfLines={1}>{entry.preview}</Text> : null}
+				<View style={styles.previewLine}>
+					<Text style={[styles.preview, entry.unread && styles.previewUnread]} numberOfLines={1}>{entry.preview}</Text>
+					{entry.unread ? <UnreadCount label={entry.unread} testID="orchestrator-row-unread" /> : null}
+				</View>
 			</View>
 		</Pressable>
 	);
@@ -83,9 +86,9 @@ const makeStyles = (t: Theme) =>
 		machineLine: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 2, minWidth: 0 },
 		machine: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		trailing: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
-		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
 		time: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		timeUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
-		preview: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		previewLine: { flexDirection: "row", alignItems: "center", gap: space.sm },
+		preview: { flex: 1, minWidth: 0, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		previewUnread: { color: t.textSecondary },
 	});

@@ -6,20 +6,27 @@ import { cardQuestions } from "../chat/orchestratorQuestion";
 import { isUserWritten, orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import type { ConversationItem, ConversationSnapshot } from "../chat/types";
 
-export type LatestMessage = { text: string; at: string; attachmentsOnly?: boolean };
+type ShownMessage = { text: string; at: string; attachmentsOnly?: boolean; reply?: boolean };
+
+export type LatestMessage = Omit<ShownMessage, "reply"> & {
+	/** When each reply read so far was said, for the unread count. */
+	replies: readonly number[];
+	/** Older history was left unread. */
+	truncated: boolean;
+};
 
 /** What the daemon writes for a send that had attachments and no words. */
 const GENERATED_ATTACHMENT_TEXT = /^(?:Attached \d+ item\(s\) for context|Use the attached \d+ (?:annotation|chat excerpt)\(s\) as context)$/;
 
-function messageOf(item: ConversationItem, harness: string | undefined): LatestMessage | undefined {
+function messageOf(item: ConversationItem, harness: string | undefined): ShownMessage | undefined {
 	const at = item.createdAt;
 	const told = orchestratorMessageOf(item);
-	if (told) return { text: (told.kind === "digest" && told.items[0]) || told.text, at };
+	if (told) return { text: (told.kind === "digest" && told.items[0]) || told.text, at, reply: true };
 	if (item.kind !== "message") {
 		if (item.activityKind !== "user_input" || item.status !== "pending") return undefined;
 		return { text: cardQuestions(item, harness, "show")?.[0]?.prompt || item.detail?.message?.trim() || item.summary, at };
 	}
-	if (item.role === "assistant") return item.text.trim() ? { text: item.text, at } : undefined;
+	if (item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
 	if (!isUserWritten(item)) return undefined;
 	const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 	const attached = Boolean(item.content?.length || item.files?.length || attachments.length);
@@ -28,13 +35,16 @@ function messageOf(item: ConversationItem, harness: string | undefined): LatestM
 	return attached ? { text: "", at, attachmentsOnly: true } : undefined;
 }
 
-export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean): LatestMessage | undefined {
+export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean, truncated = false): LatestMessage | undefined {
 	const items = v2 ? orchestratorV2Items(snapshot.items, snapshot.turns) : snapshot.items;
-	let newest: { sequence: number; message: LatestMessage } | undefined;
+	let newest: { sequence: number; message: ShownMessage } | undefined;
+	const replies: number[] = [];
 	for (const item of items) {
-		if (newest && item.sequence <= newest.sequence) continue;
 		const message = messageOf(item, snapshot.harness);
-		if (message) newest = { sequence: item.sequence, message };
+		if (message?.reply) replies.push(Date.parse(message.at) || 0);
+		if (message && !(newest && item.sequence <= newest.sequence)) newest = { sequence: item.sequence, message };
 	}
-	return newest?.message;
+	if (!newest) return undefined;
+	const { reply: _reply, ...message } = newest.message;
+	return { ...message, replies, truncated };
 }

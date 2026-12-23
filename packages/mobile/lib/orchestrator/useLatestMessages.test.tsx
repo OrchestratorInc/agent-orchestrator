@@ -3,6 +3,7 @@ import TestRenderer from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationItem } from "../chat/types";
 import type { HostedProjectRow } from "../hostedRows";
+import { unreadReplies } from "./unreadReplies";
 
 const tail = vi.hoisted(() => vi.fn());
 const cloud = vi.hoisted(() => ({ status: "ready", org: { id: "org" }, sessions: [{ id: "s1", projectId: "p" }], client: { listChatEvents: vi.fn() } }));
@@ -12,7 +13,7 @@ vi.mock("../chat/api", () => ({ getConversationTail: tail }));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => cloud }));
 vi.mock("../store", () => ({ useApp: () => app }));
 
-import { useLatestMessages, type LatestMessages } from "./useLatestMessages";
+import { forgetLatestMessages, useLatestMessages, type LatestMessages } from "./useLatestMessages";
 
 const said = (sequence: number, role: "user" | "assistant", text: string, extra: Record<string, unknown> = {}) =>
 	({ kind: "message", id: `m${sequence}`, sequence, revision: 1, turnId: "t", role, origin: role === "user" ? "human" : "provider", text, streaming: false, createdAt: `2026-12-23T10:00:0${sequence}Z`, ...extra }) as ConversationItem;
@@ -26,7 +27,7 @@ const show = (...rows: HostedProjectRow[]) => act(async () => { const next = cre
 const texts = () => [...shown.values()].map((message) => message?.text ?? null);
 
 describe("each orchestrator's newest message", () => {
-	beforeEach(() => { act(() => tree?.unmount()); tree = undefined; tail.mockReset(); cloud.client.listChatEvents.mockReset(); });
+	beforeEach(() => { act(() => tree?.unmount()); tree = undefined; forgetLatestMessages(); tail.mockReset(); cloud.client.listChatEvents.mockReset(); });
 
 	it("is the person's until the reply comes, and is read again only when the orchestrator moves", async () => {
 		tail.mockResolvedValueOnce(page([said(1, "assistant", "Done."), said(2, "user", "Where are we?")]));
@@ -58,6 +59,14 @@ describe("each orchestrator's newest message", () => {
 		await show(row({}));
 		expect(tail.mock.calls.at(-1)?.[3]).toBe(8);
 		expect(texts()).toEqual(["Shipped."]);
+	});
+
+	it("reads further back while every reply it has is unread, so the count is whole", async () => {
+		tail.mockResolvedValueOnce(page([said(5, "assistant", "Four."), said(6, "assistant", "Five.")], true));
+		tail.mockResolvedValueOnce(page([said(1, "assistant", "Read."), said(2, "user", "Go on"), said(3, "assistant", "Two."), said(4, "assistant", "Three.")]));
+		const moved = row({ unread: true, readAt: "2026-12-23T10:00:02Z" });
+		await show(moved);
+		expect(unreadReplies(moved, [...shown.values()][0], undefined)).toEqual({ count: 4, more: false });
 	});
 
 	it("reads a Cloud chat's newest events, and nothing from a control plane that cannot read back", async () => {
