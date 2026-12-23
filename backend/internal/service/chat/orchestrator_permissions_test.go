@@ -732,3 +732,60 @@ func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
 		})
 	}
 }
+
+// When AO cannot tell whether V2 fixes the mode, a mode pick fails before it
+// reaches the provider; other picks go through and keep the saved mode.
+func TestConfigChangeWhenTheOrchestratorModeIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	created, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv := &askFirstClaude{
+		claudeDefaultsConversation: &claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"},
+		mode:                       "auto",
+	}
+	conv.providerConversationID = "claude-thread"
+	caps := maps.Clone(orchestratorPermissionCaps)
+	caps[ports.ChatCapabilityApprovals] = true
+	var lookupErr error
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: caps}},
+		Log:                          slog.New(slog.DiscardHandler),
+		NewID:                        uuid.NewString,
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return false, lookupErr },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+	controller, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: created.ID, ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	lookupErr = errors.New("settings unavailable")
+	conv.calls = nil
+	for _, mode := range []string{"default", "bypassPermissions", "auto"} {
+		if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: mode}); !errors.Is(err, lookupErr) {
+			t.Fatalf("picking %s: err = %v, want the lookup error", mode, err)
+		}
+	}
+	if len(conv.calls) != 0 {
+		t.Fatalf("sent to provider = %v, want nothing", conv.calls)
+	}
+	conv.mode = "default" // what the provider reports is not taken as the user's choice
+	if _, err := svc.SetConfigOption(ctx, created.ID, "effort", ports.ChatConfigOptionValue{Select: "high"}); err != nil {
+		t.Fatalf("picking effort: %v", err)
+	}
+	if got := controller.Settings(); got.ApprovalMode != domain.PermissionModeAuto || got.ReasoningEffort != "high" {
+		t.Fatalf("settings = %+v, want auto kept and effort high", got)
+	}
+}

@@ -3436,7 +3436,14 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	previous := controller.Settings()
-	approvalFixed := s.kindPermissionsFixed(ctx, record.Kind, controller.harness)
+	_, approvalFixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	if err != nil {
+		// A mode pick needs the answer; any other pick just keeps the saved mode.
+		if configID == "mode" {
+			return nil, err
+		}
+		approvalFixed = true
+	}
 	if approvalFixed && configID == "mode" {
 		if value.Select, err = fixedModePick(ctx, configurer, record.Harness, value.Select, previous.ApprovalMode); err != nil {
 			return nil, err
@@ -3887,15 +3894,9 @@ func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Contr
 	if !ok {
 		return false, nil
 	}
-	return s.kindPermissionsFixed(ctx, record.Kind, controller.harness), nil
-}
-
-// kindPermissionsFixed is sessionPermissionsFixed for a caller that already
-// holds the session record.
-func (s *Service) kindPermissionsFixed(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) bool {
-	_, fixed, err := s.fixedPermissionsFor(ctx, kind, harness)
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
 	// An unknown answer keeps the mode: the picker is hidden for this chat.
-	return fixed || err != nil
+	return fixed || err != nil, nil
 }
 
 func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
