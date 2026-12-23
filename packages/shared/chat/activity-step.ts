@@ -1990,7 +1990,8 @@ function isProbe(segment: Segment): boolean {
 
 type Heredoc = { delimiter: string; stripTabs: boolean; quoted: boolean };
 const HEREDOC_START = /(?<!<)<<(?!<)(-?)[ \t]*/y;
-const HEREDOC_PART = /\$\([^()]*\)|`[^`]*`|\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$`]+/y;
+const HEREDOC_PART = /`(?:\\.|[^`\\])*`|\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|\$(?!['"])|[^ \t|&;()<>"'\\$`]+/y;
+const SUBSTITUTION_PART = /\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|([()])/g;
 const ANSI_DELIMITER_PART = /\\(?:x([\da-fA-F]{1,2})|([0-7]{1,3})|(u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8})|c(\\\\|.)|(.))|[^\\]+/g;
 
 const ANSI_ESCAPES: Record<string, string> = {
@@ -2018,6 +2019,15 @@ function decodeAnsiDelimiter(value: string): string {
 	return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes)).split("\0", 1)[0];
 }
 
+function substitutionEnd(text: string, start: number) {
+	SUBSTITUTION_PART.lastIndex = start + 1;
+	let depth = 0;
+	for (let part = SUBSTITUTION_PART.exec(text); part; part = SUBSTITUTION_PART.exec(text)) {
+		if (part[1] === "(") depth += 1;
+		else if (part[1] === ")" && --depth === 0) return SUBSTITUTION_PART.lastIndex;
+	}
+}
+
 function readHeredoc(text: string, start: number) {
 	HEREDOC_START.lastIndex = start;
 	const opener = HEREDOC_START.exec(text);
@@ -2028,6 +2038,13 @@ function readHeredoc(text: string, start: number) {
 	let delimiter = "";
 	let quoted = false;
 	while (end < text.length) {
+		if (text.startsWith("$(", end)) {
+			const close = substitutionEnd(text, end);
+			if (!close) return;
+			delimiter += text.slice(end, close);
+			end = close;
+			continue;
+		}
 		HEREDOC_PART.lastIndex = end;
 		const part = HEREDOC_PART.exec(text);
 		if (!part) break;
