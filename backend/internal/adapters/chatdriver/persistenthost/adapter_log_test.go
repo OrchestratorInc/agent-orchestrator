@@ -1,6 +1,7 @@
 package persistenthost
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,5 +94,69 @@ func TestAdapterLogTrimsWritesLargerThanTheLimit(t *testing.T) {
 		if string(got) != "0123456789" {
 			t.Fatalf("%s = %q; want only the newest 10 bytes of an oversized write", name, got)
 		}
+	}
+}
+
+func writeAdapterLogForTest(t *testing.T, dataDir, session, text string) {
+	t.Helper()
+	dir, err := hostDir(dataDir, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, adapterLogName), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdapterLogTailKeepsTheNewestLinesWithinTheLimits(t *testing.T) {
+	dataDir := t.TempDir()
+	var text strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&text, "line %02d %s\n", i, strings.Repeat("x", 300))
+	}
+	writeAdapterLogForTest(t, dataDir, "s1", text.String())
+
+	tail := AdapterLogTail(dataDir, "s1")
+	if tail == "" || len(tail) > adapterTailMaxBytes+len("…") {
+		t.Fatalf("tail length = %d, want 1..%d", len(tail), adapterTailMaxBytes)
+	}
+	if !strings.Contains(tail, "line 39") || strings.Contains(tail, "line 00") {
+		t.Fatalf("tail does not hold the newest lines only: %q", tail)
+	}
+	if strings.Count(tail, " | ") >= adapterTailMaxLines {
+		t.Fatalf("tail has more than %d lines: %q", adapterTailMaxLines, tail)
+	}
+}
+
+func TestAdapterLogTailRemovesSecrets(t *testing.T) {
+	dataDir := t.TempDir()
+	writeAdapterLogForTest(t, dataDir, "s2", strings.Join([]string{
+		"muse: sign in failed",
+		"MUSE_ACCESS_TOKEN=abc123secretvalue",
+		"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature",
+		"GET https://user:hunter2@example.com/path?key=abc failed",
+		"key " + strings.Repeat("A1b2", 12),
+	}, "\n"))
+
+	tail := AdapterLogTail(dataDir, "s2")
+	for _, secret := range []string{"abc123secretvalue", "eyJhbGciOiJIUzI1NiJ9", "hunter2", strings.Repeat("A1b2", 12)} {
+		if strings.Contains(tail, secret) {
+			t.Fatalf("tail leaks %q: %q", secret, tail)
+		}
+	}
+	if !strings.Contains(tail, "muse: sign in failed") {
+		t.Fatalf("tail lost the cause: %q", tail)
+	}
+}
+
+func TestAdapterLogTailIsEmptyWithoutALog(t *testing.T) {
+	if got := AdapterLogTail(t.TempDir(), "none"); got != "" {
+		t.Fatalf("tail = %q, want empty", got)
+	}
+	if got := AdapterLogTail("relative", "x"); got != "" {
+		t.Fatalf("tail for a bad data dir = %q, want empty", got)
 	}
 }
