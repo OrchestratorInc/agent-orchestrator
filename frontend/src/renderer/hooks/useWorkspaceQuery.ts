@@ -14,7 +14,7 @@ import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSess
 import { useCloudCp } from "./useCloudCp";
 import { rememberSharedSessions } from "../lib/shared-session-memory";
 import { cloudSessionWebLink } from "../lib/session-links";
-import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
+import { cloudArtifactFilesQueryKey, cloudArtifactSessionFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -1100,6 +1100,16 @@ const sharedArtifactReads = new WeakMap<QueryClient, {
 	failed: Map<string, { version: string; at: number }>;
 }>();
 
+function sharedArtifactReadKey(baseUrl: string, orgId: string, sessionId: string) {
+	return `${baseUrl}\n${orgId}\n${sessionId}`;
+}
+
+export function retryCloudArtifactFiles(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, shared = false) {
+	if (shared) sharedArtifactReads.get(queryClient)?.failed.delete(sharedArtifactReadKey(baseUrl, orgId, sessionId));
+	void queryClient.invalidateQueries({ queryKey: cloudArtifactSessionFilesQueryKey(baseUrl, orgId, sessionId) });
+	return queryClient.invalidateQueries({ queryKey: shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+}
+
 /**
  * A shared session with its artifact files, read once per artifact version as
  * the organization's own sessions' files are. A session listed without
@@ -1119,7 +1129,7 @@ async function withSharedArtifactFiles(
 		reads = { last: new Map(), failed: new Map() };
 		sharedArtifactReads.set(queryClient, reads);
 	}
-	const key = `${baseUrl}\n${session.orgId}\n${session.id}`;
+	const key = sharedArtifactReadKey(baseUrl, session.orgId, session.id);
 	const version = cloudArtifactVersion(session);
 	const withLastFiles = () => {
 		const files = reads.last.get(key);
