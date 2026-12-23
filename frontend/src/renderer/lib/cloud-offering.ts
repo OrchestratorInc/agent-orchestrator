@@ -58,6 +58,8 @@ export const SERVICE_KEYS_FEATURE = "service-keys";
 export const SECRETS_FEATURE = "secrets";
 /** Offering feature of a control plane that runs a command the agent wrote once a person confirms it (/command-runs). */
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
+/** Offering feature of a control plane that signs Cloud sessions in to command-line tools (/tool-connections). */
+export const TOOL_SIGN_INS_FEATURE = "toolSignIns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

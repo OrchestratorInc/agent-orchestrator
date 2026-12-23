@@ -103,6 +103,12 @@ import type { CloudCpCreditLedger,
 	CloudCpCommandRun,
 	CloudCpCommandRunList,
 	CloudCpRunCommandRequest,
+	CloudCpToolConnection,
+	CloudCpToolConnectionList,
+	CloudCpCreateToolConnectionRequest,
+	CloudCpStartToolSignInRequest,
+	CloudCpToolSignIn,
+	CloudCpToolSignInRequestList,
 	CloudCpSecret,
 	CloudCpSecretList,
 	CloudCpSecretScope,
@@ -349,6 +355,13 @@ export interface CloudCpClient {
 	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
 	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
 	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
+	listToolConnections(orgId: string, scope: CloudCpSecretScope, options?: CloudCpRequestOptions): Promise<CloudCpToolConnectionList>;
+	createToolConnection(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateToolConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpToolConnection>;
+	deleteToolConnection(orgId: string, scope: CloudCpSecretScope, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	startToolSignIn(orgId: string, body: CloudCpStartToolSignInRequest, options?: CloudCpRequestOptions): Promise<CloudCpToolSignIn>;
+	getToolSignIn(orgId: string, signInId: string, options?: CloudCpRequestOptions): Promise<CloudCpToolSignIn>;
+	listToolSignInRequests(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpToolSignInRequestList>;
+	declineToolSignInRequest(orgId: string, sessionId: string, requestId: string, options?: CloudCpRequestOptions): Promise<void>;
 	listCommandRuns(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRunList>;
 	runCommand(orgId: string, sessionId: string, body: CloudCpRunCommandRequest, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
 	stopCommandRun(orgId: string, sessionId: string, runId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
@@ -1435,6 +1448,20 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, headers: { "If-Match": revision }, signal: o?.signal }),
 		deleteSecret: (orgId, scope, name, revision, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
+		listToolConnections: (orgId, scope, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}${toolConnectionsPath(scope)}`, { signal: o?.signal }),
+		createToolConnection: (orgId, scope, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}${toolConnectionsPath(scope)}`, { body, signal: o?.signal }),
+		deleteToolConnection: (orgId, scope, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}${toolConnectionsPath(scope)}/${seg(connectionId)}`, { signal: o?.signal }),
+		startToolSignIn: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/me/tool-sign-ins`, { body, signal: o?.signal }),
+		getToolSignIn: (orgId, signInId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/me/tool-sign-ins/${seg(signInId)}`, { signal: o?.signal }),
+		listToolSignInRequests: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/tool-sign-in-requests`, { signal: o?.signal }),
+		declineToolSignInRequest: (orgId, sessionId, requestId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/tool-sign-in-requests/${seg(requestId)}/decline`, { signal: o?.signal }),
 		listCommandRuns: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/command-runs`, { signal: o?.signal }),
 		runCommand: (orgId, sessionId, body, o) =>
@@ -2163,6 +2190,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
+}
+
+function toolConnectionsPath(scope: CloudCpSecretScope): string {
+	return scope === "me" ? "/me/tool-connections" : `/projects/${encodeURIComponent(scope.projectId)}/tool-connections`;
 }
 
 function secretsPath(scope: CloudCpSecretScope): string {
