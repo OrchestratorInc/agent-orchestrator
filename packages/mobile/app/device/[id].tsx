@@ -8,7 +8,7 @@ import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEven
 import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
-import { userFacingError } from "../../lib/connectionError";
+import { daemonDetail, userFacingError } from "../../lib/connectionError";
 import { clampPoint, creatableDevices, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
@@ -72,6 +72,11 @@ function SessionDeviceContent() {
 	// cannot bring the released (sleeping) lease back, which the screen would
 	// then wake.
 	const [pollEpoch, setPollEpoch] = useState(0);
+	const pollReads = useRef<AbortController>(undefined);
+	const restartPoll = () => {
+		pollReads.current?.abort();
+		setPollEpoch((epoch) => epoch + 1);
+	};
 	// Here rather than in the device view, which a platform switch remounts: a
 	// start answered after its device was released must not bring it back.
 	const releases = useReleaseGuard();
@@ -80,6 +85,7 @@ function SessionDeviceContent() {
 	useEffect(() => {
 		if (!hostMatches || !config || !sessionID || !foreground) return;
 		const controller = new AbortController();
+		pollReads.current = controller;
 		const stop = startSerialPoll(() => getSessionDevices(config, sessionID, { signal: controller.signal })
 			.then((next) => { if (controller.signal.aborted) return; setHeld(next); setError(undefined); })
 			.catch((cause) => { if (!controller.signal.aborted) setError(userFacingError(cause)); }), LEASE_POLL_MS);
@@ -108,8 +114,8 @@ function SessionDeviceContent() {
 	// and a read already on its way cannot bring back what was there before it
 	// (the sleeping lease, or no device).
 	const onOpened = (opened: SessionDeviceLease) => {
+		restartPoll();
 		setHeld((current) => withOpenedLease(current, opened));
-		setPollEpoch((epoch) => epoch + 1);
 	};
 	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={onOpened} releases={releases} />;
 	return <DeviceLive
@@ -121,11 +127,11 @@ function SessionDeviceContent() {
 		leases={held?.leases ?? [lease]}
 		onReleased={(platform) => {
 			releases.released(platform);
+			restartPoll();
 			setHeld((current) => {
 				const left = (current?.leases ?? []).filter((l) => l.device.platform !== platform);
 				return { lease: left.at(-1) ?? null, leases: left };
 			});
-			setPollEpoch((epoch) => epoch + 1);
 		}}
 		onOpened={onOpened}
 		onShow={(platform) => setPicked({ platform, newestKey })}
@@ -172,7 +178,10 @@ function DevicePicker({ config, sessionID, onOpened, releases }: {
 		const stillHeld = releases.heldSince(device.platform);
 		void openSessionDevice(config, sessionID, device)
 			.then((lease) => { if (lease && stillHeld()) onOpened(lease); })
-			.catch((cause) => setOpenError(userFacingError(cause)))
+			.catch((cause) => {
+				const makeFailure = cause instanceof ApiError && cause.code === "DEVICE_MAKE_FAILED" ? daemonDetail(cause) : undefined;
+				setOpenError(makeFailure ?? userFacingError(cause));
+			})
 			.finally(() => setOpening(undefined));
 	};
 
