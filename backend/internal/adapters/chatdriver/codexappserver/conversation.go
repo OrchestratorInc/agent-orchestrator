@@ -63,6 +63,8 @@ type conversation struct {
 	browserCapability string
 	threadID          string
 	historyParentID   string
+	// goals is the thread's goal as Codex last reported it.
+	goals goalState
 	// launchIndexes are the launches read back from each parent thread after a
 	// reattach, shared by every child recovering its chain. See launchNaming.
 	launchIndexMu   sync.Mutex
@@ -281,6 +283,7 @@ func (c *conversation) pump() {
 		c.trackContext(n)
 		c.observeBackgroundNotification(n)
 		c.observeMCPSignIn(n)
+		c.observeGoal(n)
 		now := time.Now()
 		usageLimits.observe(n, c.threadID, now)
 		// Some normalized output events omit their thread ID. Read the native
@@ -1516,7 +1519,7 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 ||
 		c.activeTurn != "" || c.reconnectedBusy || len(c.reconnectedActiveThreads) > 0
 	c.mu.Unlock()
-	if busy {
+	if goal, _ := c.goals.read(); busy || (goal != nil && goal.Status == ports.ChatGoalActive) {
 		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
