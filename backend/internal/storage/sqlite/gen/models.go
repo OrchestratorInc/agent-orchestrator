@@ -911,6 +911,12 @@ type SessionNumFloor struct {
 	MaxNum   int64
 }
 
+type SessionReplacement struct {
+	NewSessionID string
+	OldSessionID string
+	CreatedAt    time.Time
+}
+
 type SessionSearchDeleted struct {
 	SessionID string
 }
