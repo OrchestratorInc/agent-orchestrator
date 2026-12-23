@@ -58,6 +58,12 @@ export type DesktopAttention = {
 	presence(): DesktopPresence;
 	/** Re-read the window and idle state; call on window focus, blur, show, hide, minimize and restore. */
 	refresh(): void;
+	/**
+	 * The person is at this window: call when it gains focus or gets input. An
+	 * unlock or resume that was never announced is made up for here, so nothing
+	 * stays paused until a restart.
+	 */
+	personReturned(): void;
 	dispose(): void;
 };
 
@@ -101,7 +107,8 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 	};
 
 	const onLock = () => { locked = true; refresh(); };
-	const onUnlock = () => { locked = false; refresh(); };
+	// Nobody unlocks a sleeping machine, so an unlock also ends a sleep whose end was never announced.
+	const onUnlock = () => { locked = false; asleep = false; refresh(); };
 	const onSuspend = () => { asleep = true; refresh(); };
 	const onResume = () => { asleep = false; refresh(); };
 	deps.powerMonitor.on("lock-screen", onLock);
@@ -117,6 +124,12 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 		attended: () => current,
 		presence: () => presenceNow,
 		refresh,
+		personReturned: () => {
+			if (!locked && !asleep) return;
+			locked = false;
+			asleep = false;
+			refresh();
+		},
 		dispose: () => {
 			stopTimer(timer);
 			deps.powerMonitor.off("lock-screen", onLock);

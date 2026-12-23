@@ -237,6 +237,56 @@ describe("refused streams", () => {
 	});
 });
 
+// A reload keeps the WebContents: without this its old page's streams stay open
+// for nobody, and count against the window's limit and the person's.
+describe("a page that goes away", () => {
+	const events = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/session-events", method: "GET" };
+	function fakeSender(id: number) {
+		const listeners = new Map<string, () => void>();
+		return { id, isDestroyed: () => false, send: vi.fn(), once: vi.fn((event: string, listener: () => void) => { listeners.set(event, listener); }), emit: (event: string) => listeners.get(event)?.() };
+	}
+	/** A control plane that accepts every stream and says nothing more; one asked for with ?slow never answers. */
+	function setup() {
+		const signals: AbortSignal[] = [];
+		const fetchImpl = vi.fn((url: string, init?: RequestInit) => {
+			signals.push(init!.signal!);
+			if (!url.includes("slow")) return Promise.resolve(new Response(new ReadableStream({ start: (controller) => init!.signal!.addEventListener("abort", () => controller.error(init!.signal!.reason)) }), { status: 200 }));
+			return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+		});
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		return { proxy, signals, aborted: () => signals.map((signal) => signal.aborted) };
+	}
+
+	it("closes its open streams and the ones still opening, and nobody else's", async () => {
+		const { proxy, signals, aborted } = setup();
+		const page = fakeSender(7);
+		const other = fakeSender(8);
+		await proxy.openStream(page, events);
+		await proxy.openStream(other, events);
+		const opening = proxy.openStream(page, { ...events, path: `${events.path}?slow` });
+		await vi.waitFor(() => expect(signals).toHaveLength(3));
+		proxy.closeStreams(page);
+		await expect(opening).rejects.toMatchObject({ code: "EXPECTED_IPC_ERROR" });
+		expect(aborted()).toEqual([true, false, true]);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(page.send).not.toHaveBeenCalled();
+		// The page that loads next has the whole limit.
+		for (let i = 0; i < 8; i++) await proxy.openStream(page, events);
+		await expect(proxy.openStream(page, events)).rejects.toThrow(/already has 8 open cloud streams/);
+		proxy.closeStreams(fakeSender(9));
+	});
+
+	it("closes them when the page crashes, each time", async () => {
+		const { proxy, aborted } = setup();
+		const page = fakeSender(7);
+		for (let crash = 1; crash <= 2; crash++) {
+			await proxy.openStream(page, events);
+			page.emit("render-process-gone");
+			expect(aborted()).toEqual(Array(crash).fill(true));
+		}
+	});
+});
+
 // Host tokens open a shell on the account's machines; only the main process reads them.
 describe("the account's machine directory", () => {
 	const listing = JSON.stringify({ hosts: [{ hostId: "h1", label: "VM", url: "https://h1.example", token: "a".repeat(64) }], fixedAddresses: true });

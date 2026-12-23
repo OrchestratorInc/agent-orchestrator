@@ -301,6 +301,8 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
+// Whether this page asked for a control-plane event stream; one may still be opening when the page goes away.
+let cloudStreamsAsked = false;
 
 // Synchronous so the renderer's first frame can be the onboarding rather than
 // the startup screen; main answers from a value it read at its own launch.
@@ -1353,8 +1355,10 @@ const api = {
 			binaryRequestsInFlight.delete(requestId);
 			ipcRenderer.send("cloudCp:cancelBinary", requestId);
 		},
-		openStream: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>,
+		openStream: (init: CloudCpProxyRequestInit) => {
+			cloudStreamsAsked = true;
+			return ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>;
+		},
 		closeStream: (streamId: string) => {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
@@ -1376,8 +1380,11 @@ const api = {
 };
 
 // A reload or navigation abandons the page that asked: its uploads and
-// downloads are cancelled rather than left running in main for no one.
+// downloads are cancelled and its event streams closed, rather than left
+// running in main for no one and counting against the window's stream limit.
 window.addEventListener("pagehide", () => {
+	if (cloudStreamsAsked) ipcRenderer.send("cloudCp:closeStreams");
+	cloudStreamsAsked = false;
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();
 });

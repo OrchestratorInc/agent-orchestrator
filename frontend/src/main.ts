@@ -1868,7 +1868,10 @@ async function createWindowInternal(): Promise<void> {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
 		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
 	};
+	// An unlock or resume can go unannounced; focus or input in the window says someone is here all the same.
+	shellWebContents.on("input-event", () => desktopAttention?.personReturned());
 	mainWindow.on("focus", () => {
+		desktopAttention?.personReturned();
 		refreshAttention();
 		pushFocused();
 	});

@@ -33,6 +33,8 @@ export const CLOUD_CP_REQUEST_BINARY_CHANNEL = "cloudCp:requestBinary";
 export const CLOUD_CP_CANCEL_BINARY_CHANNEL = "cloudCp:cancelBinary";
 export const CLOUD_CP_OPEN_STREAM_CHANNEL = "cloudCp:openStream";
 export const CLOUD_CP_CLOSE_STREAM_CHANNEL = "cloudCp:closeStream";
+/** Closes every stream of the page that sends it; preload sends it as the page goes away (a reload included). */
+export const CLOUD_CP_CLOSE_STREAMS_CHANNEL = "cloudCp:closeStreams";
 
 /** Per-stream renderer event channel; preload subscribes with this exact shape. */
 export function cloudCpStreamChannel(streamId: string): string {
@@ -124,7 +126,7 @@ export interface CloudCpStreamSender {
 	readonly id: number;
 	isDestroyed(): boolean;
 	send(channel: string, event: CloudCpStreamEvent): void;
-	once(event: "destroyed", listener: () => void): unknown;
+	once(event: "destroyed" | "render-process-gone", listener: () => void): unknown;
 }
 
 export interface CloudCpProxy {
@@ -136,6 +138,8 @@ export interface CloudCpProxy {
 	cancelBinary(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void;
 	openStream(sender: CloudCpStreamSender, init: unknown): Promise<{ streamId: string }>;
 	closeStream(sender: Pick<CloudCpStreamSender, "id">, streamId: unknown): void;
+	/** Close every stream a WebContents has open or is opening: the page that asked for them is gone. */
+	closeStreams(sender: Pick<CloudCpStreamSender, "id">): void;
 }
 
 /** Structural slice of Electron.WebContents the binary side needs. */
@@ -158,6 +162,11 @@ function invalid(detail: string): Error {
 function streamError(status: number, detail: string, retryAfterSeconds?: number): Error {
 	const retry = retryAfterSeconds === undefined ? "" : ` retry-after=${retryAfterSeconds}`;
 	return new Error(`${CLOUD_CP_STREAM_ERROR_MARKER} ${status}${retry} ${detail}`);
+}
+
+/** The page that asked for a stream went away before the control plane answered: nobody hears this, and it is no fault. */
+function pageGone(cause?: unknown): Error {
+	return new ExpectedIpcError("The page that asked for this stream is gone.", { cause });
 }
 
 /** A Retry-After header (seconds, or an HTTP date) as whole seconds from `now`; undefined without a usable one. */
@@ -419,13 +428,24 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	}
 
 	const streams = new Map<string, ActiveStream>();
-	const streamIdsBySender = new Map<number, Set<string>>();
+	/** Each WebContents' open streams, and the ones the control plane has not answered yet. */
+	const senders = new Map<number, { ids: Set<string>; opening: Set<AbortController> }>();
 
 	function teardown(streamId: string, stream: ActiveStream): void {
 		stream.closed = true;
 		streams.delete(streamId);
-		streamIdsBySender.get(stream.sender.id)?.delete(streamId);
+		senders.get(stream.sender.id)?.ids.delete(streamId);
 		stream.controller.abort();
+	}
+
+	function closeStreams(sender: Pick<CloudCpStreamSender, "id">): void {
+		const tracked = senders.get(sender.id);
+		if (tracked === undefined) return;
+		for (const controller of tracked.opening) controller.abort();
+		for (const streamId of [...tracked.ids]) {
+			const stream = streams.get(streamId);
+			if (stream !== undefined) teardown(streamId, stream);
+		}
 	}
 
 	function emit(stream: ActiveStream, event: CloudCpStreamEvent): void {
@@ -433,21 +453,22 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		stream.sender.send(stream.channel, event);
 	}
 
-	function trackSender(sender: CloudCpStreamSender): Set<string> {
-		let ids = streamIdsBySender.get(sender.id);
-		if (ids === undefined) {
-			ids = new Set();
-			streamIdsBySender.set(sender.id, ids);
-			sender.once("destroyed", () => {
-				const orphaned = streamIdsBySender.get(sender.id);
-				streamIdsBySender.delete(sender.id);
-				for (const streamId of orphaned ?? []) {
-					const stream = streams.get(streamId);
-					if (stream !== undefined) teardown(streamId, stream);
-				}
-			});
+	function trackSender(sender: CloudCpStreamSender) {
+		let tracked = senders.get(sender.id);
+		if (tracked === undefined) {
+			tracked = { ids: new Set<string>(), opening: new Set<AbortController>() };
+			const current = tracked;
+			senders.set(sender.id, current);
+			const gone = () => {
+				if (senders.get(sender.id) !== current) return;
+				closeStreams(sender);
+				senders.delete(sender.id);
+			};
+			sender.once("destroyed", gone);
+			// A crashed page sends no pagehide, and its WebContents lives on to load the next one.
+			sender.once("render-process-gone", gone);
 		}
-		return ids;
+		return tracked;
 	}
 
 	async function pump(streamId: string, stream: ActiveStream, body: ReadableStream<Uint8Array>): Promise<void> {
@@ -600,23 +621,36 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
-		const ids = trackSender(sender);
+		const { ids, opening } = trackSender(sender);
 		if (ids.size >= MAX_STREAMS_PER_WEBCONTENTS) {
 			throw streamError(429, `This window already has ${MAX_STREAMS_PER_WEBCONTENTS} open cloud streams.`);
 		}
-		const token = await getCloudAccessToken(getDataDir());
-		if (token === null || token === "") {
-			throw streamError(401, "No Orchestrator Cloud session is available. Sign in and try again.");
-		}
 		const controller = new AbortController();
-		const response = await doFetch(url, {
-			method: valid.method.toUpperCase(),
-			headers: buildHeaders(valid.headers, token),
-			body: valid.body,
-			signal: controller.signal,
-		});
-		if (!response.ok) {
-			throw streamError(response.status, await envelopeMessage(response), retryAfterSeconds(response.headers.get("retry-after")));
+		opening.add(controller);
+		let response: Response;
+		try {
+			const token = await getCloudAccessToken(getDataDir());
+			if (token === null || token === "") {
+				throw streamError(401, "No Orchestrator Cloud session is available. Sign in and try again.");
+			}
+			response = await doFetch(url, {
+				method: valid.method.toUpperCase(),
+				headers: buildHeaders(valid.headers, token),
+				body: valid.body,
+				signal: controller.signal,
+			});
+			if (!response.ok) {
+				throw streamError(response.status, await envelopeMessage(response), retryAfterSeconds(response.headers.get("retry-after")));
+			}
+		} catch (error) {
+			if (controller.signal.aborted) throw pageGone(error);
+			throw error;
+		} finally {
+			opening.delete(controller);
+		}
+		if (controller.signal.aborted) {
+			await response.body?.cancel().catch(() => undefined);
+			throw pageGone();
 		}
 		if (response.body === null) {
 			throw streamError(response.status, "The event stream response has no body.");
@@ -650,7 +684,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		teardown(streamId, stream);
 	}
 
-	return { request, requestBinary, cancelBinary, openStream, closeStream };
+	return { request, requestBinary, cancelBinary, openStream, closeStream, closeStreams };
 }
 
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
@@ -664,5 +698,6 @@ export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: C
 	ipcMain.on(CLOUD_CP_CLOSE_STREAM_CHANNEL, (event, streamId: unknown) => {
 		proxy.closeStream(event.sender, streamId);
 	});
+	ipcMain.on(CLOUD_CP_CLOSE_STREAMS_CHANNEL, (event) => proxy.closeStreams(event.sender));
 	return proxy;
 }

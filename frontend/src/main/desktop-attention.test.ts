@@ -177,6 +177,38 @@ describe("desktop attention", () => {
 		expect(t.presenceChanges).toEqual(["active", "away", "active", "away", "active", "away"]);
 	});
 
+	it("counts someone as back on focus or input when the unlock or the resume was never announced", () => {
+		for (const event of ["lock-screen", "suspend"]) {
+			const t = setup();
+			t.power.emit(event);
+			// The idle poll alone proves nothing: a locked screen can look the same.
+			t.tick();
+			expect(t.attention.presence()).toBe("away");
+			t.attention.personReturned();
+			expect([t.attention.presence(), t.attention.attended()]).toEqual(["active", true]);
+			expect(t.presenceChanges).toEqual(["active", "away", "active"]);
+			// The next lock counts again.
+			t.power.emit("lock-screen");
+			expect(t.attention.presence()).toBe("away");
+		}
+	});
+
+	it("stays away on focus or input while the system says the screen is locked", () => {
+		const t = setup();
+		t.power.emit("lock-screen");
+		t.setIdle("locked");
+		t.attention.personReturned();
+		expect(t.attention.presence()).toBe("away");
+	});
+
+	it("ends a sleep whose resume was never announced on unlock", () => {
+		const t = setup();
+		t.power.emit("suspend");
+		t.power.emit("lock-screen");
+		t.power.emit("unlock-screen");
+		expect(t.attention.presence()).toBe("active");
+	});
+
 	it("stops polling and listening when disposed", () => {
 		const t = setup();
 		t.attention.dispose();
