@@ -198,6 +198,24 @@ class QueueTests(unittest.TestCase):
         with self.assertRaises(QueueError):
             self.run_action("split", task=separate, revision=released["revision"], tasks=[row])
 
+    def test_split_keeps_the_schema_version_for_rollback(self):
+        task = self.create(title="Original task")
+        dependent = self.create(after=[task])
+        with self.store.connect(True) as db:
+            db.execute("DROP VIEW queue_requirements")
+            db.execute("DROP VIEW queue_split_ancestors")
+            db.execute("ALTER TABLE queue_tasks DROP COLUMN stacked_on")
+            db.execute("ALTER TABLE queue_tasks DROP COLUMN split")
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()[0], "4")
+        row = dict(key="part", title="Check the part", definition=EXECUTION, ste_reviewed=True)
+        child = self.run_action("split", task=task, revision=1, tasks=[row])["ids"]["part"]
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()[0], "4")
+            self.assertEqual(tuple(db.execute("SELECT id,title FROM queue_tasks WHERE id=?", (task,)).fetchone()),
+                             (task, "Original task"))
+            self.assertEqual(db.execute("SELECT prerequisite FROM queue_deps WHERE task=?", (dependent,)).fetchone()[0], task)
+        self.assertEqual(self.run_action("tree", task=task)["tasks"][0]["children"][0]["id"], child)
+
     def test_only_principal_can_cancel_split_parent(self):
         task = self.create()
         row = dict(key="part", title="Check the part", definition=EXECUTION, ste_reviewed=True)

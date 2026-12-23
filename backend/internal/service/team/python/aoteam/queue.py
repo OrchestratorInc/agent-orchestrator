@@ -91,10 +91,10 @@ def initialize(db):
     db.executescript(SCHEMA)
     db.execute("BEGIN IMMEDIATE")
     version = db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()
-    if version and version[0] not in ("1", "2", "3", "4", "5"):
+    if version and version[0] not in ("1", "2", "3", "4"):
         raise ContractError("Unsupported queue schema")
+    columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
     if not version or version[0] in ("1", "2", "3"):
-        columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
         for field in (*FIELDS, "definition", "archived_at"):
             if field not in columns:
                 db.execute(f"ALTER TABLE queue_tasks ADD COLUMN {field} TEXT")
@@ -105,24 +105,22 @@ def initialize(db):
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
         db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','4')")
-    if not version or version[0] != "5":
-        columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
-        if "split" not in columns:
-            db.execute("ALTER TABLE queue_tasks ADD COLUMN split INTEGER NOT NULL DEFAULT 0 CHECK(split IN (0,1))")
-        if "stacked_on" not in columns:
-            db.execute("ALTER TABLE queue_tasks ADD COLUMN stacked_on TEXT REFERENCES queue_tasks(id)")
-        db.execute("""CREATE VIEW IF NOT EXISTS queue_split_ancestors AS
-            WITH RECURSIVE chain(task, ancestor, depth) AS (
-                SELECT t.id, p.id, 1 FROM queue_tasks t JOIN queue_tasks p ON p.id=t.parent WHERE p.split=1
-                UNION ALL
-                SELECT c.task, p.id, c.depth+1 FROM chain c
-                JOIN queue_tasks a ON a.id=c.ancestor JOIN queue_tasks p ON p.id=a.parent WHERE p.split=1
-            ) SELECT * FROM chain""")
-        db.execute("""CREATE VIEW IF NOT EXISTS queue_requirements AS
-            SELECT task, prerequisite FROM queue_deps
-            UNION SELECT a.task, d.prerequisite FROM queue_split_ancestors a
-                JOIN queue_deps d ON d.task=a.ancestor""")
-        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','5')")
+    # Keep version 4 so the previous build can read this database.
+    if "split" not in columns:
+        db.execute("ALTER TABLE queue_tasks ADD COLUMN split INTEGER NOT NULL DEFAULT 0 CHECK(split IN (0,1))")
+    if "stacked_on" not in columns:
+        db.execute("ALTER TABLE queue_tasks ADD COLUMN stacked_on TEXT REFERENCES queue_tasks(id)")
+    db.execute("""CREATE VIEW IF NOT EXISTS queue_split_ancestors AS
+        WITH RECURSIVE chain(task, ancestor, depth) AS (
+            SELECT t.id, p.id, 1 FROM queue_tasks t JOIN queue_tasks p ON p.id=t.parent WHERE p.split=1
+            UNION ALL
+            SELECT c.task, p.id, c.depth+1 FROM chain c
+            JOIN queue_tasks a ON a.id=c.ancestor JOIN queue_tasks p ON p.id=a.parent WHERE p.split=1
+        ) SELECT * FROM chain""")
+    db.execute("""CREATE VIEW IF NOT EXISTS queue_requirements AS
+        SELECT task, prerequisite FROM queue_deps
+        UNION SELECT a.task, d.prerequisite FROM queue_split_ancestors a
+            JOIN queue_deps d ON d.task=a.ancestor""")
     db.commit()
 
 
