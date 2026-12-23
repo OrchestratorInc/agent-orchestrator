@@ -2,6 +2,7 @@ package bridgeacp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,6 +23,10 @@ type Turn struct {
 	Prompt string
 	// NativeID is the provider session/thread the previous turn reported, or empty on the first turn.
 	NativeID string
+	// NativeModel is the model NativeID was started with.
+	NativeModel string
+	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
+	Effort, NativeEffort string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
 	// Mode is AO's permission mode for this turn.
@@ -64,8 +70,14 @@ type Recipe struct {
 	Live bool
 	// MinVersion is the oldest `<provider> --version` the recipe works with; empty accepts any.
 	MinVersion string
-	// AutoApproves is true when Build passes the CLI's auto-approve flag in auto mode as well as bypass.
+	// AutoApproves is true when the CLI acts without asking in auto mode as well as bypass.
 	AutoApproves bool
+	// QuestionExitCode is the exit code of a turn that ended by asking the user something; 0 means none.
+	QuestionExitCode int
+	// Stop ends provider work that outlives the per-turn process, after a cancelled turn was interrupted.
+	Stop func(ctx context.Context, provider, nativeID, cwd string) error
+	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
+	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
 }
 
 // Recipes lists every harness the bridge serves.
@@ -79,6 +91,7 @@ func Recipes() map[domain.AgentHarness]Recipe {
 		domain.HarnessCodewhale:  codewhaleRecipe,
 		domain.HarnessMastraCode: mastraRecipe,
 		domain.HarnessTau:        tauRecipe,
+		domain.HarnessPerplexity: perplexityRecipe,
 	}
 }
 
@@ -403,6 +416,43 @@ var tauRecipe = Recipe{
 		args = appendModel(args, t.Model)
 		return Invocation{Args: args, NativeID: id, Stdin: t.Prompt}, nil
 	},
+}
+
+// Perplexity: `computer exec --json` runs a turn on this device. `--resume` keeps the session's model, so another model continues in a fork.
+var perplexityRecipe = Recipe{
+	Harness:      domain.HarnessPerplexity,
+	Format:       FormatPerplexityEvents,
+	AutoApproves: true,
+	// `perplexity` documents 5 as interaction_required.
+	QuestionExitCode: 5,
+	Build: func(t Turn) (Invocation, error) {
+		args := []string{"computer", "exec", "--json", "--on-interaction", "deny"}
+		switch {
+		case t.NativeID == "":
+			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
+			args = appendPerplexityModel(args, t)
+		case t.Model != "" && (t.Model != t.NativeModel || t.Effort != t.NativeEffort):
+			args = appendPerplexityModel(append(args, "--fork", t.NativeID), t)
+		default:
+			args = append(args, "--resume", t.NativeID)
+		}
+		return Invocation{
+			Args: append(args, "-"), Stdin: t.Prompt,
+			// PWD lets StopSession see a run in progress in the same folder.
+			Env: map[string]string{"PERPLEXITY_CLI_DISABLE": "update-check,opener", "PWD": t.Cwd},
+		}, nil
+	},
+	Stop:   perplexity.StopSession,
+	Models: perplexity.ListModels,
+}
+
+// appendPerplexityModel never sends an effort alone: a fork without --model moves to another mode.
+func appendPerplexityModel(args []string, t Turn) []string {
+	args = appendModel(args, t.Model)
+	if t.Model != "" && t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
+	return args
 }
 
 // tauSessionExists looks the id up in Tau's session indexes: `$TAU_HOME/sessions/index.jsonl` and one per project.

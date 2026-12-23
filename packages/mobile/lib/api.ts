@@ -2282,14 +2282,15 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
  * owns, with no repos yet, its identity already set up. Answers its project id.
  */
 export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
+	const name = input.name.trim();
 	const objective = input.objective?.trim();
 	const res = await setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
 			path: "",
-			name: input.name.trim(),
+			name,
 			repos: [],
-			config: { identity: { color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
+			config: { identity: { name, color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
 		}),
 	});
 	const data = (await res.json()) as { project?: { id?: unknown } };

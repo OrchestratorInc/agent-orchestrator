@@ -81,6 +81,9 @@ func (s *Service) SetBinaryInvalidator(invalidate func(Target)) {
 
 // managedEligible reports whether an update through plan installs side by side.
 func (s *Service) managedEligible(plan Plan) bool {
+	if s.launchesAccountScript(plan.Target) {
+		return false
+	}
 	if _, ok := s.officialManagedRecipeFor(plan); ok {
 		return s.managedRoot != "" && !plan.Unsupported
 	}

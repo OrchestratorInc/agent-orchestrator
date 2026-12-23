@@ -643,7 +643,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Permanently delete a terminated session",
 		Long: "Permanently delete a terminated session's record and its Orchestrator history (conversation, PR facts and attachments). " +
-			"Its artifact files are kept, view only, on the Artifacts page, the way the desktop app keeps them; pass --delete-artifacts to delete them too. " +
+			"Its artifact files are kept on the Artifacts page, the way the desktop app keeps them: they can't be edited, and comments on them don't go to an agent. Pass --delete-artifacts to delete them too. " +
 			"The session must be terminated and its worktree cleaned up first (ao session cleanup, or --cleanup). Git branches, pull requests and agent account usage totals are kept.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -657,7 +657,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
-	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
+	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them on the Artifacts page")
 	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")

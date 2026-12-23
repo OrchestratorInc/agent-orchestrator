@@ -379,7 +379,7 @@ export function usePlainReferences(): Options["remarkPlugins"] {
 }
 
 /** Prose one agent sent another, with its plain references highlighted. Its own component, so only drawn prose reads them. */
-function AgentProse({ text, muted, className }: { text: string; muted?: boolean; className?: string }) {
+export function AgentProse({ text, muted, className }: { text: string; muted?: boolean; className?: string }) {
 	const references = usePlainReferences();
 	return <ChatMarkdown text={text} muted={muted} safeOrigin remarkPlugins={references} className={className} />;
 }

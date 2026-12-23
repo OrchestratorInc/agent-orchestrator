@@ -354,6 +354,13 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-interactive-hover: var(--bridge-interactive-hover);
 	--color-interactive-active: var(--bridge-interactive-active);
 
+	/* The spreadsheet viewer's grid: white paper in either app theme, so these never follow it. */
+	--color-sheet-header: oklch(97% 0 0);
+	--color-sheet-line: oklch(92.2% 0 0);
+	--color-sheet-header-line: oklch(87% 0 0);
+	--color-sheet-header-foreground: oklch(55.6% 0 0);
+	--color-sheet-foreground: oklch(20.5% 0 0);
+
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	/* Drawer settle for the sidebar and shell panel. */

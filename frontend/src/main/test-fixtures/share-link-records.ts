@@ -2,9 +2,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { CloudShareAccess, CloudShareLink } from "../../shared/cloud-share";
 import { artifactShareUrl } from "../../shared/cloud-share";
-import { type ShareLinkRecordEntry, type ShareLinkRecordStore, shareAccess } from "../cloud-share-links";
+import { type PublishedPage, type ShareLinkRecordEntry, type ShareLinkRecordStore, shareAccess } from "../cloud-share-links";
 
-interface ShareLinkRecord {
+interface ShareLinkRecord extends Partial<PublishedPage> {
 	shareId: string;
 	fingerprint?: string;
 	url?: string;
@@ -46,14 +46,19 @@ export class FileShareLinkRecords implements ShareLinkRecordStore {
 		return asRecord((await this.load())[key])?.fingerprint;
 	}
 
-	async publishedPageFiles(key: string): Promise<Record<string, string> | undefined> {
+	async publishedPageFiles(key: string): Promise<Record<string, string> | null | undefined> {
 		return asRecord((await this.load())[key])?.pageFiles;
 	}
 
-	async set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>): Promise<void> {
+	async publishedPage(key: string): Promise<PublishedPage | undefined> {
+		const { pageSha256, uploadedSha256 } = asRecord((await this.load())[key]) ?? {};
+		return pageSha256 && uploadedSha256 ? { pageSha256, uploadedSha256 } : undefined;
+	}
+
+	async set(key: string, shareId: string, fingerprint?: string, url?: string, access?: CloudShareAccess, pageFiles?: Record<string, string>, page?: PublishedPage): Promise<void> {
 		const records = await this.load();
 		this.written(shareId);
-		records[key] = encodeRecord({ shareId, fingerprint, url, access, pageFiles });
+		records[key] = encodeRecord({ shareId, fingerprint, url, access, pageFiles, ...page });
 		await this.save();
 	}
 
@@ -136,15 +141,16 @@ export class FileShareLinkRecords implements ShareLinkRecordStore {
 }
 
 // Writes only the fields it knows.
-function encodeRecord({ shareId, fingerprint, url, access, pageFiles }: ShareLinkRecord): string | ShareLinkRecord {
+function encodeRecord({ shareId, fingerprint, url, access, pageFiles, pageSha256, uploadedSha256 }: ShareLinkRecord): string | ShareLinkRecord {
 	const hasPageFiles = pageFiles !== undefined && Object.keys(pageFiles).length > 0;
-	if (!fingerprint && !url && !access && !hasPageFiles) return shareId;
+	if (!fingerprint && !url && !access && !hasPageFiles && !pageSha256) return shareId;
 	return {
 		shareId,
 		...(fingerprint ? { fingerprint } : {}),
 		...(url ? { url } : {}),
 		...(access ? { access } : {}),
 		...(hasPageFiles ? { pageFiles } : {}),
+		...(pageSha256 ? { pageSha256, uploadedSha256 } : {}),
 	};
 }
 

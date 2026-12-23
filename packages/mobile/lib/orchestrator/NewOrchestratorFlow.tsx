@@ -56,7 +56,9 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	const usedLooks = useMemo(() => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : [])), [projects]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
-	const [name, setName] = useState("");
+	const [suggestedName, setSuggestedName] = useState("");
+	const [editedName, setEditedName] = useState<string>();
+	const name = editedName ?? suggestedName;
 	const [color, setColor] = useState<BotColor>("blue");
 	const [character, setCharacter] = useState<BotCharacter>("conductor");
 	const [objectiveText, setObjectiveText] = useState("");
@@ -70,7 +72,7 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const start = startingIdentity(picked, taken, usedLooks);
 		setObjective(picked);
-		setName(start.name);
+		setSuggestedName(start.name);
 		setColor(start.color);
 		setCharacter(start.character);
 		setObjectiveText(picked?.text ?? "");
@@ -174,7 +176,7 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 						testID="orchestrator-name"
 						accessibilityLabel="Name"
 						value={name}
-						onChangeText={setName}
+						onChangeText={setEditedName}
 						maxLength={64}
 						autoCapitalize="words"
 						returnKeyType="done"
