@@ -23,14 +23,24 @@ var gitReadActions = map[string][]string{
 	"sparse-checkout": {"list"}, "stash": {"list", "show"}, "submodule": {"", "status", "summary"}, "worktree": {"list"},
 }
 
+// gitValued are the options of init and clone that take the next argument.
+var gitValued = map[string][]string{
+	"init": {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"},
+	"clone": {
+		"-b", "--branch", "-c", "--config", "-j", "--jobs", "-o", "--origin", "-u", "--upload-pack", "--bundle-uri", "--depth",
+		"--filter", "--reference", "--reference-if-able", "--ref-format", "--revision", "--separate-git-dir", "--server-option",
+		"--shallow-exclude", "--shallow-since", "--template",
+	},
+}
+
 func (s *scan) git(args []value) {
-	dir, pwd := s.dir, s.vars["PWD"]
-	defer func() { s.dir, s.vars["PWD"] = dir, pwd }()
+	dirs := s.at.dirs
+	defer func() { s.at.dirs = dirs }()
 	for len(args) > 0 && strings.HasPrefix(args[0].text, "-") {
 		switch args[0].text {
 		case "-C":
 			if len(args) > 1 {
-				s.cd(args[1:2])
+				s.chdir(args[1], true)
 			}
 			args = args[min(2, len(args)):]
 		case "-c", "--git-dir", "--work-tree", "--namespace", "--config-env":
@@ -86,11 +96,13 @@ func (s *scan) gitWrites(sub string, args []value) bool {
 				!strings.Contains(a.text, ":refs/remotes/")
 		})
 	case "clone", "init":
-		target := here
-		if at := map[string]int{"clone": 1, "init": 0}[sub]; len(operands(args, "-b", "--branch", "--depth", "-o", "-c", "--filter", "--reference")) > at {
-			target = operands(args, "-b", "--branch", "--depth", "-o", "-c", "--filter", "--reference")[at]
+		target, at := here, map[string]int{"clone": 1, "init": 0}[sub]
+		s.outputFlags(args, "--separate-git-dir")
+		if places := operands(args, gitValued[sub]...); len(places) > at {
+			target = places[at]
 		}
 		s.write(target)
+		s.creates([]value{target})
 		return false
 	case "branch":
 		return long(args, "-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy", "--force",
@@ -166,10 +178,15 @@ func (s *scan) gh(args []value) {
 }
 
 // ghDiscussion matches the REST endpoints that post or label, not change code.
-var ghDiscussion = regexp.MustCompile(`/(issues|comments|reviews|reactions|labels|assignees|requested_reviewers|replies|notifications)(/|\?|$)`)
+var ghDiscussion = regexp.MustCompile(`^/(notifications|repos/[^/]+/[^/]+/(issues|labels|notifications|comments/[^/]+/reactions|commits/[^/]+/comments|` +
+	`pulls/comments/[^/]+|pulls/[^/]+/(comments|reviews|requested_reviewers)|releases/[^/]+/reactions))(/|$)`)
+
+// graphQLRead matches a query document written out in the command.
+var graphQLRead = regexp.MustCompile(`^(\s|#[^\n]*\n)*(query\b|fragment\b|\{)`)
 
 func (s *scan) ghAPI(args []value) {
-	method, body, mutation, endpoint := "", false, false, ""
+	method, body, mutation, reads, endpoint := "", false, false, false, ""
+	opaque := false
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		mutation = mutation || strings.Contains(text, "mutation")
@@ -185,7 +202,8 @@ func (s *scan) ghAPI(args []value) {
 		}
 		if !strings.HasPrefix(text, "-") {
 			if text != "api" && endpoint == "" {
-				endpoint = "/" + strings.TrimPrefix(text, "/")
+				endpoint, _, _ = strings.Cut(strings.TrimPrefix(text, "https://api.github.com"), "?")
+				endpoint = "/" + strings.Trim(endpoint, "/")
 			}
 			continue
 		}
@@ -197,14 +215,26 @@ func (s *scan) ghAPI(args []value) {
 			attached = args[i].text
 			mutation = mutation || strings.Contains(attached, "mutation")
 		}
-		if name == "-X" || name == "--method" {
-			method = strings.ToUpper(attached)
+		switch name {
+		case "-X", "--method":
+			if method = strings.ToUpper(attached); method == "" {
+				method = "unread"
+			}
+		case "-f", "-F", "--field", "--raw-field":
+			// -F reads a value that starts with @ from a file or stdin.
+			if query, ok := strings.CutPrefix(attached, "query="); ok {
+				reads = graphQLRead.MatchString(query)
+			}
+		case "--input":
+			opaque = true
 		}
 	}
 	switch {
 	case method == "GET" || method == "HEAD" || (method == "" && !body):
+	case endpoint == "/graphql" && !mutation && reads && !opaque:
 	case endpoint == "/graphql" && !mutation:
-	case endpoint != "/graphql" && ghDiscussion.MatchString(endpoint):
+		s.block("can't tell whether this GraphQL call only reads; write the query out with -f query='query { ... }'")
+	case ghDiscussion.MatchString(endpoint) && !strings.Contains(endpoint, ".."):
 	default:
 		s.block("this gh api call can change a repo, which an orchestrator can't do" + useWorker)
 	}

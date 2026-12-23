@@ -1,6 +1,7 @@
 package localshell
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,25 +17,40 @@ func init() {
 	every := func(valued ...string) func(*scan, []value) {
 		return func(s *scan, args []value) { s.writeAll(operands(args, valued...)) }
 	}
-	// after skips the first operand: a mode or an owner.
-	after := func(s *scan, args []value) {
-		if ops := operands(args); len(ops) > 1 {
-			s.writeAll(ops[1:])
+	// into writes its last operand or the folder -t names. follows is set for a
+	// command that writes through a symlink already in that folder.
+	into := func(follows bool) func(*scan, []value) {
+		return func(s *scan, args []value) {
+			ops := operands(args, "-t", "--target-directory", "-m", "-o", "-g", "-e", "--exclude", "--include", "--rsh")
+			target, ok := flagValue(args, "-t", "--target-directory")
+			switch {
+			case ok:
+			case len(ops) == 0:
+				return
+			case len(ops) == 1:
+				target = here
+			default:
+				target, ops = ops[len(ops)-1], ops[:len(ops)-1]
+				if remotePath(target.text) {
+					return
+				}
+			}
+			s.write(target)
+			if follows {
+				s.writeInto(target, ops)
+			}
 		}
 	}
-	into := func(s *scan, args []value) {
-		if dir, ok := flagValue(args, "-t", "--target-directory"); ok {
-			s.write(dir)
-			return
-		}
-		ops := operands(args, "-m", "-o", "-g", "-e", "--exclude", "--include", "--rsh")
-		switch {
-		case len(ops) == 1:
-			s.write(here)
-		case len(ops) > 1:
-			if last := ops[len(ops)-1]; !remotePath(last.text) {
-				s.write(last)
+	// recursive checks everything under the operands when one of flags is given.
+	recursive := func(skip int, flags string) func(*scan, []value) {
+		return func(s *scan, args []value) {
+			ops := operands(args)
+			ops = ops[min(skip, len(ops)):]
+			if strings.ContainsFunc(flags, func(flag rune) bool { return short(args, string(flag)) }) || long(args, "--recursive") {
+				s.tree(ops, true)
+				return
 			}
+			s.writeAll(ops)
 		}
 	}
 	// fixer writes its operands (the current folder when it names none) only with one of flags.
@@ -59,11 +75,11 @@ func init() {
 		}
 	}
 	fileWriters = map[string]func(*scan, []value){
-		"rm": every(), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": every(),
-		"mkdir": every("-m", "--mode"), "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
-		"truncate": every("-s", "--size", "-r"), "mv": every("-S"),
-		"chmod": after, "chown": after, "chgrp": after,
-		"cp": into, "ln": into, "install": into, "rsync": into, "scp": into, "ditto": into,
+		"rm": recursive(0, "rR"), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": func(s *scan, args []value) { s.tree(operands(args), true) },
+		"mkdir": mkdirWrites, "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
+		"truncate": every("-s", "--size", "-r"), "mv": mvWrites,
+		"chmod": recursive(1, "R"), "chown": recursive(1, "R"), "chgrp": recursive(1, "R"),
+		"cp": into(true), "ln": into(false), "install": into(false), "rsync": into(false), "scp": into(true), "ditto": into(false),
 		"gofmt": fixer("-w"), "goimports": fixer("-w"), "gofumpt": fixer("-w"), "prettier": fixer("-w", "--write"),
 		"eslint": fixer("--fix"), "ruff": fixer("--fix"), "biome": fixer("--write", "--fix"),
 		"sort": output("-o", "--output"), "tree": output("-o"), "base64": output("-o", "--output"),
@@ -72,6 +88,36 @@ func init() {
 		"curl": curlWrites, "wget": wgetWrites, "tar": tarWrites, "unzip": unzipWrites, "zip": zipWrites,
 		"yq": yqWrites, "uniq": uniqWrites,
 	}
+}
+
+// writeInto checks the file each source becomes when target is a folder.
+func (s *scan) writeInto(target value, sources []value) {
+	for _, dir := range s.paths(target.text) {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		for _, source := range sources {
+			if name := filepath.Base(source.text); source.known && name != "." && name != ".." {
+				s.write(value{dir + string(filepath.Separator) + name, target.known})
+			}
+		}
+	}
+}
+
+func mkdirWrites(s *scan, args []value) {
+	ops := operands(args, "-m", "--mode")
+	s.writeAll(ops)
+	s.creates(ops)
+}
+
+func mvWrites(s *scan, args []value) {
+	sources := operands(args, "-S", "-t", "--target-directory")
+	target, ok := flagValue(args, "-t", "--target-directory")
+	if !ok && len(sources) > 0 {
+		target, sources = sources[len(sources)-1], sources[:len(sources)-1]
+	}
+	s.tree(sources, true)
+	s.write(target)
 }
 
 // remotePath reports an rsync or scp target on another machine.
@@ -123,7 +169,7 @@ func findWrites(s *scan, args []value) {
 	for i, a := range args {
 		switch a.text {
 		case "-delete":
-			s.writeAll(roots)
+			s.tree(roots, false)
 		case "-fprint", "-fprint0", "-fprintf", "-fls":
 			if i+1 < len(args) {
 				s.write(args[i+1])
@@ -171,23 +217,31 @@ func patchWrites(s *scan, args []value) {
 
 func curlWrites(s *scan, args []value) {
 	s.outputFlags(args, "--output", "--dump-header", "--cookie-jar")
-	for i, a := range args {
-		if len(a.text) < 2 || a.text[0] != '-' || a.text[1] == '-' {
+	for i := 0; i < len(args); i++ {
+		text := args[i].text
+		if len(text) < 2 || text[0] != '-' || text[1] == '-' {
 			continue
 		}
-		// -sLo x, -ox: the value ends the bundle. A letter that takes a value before it hides it.
-		at := strings.IndexAny(a.text, "oOHXdmuAeFbcTwxr")
-		if at < 0 {
-			continue
-		}
-		switch rest := a.text[at+1:]; {
-		case a.text[at] == 'O':
-			s.curlRemoteName(args)
-		case a.text[at] != 'o':
-		case rest != "":
-			s.write(value{rest, a.known})
-		case i+1 < len(args):
-			s.write(args[i+1])
+		// -sLo x, -ox: a letter that takes a value ends the bundle.
+		for at := 1; at < len(text); at++ {
+			if text[at] == 'O' {
+				s.curlRemoteName(args)
+			}
+			if !strings.ContainsRune("AbcCdDeEFhHKmoPQrtTuUwxXyYz", rune(text[at])) {
+				continue
+			}
+			file := value{text[at+1:], args[i].known}
+			if file.text == "" && file.known {
+				i++
+				if i == len(args) {
+					return
+				}
+				file = args[i]
+			}
+			if strings.ContainsRune("oDc", rune(text[at])) {
+				s.write(file)
+			}
+			break
 		}
 	}
 	if long(args, "--remote-name", "--remote-name-all") {
@@ -231,22 +285,67 @@ func wgetWrites(s *scan, args []value) {
 }
 
 func tarWrites(s *scan, args []value) {
-	if len(args) == 0 {
-		return
+	var archives, dirs []value
+	extracts, changes, prints := false, false, false
+	take := func(flag byte, v value) {
+		switch flag {
+		case 'f':
+			archives = append(archives, v)
+		case 'C':
+			dirs = append(dirs, v)
+		}
 	}
-	mode := args[0].text
+	for i := 0; i < len(args); i++ {
+		text := args[i].text
+		if text == "--" {
+			break
+		}
+		if name, attached, ok := strings.Cut(text, "="); strings.HasPrefix(text, "--") {
+			flag, named := map[string]byte{"--file": 'f', "--directory": 'C', "--cd": 'C'}[name]
+			switch {
+			case named && ok:
+				take(flag, value{attached, args[i].known})
+			case named && i+1 < len(args):
+				i++
+				take(flag, args[i])
+			}
+			extracts = extracts || name == "--extract" || name == "--get"
+			changes = changes || slices.Contains([]string{"--create", "--append", "--update", "--concatenate", "--catenate", "--delete"}, name)
+			prints = prints || name == "--to-stdout"
+			continue
+		}
+		dashed := strings.HasPrefix(text, "-")
+		if !dashed && i > 0 {
+			continue
+		}
+		// tar -czf x or -fx, and the old tar czf x, whose values follow in order.
+		letters := strings.TrimPrefix(text, "-")
+		for at := 0; at < len(letters); at++ {
+			letter := letters[at]
+			extracts = extracts || letter == 'x'
+			changes = changes || strings.IndexByte("cruA", letter) >= 0
+			prints = prints || letter == 'O'
+			if strings.IndexByte("fCTXbIKNVLgHF", letter) < 0 {
+				continue
+			}
+			if dashed && at+1 < len(letters) {
+				take(letter, value{letters[at+1:], args[i].known})
+				break
+			}
+			if i+1 < len(args) {
+				i++
+				take(letter, args[i])
+			}
+		}
+	}
 	switch {
-	case long(args, "--extract", "--get") || (!strings.HasPrefix(mode, "--") && strings.Contains(mode, "x")):
-		if short(args, "O") || long(args, "--to-stdout") {
-			return
+	case extracts && !prints:
+		if len(dirs) == 0 {
+			dirs = append(dirs, here)
 		}
-		if dir, ok := flagValue(args, "-C", "--directory", "--cd"); ok {
-			s.write(dir)
-			return
-		}
-		s.write(here)
-	case !strings.HasPrefix(mode, "--") && strings.ContainsAny(mode, "cru") && strings.HasSuffix(mode, "f") && len(args) > 1:
-		s.write(args[1])
+		s.writeAll(dirs)
+	case changes:
+		s.writeAll(archives)
 	}
 }
 

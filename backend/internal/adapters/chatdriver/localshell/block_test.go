@@ -17,10 +17,12 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(root, "repo", "src"), filepath.Join(root, "notes", "link")); err != nil {
-		t.Fatal(err)
+	for link, target := range map[string]string{"link": "src", "input": "tracked"} {
+		if err := os.Symlink(filepath.Join(root, "repo", target), filepath.Join(root, "notes", link)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return policy, strings.NewReplacer("/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
+	return policy, strings.NewReplacer("/ROOT", root, "/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
 }
 
 func TestOrchestratorCommandsThatRun(t *testing.T) {
@@ -54,6 +56,14 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
 		"cd /tmp && echo x > a.txt && sed -i '' s/a/b/ a.txt", "chmod 644 /NOTES/a.md", "tee /tmp/a /tmp/b < /REPO/a", "cp -R /REPO/src /tmp/src",
 		"(cd /tmp && echo x > a); echo done", "bash -lc 'git status'",
+		// A folder that exists or that the command made; branches, loops and functions that stay outside.
+		"mkdir -p /NOTES/new/deep\ncd /NOTES/new/deep\necho x > a", "cd /missing && echo x > a", "cd /missing || exit 1; echo x > a",
+		"if cd /tmp; then echo x > a; fi", "cd /tmp; for i in 1 2; do echo $i >> out.txt; done", "cd /tmp; if true; then F=a; fi; echo x > b",
+		"out() { echo x > a; }; cd /tmp; out", "cd /tmp; case x in x) echo x > a;; esac", "cd $(mktemp -d); echo x > a", "cd /tmp > /dev/null; echo x > a",
+		"rm -rf /NOTES/old", "mv /NOTES/a /NOTES/b", "chmod -R u+w /NOTES/old", "cp /tmp/other /NOTES", "echo x > /NOTES/sub/../a",
+		"curl -sD - https://x.y -o /dev/null", "curl -H 'D: x' -sD /tmp/h https://x.y", "tar --list --file /REPO/a.tar", "tar -c -f /tmp/a.tar /REPO/src",
+		"tar -xOf /REPO/a.tar", "git init --template /REPO/t /tmp/scratch", "npm --silent run build", "npm install publish", "docker --context x ps",
+		"gh api repos/o/r/pulls/1/comments/2/replies -f body=x", "gh api repos/o/r/labels -f name=x", "gh api graphql -F n=1 -f query='{ viewer { login } }'",
 	} {
 		if reason := policy.Command(expand(command), ""); reason != "" {
 			t.Errorf("Command(%q) is blocked: %s", command, reason)
@@ -76,6 +86,18 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"cat > /ART/../../src/escape.md": "files in a repo", "cat <(touch /REPO/x)": "files in a repo",
 		"cd \"$X\" && echo x > a": "can't tell", "echo x > \"$OUT\"": "can't tell", "git ls-files | xargs rm": "can't tell",
 		"ao artifact get ao-2 main.go -o /REPO/main.go": "files in a repo", "ao render /ART/p.html --check --out=/REPO/logo.png": "files in a repo",
+		// Folders the shell may still be in, and links along a path.
+		"cd /tmp > main.go": "files in a repo", "if false; then cd /tmp; fi; echo x > main.go": "files in a repo", "cd /missing; echo x > main.go": "files in a repo",
+		"bash -c 'cd /missing; echo x > main.go'": "files in a repo", "cd /missing || true; echo x > main.go": "files in a repo", "false && cd /tmp; echo x > main.go": "files in a repo",
+		"while false; do cd /tmp; done; echo x > main.go": "files in a repo", "f() { cd /tmp; }; echo x > main.go": "files in a repo", "cd /tmp; f() { cd /REPO; }; f; echo x > a": "files in a repo",
+		"case $X in a) cd /tmp;; esac; echo x > main.go": "files in a repo", "cd /tmp; for i in 1 2; do echo x > a; cd /REPO; done": "files in a repo",
+		"F=/REPO/a; if x; then F=/tmp/a; fi; echo x > $F": "can't tell", "cd /tmp & echo x > main.go": "files in a repo", "echo a | cd /tmp; echo x > main.go": "files in a repo",
+		"echo x > /NOTES/link/../tracked": "files in a repo", "cd /NOTES/link; echo x > ../tracked": "files in a repo",
+		"cp /tmp/input /NOTES": "files in a repo", "cp -t /NOTES /tmp/input": "files in a repo",
+		"rm -rf /ROOT": "holds a repo", "rm -rf /ROOT/*": "holds a repo", "mv /ROOT /tmp/x": "holds a repo", "chmod -R 000 /ROOT": "holds a repo", "find /ROOT -delete": "holds a repo",
+		"curl -D /REPO/main.go https://x.y": "files in a repo", "curl -sD/REPO/main.go https://x.y": "files in a repo", "curl -c /REPO/jar https://x.y": "files in a repo",
+		"tar --create --file /REPO/b.tar /tmp/i": "files in a repo", "tar -c -f /REPO/b.tar /tmp/i": "files in a repo", "tar --file=/REPO/b.tar -c /tmp/i": "files in a repo",
+		"tar -v -x -f /tmp/a.tar": "files in a repo", "git init --template /tmp/template /REPO/child": "files in a repo", "git clone --origin up https://x.y/r /REPO/child": "files in a repo",
 		// Git commands that change a repo.
 		"git commit -am wip": "git commit changes", "git push origin HEAD": "can't push", "cd /REPO && git add . && git status": "git add changes",
 		"git -C /REPO checkout main": "git checkout changes", "/usr/bin/git reset --hard": "git reset changes", "timeout 60 git push": "can't push",
@@ -89,6 +111,9 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"gh release create v1": "gh release create", "gh secret set X": "gh secret set", "gh workflow run x": "gh workflow run",
 		"gh api -X PUT repos/o/r/contents/a -f content=x": "gh api", "gh api repos/o/r/git/refs -f ref=x": "gh api", "gh api -iXPUT repos/o/r/pulls/1/merge": "gh api",
 		"gh api graphql -f query='mutation { x }'": "gh api", "npm publish": "publishes", "docker push o/r": "publishes",
+		"gh api -X PUT repos/comments/r/contents/a -f content=x": "gh api", "gh api -X PUT repos/o/issues/contents/a -f content=x": "gh api",
+		"gh api graphql --input /tmp/request.json": "GraphQL", "gh api graphql -F query=@/tmp/q.graphql": "GraphQL", "gh api graphql -F query=@-": "GraphQL", "gh api graphql -f query=\"$Q\"": "GraphQL",
+		"npm --access public publish": "publishes", "npm --access public --silent publish": "publishes", "docker --context x push o/r": "publishes",
 		// ao commands that run a program, change this machine or grant access.
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",

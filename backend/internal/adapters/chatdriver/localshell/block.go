@@ -1,7 +1,6 @@
 package localshell
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,8 +8,6 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // Policy blocks what a local V2 orchestrator leaves to its workers: changing
@@ -35,7 +32,7 @@ func (p Policy) Edit(path string) string {
 		if p.WorkDir == "" {
 			return "the path " + path + " is relative; use an absolute path"
 		}
-		path = filepath.Join(p.WorkDir, path)
+		path = p.WorkDir + string(filepath.Separator) + path
 	}
 	if p.protected(path) {
 		return "an orchestrator can't change files in a repo (" + path + ")" + useWorker
@@ -49,22 +46,20 @@ func (p Policy) Command(command, dir string) string {
 	if dir == "" {
 		dir = p.WorkDir
 	}
-	s := &scan{policy: p, dir: dir, vars: map[string]string{"TMPDIR": os.TempDir(), "PWD": dir}}
-	if home, err := os.UserHomeDir(); err == nil {
-		s.vars["HOME"] = home
-	}
+	s := newScan(p, dir)
 	s.source(command)
+	s.uncalled()
 	return s.reason
 }
 
 // protected reports a path in the workspace or in any git repo or worktree,
 // before and after its symlinks are resolved.
 func (p Policy) protected(path string) bool {
-	path = filepath.Clean(path)
-	if p.Artifacts != "" && (path == filepath.Clean(p.Artifacts) || sessionartifacts.Contains(p.Artifacts, path)) {
+	resolved := resolveLinks(path)
+	if p.Artifacts != "" && inside(resolveLinks(p.Artifacts), resolved) {
 		return false
 	}
-	for _, candidate := range []string{path, resolveLinks(path)} {
+	for _, candidate := range []string{filepath.Clean(path), resolved} {
 		if p.WorkDir != "" && (inside(p.WorkDir, candidate) || inside(resolveLinks(p.WorkDir), candidate)) {
 			return true
 		}
@@ -86,7 +81,7 @@ func (p Policy) protected(path string) bool {
 // scratch reports a path in the artifacts or a temp folder.
 func (p Policy) scratch(path string) bool {
 	for _, dir := range []string{p.Artifacts, "/tmp", "/private/tmp", os.TempDir()} {
-		if dir != "" && inside(dir, filepath.Clean(path)) {
+		if dir != "" && inside(resolveLinks(dir), resolveLinks(path)) {
 			return true
 		}
 	}
@@ -98,27 +93,68 @@ func inside(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// resolveLinks resolves the symlinks of the part of path that exists.
+// resolveLinks follows the symlinks of the part of path that exists, applying each
+// .. to the folder a link leads to, as the system does.
 func resolveLinks(path string) string {
-	rest := ""
-	for dir := path; ; dir = filepath.Dir(dir) {
-		if target, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(target, rest)
+	separator := string(filepath.Separator)
+	root := filepath.VolumeName(path) + separator
+	todo := strings.Split(filepath.FromSlash(path[len(filepath.VolumeName(path)):]), separator)
+	at := root
+	for links := 0; len(todo) > 0; {
+		part := todo[0]
+		todo = todo[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
 		}
-		if dir == filepath.Dir(dir) {
-			return path
+		next := filepath.Join(at, part)
+		target, err := os.Readlink(next)
+		if err != nil || links == 255 {
+			at = next
+			continue
 		}
-		rest = filepath.Join(filepath.Base(dir), rest)
+		links++
+		if filepath.IsAbs(target) {
+			at = filepath.VolumeName(target) + separator
+			target = target[len(filepath.VolumeName(target)):]
+		}
+		todo = append(strings.Split(filepath.FromSlash(target), separator), todo...)
 	}
+	return at
 }
 
-// scan walks one command in order, following cd and plain assignments.
-type scan struct {
-	policy Policy
-	dir    string // "" when a cd could not be read
-	vars   map[string]string
-	reason string
-	depth  int
+// holdsRepo reports a folder with the workspace or, when nested is set, a git
+// repo somewhere in it.
+func (p Policy) holdsRepo(path string, nested bool) bool {
+	root := resolveLinks(path)
+	if p.WorkDir != "" && inside(root, resolveLinks(p.WorkDir)) {
+		return true
+	}
+	if !nested {
+		return false
+	}
+	found, seen := false, 0
+	_ = filepath.WalkDir(root, func(at string, entry os.DirEntry, err error) error {
+		seen++
+		if seen > 5000 {
+			return filepath.SkipAll
+		}
+		if err != nil {
+			return filepath.SkipDir
+		}
+		if entry.Name() == ".git" {
+			found = true
+			return filepath.SkipAll
+		}
+		if rel, _ := filepath.Rel(root, at); entry.IsDir() && strings.Count(rel, string(filepath.Separator)) >= 3 {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return found
 }
 
 // value is a word as far as it can be read: text up to the first part only
@@ -134,20 +170,20 @@ func (s *scan) block(reason string) {
 	}
 }
 
-func (s *scan) source(command string) {
+func (s *scan) source(command string) (failed state, sure bool) {
 	s.depth++
+	defer func() { s.depth-- }()
 	if s.depth > 8 {
 		s.block("the command nests too many shells to read")
-		return
+		return s.at.clone(), false
 	}
-	defer func() { s.depth-- }()
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
 		// zsh-only syntax may still run; the shell reports a real mistake better.
 		s.unparsed(command)
-		return
+		return s.at.clone(), false
 	}
-	syntax.Walk(file, s.visit)
+	return s.list(file.Stmts)
 }
 
 var unparsedWrite = regexp.MustCompile(`\bgit\b[^\n;|&]*\b(push|commit|checkout|reset|merge|rebase|apply|restore)\b`)
@@ -155,65 +191,6 @@ var unparsedWrite = regexp.MustCompile(`\bgit\b[^\n;|&]*\b(push|commit|checkout|
 func (s *scan) unparsed(command string) {
 	if unparsedWrite.MatchString(command) {
 		s.block("the command could not be parsed and seems to change a repo; write it more simply")
-	}
-}
-
-// child walks stmts as a subshell: its cd and variables end with it.
-func (s *scan) child(stmts []*syntax.Stmt) {
-	c := &scan{policy: s.policy, dir: s.dir, vars: maps.Clone(s.vars), depth: s.depth}
-	for _, stmt := range stmts {
-		syntax.Walk(stmt, c.visit)
-	}
-	if c.reason != "" {
-		s.block(c.reason)
-	}
-}
-
-func (s *scan) visit(node syntax.Node) bool {
-	if s.reason != "" || node == nil {
-		return false
-	}
-	switch n := node.(type) {
-	case *syntax.Subshell:
-		s.child(n.Stmts)
-		return false
-	case *syntax.CmdSubst:
-		s.child(n.Stmts)
-		return false
-	case *syntax.WordIter:
-		delete(s.vars, n.Name.Value)
-	case *syntax.Stmt:
-		s.shellInput(n)
-	case *syntax.Redirect:
-		s.redirect(n)
-	case *syntax.DeclClause:
-		s.assign(n.Args)
-	case *syntax.CallExpr:
-		if len(n.Args) == 0 {
-			s.assign(n.Assigns)
-			return true
-		}
-		args := make([]value, len(n.Args))
-		for i, word := range n.Args {
-			args[i] = s.word(word)
-		}
-		s.call(args)
-	}
-	return true
-}
-
-func (s *scan) assign(assigns []*syntax.Assign) {
-	for _, a := range assigns {
-		if a.Name == nil {
-			continue
-		}
-		delete(s.vars, a.Name.Value)
-		if a.Value == nil || a.Append || a.Index != nil {
-			continue
-		}
-		if v := s.word(a.Value); v.known {
-			s.vars[a.Name.Value] = v.text
-		}
 	}
 }
 
@@ -233,7 +210,7 @@ func (s *scan) shellInput(stmt *syntax.Stmt) {
 					script.WriteString("_")
 				}
 			}
-			s.source(script.String())
+			s.child(func(c *scan) { c.source(script.String()) })
 		}
 	}
 }
@@ -262,7 +239,7 @@ func (s *scan) word(word *syntax.Word) value {
 		if lit, ok := part.(*syntax.Lit); ok {
 			text := unescape(lit.Value)
 			if i == 0 && (text == "~" || strings.HasPrefix(text, "~/")) {
-				text = s.vars["HOME"] + text[1:]
+				text = s.at.vars["HOME"] + text[1:]
 			}
 			b.WriteString(text)
 			continue
@@ -295,14 +272,17 @@ func (s *scan) part(b *strings.Builder, part syntax.WordPart) bool {
 		if !plain {
 			return false
 		}
-		text, ok := s.vars[p.Param.Value]
+		text, ok := s.at.vars[p.Param.Value]
+		if p.Param.Value == "PWD" && len(s.at.dirs) == 1 {
+			text, ok = s.at.dirs[0], s.at.dirs[0] != ""
+		}
 		b.WriteString(text)
 		return ok
 	case *syntax.CmdSubst:
 		// A fresh temp file or folder.
 		if len(p.Stmts) == 1 {
 			if call, ok := p.Stmts[0].Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 && call.Args[0].Lit() == "mktemp" && b.Len() == 0 {
-				b.WriteString(filepath.Join(os.TempDir(), "mktemp"))
+				b.WriteString(freshTemp())
 				return true
 			}
 		}
@@ -330,26 +310,43 @@ func (s *scan) write(target value) {
 	case "-", "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty":
 		return
 	}
-	path := target.text
-	if !filepath.IsAbs(path) {
-		if s.dir == "" || (!target.known && path == "") {
-			s.block("can't tell which file this writes; name it with an absolute path outside any repo")
+	unread := !filepath.IsAbs(target.text) && (slices.Contains(s.at.dirs, "") || (!target.known && target.text == ""))
+	for _, path := range s.paths(target.text) {
+		if unread || (!target.known && !s.policy.scratch(path)) {
+			unread = true
+			break
+		}
+		if reason := s.policy.Edit(path); reason != "" {
+			s.block(reason)
 			return
 		}
-		path = filepath.Join(s.dir, path)
 	}
-	if !target.known && !s.policy.scratch(path) {
+	if unread {
 		s.block("can't tell which file this writes; name it with an absolute path outside any repo")
-		return
-	}
-	if reason := s.policy.Edit(path); reason != "" {
-		s.block(reason)
 	}
 }
 
 func (s *scan) writeAll(targets []value) {
 	for _, target := range targets {
 		s.write(target)
+	}
+}
+
+// tree checks a change to everything in each target. nested also looks for repos in it.
+func (s *scan) tree(targets []value, nested bool) {
+	s.writeAll(targets)
+	for _, target := range targets {
+		for _, path := range s.paths(target.text) {
+			paths := []string{path}
+			if isGlob(path) {
+				paths, _ = filepath.Glob(path)
+			}
+			for _, path := range paths {
+				if s.reason == "" && s.policy.holdsRepo(path, nested) {
+					s.block("an orchestrator can't change a folder that holds a repo (" + path + ")" + useWorker)
+				}
+			}
+		}
 	}
 }
 
@@ -381,9 +378,9 @@ func wrapped(args []value) []value {
 	return nil
 }
 
-func (s *scan) call(args []value) {
+func (s *scan) call(args []value) (failed state, sure bool) {
 	if s.reason != "" || len(args) == 0 {
-		return
+		return s.at.clone(), false
 	}
 	name, rest := filepath.Base(args[0].text), args[1:]
 	switch {
@@ -392,27 +389,28 @@ func (s *scan) call(args []value) {
 		if name == "xargs" && len(inner) > 0 {
 			inner = append(slices.Clone(inner), value{}) // read from its input
 		}
-		s.call(inner)
-		return
+		return s.call(inner)
 	case slices.Contains(shells, name):
 		s.shell(rest)
-		return
+		return s.at.clone(), false
 	}
 	switch name {
 	case "cd", "pushd":
-		s.cd(rest)
+		return s.cd(name, rest)
 	case "popd":
-		s.dir = ""
+		return s.chdir(value{}, false)
+	case "exit":
+		s.at.dead = true
 	case "eval":
 		words := make([]string, len(rest))
 		for i, a := range rest {
 			if !a.known {
 				s.block("can't read the command eval runs; write it out")
-				return
+				return s.at.clone(), false
 			}
 			words[i] = a.text
 		}
-		s.source(strings.Join(words, " "))
+		return s.source(strings.Join(words, " "))
 	case "ao":
 		s.ao(rest)
 	case "git":
@@ -420,14 +418,32 @@ func (s *scan) call(args []value) {
 	case "gh":
 		s.gh(rest)
 	case "npm", "pnpm", "yarn", "bun", "cargo", "gem", "poetry", "twine", "docker", "podman":
-		if ops := operands(rest); len(ops) > 0 && slices.Contains([]string{"publish", "push", "upload"}, ops[0].text) {
-			s.block(name + " " + ops[0].text + " publishes, which an orchestrator can't do" + useWorker)
+		if action := publishes(rest); action != "" {
+			s.block(name + " " + action + " publishes, which an orchestrator can't do" + useWorker)
 		}
 	default:
 		if writes, ok := fileWriters[name]; ok {
 			writes(s, rest)
 		}
 	}
+	return s.at.clone(), false
+}
+
+// publishes is the publishing action args name, or "". A word after a flag may be
+// the flag's value or the action, so both that word and the next one count.
+func publishes(args []value) string {
+	for i, a := range args {
+		if strings.HasPrefix(a.text, "-") {
+			continue
+		}
+		if slices.Contains([]string{"publish", "push", "upload"}, a.text) {
+			return a.text
+		}
+		if i == 0 || !strings.HasPrefix(args[i-1].text, "-") || strings.Contains(args[i-1].text, "=") {
+			return ""
+		}
+	}
+	return ""
 }
 
 func (s *scan) shell(args []value) {
@@ -440,32 +456,22 @@ func (s *scan) shell(args []value) {
 				s.block("can't read the command the shell runs; write it out")
 				return
 			}
-			c := &scan{policy: s.policy, dir: s.dir, vars: maps.Clone(s.vars), depth: s.depth}
-			c.source(args[i+1].text)
-			if c.reason != "" {
-				s.block(c.reason)
-			}
+			s.child(func(c *scan) { c.source(args[i+1].text) })
 			return
 		}
 	}
 }
 
-func (s *scan) cd(args []value) {
+func (s *scan) cd(name string, args []value) (failed state, sure bool) {
 	ops := operands(args)
+	target := value{}
 	switch {
-	case len(ops) == 0:
-		s.dir = s.vars["HOME"]
-		if slices.ContainsFunc(args, func(a value) bool { return a.text == "-" }) {
-			s.dir = ""
-		}
-	case !ops[0].known || ops[0].text == "-":
-		s.dir = ""
-	case filepath.IsAbs(ops[0].text):
-		s.dir = filepath.Clean(ops[0].text)
-	case s.dir != "":
-		s.dir = filepath.Join(s.dir, ops[0].text)
+	case len(ops) > 0:
+		target = ops[0]
+	case name == "cd":
+		target = value{s.at.vars["HOME"], s.at.vars["HOME"] != ""}
 	}
-	s.vars["PWD"] = s.dir
+	return s.chdir(target, short(args, "P"))
 }
 
 // ao keeps out the ao commands that run a program, change this machine or grant
