@@ -273,6 +273,83 @@ func TestServerShutdownEndpoint(t *testing.T) {
 	}
 }
 
+type shutdownMCP struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (m shutdownMCP) ServeSession(w http.ResponseWriter, r *http.Request, _ string) {
+	m.started <- struct{}{}
+	if r.Header.Get("Mcp-Method") == "subscriptions/listen" || r.Method == http.MethodGet {
+		<-r.Context().Done()
+		return
+	}
+	<-m.release
+	if r.Context().Err() != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+}
+
+func (m shutdownMCP) ServeSide(w http.ResponseWriter, r *http.Request, id string) {
+	m.ServeSession(w, r, id)
+}
+
+func TestServerShutdownEndsStreamsAndFinishesRequests(t *testing.T) {
+	mcp := shutdownMCP{started: make(chan struct{}), release: make(chan struct{})}
+	srv, err := NewWithDeps(config.Config{
+		Host:            "127.0.0.1",
+		ShutdownTimeout: 10 * time.Second,
+		RunFilePath:     filepath.Join(t.TempDir(), "running.json"),
+	}, discardLogger(), nil, APIDeps{AOMCP: mcp})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	runErr := make(chan error, 1)
+	go func() { runErr <- srv.Run(ctx) }()
+
+	send := func(method, header, value string) <-chan int {
+		req, err := http.NewRequest(method, "http://"+srv.Addr().String()+"/mcp/s/s1/ao", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(header, value)
+		status := make(chan int, 1)
+		go func() {
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+			resp, err := client.Do(req)
+			if err != nil {
+				status <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			status <- resp.StatusCode
+		}()
+		<-mcp.started
+		return status
+	}
+	listen := send(http.MethodPost, "Mcp-Method", "subscriptions/listen")
+	events := send(http.MethodGet, "Accept", "text/event-stream")
+	call := send(http.MethodPost, "Mcp-Method", "tools/call")
+
+	stop()
+	for name, stream := range map[string]<-chan int{"listen": listen, "events": events} {
+		select {
+		case <-stream:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s stream still open after shutdown started", name)
+		}
+	}
+	close(mcp.release)
+	if got := <-call; got != http.StatusOK {
+		t.Errorf("in-flight call = %d, want 200", got)
+	}
+	if err := <-runErr; err != nil {
+		t.Errorf("Run: %v", err)
+	}
+}
+
 func waitForHealth(t *testing.T, base string) {
 	t.Helper()
 	// Per-request timeout so a stalled connect or hung handshake doesn't park
