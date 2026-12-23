@@ -9418,9 +9418,9 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean);
 	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
-	if (first === "user" && last === "user") return { gap: 6, joined: true };
+	if (first === "user" && last === "user") return { gap: 4, joined: true };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };
-	return { gap: first === last ? 6 : 14, joined: false };
+	return { gap: first === last ? 4 : 12, joined: false };
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
