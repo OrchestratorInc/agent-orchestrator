@@ -400,8 +400,9 @@ func TestClaudePermissionArgsDowngradesBypassForRoot(t *testing.T) {
 		t.Errorf("root auto args = %v, want %v", got, want)
 	}
 	cmd, err := BuildLaunchCommand(LaunchConfig{Harness: HarnessClaudeCode, Binary: "claude", Permission: PermissionBypassPermissions})
-	if err != nil || slices.Contains(cmd, "bypassPermissions") {
-		t.Errorf("root launch = %v, %v; want no bypassPermissions", cmd, err)
+	mode := slices.Index(cmd, "--permission-mode") + 1
+	if err != nil || slices.Contains(cmd, "bypassPermissions") || mode == 0 || mode >= len(cmd) || cmd[mode] != "acceptEdits" {
+		t.Errorf("root launch = %v, %v; want --permission-mode acceptEdits", cmd, err)
 	}
 	t.Setenv("IS_SANDBOX", "1")
 	if got, want := ClaudePermissionArgs(PermissionBypassPermissions), []string{"--permission-mode", "bypassPermissions"}; !slices.Equal(got, want) {
