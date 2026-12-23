@@ -14,7 +14,6 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd"
 	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 type editQueuedStub struct {
@@ -98,8 +97,8 @@ func TestEditQueuedTurnRouteRefusals(t *testing.T) {
 		{"empty", chatsvc.ErrQueuedTurnTextRequired, http.StatusBadRequest, "CHAT_QUEUED_TEXT_REQUIRED"},
 		{"invalid content", chatsvc.ErrQueuedContentInvalid, http.StatusBadRequest, "CHAT_QUEUED_CONTENT_INVALID"},
 		{"stale revision", chatsvc.ErrQueuedEditConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_CONFLICT"},
-		{"reused recovery key", store.ErrQueuedEditDeliveryConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT"},
-		{"already dispatched", store.ErrQueuedTurnNotAvailable, http.StatusConflict, "CHAT_TURN_NOT_QUEUED"},
+		{"reused recovery key", domain.ErrQueuedEditDeliveryConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT"},
+		{"already dispatched", domain.ErrQueuedTurnNotAvailable, http.StatusConflict, "CHAT_TURN_NOT_QUEUED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &editQueuedStub{fakeConversationService: &fakeConversationService{}, err: tc.err}
@@ -250,7 +249,7 @@ func TestReorderQueuedTurnsRouteRejectsInvalidOrder(t *testing.T) {
 func TestReorderQueuedTurnsRouteRejectsUnavailableTurn(t *testing.T) {
 	svc := &reorderQueuedStub{
 		fakeConversationService: &fakeConversationService{},
-		err:                     store.ErrQueuedTurnNotAvailable,
+		err:                     domain.ErrQueuedTurnNotAvailable,
 	}
 	if status := postReorderQueuedTurns(t, svc, []string{"queued-2", "queued-1"}); status != http.StatusConflict {
 		t.Fatalf("status = %d, want %d", status, http.StatusConflict)

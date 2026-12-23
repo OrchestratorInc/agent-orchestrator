@@ -182,6 +182,9 @@ jobs:
       - name: Design lint
         run: npm run lint:design -- --warn-only
 
+      - name: Undeclared packages
+        run: npm run lint:deps
+
   vitest:
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
