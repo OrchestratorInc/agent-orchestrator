@@ -1041,6 +1041,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const localModelCatalog: TaskComposerModelCatalog | undefined = localCatalog
 		? {
 				allowCustom: localCatalog.allowCustom,
+				customEndpoint: localCatalog.customEndpoint,
 				customModelEntry: localCatalog.customModelEntry,
 				models: localModels,
 				refreshError: localCatalog.refreshError,
