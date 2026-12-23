@@ -490,7 +490,7 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 	for _, tt := range []struct {
 		name, replacement string
 		broken, updated   bool
-		unreadable        bool
+		unreadable, grok  bool
 		want              Status
 		note              string
 	}{
@@ -498,17 +498,22 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 		{name: "unchanged but broken", broken: true, want: StatusSucceeded, note: "Verified version 1.3.0."},
 		{name: "unchanged but unreadable", unreadable: true, want: StatusSucceeded, note: "Verified version 1.3.0."},
 		{name: "already updated while waiting", updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
+		{name: "npm Grok already updated while waiting", grok: true, updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
 		{name: "another npm prefix", replacement: "other" + installPath, want: StatusFailed},
 		{name: "broken in another npm prefix", replacement: "other" + installPath, broken: true, want: StatusFailed},
 		{name: "another installer", replacement: "vendor/codex", want: StatusFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			script, link := accountScriptFixture(t, "codex", "npm"+installPath)
+			target, realPath := TargetCodex, "npm"+installPath
+			if tt.grok {
+				target, realPath = TargetGrok, "npm/lib/node_modules/@xai-official/grok/bin/grok"
+			}
+			script, link := accountScriptFixture(t, string(target), realPath)
 			s := newTestService("linux", "npm")
 			s.executables = executableFinderFunc(func(string) (string, error) { return script, nil })
 			s.managedRoot = t.TempDir()
 			s.updateWhenIdle = true
-			sessions := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}}}
+			sessions := []domain.SessionRecord{{ID: "session-1", Harness: domain.AgentHarness(target), Activity: domain.Activity{State: domain.ActivityIdle}}}
 			coordinator := &idleCoordinatorStub{sessions: &sessions}
 			version, installs := "1.2.0", 0
 			s.sessions = mutableSessionLister{mu: &coordinator.mu, sessions: &sessions}
@@ -538,11 +543,15 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 				return method == "npm" && owned, nil
 			}
 			started := time.Now()
-			installed := Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm", Output: "codex 1.2.0", StartedAt: &started}
-			s.jobs[TargetCodex] = &installed
+			installed := Job{Target: target, Status: StatusSucceeded, Method: "npm", Output: string(target) + " 1.2.0", StartedAt: &started}
+			s.jobs[target] = &installed
 			s.jobStore = newInstallJobStoreFake()
 			if err := s.persistJob(context.Background(), installed); err != nil {
 				t.Fatal(err)
+			}
+			if tt.grok {
+				owner, _ := deriveOwnerFromPath(link)
+				s.setDerivedOwner(target, &owner)
 			}
 			original, err := os.Readlink(link)
 			if err != nil {
@@ -552,18 +561,18 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 				if tt.broken && installs == 0 {
 					return VerifyResult{ResolvedPath: script}, errors.New("codex does not start")
 				}
-				return VerifyResult{ResolvedPath: script, Output: "codex " + version}, nil
+				return VerifyResult{ResolvedPath: script, Output: string(target) + " " + version}, nil
 			})
 			s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error {
 				installs, version = installs+1, "1.3.0"
 				return nil
 			})
-			job, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, "")
+			job, err := s.StartAgentOperation(context.Background(), target, "npm", AgentOperationUpdate, "")
 			if err != nil || job.Status != StatusWaitingForIdle {
 				t.Fatalf("update = %+v, %v; want waiting_for_idle", job, err)
 			}
 			s.workers.Wait()
-			job, _ = s.Status(context.Background(), TargetCodex)
+			job, _ = s.Status(context.Background(), target)
 			changed := tt.replacement != ""
 			if job.Status != tt.want || !strings.Contains(job.Output, tt.note) || (installs == 0) != changed || (coordinator.stops == 0) != changed {
 				t.Fatalf("job = %+v, installs = %d, stops = %d", job, installs, coordinator.stops)
@@ -575,11 +584,11 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			if err := errors.Join(os.Remove(link), os.Symlink(original, link)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, ""); err != nil {
+			if _, err := s.StartAgentOperation(context.Background(), target, "npm", AgentOperationUpdate, ""); err != nil {
 				t.Fatalf("repair after restoring the install: %v", err)
 			}
 			s.workers.Wait()
-			if job, _ = s.Status(context.Background(), TargetCodex); job.Status != StatusSucceeded || installs != 1 {
+			if job, _ = s.Status(context.Background(), target); job.Status != StatusSucceeded || installs != 1 {
 				t.Fatalf("repair job = %+v, installs = %d", job, installs)
 			}
 		})
