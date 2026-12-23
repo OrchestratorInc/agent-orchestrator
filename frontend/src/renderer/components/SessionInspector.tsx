@@ -189,11 +189,12 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
+type ListedPanel = Exclude<InspectorPanel, "session">;
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly ListedPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
-	id: InspectorPanel;
+	id: ListedPanel;
 	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
@@ -729,7 +730,7 @@ export const SessionInspector = memo(function SessionInspector({
 						? sessionTabFor(id) !== undefined
 						: browserTabIdFromView(id) !== undefined
 							? false
-							: id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)
+							: id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)
 			));
 		}
 		const liveIds = new Set(liveBrowserTabs.map((tab) => browserTabView(tab.id)));
@@ -763,7 +764,7 @@ export const SessionInspector = memo(function SessionInspector({
 				if (sessionTabFor(id) !== undefined) pushUnique(id);
 				continue;
 			}
-			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)) {
+			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)) {
 				pushUnique(id);
 			}
 		}
@@ -1003,7 +1004,7 @@ export const SessionInspector = memo(function SessionInspector({
 			const browserTab = liveBrowserTabById.get(browserTabId);
 			return browserTab ? [buildBrowserTab(id, browserTab)] : [];
 		}
-		const entry = availableById.get(id as InspectorPanel);
+		const entry = availableById.get(id as ListedPanel);
 		return entry ? [buildTab(entry)] : [];
 	});
 	// The tab shortcuts act on these tabs while the person works in the sidebar
