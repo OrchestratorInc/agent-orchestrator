@@ -211,6 +211,9 @@ type fakeCodexLoginTerminal struct {
 	writeCredential bool
 	credential      []byte
 	childExited     bool
+	// keepChildAlive stops the fake from ending the child when it opens. The test
+	// ends it later, so the background login monitor cannot verify too early.
+	keepChildAlive bool
 }
 
 func (f *fakeCodexLoginTerminal) OpenCommandTerminal(_ context.Context, in shellterm.OpenCommandTerminalInput) (shellterm.ShellTerminal, error) {
@@ -227,7 +230,7 @@ func (f *fakeCodexLoginTerminal) OpenCommandTerminal(_ context.Context, in shell
 		}
 		// codex login exits after it saves the credential. On Windows, the
 		// product commits the login only after the child exits.
-		f.childExited = true
+		f.childExited = !f.keepChildAlive
 	}
 	return f.result, nil
 }
@@ -246,6 +249,21 @@ func (f *fakeCodexLoginTerminal) IsShellTerminalChildAlive(_ context.Context, _ 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.childExited, nil
+}
+
+// verifyLoginAndWait verifies the login and waits for a final status. The login
+// monitor can start the verification first. A second call then returns the
+// verifying snapshot at once, as designed, and the caller polls for the result.
+func verifyLoginAndWait(t *testing.T, manager *codexAccountManager, operationID string) (domain.CodexAccountLoginOperation, error) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		result, err := manager.verifyLogin(context.Background(), operationID)
+		if err != nil || result.Status != domain.CodexAccountLoginVerifying || time.Now().After(deadline) {
+			return result, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func supportedCodexAccountCapabilities() domain.CodexAccountCapabilities {
@@ -443,7 +461,7 @@ func TestNativeLoginCreatesAndActivatesFirstAccountWithoutProviderCheck(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +512,7 @@ func TestNativeLoginVerificationDoesNotReplaceExistingDeviceAccount(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +558,7 @@ func TestNativeLoginVerificationSavesAccountWhileDeviceReconciliationRetries(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +609,7 @@ func TestNativeReauthenticationReplacesTheExistingAccountSlot(t *testing.T) {
 	if started.Operation.AccountID != record.Snapshot.ID {
 		t.Fatalf("reauthentication target = %q", started.Operation.AccountID)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +675,7 @@ func TestActiveReauthenticationRevalidatesAndReplacesTheDeviceCredential(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,6 +745,7 @@ func TestActiveReauthenticationPreservesCredentialsWhenDeviceChangesAfterTermina
 	newCredential := testOAuthCredential("provider-account", "new-access")
 	manager.terminal = &fakeCodexLoginTerminal{
 		writeCredential: true,
+		keepChildAlive:  true,
 		credential:      newCredential,
 		result:          shellterm.ShellTerminal{HandleID: "shellterm-login-reauth", Title: "Sign in to Codex account"},
 	}
@@ -739,8 +758,13 @@ func TestActiveReauthenticationPreservesCredentialsWhenDeviceChangesAfterTermina
 	if err := writeGlobalCredentialAtomic(manager.globalCredentialPath(), externalCredential); err != nil {
 		t.Fatal(err)
 	}
+	// Now the login command may end. The monitor and this test can both verify.
+	loginTerminal := manager.terminal.(*fakeCodexLoginTerminal)
+	loginTerminal.mu.Lock()
+	loginTerminal.childExited = true
+	loginTerminal.mu.Unlock()
 
-	result, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	result, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +828,7 @@ func TestActiveReauthenticationCommitsWhenProviderIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2298,7 +2322,7 @@ func TestLoginDeduplicatesExistingAccountByProviderID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := manager.verifyLogin(context.Background(), started.Operation.OperationID)
+	completed, err := verifyLoginAndWait(t, manager, started.Operation.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
