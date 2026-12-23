@@ -661,6 +661,7 @@ export function AgentModelCombobox({
 									keepDefaultPick={preserveDefaultSelection}
 									availability={effortOptions.length ? "supported" : "unknown"}
 									unverified={unverifiedEfforts}
+									agentId={agentId}
 									compact
 									onChange={(effort) => {
 										tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
@@ -693,6 +694,7 @@ export function AgentModelCombobox({
 						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
 						unverified={unverifiedEfforts}
+						agentId={agentId}
 						disabled={disabled}
 						triggerClassName="w-fit"
 						onChange={tuning.onEffortChange}
