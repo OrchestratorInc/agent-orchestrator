@@ -1208,6 +1208,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							<QuickUsagePopover
 								onOpenUsage={selection.goUsage}
+								tooltipSide="bottom"
 								trigger={
 									<Button
 										data-telemetry-id="sidebar.usage"
@@ -1252,6 +1253,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<QuickUsagePopover
 							onOpenUsage={selection.goUsage}
+							tooltipSide="right"
 							trigger={
 								<Pressable
 									data-telemetry-id="sidebar.usage"

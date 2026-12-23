@@ -1104,6 +1104,15 @@ describe("Sessions and orchestrators", () => {
 		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).toBe(railFooter);
 	});
 
+	it("keeps the Usage tooltip below the expanded footer button and right in the icon rail", () => {
+		renderSidebar({ workspaces: [project] });
+		const triggers = Array.from(document.querySelectorAll<HTMLElement>('[data-telemetry-id="sidebar.usage"]'));
+		const expanded = triggers.find((el) => el.closest("[data-sidebar-footer-expanded]"));
+		const rail = triggers.find((el) => el.closest("[data-sidebar-rail-footer]"));
+		expect(expanded?.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "bottom");
+		expect(rail?.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "right");
+	});
+
 	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
