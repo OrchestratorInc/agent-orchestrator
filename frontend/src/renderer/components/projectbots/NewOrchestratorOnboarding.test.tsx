@@ -21,9 +21,8 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		anotherAccountWorks: false,
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
 		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
-		agents: {} as Record<string, object[] | undefined>,
+		readiness: {} as Record<string, object[] | undefined>,
 		settings: {} as Record<string, object | undefined>,
-		connections: undefined as object[] | undefined,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
 	},
 	navigate: vi.fn(),
@@ -55,10 +54,9 @@ vi.mock("../../hooks/useProjectBot", () => ({
 vi.mock("../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features, chatHarnesses: [] }),
 }));
-vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: (_enabled: boolean, hostId?: string) => ({ data: state.agents[hostId ?? "local"] ? { agents: state.agents[hostId ?? "local"] } : undefined }) }));
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: (_enabled: boolean, hostId?: string) => ({ data: state.readiness[hostId ?? "local"] ? { agents: state.readiness[hostId ?? "local"] } : undefined }) }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: (hostId?: string) => ({ settings: state.settings[hostId ?? "local"] }) }));
 vi.mock("../../hooks/useChatPermissionModes", () => ({ useChatPermissionModesQuery: () => ({ data: state.permissionModes, isPending: false }) }));
-vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: state.connections }) }));
 // The composer's picker, reduced to what the pop-up hands it and gets back.
 vi.mock("../settings/ProjectAgentRoleControls", () => ({
 	AgentModelField: ({ agentId, model, effort, hostId, cloudOrgId, onModelChange, onModeChange, onEffortChange, agentSwitch }: { agentId: string; model: string; effort: string; hostId?: string; cloudOrgId?: string; onModelChange: (value: string) => void; onModeChange: (value: string) => void; onEffortChange: (value: string) => void; agentSwitch: { harnessView?: string; agents: { id: string; label: string; unavailable?: string }[]; onPendingChange: (next: { harness: string; model?: string; effort?: string }) => void } }) => (
@@ -144,9 +142,8 @@ describe("NewOrchestratorOnboarding", () => {
 		state.authorizationRequired = false;
 		state.anotherAccountWorks = false;
 		state.remote = [];
-		state.agents = {};
+		state.readiness = {};
 		state.settings = {};
-		state.connections = undefined;
 		state.permissionModes = undefined;
 		publishSavedRemoteHosts([]);
 		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
@@ -362,7 +359,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
 		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
 		await next();
-		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear"), objectiveTemplate: "pr-reviewer" });
+		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear"), objectiveTemplate: "pr-reviewer", agent: { harness: "codex", model: "", mode: "", effort: "" } });
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
 		expect(create).not.toHaveBeenCalled();
 	});
@@ -514,7 +511,7 @@ describe("NewOrchestratorOnboarding", () => {
 	const picker = () => screen.getByRole("group", { name: "Agent picker" });
 
 	it("offers this computer's ready agents beside the machine choice, starts on the Settings default, and makes it on the one picked", async () => {
-		state.agents.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex"), signedOutAgent("cursor", "Cursor"), readyAgent("pi", "Pi"), readyAgent("gemini", "Gemini")];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex"), signedOutAgent("cursor", "Cursor"), readyAgent("pi", "Pi"), readyAgent("gemini", "Gemini")];
 		state.settings.local = { chatHarnesses: ["claude-code", "codex", "cursor", "pi", "gemini"], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "medium" } };
 		state.permissionModes = { modes: new Map([["claude-code", ["default", "auto"]], ["codex", ["auto"]], ["pi", ["bypass-permissions"]]]), unavailable: new Map([["gemini", "no adapter"]]) };
 		renderOnboarding();
@@ -533,7 +530,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("keeps a model picked with its effort, as the picker sets them one after the other", async () => {
-		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code")];
 		renderOnboarding();
 		await next();
 		await next();
@@ -545,7 +542,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("locks the agent, model and effort once it is made, as a retry keeps the agent it was made with", async () => {
-		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code")];
 		addRepos.mockRejectedValueOnce(new Error("repo failed"));
 		renderOnboarding();
 		await next();
@@ -557,7 +554,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("locks the agent while Continue prepares the repos, so it makes it with the agent shown", async () => {
-		state.agents.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
 		let cloned: (value: { path: string; remoteUrl: string }) => void = () => undefined;
 		prepare.mockReturnValue(new Promise((resolve) => { cloned = resolve; }));
 		renderOnboarding();
@@ -574,8 +571,8 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("lists the agents of the machine picked, keeps each machine's pick, and makes it there with that agent", async () => {
 		boxes();
-		state.agents.local = [readyAgent("claude-code", "Claude Code")];
-		state.agents["box-b"] = [readyAgent("codex", "Codex"), readyAgent("opencode", "OpenCode")];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code")];
+		state.readiness["box-b"] = [readyAgent("codex", "Codex"), readyAgent("opencode", "OpenCode")];
 		renderOnboarding();
 		await next();
 		await next();
@@ -599,8 +596,8 @@ describe("NewOrchestratorOnboarding", () => {
 
 	it("offers the agents connected in Cloud, marks the others to connect, and makes it in Cloud on the one picked", async () => {
 		state.features = ["orchestrators"];
-		state.agents.local = [readyAgent("claude-code", "Claude Code")];
-		state.connections = [{ provider: "codex", label: "default", validationState: "valid" }];
+		state.readiness.local = [readyAgent("claude-code", "Claude Code")];
+		state.agents = ["codex"];
 		renderOnboarding();
 		await next();
 		await next();
@@ -616,7 +613,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("opens Agents settings in place of the picker when no agent is ready here", async () => {
-		state.agents.local = [signedOutAgent("claude-code", "Claude Code")];
+		state.readiness.local = [signedOutAgent("claude-code", "Claude Code")];
 		renderOnboarding();
 		await next();
 		await next();
