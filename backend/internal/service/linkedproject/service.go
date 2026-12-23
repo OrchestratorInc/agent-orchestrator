@@ -70,8 +70,8 @@ type Service struct {
 	sent    atomic.Pointer[map[domain.ProjectID]sentReports]
 	nudged  chan struct{}
 	changed chan struct{}
-	// listed is the sign-in that AO Cloud last accepted. Only the sync loop uses it.
-	listed string
+	// refused is when AO Cloud began to say ErrNotListed with no good answer since. Only the sync loop uses it.
+	refused time.Time
 	// handled holds the messages to acknowledge. Only the sync loop uses it.
 	handled []HandledMessage
 	// waits holds the messages no session could take yet. Only the sync loop uses it.

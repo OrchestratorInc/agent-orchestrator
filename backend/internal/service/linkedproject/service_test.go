@@ -94,11 +94,6 @@ func TestUnlinkedProjectsLoseTheirCards(t *testing.T) {
 	for name, unlink := range map[string]func(*cloud, *computer){
 		"unlinked in Cloud":   func(c *cloud, _ *computer) { delete(c.projects["P"].computer, "h_a") },
 		"computer signed out": func(_ *cloud, a *computer) { a.cloud.account = "" },
-		"computer removed":    func(_ *cloud, a *computer) { a.cloud.err = ErrNotListed },
-		"computer removed while the app was closed": func(_ *cloud, a *computer) {
-			a.Service = New(a.d)
-			a.cloud.err = ErrNotListed
-		},
 		"project removed here": func(_ *cloud, a *computer) {
 			if ok, err := a.store.ArchiveProject(context.Background(), "web", a.d.Now()); !ok || err != nil {
 				t.Fatal(ok, err)
@@ -153,22 +148,40 @@ func TestAProblemInAOCloudKeepsTheLink(t *testing.T) {
 	requireEqual(t, "once the link is gone", a.elsewhere("web"), []string{})
 }
 
-func TestANewSignInKeepsTheLinksUntilAOCloudListsIt(t *testing.T) {
-	c, _ := newCloud(t)
+func TestAComputerThatAOCloudRefusesForAnHourLosesItsLinks(t *testing.T) {
+	ctx := context.Background()
+	c, at := newCloud(t)
 	a := c.computer("h_a", "web")
 	c.link("P", "h_a", "web")
 	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}}
 	a.mustSync()
-	a.cloud.account, a.cloud.err = "new", ErrNotListed
-	if _, _, err := a.sync(context.Background(), false); !errors.Is(err, ErrNotListed) {
-		t.Fatalf("sync = %v, want an error that is tried again", err)
+	answer := func(after time.Duration, err error) {
+		t.Helper()
+		at.at, a.cloud.err = at.at.Add(after), err
+		if _, _, got := a.sync(ctx, false); !errors.Is(got, err) {
+			t.Fatalf("sync = %v, want %v", got, err)
+		}
+		requireEqual(t, "sessions elsewhere", a.elsewhere("web"), []string{"s1 on Cloud"})
 	}
-	requireEqual(t, "while the sign-in is on its way", a.elsewhere("web"), []string{"s1 on Cloud"})
-	a.cloud.err = nil
-	a.mustSync()
+	other := errors.New("control plane returned 500")
+	answer(0, ErrNotListed)
+	answer(59*time.Minute, ErrNotListed)
+	answer(time.Second, nil)
+	answer(time.Second, ErrNotListed)
+	answer(59*time.Minute, ErrNotListed)
+	a.Service = New(a.d)
+	answer(2*time.Minute, ErrNotListed)
+	answer(30*time.Minute, other)
+	answer(29*time.Minute, ErrNotListed)
+	answer(2*time.Minute, other)
 	a.cloud.err = ErrNotListed
-	a.mustSync()
-	requireEqual(t, "removed under the new sign-in", a.elsewhere("web"), []string{})
+	if asked, after, err := a.sync(ctx, false); err != nil || !asked || after != 0 {
+		t.Fatalf("sync after an hour = %v, %v, %v, want it to stop asking", asked, after, err)
+	}
+	links, err := a.store.ProjectLinks(ctx)
+	if err != nil || len(links) != 0 {
+		t.Fatalf("links left: %+v, %v", links, err)
+	}
 }
 
 func TestReportsAreLeftToTheParentElsewhereWhileNoOrchestratorRuns(t *testing.T) {

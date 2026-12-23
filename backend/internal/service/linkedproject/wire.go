@@ -22,7 +22,7 @@ type ControlPlane interface {
 var ErrUnsupported = errors.New("AO Cloud does not link projects to computers")
 
 // ErrNotListed means that no account in AO Cloud lists this computer under its
-// sign-in, which ends every link of it.
+// sign-in: it was removed, or its sign-in is not listed yet.
 var ErrNotListed = errors.New("AO Cloud does not list this computer")
 
 // featureOnlyIfWalled says that this daemon obeys Message.OnlyIfWalled.

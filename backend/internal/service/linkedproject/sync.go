@@ -14,6 +14,10 @@ const (
 	maxHandled  = 50
 	// maxRequestBytes stays under AO Cloud's 64 KiB.
 	maxRequestBytes = 60 << 10
+	// removedAfter is how long AO Cloud must refuse this computer before its links
+	// are dropped. A computer that is fine can be refused too, for a moment, and
+	// links that come back count every report from before as heard.
+	removedAfter = time.Hour
 	// maxRounds bounds one sync: the first request, then one for each thing its
 	// answer asked for. What is left goes with the next sync.
 	maxRounds = 6
@@ -47,16 +51,20 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		answer, err := s.d.Cloud.Sync(ctx, request)
 		if err != nil {
 			s.linked.Store(nil)
-			// A new sign-in is refused until AO Cloud lists it, and that takes a moment.
-			if errors.Is(err, ErrNotListed) && (s.listed == "" || s.listed == account) {
-				return true, 0, s.dropLinks(ctx)
+			if errors.Is(err, ErrNotListed) {
+				if s.refused.IsZero() {
+					s.refused = s.d.Now()
+				}
+				if s.d.Now().Sub(s.refused) >= removedAfter {
+					return true, 0, s.dropLinks(ctx)
+				}
 			}
 			if errors.Is(err, ErrUnsupported) && len(links) > 0 {
 				after = unsupportedRetry
 			}
 			return true, after, err
 		}
-		s.listed = account
+		s.refused = time.Time{}
 		s.handled = s.handled[len(request.Handled):]
 		if missing, err = s.apply(ctx, links, request, lists, answer); err != nil {
 			return true, 0, err
