@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -16,10 +17,15 @@ import (
 
 // ResourceStopService knows which local agents stopped because this computer ran out of disk space or memory.
 type ResourceStopService interface {
+	// Settled waits, within ctx, for the exits already reported to be judged.
+	Settled(ctx context.Context)
 	List() ([]resourcestop.Stop, resourcestop.Disk)
 	Dismiss(id domain.SessionID)
 	ObserveExit(ctx context.Context, r agentexit.Report)
 }
+
+// settleLimit is how long a list waits for exits still being judged.
+const settleLimit = 2 * time.Second
 
 // ResourceStopsController serves those stops to the desktop app, and takes the exit reports they are found from.
 // Every route sits under /api/v1/desktop, so the mobile LAN listener never serves them.
@@ -71,6 +77,10 @@ func (c *ResourceStopsController) list(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/desktop/resource-stops")
 		return
 	}
+	// The app asks this before it starts a stopped agent again: an exit reported a moment ago must count.
+	settle, cancel := context.WithTimeout(r.Context(), settleLimit)
+	defer cancel()
+	c.Svc.Settled(settle)
 	stops, disk := c.Svc.List()
 	out := ResourceStopsResponse{Stops: make([]ResourceStop, 0, len(stops))}
 	for _, stop := range stops {

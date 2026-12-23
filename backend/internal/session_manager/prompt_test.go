@@ -202,8 +202,8 @@ func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testi
 
 	v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, V2: true, Project: promptProject{ID: "mer", Name: "Mercury"}})
 	for _, want := range []string{
-		"run `ao cloud advise --json --workers <N>`. Offload only if `offload.canOffload` is true;",
-		"otherwise start here, with `ao cloud suggest` if `recommend` is true (read commands/cloud.md).",
+		"run `ao cloud advise --json --workers <N>`. Read commands/cloud.md: offload only if `offload.canOffload` is true;",
+		"otherwise start here, with `ao cloud suggest` only when the guide allows it.",
 		"Never ask again after a dismissal.",
 	} {
 		if !strings.Contains(v2, want) {

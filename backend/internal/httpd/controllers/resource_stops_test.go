@@ -21,6 +21,14 @@ type fakeResourceStops struct {
 	disk      resourcestop.Disk
 	dismissed []domain.SessionID
 	exits     []agentexit.Report
+	// settle stands for an exit still being judged when the list is asked for.
+	settle func(ctx context.Context)
+}
+
+func (f *fakeResourceStops) Settled(ctx context.Context) {
+	if f.settle != nil {
+		f.settle(ctx)
+	}
 }
 
 func (f *fakeResourceStops) List() ([]resourcestop.Stop, resourcestop.Disk) { return f.stops, f.disk }
@@ -35,6 +43,20 @@ func serveResourceStops(svc controllers.ResourceStopService, method, target, bod
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(method, target, strings.NewReader(body)))
 	return rec
+}
+
+func TestResourceStopListCountsAnExitStillBeingJudged(t *testing.T) {
+	svc := &fakeResourceStops{}
+	svc.settle = func(ctx context.Context) {
+		if _, limited := ctx.Deadline(); !limited {
+			t.Error("the list waits without a limit")
+		}
+		svc.stops = []resourcestop.Stop{{SessionID: "aa-2", Cause: resourcestop.CauseDisk}}
+	}
+	rec := serveResourceStops(svc, http.MethodGet, "/desktop/resource-stops", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sessionId":"aa-2"`) {
+		t.Fatalf("list = %d %s, want the stop judged while it waited", rec.Code, rec.Body.String())
+	}
 }
 
 func TestResourceStopRoutes(t *testing.T) {

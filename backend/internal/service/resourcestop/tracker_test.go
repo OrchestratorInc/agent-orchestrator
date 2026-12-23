@@ -582,6 +582,42 @@ func TestAnEndedSessionLeavesNothingInTheSavedState(t *testing.T) {
 	}
 }
 
+// The app reads the list before it starts a stopped agent again, which can be while the exit is still being judged.
+func TestSettledWaitsForAnExitStillBeingJudged(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	c.free["/work"] = 0
+	judging, judge := make(chan struct{}), make(chan struct{})
+	c.output = func() (string, error) {
+		close(judging)
+		<-judge
+		return "ENOSPC: no space left on device", nil
+	}
+	tr := c.tracker()
+	tr.Settled(context.Background()) // Nothing to wait for.
+	tr.ObserveExit(context.Background(), agentexit.Report{SessionID: "w", LaunchID: "launch-w", ExitCode: 1, At: c.now})
+	<-judging
+
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	tr.Settled(short)
+	if short.Err() == nil {
+		t.Fatal("Settled returned while the exit was still being judged")
+	}
+	wantShown(t, tr, "")
+
+	settled := make(chan struct{})
+	go func() { tr.Settled(context.Background()); close(settled) }()
+	close(judge)
+	select {
+	case <-settled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Settled did not return once the exit was judged")
+	}
+	wantShown(t, tr, "w:out_of_disk")
+	tr.Wait()
+}
+
 func TestAStopOnAScreenIsNotLostBeforeItIsJudged(t *testing.T) {
 	marker := func(c *computer) string {
 		return "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now})

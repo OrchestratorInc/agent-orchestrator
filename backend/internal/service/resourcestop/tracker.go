@@ -142,6 +142,8 @@ type Tracker struct {
 	disk      Disk
 	// screens is, by session, the launch whose end was already read from its terminal's screen, where it stays.
 	screens map[domain.SessionID]string
+	// judging holds a channel per observation still being judged, closed once its stop, if any, is listed.
+	judging map[chan struct{}]struct{}
 	pending sync.WaitGroup
 
 	saveMu sync.Mutex
@@ -174,7 +176,7 @@ func New(deps Deps) *Tracker {
 			deps.Paths = append(deps.Paths, home)
 		}
 	}
-	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}, reads: map[string]*volumeRead{}, screens: map[domain.SessionID]string{}}
+	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}, reads: map[string]*volumeRead{}, screens: map[domain.SessionID]string{}, judging: map[chan struct{}]struct{}{}}
 	t.load()
 	return t
 }
@@ -468,12 +470,39 @@ func causeWorthReading(text string) bool {
 }
 
 func (t *Tracker) async(ctx context.Context, observe func(context.Context)) {
+	judged := make(chan struct{})
+	t.mu.Lock()
+	t.judging[judged] = struct{}{}
+	t.mu.Unlock()
 	t.pending.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		observe(ctx)
+		func() {
+			defer func() {
+				t.mu.Lock()
+				delete(t.judging, judged)
+				t.mu.Unlock()
+				close(judged)
+			}()
+			observe(ctx)
+		}()
 		t.save()
 	})
+}
+
+// Settled returns once every observation taken so far is judged, or when ctx ends. An agent's exit is taken before it is
+// judged, so a List in between would not show the stop yet.
+func (t *Tracker) Settled(ctx context.Context) {
+	t.mu.Lock()
+	judging := slices.Collect(maps.Keys(t.judging))
+	t.mu.Unlock()
+	for _, judged := range judging {
+		select {
+		case <-judged:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // Wait returns once every observation so far is judged.
