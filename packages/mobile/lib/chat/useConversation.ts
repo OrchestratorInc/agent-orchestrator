@@ -30,6 +30,7 @@ import {
 	setConversationTurnAutoResume,
 	stageConversationAttachments,
 	steerConversation,
+	steerOrSendConversation,
 	interruptConversation,
 	interruptReviewerConversation,
 	promoteQueuedConversationTurn,
@@ -68,6 +69,7 @@ export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
 export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
+import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
@@ -112,6 +114,7 @@ export type PendingSend = {
 	typedDraft?: string;
 	text: string;
 	kind?: "send" | "steer";
+	orSend?: boolean;
 	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
 	state: "waiting" | "sending" | "failed";
 	error?: string;
@@ -156,6 +159,8 @@ export type MobileConversation = {
 	 * read-only until the first live read replaces it.
 	 */
 	saved?: boolean;
+	/** The board's `boardReplyAt` when the newest answered read was sent: the reply this conversation shows. */
+	shownReplyAt?: string;
 	loading: boolean;
 	loadingOlder: boolean;
 	olderError?: string;
@@ -204,7 +209,7 @@ export type MobileConversation = {
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string, id?: string, typed?: string): Promise<string>;
+	steer(text: string, id?: string, typed?: string, orSend?: boolean): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -238,6 +243,7 @@ export function useMobileConversation(
 	options?: {
 		reviewId?: string;
 		eventSessionId?: string;
+		boardReplyAt?: string | null;
 		/**
 		 * The machine's verified connection once its running check finds one
 		 * (useApp's waitForConnection). Actions taken while the connection is
@@ -317,6 +323,13 @@ export function useMobileConversation(
 	const [loading, setLoading] = useState(initialState.loading);
 	// The page loaded from the phone, and whether no live read has answered since.
 	const [savedShown, setSavedShown] = useState(false);
+	const [shownReply, setShownReplyState] = useState<{ key: string; replyAt: string }>();
+	const shownReplyAtRef = useRef<string | undefined>(undefined);
+	const setShownReplyAt = useCallback((key: string, value: string | undefined) => {
+		if (shownReplyAtRef.current === value) return;
+		shownReplyAtRef.current = value;
+		setShownReplyState(value ? { key, replyAt: value } : undefined);
+	}, []);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
@@ -378,6 +391,8 @@ export function useMobileConversation(
 	const quietFailures = useRef(0);
 	const quietRef = useRef(options?.quietUnanswered);
 	quietRef.current = options?.quietUnanswered;
+	const boardReplyAtRef = useRef(options?.boardReplyAt);
+	boardReplyAtRef.current = options?.boardReplyAt;
 	// The newest `refresh`, for reads scheduled outside it.
 	const refreshRef = useRef<() => Promise<void>>(async () => {});
 	const scheduleQuietRetry = useCallback(() => {
@@ -449,6 +464,7 @@ export function useMobileConversation(
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
 		await refreshQueue.run(async (isCurrent) => {
+			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
@@ -480,6 +496,7 @@ export function useMobileConversation(
 				quietRetryTimer.current = null;
 				quietFailures.current = 0;
 				setSavedShown(false);
+				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
 				setUnavailable(undefined);
 				setError(undefined);
 				setErrorUnreachable(false);
@@ -568,6 +585,14 @@ export function useMobileConversation(
 		};
 		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
+	// A reply the board reports after the last read was sent is read again, so it can show as read.
+	const boardReplyAt = options?.boardReplyAt ?? undefined;
+	const boardReplyAtSeen = useRef(boardReplyAt);
+	useEffect(() => {
+		if (boardReplyAtSeen.current === boardReplyAt) return;
+		boardReplyAtSeen.current = boardReplyAt;
+		if (boardReplyAt && boardReplyAt !== shownReplyAtRef.current) scheduleRefresh();
+	}, [boardReplyAt, scheduleRefresh]);
 
 	const loadOlder = useCallback(async () => {
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
@@ -600,6 +625,7 @@ export function useMobileConversation(
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
+		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
 		// Nothing in memory (the app was closed since): the page saved on the phone
@@ -735,6 +761,7 @@ export function useMobileConversation(
 			else if (
 				!options?.reviewId &&
 				event.type === "session_updated" &&
+				payload?.reviewSurface !== true &&
 				typeof payload?.interfaceTransitionId !== "string" &&
 				typeof payload?.shellTerminalHandleId !== "string" &&
 				sessionUpdateRefreshesChat(payload, controllerStateRef.current)
@@ -826,7 +853,7 @@ export function useMobileConversation(
 				if (recovered) {
 					// The machine has it: nothing to send.
 				} else if (pending.kind === "steer") {
-					await steerConversation(route, sessionId, pending.text, pending.id);
+					await (pending.orSend ? steerOrSendConversation : steerConversation)(route, sessionId, pending.text, pending.id);
 				} else {
 					const message = {
 						text: pending.text,
@@ -976,7 +1003,7 @@ export function useMobileConversation(
 		return status === "received" && receivedAsSameMessage(failed, candidate) ? failed.id : undefined;
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
-	const send = useCallback(
+	const sendUntracked = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
@@ -1036,6 +1063,13 @@ export function useMobileConversation(
 		},
 		[connectionForSend, settleFailedSend, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
+	// Each message from the chat composer counts once, delivered or not
+	// (messagesSent.ts). A Retry and an edit count where they happen below. A
+	// message to a reviewer is not one into a session, here or in Cloud.
+	const send = useCallback(
+		(...args: Parameters<typeof sendUntracked>) => options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args)),
+		[options?.reviewId, sendUntracked],
+	);
 
 	const retrySend = useCallback(
 		async (id: string) => {
@@ -1043,7 +1077,7 @@ export function useMobileConversation(
 			if (pending) {
 				const key = pendingKey;
 				const stillHere = sameVisit();
-				await deliver(pending);
+				await (options?.reviewId ? deliver(pending) : trackMessageSent("chat", () => deliver(pending)));
 				try {
 					stillHere();
 				} catch {
@@ -1053,7 +1087,7 @@ export function useMobileConversation(
 				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		},
-		[pendingSends, deliver, pendingKey, sameVisit],
+		[pendingSends, deliver, options?.reviewId, pendingKey, sameVisit],
 	);
 
 	const discardSend = useCallback(async (id: string) => {
@@ -1067,11 +1101,11 @@ export function useMobileConversation(
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steer = useCallback(async (text: string, requestedId?: string, typed?: string) => {
+	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string, orSend?: boolean) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
 		const stillHere = sameVisit();
-		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", state: "waiting" });
+		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}), state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
 			const delivered = await settleFailedSend(cfg, { kind: "steer", draftText: text, hasAttachments: false });
@@ -1080,7 +1114,7 @@ export function useMobileConversation(
 				return delivered;
 			}
 			stillHere();
-			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer" });
+			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}) });
 		} catch (cause) {
 			restore();
 			throw cause;
@@ -1096,6 +1130,10 @@ export function useMobileConversation(
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
 	}, [connectionForSend, settleFailedSend, sameVisit, keepReserved, pendingKey, deliver]);
+	const steer = useCallback(
+		(...args: Parameters<typeof steerUntracked>) => trackMessageSent("chat", () => steerUntracked(...args)),
+		[steerUntracked],
+	);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
 		[withConnection, runAction, sessionId],
@@ -1143,8 +1181,9 @@ export function useMobileConversation(
 		[withConnection, runAction, sessionId],
 	);
 	const editMessage = useCallback(
+		// Counted around the edit request itself (messagesSent.ts).
 		(turnId: string, text: string, clientMessageId: string) =>
-			runAction("edit", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
+			runAction("edit", () => trackMessageSent("chat", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId))), true, false),
 		[withConnection, runAction, sessionId],
 	);
 	const chooseSettings = useCallback(
@@ -1222,6 +1261,7 @@ export function useMobileConversation(
 		snapshot,
 		liveReplies,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
+		shownReplyAt: shownReply?.key === cacheKey ? shownReply.replyAt : undefined,
 		loading,
 		loadingOlder,
 		olderError: olderFailure?.key === cacheKey && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,

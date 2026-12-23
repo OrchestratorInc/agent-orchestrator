@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { GlobalSettingsForm, type GlobalSettingsSection } from "./GlobalSettingsForm";
+import { apiClient } from "../lib/api-client";
 import { newChatDraftScope, readChatSessionDraft } from "../lib/chat-drafts";
+import { buildSettingsCommands } from "../lib/palette-registry";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
+import { findSettingsTarget } from "../lib/settings-focus";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { useTerminalShellStore } from "../stores/terminal-shell-store";
@@ -38,6 +41,8 @@ vi.mock("./settings/HarnessSettingsSection", () => ({
 vi.mock("./settings/DefaultCloudSandboxRow", () => ({
 	DefaultCloudSandboxSection: () => <div data-testid="default-cloud-sandbox-section" />,
 }));
+
+vi.mock("./settings/DictationSection", () => ({ DictationSection: () => <div data-testid="dictation-section" /> }));
 
 // The real section polls the daemon's /computer-use routes; ComputerUseSection.test covers it.
 vi.mock("./settings/ComputerUseSection", () => ({
@@ -264,7 +269,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, dictation: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
@@ -292,6 +297,12 @@ describe("GlobalSettingsForm", () => {
 			opens_orchestrator: true,
 			source: "settings",
 		});
+	});
+
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		renderForm("dictation");
+		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
 	});
 
 	it("offers navigation gestures off by default and saves the switch", async () => {
@@ -1120,4 +1131,43 @@ it("keeps running version separate while live download progress becomes install 
 	act(() => emit({ state: "downloaded", version: "2.0.0" }));
 	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
 	expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
+});
+
+// Every state-dependent row is on screen here, so a miss means the palette entry
+// names a label its page never shows.
+describe("command palette settings entries", () => {
+	const rows = buildSettingsCommands(appI18n.t.bind(appI18n), { developerMode: true, diagnostics: true, mac: true })
+		.flatMap(({ id, action }) => (action?.kind === "open-settings-section" && action.focus ? [{ id, section: action.section, label: action.focus }] : []));
+
+	it.each([...new Set(rows.map((row) => row.section))])("each land on a row of the %s page", async (section) => {
+		isMacPlatform.mockReturnValue(true);
+		isWindowsPlatform.mockReturnValue(false);
+		useUiStore.setState({ developerMode: true });
+		getUpdate.mockResolvedValue({ enabled: true, channel: "latest", nightlyAck: false, feature: { pr: 7, title: "Example" } });
+		featListBuilds.mockResolvedValue([{ pr: 7, title: "Example" }]);
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, sessionRetentionDays: 30 } } as never;
+			if (path === "/api/v1/mobile/devices") return { data: { devices: [{ id: "phone", kind: "device", deviceName: "Phone", platform: "ios", live: true }] } } as never;
+			if (path === "/api/v1/mobile/status") {
+				return { data: {
+					enabled: true, host: "192.168.1.42", port: 3011, password: "fake-password-for-testing", requireDeviceCredentials: true, hostId: "h_fixture", warning: "",
+					endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
+					securePairing: { enabled: false, available: false, active: false, host: "", port: 0, reason: "" },
+					keepAwake: { supported: true, enabled: false, active: false, hasBattery: true, lidSupported: true },
+				} } as never;
+			}
+			return { error: { message: `Unexpected GET ${path}` } } as never;
+		});
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { code: "Code1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } } as never);
+		try {
+			renderForm(section);
+			await waitFor(() => {
+				const page = screen.getByLabelText("Settings");
+				expect(rows.filter((row) => row.section === section && !findSettingsTarget(page, row.label)).map((row) => row.id)).toEqual([]);
+			}, { timeout: 3_000 });
+		} finally {
+			get.mockRestore();
+			post.mockRestore();
+		}
+	});
 });

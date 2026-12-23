@@ -1,32 +1,24 @@
 import { create } from "zustand";
-import { isOrchestratorSession, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
+import { sessionUiKey } from "../lib/hosts";
+import { isOrchestratorSession, newestActiveOrchestrator, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
-/** How the Sessions list groups its rows. */
-export type SidebarGroupBy = "none" | "projects" | "folders";
 /** Compact: one line per session. Detailed: a second line with project and agent. */
 export type SidebarDensity = "compact" | "detailed";
 
-/** Orchestrators by their last message, newest first, or by project name. */
-export type SidebarOrchestratorSort = "recent" | "name";
+/** Orchestrators by their last message, newest first, by project name, or in the user's dragged order. */
+export type SidebarOrchestratorSort = "recent" | "name" | "manual";
 
-/** A folder the person made. Membership is a list of session keys (`sessionUiKey`). */
-export type SidebarFolder = {
-	id: string;
-	name: string;
-	sessionKeys: string[];
-};
-
-export const SIDEBAR_GROUP_BY_STORAGE_KEY = "ao.sidebar.group-by";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
-export const SIDEBAR_FOLDERS_STORAGE_KEY = "ao.sidebar.folders";
-export const SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-folders";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
-export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
+export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
+export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
+export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
+const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
+export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
-const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects", "folders"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
-const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name"];
+const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
 
 function read(key: string): unknown {
 	try {
@@ -47,31 +39,36 @@ function readChoice<T extends string>(key: string, values: readonly T[], fallbac
 	return values.includes(saved as T) ? (saved as T) : fallback;
 }
 
-/** Saved folders, dropping malformed entries and a session filed in two folders. */
-export function parseFolders(value: unknown): SidebarFolder[] {
-	if (!Array.isArray(value)) return [];
-	const filed = new Set<string>();
-	const folders: SidebarFolder[] = [];
-	for (const entry of value) {
-		if (!entry || typeof entry !== "object") continue;
-		const { id, name, sessionKeys } = entry as Record<string, unknown>;
-		if (typeof id !== "string" || typeof name !== "string") continue;
-		const keys = Array.isArray(sessionKeys)
-			? sessionKeys.filter((key): key is string => typeof key === "string" && !filed.has(key))
-			: [];
-		for (const key of keys) filed.add(key);
-		folders.push({ id, name, sessionKeys: keys });
-	}
-	return folders;
-}
-
 function readStringSet(key: string): string[] {
 	const saved = read(key);
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
 }
 
+function readNumberRecord(key: string): Record<string, number> {
+	const saved = read(key);
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	const out: Record<string, number> = {};
+	for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+		if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v;
+	}
+	return out;
+}
+
 /** How far behind the latest orchestrator message a project still counts as in use. */
 const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
+
+export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt?: number): number {
+	const orchestrator = newestActiveOrchestrator(project.sessions);
+	const serverAt = orchestrator
+		? Math.max(
+			Date.parse(orchestrator.lastInteractionAt ?? "") || 0,
+			Date.parse(orchestrator.lastUserMessageAt ?? "") || 0,
+			Date.parse(orchestrator.updatedAt ?? "") || 0,
+			Date.parse(orchestrator.createdAt ?? "") || 0,
+		)
+		: 0;
+	return Math.max(serverAt, optimisticAt ?? 0);
+}
 
 /**
  * The projects whose orchestrator the person was using: messaged within four
@@ -79,146 +76,159 @@ const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
  * list. Cloud sessions carry no message time, so a live Cloud orchestrator
  * counts from its last update.
  */
-export function recentOrchestratorProjectIds(projects: readonly WorkspaceSummary[]): string[] {
+export function recentOrchestratorProjectIds(
+	projects: readonly WorkspaceSummary[],
+	activityAt?: Readonly<Record<string, number>>,
+): string[] {
 	const used = projects.flatMap((project) => {
 		// A shared project's orchestrator belongs to someone else.
 		if (project.shared) return [];
+		const key = sessionUiKey(project.id, project.hostId);
 		const orchestrators = project.sessions.filter(isOrchestratorSession);
 		const messaged = Math.max(0, ...orchestrators.map((session) => Date.parse(session.lastUserMessageAt ?? "") || 0));
 		const cloudUpdated = Math.max(0, ...orchestrators.map((session) =>
 			session.cloud && sessionIsActive(session) ? Date.parse(session.updatedAt) || 0 : 0));
-		const at = messaged || cloudUpdated;
-		return at > 0 ? [{ id: project.id, messaged, at }] : [];
+		const optimistic = activityAt?.[key] ?? 0;
+		const at = Math.max(messaged, cloudUpdated, optimistic);
+		return at > 0 ? [{ id: key, messaged: Math.max(messaged, optimistic), at }] : [];
 	});
 	// An update is not a message: it places the window only when nothing was messaged.
 	const latest = Math.max(0, ...used.map((entry) => entry.messaged)) || Math.max(0, ...used.map((entry) => entry.at));
 	return used.filter((entry) => latest - entry.at <= RECENT_ORCHESTRATOR_MS).map((entry) => entry.id);
 }
 
-function newFolderId(): string {
-	return typeof crypto !== "undefined" && "randomUUID" in crypto
-		? crypto.randomUUID()
-		: `folder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 type SidebarViewState = {
-	groupBy: SidebarGroupBy;
 	density: SidebarDensity;
-	folders: SidebarFolder[];
-	collapsedFolderIds: string[];
-	/** The folder whose name is being edited inline, right after it is made or on Rename. */
-	editingFolderId: string | null;
 	/**
 	 * Projects on the Orchestrators list, in the order added. Null until the person
 	 * edits it; the list shows {@link recentOrchestratorProjectIds} until then.
 	 */
 	orchestratorProjectIds: string[] | null;
-	orchestratorDensity: SidebarDensity;
+	orchestratorOrder: string[];
 	orchestratorSort: SidebarOrchestratorSort;
-	setOrchestratorDensity: (density: SidebarDensity) => void;
+	orchestratorActivityAt: Record<string, number>;
+	/** Orchestrators pinned above the rest of the list, newest pin first. */
+	pinnedOrchestratorIds: string[];
+	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
-	setGroupBy: (groupBy: SidebarGroupBy) => void;
+	setOrchestratorOrder: (order: readonly string[]) => void;
 	setDensity: (density: SidebarDensity) => void;
-	/** Makes a folder, switches the list to group by folders, and starts renaming it. */
-	createFolder: (name: string, sessionKeys?: readonly string[]) => string;
-	renameFolder: (folderId: string, name: string) => void;
-	/** Deletes the folder; its sessions go back to the unfiled list. */
-	deleteFolder: (folderId: string) => void;
-	/** Files the session into `folderId`, or unfiles it when `folderId` is null. */
-	moveSessionToFolder: (sessionKey: string, folderId: string | null) => void;
-	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
-	setEditingFolderId: (folderId: string | null) => void;
-	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
-	addOrchestrator: (projectId: string, shown: readonly string[]) => void;
+	/** Records optimistic activity so the orchestrator moves to the top immediately. */
+	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
 	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
+	/**
+	 * The height, in px, the Orchestrators section takes once the divider
+	 * under it has been dragged; Sessions takes the rest. Null: the two share the
+	 * sidebar on their own.
+	 */
+	orchestratorsHeight: number | null;
+	setOrchestratorsHeight: (height: number | null) => void;
+	notificationsHeight: number | null;
+	setNotificationsHeight: (height: number | null) => void;
 };
 
+function normalizeHeight(height: unknown): number | null {
+	return typeof height === "number" && Number.isFinite(height) && height >= 1 ? Math.round(height) : null;
+}
+
+function readHeight(key: string): number | null {
+	return normalizeHeight(read(key));
+}
+
 /**
- * The Sessions list's view choices and folders, kept in this app only
- * (Electron's userData lives under ~/.ao). Folders hold session keys, so a
- * session filed on one host and one shown from another never collide.
+ * The sidebar's view choices, kept in this app only (Electron's userData lives
+ * under ~/.ao).
  */
-export const useSidebarViewStore = create<SidebarViewState>((set, get) => {
-	const saveFolders = (folders: SidebarFolder[]) => {
-		write(SIDEBAR_FOLDERS_STORAGE_KEY, folders);
-		set({ folders });
-	};
-	return {
-		// One list by recency, each session a card with its project and activity.
-		groupBy: readChoice(SIDEBAR_GROUP_BY_STORAGE_KEY, GROUP_BY_VALUES, "none"),
-		density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
-		folders: parseFolders(read(SIDEBAR_FOLDERS_STORAGE_KEY)),
-		collapsedFolderIds: readStringSet(SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY),
-		editingFolderId: null,
-		orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
-		orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
-		orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
-		setOrchestratorDensity: (orchestratorDensity) => {
-			write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
-			set({ orchestratorDensity });
-		},
-		setOrchestratorSort: (orchestratorSort) => {
-			write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
-			set({ orchestratorSort });
-		},
-		setGroupBy: (groupBy) => {
-			write(SIDEBAR_GROUP_BY_STORAGE_KEY, groupBy);
-			set({ groupBy });
-		},
-		setDensity: (density) => {
-			write(SIDEBAR_DENSITY_STORAGE_KEY, density);
-			set({ density });
-		},
-		createFolder: (name, sessionKeys = []) => {
-			const id = newFolderId();
-			const moving = new Set(sessionKeys);
-			const rest = get().folders.map((folder) => ({
-				...folder,
-				sessionKeys: folder.sessionKeys.filter((key) => !moving.has(key)),
-			}));
-			saveFolders([...rest, { id, name, sessionKeys: [...moving] }]);
-			get().setGroupBy("folders");
-			set({ editingFolderId: id });
-			return id;
-		},
-		renameFolder: (folderId, name) => {
-			const trimmed = name.trim();
-			if (!trimmed) return;
-			saveFolders(get().folders.map((folder) => (folder.id === folderId ? { ...folder, name: trimmed } : folder)));
-		},
-		deleteFolder: (folderId) => {
-			saveFolders(get().folders.filter((folder) => folder.id !== folderId));
-			get().setFolderCollapsed(folderId, false);
-		},
-		moveSessionToFolder: (sessionKey, folderId) => {
-			const folders = get().folders;
-			const current = folders.find((folder) => folder.sessionKeys.includes(sessionKey));
-			if ((current?.id ?? null) === folderId) return;
-			saveFolders(folders.map((folder) => {
-				const without = folder.sessionKeys.filter((key) => key !== sessionKey);
-				return folder.id === folderId ? { ...folder, sessionKeys: [sessionKey, ...without] } : { ...folder, sessionKeys: without };
-			}));
-		},
-		setFolderCollapsed: (folderId, collapsed) => {
-			const current = get().collapsedFolderIds;
-			if (current.includes(folderId) === collapsed) return;
-			const next = collapsed ? [...current, folderId] : current.filter((id) => id !== folderId);
-			write(SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY, next);
-			set({ collapsedFolderIds: next });
-		},
-		setEditingFolderId: (editingFolderId) => set({ editingFolderId }),
-		addOrchestrator: (projectId, shown) => {
-			const current = get().orchestratorProjectIds ?? shown;
-			if (current.includes(projectId)) return;
-			const next = [...current, projectId];
-			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
-			set({ orchestratorProjectIds: next });
-		},
-		removeOrchestrator: (projectId, shown) => {
-			const next = (get().orchestratorProjectIds ?? shown).filter((id) => id !== projectId);
-			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
-			set({ orchestratorProjectIds: next });
-		},
-	};
-});
+export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
+	// One list by recency, each session a card with its project and activity.
+	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
+	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
+	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
+	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
+	orchestratorActivityAt: readNumberRecord(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY),
+	pinnedOrchestratorIds: [...new Set(readStringSet(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY))],
+	setOrchestratorPinned: (projectId, pinned) => {
+		const current = get().pinnedOrchestratorIds;
+		if (current.includes(projectId) === pinned) return;
+		const next = pinned ? [projectId, ...current] : current.filter((id) => id !== projectId);
+		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
+		set({ pinnedOrchestratorIds: next });
+	},
+	setOrchestratorSort: (orchestratorSort) => {
+		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
+		set({ orchestratorSort });
+	},
+	setOrchestratorOrder: (order) => {
+		const next = [...new Set(order)];
+		write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, next);
+		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, "manual");
+		set({ orchestratorOrder: next, orchestratorSort: "manual" });
+	},
+	setDensity: (density) => {
+		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
+		set({ density });
+	},
+	touchOrchestrator: (projectId, at = Date.now(), options) => {
+		const state = get();
+		const prev = state.orchestratorActivityAt[projectId] ?? 0;
+		const nextAt = Math.max(prev, at);
+		const activityChanged = nextAt !== prev;
+		const nextActivity = activityChanged
+			? { ...state.orchestratorActivityAt, [projectId]: nextAt }
+			: state.orchestratorActivityAt;
+		let nextIds = state.orchestratorProjectIds;
+		let idsChanged = false;
+		if (options?.ensureListed && nextIds !== null && !nextIds.includes(projectId)) {
+			nextIds = [...nextIds, projectId];
+			idsChanged = true;
+		}
+		let nextOrder = state.orchestratorOrder;
+		let orderChanged = false;
+		if (options?.ensureListed && state.orchestratorSort === "manual" && !nextOrder.includes(projectId)) {
+			nextOrder = [projectId, ...nextOrder];
+			orderChanged = true;
+		}
+		if (!activityChanged && !idsChanged && !orderChanged) return;
+		if (activityChanged) write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
+		if (idsChanged) write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, nextIds);
+		if (orderChanged) write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
+		set({
+			orchestratorActivityAt: nextActivity,
+			orchestratorProjectIds: nextIds,
+			orchestratorOrder: nextOrder,
+		});
+	},
+	removeOrchestrator: (projectId, shown) => {
+		const next = (get().orchestratorProjectIds ?? shown).filter((id) => id !== projectId);
+		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
+		const currentOrder = get().orchestratorOrder;
+		const hasOrder = currentOrder.includes(projectId);
+		const nextOrder = hasOrder ? currentOrder.filter((id) => id !== projectId) : currentOrder;
+		if (hasOrder) write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
+		const currentActivity = get().orchestratorActivityAt;
+		const hasActivity = projectId in currentActivity;
+		let nextActivity = currentActivity;
+		if (hasActivity) {
+			const { [projectId]: _, ...rest } = currentActivity;
+			nextActivity = rest;
+			write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
+		}
+		const currentPins = get().pinnedOrchestratorIds;
+		const nextPins = currentPins.includes(projectId) ? currentPins.filter((id) => id !== projectId) : currentPins;
+		if (nextPins !== currentPins) write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, nextPins);
+		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity, pinnedOrchestratorIds: nextPins });
+	},
+	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
+	setNotificationsHeight: (height) => {
+		const next = normalizeHeight(height);
+		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, next);
+		set({ notificationsHeight: next });
+	},
+	orchestratorsHeight: readHeight(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY),
+	setOrchestratorsHeight: (height) => {
+		const next = normalizeHeight(height);
+		write(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY, next);
+		set({ orchestratorsHeight: next });
+	},
+}));

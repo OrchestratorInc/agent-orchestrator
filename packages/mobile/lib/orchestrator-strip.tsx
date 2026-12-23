@@ -1,5 +1,7 @@
+import { Image } from "expo-image";
+import { useIsFocused } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -15,6 +17,9 @@ import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
+import { orchestratorListState } from "./orchestrator/orchestratorList";
+import { useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -160,14 +165,15 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const rowsByKey = useMemo(() => new Map(rows.map((row) => [hostedProjectKey(row.project), row])), [rows]);
 	// Projects shown more than once under one name (the same repo on two
 	// machines): those squares also name their machine.
+	const nameOf = useOrchestratorNames();
 	const twinNames = useMemo(() => {
 		const counts = new Map<string, number>();
 		for (const row of rows) {
-			const name = `${isCloudHost(row.project.hostId)}\n${row.project.name}`;
+			const name = `${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`;
 			counts.set(name, (counts.get(name) ?? 0) + 1);
 		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [rows]);
+	}, [nameOf, rows]);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -298,7 +304,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
-					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${row.project.name}`) ? row.project.hostName : undefined}
+					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}
@@ -569,18 +575,23 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const focused = useIsFocused();
 	const status = orchestratorStatus(t, row.link);
 	const running = row.action === "open";
 	const cloud = isCloudHost(row.project.hostId);
+	// On a V2 machine the square is the orchestrator's face, under its own name.
+	const presentation = useOrchestratorPresentation(row.project.hostId, row.project.name, row.project.identity);
+	const face = presentation.kind === "orchestrator" ? presentation : undefined;
+	const name = presentation.name;
 	// Per source, as the picture moves from its URL to its kept file: once any
 	// has drawn, the initials stay hidden while the next one loads.
 	const [loadedUri, setLoadedUri] = useState<string | undefined>(() => (picture && drawnPictures.has(picture) ? picture : undefined));
 	const [failedUri, setFailedUri] = useState<string>();
-	const logo = picture && failedUri !== picture ? picture : undefined;
+	const logo = !face && picture && failedUri !== picture ? picture : undefined;
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${row.project.name} orchestrator${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
+			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
 			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -597,9 +608,21 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 		>
 			{({ pressed }) => (
 				<>
-					<View style={[styles.square, selected && styles.squareSelected, pressed && styles.squarePressed]}>
+					<View
+						style={[
+							styles.square,
+							face && styles.faceSquare,
+							selected && (face ? styles.faceSelected : styles.squareSelected),
+							pressed && (face ? styles.facePressed : styles.squarePressed),
+						]}
+					>
 						{busy ? (
 							<ActivityIndicator size="small" color={t.textSecondary} />
+						) : face ? (
+							// A stopped or never-started orchestrator rests dimmed, as a logo does.
+							<View style={!running && !selected && styles.logoIdle}>
+								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && orchestratorListState(row.link) === "working"} />
+							</View>
 						) : logo && loadedUri ? null : (
 							<Text
 								maxFontSizeMultiplier={fontScaleCap.chrome}
@@ -611,6 +634,9 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						{logo && !busy ? (
 							<Image
 								source={{ uri: logo }}
+								contentFit="cover"
+								cachePolicy="memory"
+								recyclingKey={logo}
 								onLoad={() => {
 									drawnPictures.add(logo);
 									setLoadedUri(logo);
@@ -646,7 +672,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						numberOfLines={1}
 						style={[styles.name, selected && styles.nameSelected]}
 					>
-						{row.project.name}
+						{name}
 					</Text>
 					{machine ? (
 						<Text maxFontSizeMultiplier={fontScaleCap.chrome} numberOfLines={1} style={styles.machine}>
@@ -686,6 +712,10 @@ const makeStyles = (t: Theme) =>
 		},
 		squareSelected: { backgroundColor: t.bgElevatedHover, borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		squarePressed: { backgroundColor: t.bgElevatedHover, transform: [{ scale: 0.96 }] },
+		// An orchestrator's face is its own avatar: no square behind it.
+		faceSquare: { backgroundColor: "transparent" },
+		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
+		facePressed: { transform: [{ scale: 0.96 }] },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },

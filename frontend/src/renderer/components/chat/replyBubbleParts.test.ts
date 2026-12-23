@@ -10,6 +10,37 @@ describe("replyBubbleParts", () => {
 		expect(cut("Done. It works.\n\nNothing else changed.")).toEqual([{ kind: "text", text: "Done. It works.\n\nNothing else changed." }]);
 	});
 
+	it("ends a part at a message break, and draws no line for it", () => {
+		const text = "Hey there!\n\n---\n\nHope your day's going well.\n\n***\n\nReady when you are.";
+		const parts = replyBubbleParts(text);
+		expect(parts.map((part) => part.text)).toEqual(["Hey there!", "Hope your day's going well.", "Ready when you are."]);
+		for (const part of parts) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+		// A line of dashes straight under text is that text's heading underline, not a break.
+		expect(kinds("Title\n---\n\nBody.")).toEqual(["text"]);
+	});
+
+	it("takes a message break with text straight under it, trailing whitespace or CRLF", () => {
+		const text = "Hey\n\n---\nThere";
+		const parts = replyBubbleParts(text);
+		expect(parts.map((part) => part.text)).toEqual(["Hey", "There"]);
+		for (const part of parts) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+		expect(cut("Hey\n\n---\t\n\nThere").map((part) => part.text)).toEqual(["Hey", "There"]);
+		const crlf = replyBubbleParts("Hey\r\n\r\n---\r\n\r\nThere");
+		expect(crlf).toHaveLength(2);
+		expect(crlf.some((part) => part.text.includes("---"))).toBe(false);
+	});
+
+	it("leaves a break indented under a list item in its list", () => {
+		expect(kinds("1. one\n\n   ---\n\n   rest")).toEqual(["text"]);
+	});
+
+	it("holds back the start of a message break while the reply streams in", () => {
+		expect(replyBubbleParts("Hey there!\n\n--", true).map((part) => part.text)).toEqual(["Hey there!"]);
+		expect(replyBubbleParts("Hey there!\n\n*", true).map((part) => part.text)).toEqual(["Hey there!"]);
+		// Once the reply is all there, the dashes are its own text.
+		expect(replyBubbleParts("Hey there!\n\n--").map((part) => part.text)).toEqual(["Hey there!\n\n--"]);
+	});
+
 	it("gives a table a part of its own, between the text around it", () => {
 		const parts = replyBubbleParts("It also rewrote the main lines.\n\n| Where | Now |\n| --- | --- |\n| Hero | Ship |\n\nI can apply it now.");
 		expect(parts.map((part) => part.kind)).toEqual(["text", "table", "text"]);

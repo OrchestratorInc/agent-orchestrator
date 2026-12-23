@@ -17,6 +17,7 @@ tags:
   - name: Account
   - name: Agents
   - name: Projects
+  - name: Secrets
   - name: Sessions
   - name: GitHub
   - name: Pull Requests
@@ -165,6 +166,347 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/profile:
+    get:
+      operationId: getProfile
+      tags: [Account]
+      description: >-
+        The caller's profile: the name and picture other people see next to
+        what they do in Cloud, the email they sign in with (read-only), and
+        what a picture upload may be. displayName is the name the caller
+        chose, or the sign-in provider's (providerDisplayName) until they
+        choose one. avatarUrl is the picture the caller uploaded, the sign-in
+        provider's while they have uploaded none, or null once they removed
+        their picture or when there is none.
+      responses:
+        "200":
+          description: The caller's profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateProfile
+      tags: [Account]
+      description: >-
+        Changes the caller's display name. null goes back to the sign-in
+        provider's name, and keeps following it. A name is trimmed and must
+        be 1 to 120 characters with no control characters. A service key
+        cannot change a profile (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileInput"
+      responses:
+        "200":
+          description: The caller's profile as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: validation_error. displayName is empty, too long or holds control characters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/profile/avatar:
+    put:
+      operationId: putProfileAvatar
+      tags: [Account]
+      description: >-
+        Uploads or replaces the caller's profile picture: a PNG, JPEG or WebP
+        image of at most avatarUpload.maxBytes bytes and
+        avatarUpload.maxDimension pixels on each side, sent as the body with
+        its Content-Type. The image's own bytes decide its type, not the
+        header. Only the image data is stored: every metadata block (EXIF,
+        XMP, IPTC, comments, text and vendor chunks) and anything after the
+        image's end is removed, keeping only a JPEG's orientation, its color
+        profile and its color transform. avatarUrl is on the control plane's
+        configured avatar origin, never a host the request names. The previous
+        picture is deleted. Unavailable when the deployment stores no pictures
+        or has no avatar origin configured (avatarUpload.enabled false).
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The caller's profile with the new picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: avatar_too_large. The body is over avatarUpload.maxBytes (details.maxBytes).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "415":
+          description: unsupported_avatar_type. The body is not a PNG, JPEG or WebP image (details.contentTypes).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: >-
+            invalid_avatar. The image does not decode, or is larger than
+            avatarUpload.maxDimension pixels on a side (details.maxDimension).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "501":
+          description: avatar_upload_unavailable. The deployment stores no profile pictures.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteProfileAvatar
+      tags: [Account]
+      description: >-
+        Removes the caller's profile picture: an uploaded picture is deleted,
+        and the sign-in provider's is no longer shown, so avatarUrl is null
+        until the caller uploads one again. Removing when there is none
+        changes nothing.
+      responses:
+        "200":
+          description: The caller's profile without a picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/avatars/{userId}/{avatarId}:
+    get:
+      operationId: getProfileAvatar
+      tags: [Account]
+      security: []
+      description: >-
+        An uploaded profile picture, by the address a profile's avatarUrl
+        gives. It needs no sign-in so an image element can show it; the
+        address names the picture's content, so it is not guessable and never
+        changes, and it is not found once the picture is replaced or removed,
+        or its account deleted. Only the viewer's own cache may keep it, and a
+        cached copy is stale after an hour.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: avatarId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The picture.
+          headers:
+            Cache-Control:
+              description: private, max-age=3600
+              schema:
+                type: string
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: not_found. No such picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/deletion:
+    get:
+      operationId: getAccountDeletion
+      tags: [Account]
+      description: >-
+        What deleting the caller's account would do, changing nothing: the
+        organizations deleted with it (those only the caller belongs to,
+        their subscription canceled), the ones the caller leaves (the
+        organization keeps its projects and sessions, and the caller's seat
+        is released), how many of the caller's sessions lose their content,
+        what blocks the deletion, and whether the caller must sign in again
+        first. A service key cannot read it (403).
+      responses:
+        "200":
+          description: The deletion's effect.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletionPreview"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: deleteAccount
+      tags: [Account]
+      description: >-
+        Deletes the caller's account for good, once confirmation is the
+        account's email (getAccountDeletion's confirmation, compared without
+        case) and the caller signed in, entering their credentials, within
+        the last 10 minutes: a token alone, however it was refreshed, is not
+        enough (403 reauthentication_required). When an organization it
+        deletes has a paid subscription and the deployment has no billing to
+        cancel it, nothing is deleted (409 account_deletion_incomplete).
+        Otherwise, at once and together: every session the caller started
+        (a child session an orchestrator started counts as the
+        orchestrator's creator's) is ended and its artifacts and attachments
+        deleted, and no one can restore or fork it again; in each
+        organization only the caller belongs to, every project is deleted
+        and the organization is renamed and disabled, its subscription
+        marked canceled; the caller leaves every other organization and
+        team, where the automations that run as the caller are disabled and
+        the caller's issue intake, custom models and their keys, and
+        repository capabilities are deleted or revoked; the caller's
+        personal skills, agent and provider connections, service keys and
+        push devices are deleted, the invitations to them are revoked and no
+        longer name their email; and the account is anonymized, so no token
+        of it is accepted again. The rest finishes in the background and is
+        retried until done: canceling those subscriptions at Stripe, the
+        content of those sessions (as at the end of a data retention period),
+        the caller's artifact shares and remote hosts (revoked) and stored
+        pictures and skills (every object under the account's own prefix),
+        the caller's GitHub authorization (revoked at GitHub, then the
+        connection deleted), the organizations deleted with it (their stored
+        files, their Stripe customer, their WorkOS organization, then their
+        content keys, so nothing they sealed opens again), and the account
+        at the sign-in provider.
+        Every deletion is
+        written to the audit log of each organization it touches. A caller
+        that already deleted their account is signed out (401), so a retry
+        after a lost answer does not delete twice. A service key cannot
+        delete an account (403). Rate limited per account (429
+        rate_limited, Retry-After).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteAccountInput"
+      responses:
+        "200":
+          description: The account is deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountDeletion"
+        "400":
+          description: confirmation_mismatch. confirmation is not the account's email.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in, or their account is deleted (account_deleted).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: >-
+            reauthentication_required. The caller has not signed in within
+            the last details.maxAgeSeconds seconds; they sign in again, then
+            send the request again. forbidden for a service key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            account_deletion_blocked. The caller is the only owner of an
+            organization other people belong to; details.organizations names
+            them. Make someone else an owner, or remove the other members,
+            first. account_deletion_incomplete. An organization it would delete has
+            a paid subscription and billing is off here, so it could not be
+            canceled; nothing was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: rate_limited. Too many deletion attempts; try again after Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: >-
+            account_deletion_incomplete. The deletion could not be saved;
+            nothing was deleted, and the request can be sent again. provider_unavailable. When the caller signed in could not
+            be checked; nothing was deleted.
           content:
             application/json:
               schema:
@@ -1290,6 +1632,11 @@ paths:
         nothing about currentVersion, which a client learns only from a 200
         (or from an unpinned read). Clients poll this at most every 30
         seconds while the comments panel is open. Authors are named by display name only, never email.
+        versions=all reads the threads of every version of the link
+        together, oldest first, each with its own version; the response's
+        version is then the current one, and its ETag is
+        "r<revision>-v<version>-all". A control plane from before
+        versions=all ignores it and answers the current version alone.
       parameters:
         - name: version
           in: query
@@ -1298,6 +1645,15 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: versions
+          in: query
+          required: false
+          description: >-
+            all for the threads of every version. Not with version: both
+            together, or any other value, is 400.
+          schema:
+            type: string
+            enum: [all]
         - name: If-None-Match
           in: header
           required: false
@@ -1307,13 +1663,15 @@ paths:
       responses:
         "200":
           description: >-
-            Every thread on the version read, with its comments, and the
-            link's currentVersion as of this response.
+            Every thread on the version read (or on every version, with
+            versions=all), with its comments, and the link's currentVersion
+            as of this response.
           headers:
             ETag:
               description: >-
                 "r<revision>-v<version>", quoted; version is the version
-                read, not necessarily the current one.
+                read, not necessarily the current one. With versions=all,
+                "r<revision>-v<version>-all", version the current one.
               schema:
                 type: string
           content:
@@ -2244,6 +2602,267 @@ paths:
                 $ref: "#/components/schemas/ProjectEnvironment"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectSecrets
+      tags: [Secrets]
+      description: >-
+        The project's secrets, without their values: no route ever returns a
+        secret's value. Every session of the project gets each one, except
+        sessions issue intake starts. A proxy secret arrives as a placeholder
+        (ao-secret://NAME), and the control plane adds its value only to
+        requests sent through the secret proxy to one of its hosts. A machine
+        secret's value is written into the session's machine when the session
+        starts, where the agent and anyone using the session can read it.
+        Answers 404 not_found while secrets are off on this control plane.
+      responses:
+        "200":
+          description: The project's secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createProjectSecret
+      tags: [Secrets]
+      description: >-
+        Add a secret to the project. Organization owners and admins only. The
+        value is sealed with the organization's content key and is never
+        returned. A name the project already has is refused with 409
+        conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSecretInput"
+      responses:
+        "201":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
+    put:
+      operationId: updateProjectSecret
+      tags: [Secrets]
+      description: >-
+        Change a project secret's rules, and its value when value is given
+        (rotation). Organization owners and admins only. A proxy secret's
+        change applies from the next request through the secret proxy. A
+        machine secret is written into a session's machine when the session
+        starts, so its change reaches only sessions started afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSecretInput"
+      responses:
+        "200":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change moves where the value goes
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteProjectSecret
+      tags: [Secrets]
+      description: >-
+        Remove a project secret. Organization owners and admins only. The
+        secret proxy refuses the next request that names it. A machine
+        secret's value stays on the machines of sessions started before.
+      responses:
+        "204":
+          description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}/uses:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SecretName"
+    get:
+      operationId: listProjectSecretUses
+      tags: [Secrets]
+      description: >-
+        The most recent requests sessions sent through the secret proxy with
+        this secret, refused ones included, newest first (at most 100). Never
+        the value, the path or the query. Organization owners and admins only.
+      responses:
+        "200":
+          description: The secret's recent uses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretUseList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listMySecrets
+      tags: [Secrets]
+      description: >-
+        The caller's personal secrets in the organization, without their
+        values. Sessions the caller starts in the organization get them as
+        they get the project's: a proxy secret as a placeholder
+        (ao-secret://NAME), a machine secret as its readable value written
+        into the session's machine at start. Answers 404 not_found while
+        secrets are off on this control plane.
+      responses:
+        "200":
+          description: The caller's secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createMySecret
+      tags: [Secrets]
+      description: >-
+        Add a personal secret. Service keys are refused. A name the caller
+        already has in the organization is refused with 409 conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSecretInput"
+      responses:
+        "201":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
+    put:
+      operationId: updateMySecret
+      tags: [Secrets]
+      description: >-
+        Change a personal secret's rules, and its value when value is given.
+        A proxy secret's change applies from the next request through the
+        secret proxy; a machine secret's reaches only sessions started
+        afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSecretInput"
+      responses:
+        "200":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change moves where the value goes
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteMySecret
+      tags: [Secrets]
+      description: >-
+        Remove a personal secret; the secret proxy refuses the next request
+        that names it. A machine secret's value stays on the machines of
+        sessions started before.
+      responses:
+        "204":
+          description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}/uses:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SecretName"
+    get:
+      operationId: listMySecretUses
+      tags: [Secrets]
+      description: The personal secret's most recent uses through the secret proxy, newest first (at most 100).
+      responses:
+        "200":
+          description: The secret's recent uses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretUseList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -2782,6 +3401,85 @@ paths:
                 $ref: "#/components/schemas/ProjectResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: setOrchestratorMode
+      tags: [Projects]
+      description: >-
+        Switch the project's orchestrator between Orchestrator V1 and V2, for
+        everyone in the project. Only the person who made the project
+        (createdByUserId) may, or an organization owner or admin when that is
+        not known (403 project_creator_required). Offered when the project has
+        an orchestratorMode. A running orchestrator is told with its next
+        message. Not offered for a standalone agent (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrchestratorModeInput"
+      responses:
+        "200":
+          description: The project in its new mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRoutines
+      tags: [Projects]
+      description: >-
+        What the project's Orchestrator V2 orchestrator does on a schedule,
+        oldest first. The orchestrator adds and removes them itself when asked.
+      responses:
+        "200":
+          description: The project's routines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: routineId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: pauseProjectRoutine
+      tags: [Projects]
+      description: >-
+        Pause or resume one routine. A resumed one skips the runs it missed and
+        runs at its next time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseProjectRoutineInput"
+      responses:
+        "200":
+          description: The project's routines after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -2809,10 +3507,9 @@ paths:
         Add one repository the organization's GitHub App grants. The first
         repository a project without one gains becomes its main repository
         (the project is laid out as a workspace from then on); later ones are
-        additional repositories. Every repository must be granted through the
-        same GitHub App installation as the main one (422
-        repository_installation_mismatch). Repositories decide what every
-        session checks out, so only the owner of a private orchestrator or an
+        additional repositories. A repository may be granted through any of
+        the GitHub App's installations, not only the main one's. Repositories
+        decide what every session checks out, so only the owner of a private orchestrator or an
         organization owner or admin may add one (403 admin_required). A
         repository already in the project is refused with 409
         repository_already_added; one past the limit with 422
@@ -3719,6 +4416,39 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: setSessionPausedAutoResume
+      tags: [Sessions]
+      description: >-
+        Turns on or off whether the work of a session the usage enforcer
+        paused for its plan's usage window or week (pausedReason window_limit
+        or weekly_limit, paused with a turn in flight) resumes on its own once the plan
+        admits it again. Off ("Stop auto-resume"), the session stays paused
+        until someone resumes it; on again, it resumes at the next pass. The
+        setting is the session's own: the organization's other paused
+        sessions keep theirs, and a new pause starts with it on. A viewer gets
+        403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that
+        way with work to resume (it was idle, it was resumed, or it is paused
+        for another reason).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionPausedAutoResumeInput"
+      responses:
+        "200":
+          description: The session's auto-resume.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPausedAutoResumeResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4036,6 +4766,16 @@ paths:
                         format: int64
                         description: The transcript and its sidecar folder.
                       subagents: { type: integer }
+                  artifacts:
+                    type: object
+                    description: >-
+                      The session's artifact files as AO Cloud last synced
+                      them, which move/export lists. Absent from an older
+                      control plane or one that keeps no artifacts.
+                    required: [files, bytes]
+                    properties:
+                      files: { type: integer }
+                      bytes: { type: integer, format: int64 }
         "409":
           description: >-
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
@@ -4073,6 +4813,16 @@ paths:
             An export already started (from a 202): wait on it and answer with
             its result instead of starting another.
           schema: { type: string, format: uuid }
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4155,6 +4905,17 @@ paths:
         it does: the move once done (a late answer is adopted, no second export
         runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT
         once it can no longer finish.
+      parameters:
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4284,6 +5045,127 @@ paths:
               description: >-
                 A gzipped tar of regular files at paths relative to the
                 folder, at most 32 MiB gzipped and 64 MiB unzipped.
+      responses:
+        "204":
+          description: Stored.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Chosen by the caller; createSession names it as artifactImportId.
+    put:
+      operationId: putSessionArtifactImport
+      tags: [Sessions]
+      description: >-
+        Declares the artifact files of a session moving here from another
+        machine, before createSession starts it, and answers with the ones
+        still to upload (putSessionArtifactImportFile). The list replaces an
+        earlier one under the same id. A file keeps its upload only while its
+        path, size and sha256 stay the same; one declared again with another
+        size or sha256 is missing until those bytes arrive. So repeating the
+        list is how to retry and to check that everything arrived. A file AO
+        Cloud cannot hold is left out and named in skipped; it never fails the
+        others. Another user's id is 409 conflict. An import is one move's:
+        use a new id for each move, and declare, upload and create from the
+        one place, because createSession takes the list as last declared
+        under the id.
+        A person keeps 5 unused imports at once (429 artifact_import_limit),
+        and an import no create uses is dropped after a day. Available when
+        /me offering.features lists session.artifactImport.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  maxItems: 10000
+                  description: More than 10000 is 413 artifact_import_too_many_files.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, size, sha256]
+                    properties:
+                      path:
+                        type: string
+                        description: Relative to the session's artifact folder, with / between folders.
+                      size: { type: integer, format: int64, minimum: 0 }
+                      sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                      modifiedAt: { type: string, format: date-time }
+                      registered:
+                        type: boolean
+                        description: The agent registered the file as a deliverable.
+      responses:
+        "200":
+          description: The import as it stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [missing, skipped, expiresAt]
+                properties:
+                  missing:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      The declared paths still to upload, in NFC (a path sent
+                      decomposed, as macOS stores it, is answered composed;
+                      either form uploads).
+                  skipped:
+                    type: array
+                    description: Files the session will not have.
+                    items:
+                      type: object
+                      required: [path, reason]
+                      properties:
+                        path: { type: string, description: As it was sent. }
+                        reason:
+                          type: string
+                          description: >-
+                            invalid_path (a name AO Cloud cannot store),
+                            path_too_long, excluded_folder (inside .git,
+                            node_modules or a nested .versions, which are not
+                            artifacts), duplicate_path, or too_large (over 5
+                            GiB). New reasons may be added.
+                  expiresAt: { type: string, format: date-time }
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: path
+        in: query
+        required: true
+        schema: { type: string }
+        description: A path the import declares.
+    put:
+      operationId: putSessionArtifactImportFile
+      tags: [Sessions]
+      description: >-
+        Uploads one declared file, streamed, with its Content-Length. It must
+        have the declared size (400 artifact_import_size_mismatch) and SHA-256
+        (422 checksum_mismatch). Uploading it again is safe. An upload may
+        take as long as its bytes keep arriving. 404
+        artifact_import_file_not_found means that the import does not declare
+        the path, expired, or was used; declare the files again.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
       responses:
         "204":
           description: Stored.
@@ -4914,6 +5796,113 @@ paths:
           description: The reviewer's running turn was asked to stop and its queued messages were dropped.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSubagents
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        The session's subagents, newest 200, oldest first. A subagent is another
+        agent working on one task in the session's own sandbox, started by the
+        session's agent, by another subagent or by a person. Its chat is a side
+        chat with the subagent's id: the side-chat routes read its events, send
+        it messages, answer its permission requests, stop its turn and end it.
+        Every participant who can read the session sees them.
+        With a service key those routes find subagents only, never a person's
+        own side chats.
+      responses:
+        "200":
+          description: The session's subagents.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagents]
+                properties:
+                  subagents:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSubagent
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Starts a subagent on the brief, in the session's sandbox. It reports to
+        nobody: read its result with getSubagent. Refused with 409
+        SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubagentCreateInput"
+      responses:
+        "201":
+          description: The subagent, working on its brief.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents/{subagentId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SubagentId"
+    get:
+      operationId: getSubagent
+      x-ao-key-level: read
+      tags: [Sessions]
+      responses:
+        "200":
+          description: The subagent, with its result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/subagents/{subagentId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SubagentId"
+    get:
+      operationId: findSubagent
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it.
+      responses:
+        "200":
+          description: The subagent, with its result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4946,8 +5935,9 @@ paths:
       operationId: createSideChat
       tags: [Sessions]
       description: >-
-        Opens a side chat. Nothing starts in the sandbox until its first
-        message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's
+        Opens a side chat on the model and reasoning effort the session is
+        using now; a later pick in either changes only that one. Nothing
+        starts in the sandbox until its first message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's
         sideChats.available is false, and with 409 SIDE_CHAT_LIMIT when the
         caller already has the most open side chats a session allows.
       parameters:
@@ -5003,6 +5993,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: closeSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Closes a side chat: its running message is stopped, its queued ones
@@ -5020,11 +6011,13 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     get:
       operationId: listSideChatEvents
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
-        One side chat's events after a sequence. They are session events,
-        but only this route serves them: the session's chat-events and event
-        stream never carry them.
+        One side chat's events after a sequence, as JSON or, with Accept
+        text/event-stream, as a replay after `after` followed by a live
+        stream. They are session events, but only this route serves them: the
+        session's chat-events and event stream never carry them.
       parameters:
         - $ref: "#/components/parameters/After"
         - $ref: "#/components/parameters/EventLimit"
@@ -5035,6 +6028,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SideChatEventPage"
+            text/event-stream:
+              schema:
+                type: string
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages:
@@ -5044,6 +6040,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: sendSideChatMessage
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Queues a message in a side chat. Files are uploaded to the session
@@ -5080,6 +6077,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: interruptSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -5099,6 +6097,7 @@ paths:
           format: uuid
     post:
       operationId: cancelSideChatTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -5118,6 +6117,7 @@ paths:
           format: uuid
     post:
       operationId: decideSideChatApproval
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat.
       requestBody:
@@ -5129,6 +6129,37 @@ paths:
       responses:
         "202":
           description: Approval decision accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveSideChatInput
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; side_chat.input_resolved follows on the subagent's events.
           content:
             application/json:
               schema:
@@ -5231,6 +6262,7 @@ paths:
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UserTimezone"
       requestBody:
         required: true
         content:
@@ -5945,6 +6977,28 @@ paths:
                 $ref: "#/components/schemas/ChatSkillsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interrupt:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: interruptSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Stop what the session is doing: its running turn and the subagents
+        working for it. A session with no turn running stops its subagents
+        alone. Allowed as cancelTurn is. 409 SESSION_NO_ACTIVE_TURN when
+        neither runs.
+      responses:
+        "202":
+          description: The stop was durably requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6113,7 +7167,7 @@ paths:
     put:
       operationId: sessionSetChatSettings
       tags: [Sessions]
-      description: Set the model, reasoning effort, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream.
+      description: Set the model, reasoning effort, Fast mode, mode and approval mode the session's turns run with. Only the session's owner may; everyone else gets 403 and sees the change on their live stream.
       requestBody:
         required: true
         content:
@@ -6178,7 +7232,7 @@ paths:
     get:
       operationId: listProjectMergeRequests
       tags: [Sessions]
-      description: A project's merge requests, pending first, then newest first. A member of the organization sees them all; someone the project was shared with sees their own.
+      description: A project's merge requests, pending first, then newest first. A private orchestrator's or standalone agent's are its owner's alone; anyone else gets 404, people it was shared with included (a share reaches it through the /shared routes, not this one). For a team project, a member of the organization sees them all and someone the project was shared with sees their own.
       responses:
         "200":
           description: The merge requests.
@@ -6255,6 +7309,155 @@ paths:
                 properties:
                   mergeRequest:
                     $ref: "#/components/schemas/MergeRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repository-requests:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRepositoryRequests
+      tags: [Projects]
+      description: >-
+        The project's repository requests, pending first, then newest first.
+        A session asks for a repository when it needs to change one that is
+        not among the project's repositories: GitHub writes outside the
+        project are refused, apart from opening issues and posting comments
+        as the person the session works for in repositories of the project's
+        GitHub owner (never from a session an automation started), so
+        pushing, opening a pull request, reviewing, labelling or editing
+        there needs the repository added to the project first. When the
+        server's repository-request setting is on, the control plane records
+        the request itself when it refuses such a write (there is no route to
+        create one), once per session and repository while it is pending,
+        and tells the agent it is waiting for a decision; with it off, no
+        new requests are recorded. A private orchestrator's or
+        standalone agent's requests are its owner's alone; anyone else gets
+        404, people it was shared with included (a share reaches it through
+        the /shared routes, not this one), as on every project route. For a
+        team project, a member of the organization sees every request and
+        someone the project was shared with sees the requests made on their
+        behalf.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, pending]
+            default: all
+        - name: sessionId
+          in: query
+          required: false
+          description: Only this session's requests.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The repository requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequests]
+                properties:
+                  repositoryRequests:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RepositoryRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: approveRepositoryRequest
+      tags: [Projects]
+      description: >-
+        Add the requested repository to the project, as addProjectRepository
+        does and with its rules: only the owner of a private orchestrator or
+        an organization owner or admin decides (403 admin_required), the
+        repository must be one the organization's GitHub App grants (404
+        until the App is installed on it), and a project already at its limit
+        of additional repositories is refused with 422 validation_error. A
+        project with no repository gains it as its main repository; otherwise
+        it becomes an additional repository, listed with the others in the
+        project's settings, and every new session checks it out. A session
+        that is already running is not changed: the session that asked may
+        push and open pull requests there at once, and its agent checks the
+        repository out beside the session's other repositories by running
+        `ao repo-request`. If that session is a running Chat session, its
+        agent is also sent a message with the decision; other sessions learn
+        it when the agent runs `ao repo-request`. Other running sessions keep
+        their checkouts. The decision and the change to the project are made
+        together: a request declined meanwhile adds nothing. A repository
+        added to the project another way since the request was made still
+        approves it. A request already decided is refused with 409
+        repository_request_decided. Pending requests of other sessions for
+        the same repository are approved with it.
+      responses:
+        "200":
+          description: The approved request, and the project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequest, project, repositories]
+                properties:
+                  repositoryRequest:
+                    $ref: "#/components/schemas/RepositoryRequest"
+                  project:
+                    $ref: "#/components/schemas/Project"
+                  repositories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProjectRepositoryEntry"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: declineRepositoryRequest
+      tags: [Projects]
+      description: >-
+        Decline a pending repository request. The session's agent works
+        without the repository: a running Chat session's agent is sent a
+        message with the decision, and any session's agent learns it when it
+        runs `ao repo-request`. A declined request stands for the rest of
+        that session: asking again, or another refused write to the
+        repository, returns the declined request rather than asking again.
+        Only this request is decided; other sessions' pending requests for
+        the same repository stay pending. The same people who may approve it
+        may decline it (403 admin_required otherwise). A request already
+        decided is refused with 409 repository_request_decided.
+      responses:
+        "200":
+          description: The declined request.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequest]
+                properties:
+                  repositoryRequest:
+                    $ref: "#/components/schemas/RepositoryRequest"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/session-participants:
@@ -6457,11 +7660,17 @@ paths:
       description: >-
         Steer a message whose turn is still queued into the session's running
         turn, instead of leaving it to run as a turn of its own. The text
-        steered is the queued message's own; a steer carries text alone, so a
-        message with files (or with no text) is refused and runs as its own
-        turn. Allowed for whoever may stop the
+        steered is the queued message's own. Its files are placed in the
+        agent's workspace and named to it when offering.features lists
+        queued-steer-attachments; without that, or for a session whose
+        connected worker predates it, a message with files is refused and
+        runs as its own turn with them. Allowed for whoever may stop the
         queued turn (see deleteQueuedMessage) and, like a steer, only with the
-        composer lease. Answers chat.turn_steer_requested naming the queued
+        composer lease. Sending a message hands the lease to the next person in
+        line, so its sender may present the epoch the message was sent with
+        while that person has not sent yet; a control plane from before this
+        refuses it with COMPOSER_LOCKED or COMPOSER_LEASE_LOST, and the message
+        stays queued. Answers chat.turn_steer_requested naming the queued
         turn (payload.queuedTurnId). The message leaves the queue only once
         the agent takes the guidance: chat.turn_steered with its queuedTurnId,
         then chat.turn_interrupted of reason steered for the queued turn. When
@@ -6485,7 +7694,7 @@ paths:
                   type: integer
                   format: int64
                   minimum: 0
-                  description: The composer lease grant the caller holds; 0 or absent for none.
+                  description: The composer lease grant the caller holds, or the one they sent the queued message with; 0 or absent for none.
       responses:
         "202":
           description: The steer was asked of the agent; its outcome follows as an event.
@@ -6508,8 +7717,9 @@ paths:
             TURN_NOT_QUEUED: the agent started on the message, or it ended.
             TURN_NOT_STEERABLE: no running turn can take guidance (nothing is
             running, or its agent cannot steer); the message stays queued.
-            STEER_CONTENT_UNSUPPORTED: the message has files or no text,
-            which a steer cannot carry; it stays queued. STEER_IN_PROGRESS: a
+            STEER_CONTENT_UNSUPPORTED: the message has files the session's
+            worker cannot bring into a running turn; it stays queued and runs
+            next with them. STEER_IN_PROGRESS: a
             steer of this message is already in flight.
             COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the
             composer.
@@ -6791,6 +8001,42 @@ paths:
                 $ref: "#/components/schemas/WorkerOKResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveChatInput
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Answer a question the agent asked (chat.input_requested): Claude's
+        AskUserQuestion or another ACP elicitation, or Codex's
+        request_user_input. accept carries the answers as content, keyed by
+        the requested schema's properties; decline and cancel carry none.
+        Allowed for the same people who may stop its turn (see cancelTurn).
+        409 once it is answered differently or its turn has ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; chat.input_resolved follows on the session's events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6903,6 +8149,10 @@ paths:
               properties:
                 kind:
                   $ref: "#/components/schemas/TerminalKind"
+                terminalId:
+                  type: string
+                  format: uuid
+                  description: Reviewer terminal ID for agent tickets or pending pane.split request ID for workspace tickets.
       responses:
         "201":
           description: Short-lived, single-use terminal access ticket.
@@ -6944,6 +8194,12 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/TerminalKind"
+        - name: terminalId
+          in: query
+          description: Must match the terminalId supplied when minting the ticket.
+          schema:
+            type: string
+            format: uuid
       responses:
         "101":
           description: WebSocket protocol upgrade accepted.
@@ -8227,7 +9483,8 @@ paths:
         - workerAuth: []
       description: |
         Records uploaded versions and deletions for the worker's own session
-        in one transaction and appends an artifact.changed event. Each
+        in one transaction and appends an artifact.changed event, marked
+        agent: true with the paths new to the session as added. Each
         version must exist with the given size and SHA-256
         (artifact_version_missing or artifact_version_mismatch otherwise).
         Requires `worker:connect`.
@@ -8263,8 +9520,9 @@ paths:
         registered. A path with no committed file registers nothing and is
         absent from the result, so the caller asks again once the worker's sync
         has committed it. Registering a file again changes nothing; a newly
-        registered file appends an artifact.changed event and moves its
-        updatedAt. Requires `worker:connect`.
+        registered file appends an artifact.changed event (agent: true, the
+        newly registered paths as added) and moves its updatedAt. Requires
+        `worker:connect`.
       requestBody:
         required: true
         content:
@@ -9776,9 +11034,13 @@ paths:
       operationId: setRemoteHostCloudSessions
       tags: [Remote Hosts]
       description: |
-        Turns on or off whether the account's own Cloud sessions may start
-        work on this machine with `ao spawn --host`. Off until turned on. Only
-        the account that lists the machine changes it; service keys cannot.
+        Sets what the account's own Cloud sessions may do on this machine
+        (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+        them start sessions that the machine keeps in a sandbox. `full` lets
+        them start normal sessions, with no sandbox. Send exactly one of
+        `level` and the older `on`, where true means `start` and false means
+        `off`. Only the account that lists the machine changes it; service
+        keys cannot.
       requestBody:
         required: true
         content:
@@ -9786,10 +11048,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: ["on"]
               properties:
+                level:
+                  $ref: "#/components/schemas/RemoteHostCloudAccess"
                 "on":
                   type: boolean
+                  description: The older switch; send `level` instead.
       responses:
         "204":
           description: Saved.
@@ -9798,6 +11062,9 @@ paths:
         "404":
           description: "`not_found`: the account does not list this machine."
           $ref: "#/components/responses/Error"
+        "422":
+          description: "`validation_error`: the body has neither or both of `level` and `on`, or an unknown level."
+          $ref: "#/components/responses/ValidationError"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
@@ -10100,6 +11367,13 @@ components:
       schema:
         type: string
         format: uuid
+    SubagentId:
+      name: subagentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ReviewRunId:
       name: reviewRunId
       in: path
@@ -10138,6 +11412,26 @@ components:
       schema:
         type: string
         format: uuid
+    SecretRevision:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        The secret's updatedAt as it was loaded, exactly as the API returned
+        it. A change or removal applies only while the secret is still that
+        revision, so an older dialog cannot undo a newer change or remove a
+        secret added again under the same name.
+      schema:
+        type: string
+        minLength: 1
+    SecretName:
+      name: secretName
+      in: path
+      required: true
+      description: The secret's name.
+      schema:
+        type: string
+        pattern: "^[A-Z_][A-Z0-9_]{0,127}$"
     ProjectId:
       name: projectId
       in: path
@@ -10280,6 +11574,19 @@ components:
         items:
           type: string
           maxLength: 64
+    UserTimezone:
+      name: X-AO-Timezone
+      in: header
+      required: false
+      description: >-
+        The sender's time zone, such as Asia/Kolkata, from their computer. On a
+        message to an orchestrator the control plane keeps it for the person,
+        and a routine the orchestrator adds for them runs in it unless it names
+        another zone. A missing or unknown zone is ignored; a control plane that
+        predates it ignores the header.
+      schema:
+        type: string
+        maxLength: 64
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -10445,6 +11752,36 @@ components:
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
         handoffNote: { type: string }
+        artifacts:
+          type: object
+          description: >-
+            The session's artifact files, which are not on the branch, when
+            the request asked with copyArtifacts=true. The caller downloads
+            them (createSessionArtifactAccess) before it deletes the session,
+            and checks each against its size and sha256 (a file's ETag is its
+            SHA-256). One that differs changed after the export, for example
+            by an edit saved in the app: it did not arrive, and the caller
+            keeps the session. Absent without copyArtifacts, from an older
+            control plane, or from one that keeps no artifacts.
+          required: [complete, files]
+          properties:
+            complete:
+              type: boolean
+              description: >-
+                The files are the ones the session had on disk. False when the
+                last changes could not be confirmed as synced, or the worker
+                is too old to say: some may be missing or out of date.
+            files:
+              type: array
+              items:
+                type: object
+                required: [path, size, sha256, modifiedAt, registered]
+                properties:
+                  path: { type: string }
+                  size: { type: integer, format: int64 }
+                  sha256: { type: string }
+                  modifiedAt: { type: string, format: date-time }
+                  registered: { type: boolean }
         transcript:
           type: object
           description: >-
@@ -10500,7 +11837,16 @@ components:
           format: date-time
         cloudSessions:
           type: boolean
-          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
+          description: Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present.
+        cloudAccess:
+          $ref: "#/components/schemas/RemoteHostCloudAccess"
+    RemoteHostCloudAccess:
+      type: string
+      enum: ["off", start, full]
+      description: >-
+        What the account's own Cloud sessions may do on a machine
+        (`ao spawn --host`): `off` nothing, `start` start sessions that the
+        machine keeps in a sandbox, `full` start normal sessions.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -11054,6 +12400,15 @@ components:
             properties:
               metadata:
                 $ref: "#/components/schemas/AsideReplyNotificationMetadata"
+        - if:
+            required: [type]
+            properties:
+              type:
+                const: repository_requested
+          then:
+            properties:
+              metadata:
+                $ref: "#/components/schemas/RepositoryRequestNotificationMetadata"
       properties:
         id:
           type: string
@@ -11082,7 +12437,9 @@ components:
             or steer, or in a reply in an aside; its metadata is a
             MentionNotificationMetadata. `aside_reply`: someone replied in an
             aside the recipient is in; its metadata is an
-            AsideReplyNotificationMetadata. An automation run
+            AsideReplyNotificationMetadata. `orchestrator_message`: the
+            orchestrator of a project in Orchestrator V2 told the user something
+            they asked to be notified of, titled with the orchestrator's name. An automation run
             that finished is automation_run_completed, one that failed or
             timed out automation_run_failed, and a skipped occurrence
             automation_run_skipped; each goes to the automation's subscribers,
@@ -11094,6 +12451,10 @@ components:
             session or, for a run that got none, the session of the
             automation's latest run that had one (no notification when no run
             had one).
+            `repository_requested`: a session asked for a repository outside
+            its project (RepositoryRequest); it goes to the people who may
+            approve it, and is resolved once the request is decided. Its
+            metadata is a RepositoryRequestNotificationMetadata.
         title:
           type: string
         body:
@@ -11114,13 +12475,15 @@ components:
           description: >-
             Detail by type: a `mentioned` row's is a
             MentionNotificationMetadata, an `aside_reply` row's an
-            AsideReplyNotificationMetadata. An automation run's notification
+            AsideReplyNotificationMetadata, a `repository_requested` row's a
+            RepositoryRequestNotificationMetadata. An automation run's notification
             carries automationId, runId, status (AutomationRunStatus) and
             errorCode (AutomationRun.errorCode, empty when it completed);
             other kinds carry their own keys.
           anyOf:
             - $ref: "#/components/schemas/MentionNotificationMetadata"
             - $ref: "#/components/schemas/AsideReplyNotificationMetadata"
+            - $ref: "#/components/schemas/RepositoryRequestNotificationMetadata"
             - type: object
               additionalProperties: true
         resolvedAt:
@@ -11197,6 +12560,23 @@ components:
             $ref: "#/components/schemas/CloudNotificationEvent"
         hasMore:
           type: boolean
+    RepositoryRequestNotificationMetadata:
+      type: object
+      additionalProperties: true
+      required: [repositoryRequestId, repository, action]
+      description: >-
+        The metadata of a `repository_requested` notification. title is
+        "{session} asks for {owner/name}"; body says what it was doing
+        (RepositoryRequest.action).
+      properties:
+        repositoryRequestId:
+          type: string
+          format: uuid
+        repository:
+          type: string
+          description: owner/name.
+        action:
+          type: string
     MentionNotificationMetadata:
       type: object
       additionalProperties: true
@@ -11364,6 +12744,18 @@ components:
         asideReplies:
           type: boolean
           description: New replies to comments I'm in (aside_reply). On by default.
+        orchestratorNeedsYou:
+          type: boolean
+          description: >-
+            An orchestrator in Orchestrator V2 needs the person
+            (orchestrator_message). On by default; off sends no notification.
+            Absent from a control plane that does not know it.
+        orchestratorRoutines:
+          type: boolean
+          description: >-
+            What an orchestrator's routine told the person
+            (orchestrator_message). Off by default; off sends no notification.
+            Absent from a control plane that does not know it.
     NotificationPreferencesInput:
       type: object
       additionalProperties: false
@@ -11375,6 +12767,10 @@ components:
         teamMentions:
           type: boolean
         asideReplies:
+          type: boolean
+        orchestratorNeedsYou:
+          type: boolean
+        orchestratorRoutines:
           type: boolean
     AuthProvider:
       type: string
@@ -11397,6 +12793,12 @@ components:
           type: string
         authProvider:
           $ref: "#/components/schemas/AuthProvider"
+        avatarUrl:
+          type: string
+          format: uri
+          description: >-
+            The caller's profile picture (Profile.avatarUrl); absent when there
+            is none, and from a control plane without profiles.
     OrganizationMembership:
       type: object
       additionalProperties: false
@@ -11473,6 +12875,171 @@ components:
             - type: string
               format: date-time
             - type: "null"
+        enforced:
+          type: boolean
+          description: >-
+            False while this deployment only records what retention would
+            remove and removes nothing yet; content is then kept past the
+            period. Absent from control planes that do not say, which
+            enforce it.
+    Profile:
+      type: object
+      additionalProperties: false
+      description: The caller's profile.
+      required: [id, email, displayName, providerDisplayName, displayNameCustom, avatarUrl, avatarSource, avatarUpload]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          description: The email the caller signs in with. Read-only; it changes at the sign-in provider.
+        displayName:
+          type: string
+          description: The name shown for the caller.
+        providerDisplayName:
+          type: string
+          description: The sign-in provider's name for the caller, which displayName follows until they choose one.
+        displayNameCustom:
+          type: boolean
+          description: True once the caller chose their own display name.
+        avatarUrl:
+          description: >-
+            The picture shown for the caller, an absolute URL: their uploaded
+            picture (getProfileAvatar), or the sign-in provider's; null when
+            they removed their picture or have none.
+          oneOf:
+            - type: string
+              format: uri
+            - type: "null"
+        avatarSource:
+          type: string
+          enum: [uploaded, provider, none]
+          description: Where avatarUrl comes from; none when it is null.
+        avatarUpload:
+          $ref: "#/components/schemas/ProfileAvatarUpload"
+    ProfileAvatarUpload:
+      type: object
+      additionalProperties: false
+      description: What putProfileAvatar takes.
+      required: [enabled, maxBytes, maxDimension, contentTypes]
+      properties:
+        enabled:
+          type: boolean
+          description: False when the deployment stores no pictures or has no avatar origin configured (putProfileAvatar answers 501).
+        maxBytes:
+          type: integer
+          minimum: 1
+        maxDimension:
+          type: integer
+          minimum: 1
+          description: The largest width and height, in pixels.
+        contentTypes:
+          type: array
+          items:
+            type: string
+            enum: [image/png, image/jpeg, image/webp]
+    UpdateProfileInput:
+      type: object
+      additionalProperties: false
+      required: [displayName]
+      properties:
+        displayName:
+          description: The new display name, or null for the sign-in provider's.
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+            - type: "null"
+    AccountDeletionOrganization:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, kind, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        kind:
+          type: string
+          enum: [personal, team, enterprise]
+        role:
+          $ref: "#/components/schemas/OrganizationRole"
+        subscriptionCanceled:
+          type: boolean
+          description: Only in organizationsDeleted; true when the deletion cancels the organization's paid subscription (at Stripe, once the deletion is done).
+        otherMembers:
+          type: integer
+          minimum: 0
+          description: Only in blockers; how many other people belong to the organization.
+    AccountDeletionPreview:
+      type: object
+      additionalProperties: false
+      description: What deleting the caller's account would do.
+      required: [confirmation, organizationsDeleted, organizationsLeft, blockers, sessions, personalSkills]
+      properties:
+        confirmation:
+          type: string
+          description: What deleteAccount's confirmation must be, the account's email.
+        organizationsDeleted:
+          type: array
+          description: Organizations only the caller belongs to, deleted with the account.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        organizationsLeft:
+          type: array
+          description: Organizations the caller leaves; each keeps its projects and sessions.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        blockers:
+          type: array
+          description: >-
+            Organizations the caller is the only owner of while other people
+            belong to them; while any is listed, deleteAccount answers 409.
+          items:
+            $ref: "#/components/schemas/AccountDeletionOrganization"
+        sessions:
+          type: integer
+          minimum: 0
+          description: The caller's sessions whose content is deleted.
+        personalSkills:
+          type: integer
+          minimum: 0
+          description: The caller's personal skills, deleted.
+        reauthenticationRequired:
+          type: boolean
+          description: >-
+            True until the caller has signed in, entering their credentials,
+            within the last 10 minutes, which deleteAccount requires (403
+            reauthentication_required). Absent from control planes that do
+            not require it.
+    DeleteAccountInput:
+      type: object
+      additionalProperties: false
+      required: [confirmation]
+      properties:
+        confirmation:
+          type: string
+          description: The account's email, as getAccountDeletion's confirmation gives it.
+    AccountDeletion:
+      type: object
+      additionalProperties: false
+      description: A deleted account.
+      required: [status, deletedAt]
+      properties:
+        status:
+          type: string
+          enum: [deleted, finishing]
+          description: >-
+            deleted when everything is gone; finishing while the session
+            content, stored files or sign-in provider account are still being
+            deleted in the background. Either way the account is gone and
+            signs in no more.
+        deletedAt:
+          type: string
+          format: date-time
     PutDataRetentionInput:
       type: object
       additionalProperties: false
@@ -11929,7 +13496,8 @@ components:
             edited (editQueuedMessage), queued-delete when a queued message can
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
-            turn (steerQueuedMessage), turn-retry when a failed turn can be
+            turn (steerQueuedMessage), queued-steer-attachments when such a
+            steer brings the message's files, turn-retry when a failed turn can be
             sent again (retryTurn), message-rerun when an answered message
             can be edited and run again on a new conversation branch and the
             branches switched (rerunEditedMessage, getChatBranches,
@@ -11937,12 +13505,14 @@ components:
             reclaimed (compactChat), automations when cloud automations can
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
-            API keys (createServiceKey), orchestrator-on-coder when a project
+            API keys (createServiceKey), secrets when projects and people keep write-only
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
-            (customCoder), session.branch and session.transcriptImport for
-            sessions moving here from another machine, session.nameFromPrompt
+            (customCoder), session.branch, session.transcriptImport and
+            session.artifactImport for sessions moving here from another
+            machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
@@ -11976,9 +13546,21 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. session-fork when sessions can be forked
+            credits. pull-request-actions when the control plane reads a
+            session's pull request details and writes comments, thread
+            resolves, state changes and a chosen merge method as the person;
+            without it a client reads no details, offers none of those writes
+            and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. Empty when none apply.
+            no Fork. orchestrator.objectives when createOrchestrator takes
+            objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
+            prWatch, prWatchLimit and morningBrief; without it a client sends
+            none of them.
+            cloud-desktop when the control plane serves Cloud
+            Desktop, each session's isolated virtual Linux desktop (its
+            desktop routes are outside this contract); without it those
+            routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
+            Desktop tab and doesn't poll the desktop. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -12946,6 +14528,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -12982,9 +14572,13 @@ components:
         (repositoryUrl). Every session clones each into its own folder beside
         the main checkout, named after the repository, and checks it out on
         the session branch, on every sandbox provider. Each must be a
-        github.com repository granted to the organization's GitHub App through
-        the same installation as the main one; none may repeat the main
-        repository or share a folder name with another. Replaces the legacy
+        github.com repository granted to the organization's GitHub App, through
+        any of its installations (it need not be the main one's, and may belong
+        to another GitHub account or organization); none may repeat the main
+        repository or share a folder name with another. Git fetch and push,
+        pull request creation and claiming, and pull request status work for a
+        repository from another installation; gh in AO Cloud sessions reaches
+        only the main repository's installation for now. Replaces the legacy
         coder.extraRepos, which is still read when repos is absent. A
         repository whose name starts with a dot is refused. Only organization
         owners and admins may set it.
@@ -13399,6 +14993,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -13447,6 +15049,32 @@ components:
       description: >-
         Workers request AO's review of their own pull request once it is pushed
         and ready, instead of waiting to be asked. Defaults to off.
+    ProjectOrchestratorPaused:
+      type: boolean
+      description: >-
+        Orchestrator V2: the orchestrator is paused, so only the user's own
+        messages start it. Defaults to false.
+    ProjectOrchestratorDigest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+          description: Show a summary in the chat of what happened while the user was away. Defaults to false.
+      description: "Orchestrator V2: the \"While you were away\" summary."
+    ProjectDoneReports:
+      type: string
+      enum: [wake, log]
+      description: >-
+        Orchestrator V2: whether a worker's done report starts the orchestrator
+        (wake, the default) or waits for the next thing that does (log).
+    ProjectSilentWorkers:
+      type: string
+      enum: [log, wake, "off"]
+      description: >-
+        Orchestrator V2: what happens when a worker stops without reporting.
+        log, the default, tells the orchestrator with the next thing that
+        starts it; wake starts it; off does nothing.
     ProjectCoAuthorCommits:
       type: boolean
       description: >-
@@ -13563,6 +15191,217 @@ components:
           maxItems: 20000
           items:
             $ref: "#/components/schemas/BrowserSigninCookie"
+    SecretMode:
+      type: string
+      enum: [proxy, machine]
+      description: >-
+        proxy: the sandbox gets only the placeholder, and the control plane
+        adds the value to requests sent through the secret proxy to one of the
+        secret's hosts. machine: for values that cannot be proxied (a database
+        password, an SSH key), the value is written into the session's machine
+        at start, as an environment variable or a file; the coding agent and
+        everyone using the session can read it, and AO hides it only from the
+        chat, transcripts and terminal output it records.
+    SecretInjection:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        Where a proxy secret's value goes in each request. header: the header
+        named by header, set to template with {value} replaced (for example
+        Authorization and "Bearer {value}"). query: the query parameter named
+        by param. basic: HTTP basic authentication with username and the value
+        as the password.
+      properties:
+        kind:
+          type: string
+          enum: [header, query, basic]
+        header:
+          type: string
+          maxLength: 128
+        template:
+          type: string
+          maxLength: 256
+          description: Must contain {value} exactly once. Defaults to {value}.
+        param:
+          type: string
+          maxLength: 128
+        username:
+          type: string
+          maxLength: 256
+    Secret:
+      type: object
+      additionalProperties: false
+      required: [name, scope, mode, hosts, methods, rateLimitPerMinute, placeholder, updatedAt, valueUpdatedAt]
+      properties:
+        name:
+          type: string
+        scope:
+          type: string
+          enum: [project, personal]
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          items:
+            type: string
+          description: >-
+            The hosts the secret proxy may send it to; *.example.com matches
+            subdomains only. A wildcard is refused where others can own hosts,
+            by the public suffix list's ICANN and private sections: on a
+            suffix (*.co.uk, *.vercel.app), above one (*.amazonaws.com,
+            *.run.app) or under a private one (*.storage.googleapis.com).
+        methods:
+          type: array
+          items:
+            type: string
+          description: The HTTP methods the secret proxy allows; empty is any.
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+          description: A machine secret written as a file (~/.ao-secrets/NAME) instead of an environment variable.
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+        placeholder:
+          type: string
+          description: What the sandbox holds instead of the value, ao-secret://NAME.
+        hint:
+          type: string
+          description: >-
+            The value's last four characters, only for a value of 16 or more
+            and only to a caller who may change the secret; never more.
+        updatedAt:
+          type: string
+          format: date-time
+        valueUpdatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          type: string
+          description: The display name of who last changed it, when known.
+    SecretList:
+      type: object
+      additionalProperties: false
+      required: [secrets, editable]
+      properties:
+        secrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Secret"
+        editable:
+          type: boolean
+          description: Whether the caller may add, change and remove these secrets.
+    CreateSecretInput:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Z_][A-Z0-9_]{0,127}$"
+          description: An environment variable name; AO_* and the names project environment variables reserve are refused.
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+          writeOnly: true
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 253
+          description: Required (at least one) for a proxy secret.
+        methods:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+    UpdateSecretInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        The secret's whole rules, as CreateSecretInput's; value to rotate it.
+        A change of where the value goes (its mode, hosts or injection, in
+        either direction) needs the value again: without it the answer is
+        422 SECRET_VALUE_REQUIRED. A proxy secret sent in a header refuses a
+        value with a line break or another control character.
+      properties:
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+          writeOnly: true
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 253
+        methods:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+    SecretUse:
+      type: object
+      additionalProperties: false
+      required: [at, sessionId, host, method, outcome]
+      properties:
+        at:
+          type: string
+          format: date-time
+        sessionId:
+          type: string
+        userId:
+          type: string
+          description: The session's creator.
+        host:
+          type: string
+        method:
+          type: string
+        outcome:
+          type: string
+          description: >-
+            sent (the request went to the host; status is its answer) or the
+            refusal: host_not_allowed, method_not_allowed, rate_limited,
+            unreachable.
+        status:
+          type: integer
+    SecretUseList:
+      type: object
+      additionalProperties: false
+      required: [uses]
+      properties:
+        uses:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecretUse"
     ProjectEnvironment:
       type: object
       additionalProperties: false
@@ -14264,6 +16103,17 @@ components:
           type: string
         objective:
           type: string
+        objectiveRules:
+          type: string
+          description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        prWatch:
+          type: boolean
+          description: Whether the orchestrator has the PR watch tool.
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many different PRs it may watch at once. Absent means the default, 5.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -14280,7 +16130,9 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB;
+        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
+        objectiveRules, prWatch and prWatchLimit.
       properties:
         name:
           type: string
@@ -14293,6 +16145,18 @@ components:
         objective:
           type: string
           maxLength: 16384
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
+        objectiveRules:
+          type: string
+          maxLength: 8192
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -14302,13 +16166,19 @@ components:
       description: >-
         name, color and objective are trimmed, then held to OrchestratorIdentity's
         limits (name must not be empty); a value that breaks them is refused
-        with 422 validation_error.
+        with 422 validation_error. objectiveTemplate, sent only with an
+        objective and only to a control plane whose offering lists
+        orchestrator.objectives, names the ready objective it was made from:
+        the orchestrator starts with that template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template is ignored.
       properties:
         name:
           type: string
         color:
           type: string
         objective:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           $ref: "#/components/schemas/OrchestratorId"
@@ -14332,6 +16202,83 @@ components:
                       coder:
                         required: [extraRepos]
                     required: [coder]
+    OrchestratorMode:
+      type: string
+      enum: [v1, v2]
+      description: Which orchestrator a project runs, the same for everyone in it.
+    ProjectRoutine:
+      type: object
+      required: [id, name, instruction, schedule, scheduleText, timezone, paused, nextRunAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        instruction:
+          type: string
+          description: What the orchestrator does at each run.
+        schedule:
+          type: string
+          description: A 5-field cron expression, in timezone.
+        scheduleText:
+          type: string
+          description: The schedule in words, such as "Weekdays at 9:00 am", or the expression itself.
+        timezone:
+          type: string
+          description: An IANA time zone name.
+        paused:
+          type: boolean
+        nextRunAt:
+          type: string
+          format: date-time
+          description: When it runs next; past while a due run waits for the orchestrator to be free.
+        lastRunAt:
+          type: string
+          format: date-time
+        lastResult:
+          type: string
+          enum: [woke, skipped_unchanged, held_paused, failed]
+          description: >-
+            What the last due run did: it ran (woke), was skipped because
+            nothing in the project changed, waits while the orchestrator is
+            paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control
+            plane.
+        objectiveManaged:
+          type: boolean
+          description: >-
+            Set up by the control plane for the orchestrator's objective, such
+            as its morning brief, rather than asked for by the user. A client
+            lists only the others. Absent means false.
+        runAs:
+          type: string
+          enum: [worker, orchestrator]
+          description: >-
+            worker runs it in a hidden worker that reports back to the
+            orchestrator; orchestrator runs it in the orchestrator's own
+            conversation. Absent means orchestrator.
+    ProjectRoutineList:
+      type: object
+      required: [routines]
+      properties:
+        routines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRoutine"
+    PauseProjectRoutineInput:
+      type: object
+      additionalProperties: false
+      required: [paused]
+      properties:
+        paused:
+          type: boolean
+    SetOrchestratorModeInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          $ref: "#/components/schemas/OrchestratorMode"
     SetOrchestratorIdentityInput:
       type: object
       additionalProperties: false
@@ -14339,6 +16286,13 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
+        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        a control plane whose offering lists orchestrator.objectives. They
+        need an objective: objectiveRules that are not empty, prWatch true,
+        a prWatchLimit or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. prWatchLimit is
+        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        daily 9 am brief and false removes it.
       properties:
         name:
           type: [string, "null"]
@@ -14346,6 +16300,16 @@ components:
           type: [string, "null"]
         objective:
           type: [string, "null"]
+        objectiveRules:
+          type: [string, "null"]
+        prWatch:
+          type: [boolean, "null"]
+        prWatchLimit:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 50
+        morningBrief:
+          type: [boolean, "null"]
         setUp:
           type: [boolean, "null"]
     ProjectRepositoryEntry:
@@ -14470,6 +16434,21 @@ components:
             owner's own, listed and worked in only by them. Absent otherwise.
         identity:
           $ref: "#/components/schemas/OrchestratorIdentityView"
+        orchestratorMode:
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorMode"
+          description: >-
+            The mode the project's orchestrator runs: the one its creator
+            chose, else v2 for a private orchestrator and v1 for any other
+            project. Absent for a standalone agent and from older servers.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: >-
+            Who made the project: the person who may switch its
+            orchestratorMode. Absent when that is not known, for someone the
+            project is shared with from outside its organization, and from
+            older servers.
         canEditSandbox:
           type: boolean
           description: >-
@@ -15639,8 +17618,31 @@ components:
           const: workspace.startup
         payload:
           $ref: "#/components/schemas/WorkerWorkspaceStartupPayload"
+    PaneSplitPayload:
+      type: object
+      additionalProperties: false
+      required: [requestId, side]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: One-time workspace terminal request, valid for 30 seconds in the requesting sandbox.
+        side:
+          type: string
+          enum: [left, right, top, bottom]
+    WorkerPaneSplitInput:
+      type: object
+      additionalProperties: false
+      required: [type, payload]
+      properties:
+        type:
+          type: string
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
     WorkerEventInput:
       oneOf:
+        - $ref: "#/components/schemas/WorkerPaneSplitInput"
         - $ref: "#/components/schemas/WorkerActivityEventInput"
         - $ref: "#/components/schemas/WorkerReadyEventInput"
         - $ref: "#/components/schemas/WorkerOutputEventInput"
@@ -15656,6 +17658,7 @@ components:
           workspace.setup: "#/components/schemas/WorkerSetupEventInput"
           workspace.startup: "#/components/schemas/WorkerWorkspaceStartupEventInput"
           workspace.script.step: "#/components/schemas/WorkerScriptStepEventInput"
+          pane.split: "#/components/schemas/WorkerPaneSplitInput"
     WorkerOKResponse:
       type: object
       additionalProperties: false
@@ -15784,7 +17787,8 @@ components:
             project for this project's repository. Refused with 403
             HOST_REFUSED, naming the rule, unless the session was started by
             its creator (not by an automation, a bot or a service key) in a
-            project shared with no one else, the machine's cloudSessions is on,
+            project shared with no one else, the machine's cloudAccess is `start`
+            or `full`,
             every service key that has messaged the session can itself start
             sessions on the machine, and the machine has exactly one project
             for the repository; 503
@@ -15822,7 +17826,8 @@ components:
             orchestrator's harness and the orchestrator runs on that
             harness's own login; the orchestrator's creator's custom default
             for the worker's harness (setCustomModelHarnessDefault); the
-            harness default.
+            harness default. With agentAccountId the chain skips the
+            orchestrator's connection and the custom default.
         modelConnectionId:
           type: string
           format: uuid
@@ -15841,6 +17846,49 @@ components:
           description: >-
             Reasoning effort the worker's opening prompt runs with. Optional;
             empty uses the model's default.
+        interfaceMode:
+          $ref: "#/components/schemas/SessionInterfaceMode"
+          description: >-
+            Interface the worker starts in (ao spawn --interface). Optional:
+            omitted, the worker follows its owner's current default session
+            interface. A harness not listed in chatHarnesses starts in tui
+            either way, without an error. A value other than tui or chat is
+            refused with 422 validation_error. No capability advertises this
+            field to a worker: a control plane that predates it rejects the
+            whole create with 400 invalid_request, so a client sends it only
+            when its caller asked for an interface, and reports that error
+            rather than retrying without the field.
+        agentAccountId:
+          type: string
+          format: uuid
+          description: >-
+            One of the orchestrator's creator's accounts that the worker's
+            harness runs on (ao spawn --account); omitted, the creator's
+            default account for the harness. Naming an account picks the
+            harness's own login: the worker inherits neither the
+            orchestrator's custom model connection nor the creator's custom
+            default for the harness (setCustomModelHarnessDefault). Sent
+            with modelConnectionId it is refused with 400 invalid_request,
+            as on a session create. An account that is not the creator's, is
+            another harness's or is not signed in is refused with 422
+            AGENT_ACCOUNT_UNUSABLE; a
+            value that is not a UUID, or a control plane without agent
+            accounts, is refused with 400 invalid_request. No capability
+            advertises this field to a worker (CurrentAccount.agentAccounts
+            is read under user auth): a control plane that predates it
+            rejects the whole create with 400 invalid_request, so a client
+            sends it only when its caller named an account.
+        review:
+          type: boolean
+          description: >-
+            true starts the worker to review a pull request rather than work
+            on it (ao spawn --review): automatic CI and review-comment fixing
+            and AO's automatic review start off, and the worker never takes a
+            pull request from a live session that owns it. Omitted or false
+            keeps the project's defaults. No capability advertises this field
+            to a worker: a control plane that predates it rejects the whole
+            create with 400 invalid_request, so a client sends it only when
+            true.
     ChatMessageInput:
       type: object
       additionalProperties: false
@@ -15863,6 +17911,15 @@ components:
         reasoningEffort:
           type: string
           enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+        fastMode:
+          type: boolean
+          description: >-
+            Run the turn on the model's faster tier (Claude Code's Fast mode).
+            Send it only for a model whose ChatModel.supportsFast is true; a
+            control plane that predates it refuses the field. Omitted or false,
+            the owner's turn runs at standard speed. Like the model, everyone
+            else's turn runs with the owner's choice (SessionChatSettings),
+            whatever they send.
         mode:
           $ref: "#/components/schemas/SessionMode"
         approvalMode:
@@ -15946,6 +18003,33 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChatInputResolveInput:
+      description: >-
+        The answer to a chat.input_requested event, whose payload carries
+        requestId, turnId, mode (form or url), message, and for a form the
+        requested JSON schema (schema), for a url the url to open. Only accept
+        carries content (a form's answers; URL consent sends none). Its
+        chat.input_resolved event carries requestId, turnId, action and the
+        accepted content.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              const: accept
+            content:
+              type: object
+              description: The answers by the schema's property names.
+              additionalProperties: true
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action:
+              type: string
+              enum: [decline, cancel]
     ChatModel:
       type: object
       additionalProperties: false
@@ -15987,6 +18071,12 @@ components:
             On a session's own list, a model its worker added only so the
             session keeps its own selection. The account's provider did not
             list it, so it is not kept as the account's.
+          type: boolean
+        supportsFast:
+          description: >-
+            The model has a faster tier a turn can ask for with fastMode
+            (Claude Code's Fast mode). Absent when it has none, or from an
+            older worker.
           type: boolean
     ChatSkill:
       type: object
@@ -16057,6 +18147,24 @@ components:
             added for the session (sessionOnly). A Claude Code list without it
             does not become the user's catalog.
           type: boolean
+        newSessionDefault:
+          $ref: "#/components/schemas/NewSessionDefault"
+    NewSessionDefault:
+      description: >-
+        On listUserAgentModels, the model and effort the control plane starts
+        a new session on when the request, the project and the orchestrator
+        that spawned it name no model. The model is an id in models. Present
+        only while the control plane applies it; a client then shows it and
+        leaves model and reasoningEffort out of a session nobody chose them
+        for. An effort named without a model still applies to it.
+      type: object
+      additionalProperties: false
+      required: [model]
+      properties:
+        model:
+          type: string
+        reasoningEffort:
+          type: string
     SendMessageInput:
       type: object
       additionalProperties: false
@@ -16075,7 +18183,11 @@ components:
       type: object
       additionalProperties: false
       required: [text]
-      description: Guidance for the running turn. SendMessageInput with the mentions a message may carry.
+      description: >-
+        Guidance for the running turn. SendMessageInput with the mentions a
+        message may carry. It takes no files: guidance with files is sent as a
+        message (sendMessage), which queues behind the running turn, and then
+        steered in with steerQueuedMessage.
       properties:
         text:
           type: string
@@ -17437,7 +19549,34 @@ components:
             Why the control plane paused the session's sandbox, other than
             for being idle: free_cloud_used while the organization's free
             first hour is used (its work is kept, and it resumes on its own
-            once the organization is entitled). Absent for any other session.
+            once the organization is entitled); window_limit or weekly_limit
+            while the usage enforcer holds it paused because the
+            organization used its plan's usage window or week (its work is
+            kept; see pausedResetsAt and pausedAutoResume). A plan pause
+            nothing resumes on its own (paused while idle, or its auto-resume
+            stopped) keeps window_limit or weekly_limit past pausedResetsAt
+            until the session is woken: a client says the limit has reset
+            and offers to resume it. Absent for any other session. A client
+            reads an unknown value as a pause it has no words for.
+        pausedResetsAt:
+          type: string
+          format: date-time
+          description: >-
+            With pausedReason window_limit or weekly_limit, when that window
+            or week resets. Absent otherwise, and from a control plane that
+            does not record it.
+        pausedAutoResume:
+          type: boolean
+          description: >-
+            With pausedReason window_limit or weekly_limit, for a session
+            paused with a turn in flight that is still left to run: whether
+            that work resumes on its own once the plan admits it again (the window or week reset, the
+            plan changed, or the organization runs on usage credits past its
+            limits). True unless someone stopped it for this session
+            (setSessionPausedAutoResume). Absent for a session paused while
+            idle or whose turn finished before the pause took hold (nothing
+            resumes it on its own), for any other session, and from a control
+            plane without auto-resume.
         startupError:
           $ref: "#/components/schemas/SessionStartupError"
         coderWorkspaceUrl:
@@ -18824,6 +20963,16 @@ components:
           description: >-
             Up to 120 characters of the element's text, kept for the agent
             message and diagnostics. Never shown in the comments UI.
+        quote:
+          type: string
+          minLength: 1
+          maxLength: 1200
+          description: >-
+            The exact text the thread was started on, when a reader selected
+            text rather than a whole element: a viewer finds it again in the
+            page and highlights it. Element anchors only. Not only
+            whitespace, and no NUL. A control plane from before quote drops
+            it.
         kind:
           type: string
           enum: [element, lines, image, video]
@@ -19498,6 +21647,17 @@ components:
             caller's and for this harness, else 422
             transcript_import_not_found; a create uses it up. Send it only
             when /me offering.features lists session.transcriptImport.
+        artifactImportId:
+          type: string
+          format: uuid
+          description: >-
+            Files uploaded to artifact-imports/{importId}. They are the
+            session's artifacts from its creation, and its worker puts them in
+            its artifact folder. Every declared file must have arrived, else
+            409 artifact_import_incomplete; one that is not the caller's, or
+            that expired or was used, is 422 artifact_import_not_found. A
+            create uses it up; one that fails leaves it for another try. Send
+            it only when /me offering.features lists session.artifactImport.
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
@@ -19628,6 +21788,23 @@ components:
           minLength: 1
           maxLength: 100
           description: The session's new title, trimmed.
+    SessionPausedAutoResumeInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    SessionPausedAutoResumeResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, autoResume]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        autoResume:
+          type: boolean
     SessionAgentUsageLimit:
       type: object
       additionalProperties: false
@@ -20379,6 +22556,94 @@ components:
         updatedAt:
           type: string
           format: date-time
+    Subagent:
+      type: object
+      additionalProperties: false
+      required: [id, sessionId, name, agent, state, startedByAgent, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Also its side chat's id.
+        sessionId:
+          type: string
+          format: uuid
+        parentId:
+          type: string
+          format: uuid
+          description: The subagent that started it; absent when the session's agent or a person did.
+        name:
+          type: string
+          maxLength: 80
+        agent:
+          type: string
+        model:
+          type: string
+        effort:
+          type: string
+        state:
+          type: string
+          description: >-
+            Its newest turn: working while it is queued or runs, needs_input
+            while it waits for a permission answer, then done, stopped or
+            failed. A client that does not know a state treats it as failed.
+          enum: [working, needs_input, done, stopped, failed]
+        result:
+          type: string
+          description: >-
+            Its final message when done, why it stopped or failed, or what it
+            asks. listSubagents leaves out a finished one's message; read it
+            with getSubagent.
+        startedByAgent:
+          type: boolean
+          description: An agent started it, so its result is reported to that agent.
+        ended:
+          type: boolean
+          description: It was ended; it takes no more messages.
+        worktreePath:
+          type: string
+          description: Its own git worktree in the sandbox, when its starter gave it one.
+        worktreeBranch:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SubagentCreateInput:
+      type: object
+      additionalProperties: false
+      required: [brief]
+      properties:
+        brief:
+          type: string
+          minLength: 1
+          description: Everything it needs to know; it knows nothing else.
+        agent:
+          type: string
+          description: The agent to run; empty runs the session's own, on the session's model.
+        model:
+          type: string
+          maxLength: 200
+        effort:
+          type: string
+          maxLength: 64
+        mode:
+          type: string
+          description: Never looser than the session's, nor the caller's.
+          enum: [read-only, standard, trusted]
+        name:
+          type: string
+          maxLength: 100
+          description: A few words that name the task; empty names it after the brief's first line.
+        parentId:
+          type: string
+          format: uuid
+          description: A subagent of the session to start it under.
+        worktree:
+          type: boolean
+          description: Give it a git worktree of its own on a new branch, at the last commit of the folder it starts from.
     SideChatCreateInput:
       type: object
       additionalProperties: false
@@ -20463,10 +22728,14 @@ components:
         chat event of the same name carries: text, displayText, content,
         attachments, clientMessageId and authorUserId for a message; text and
         itemId for assistant text; activity for an activity; requestId,
-        summary and decisions for an approval; error or reason for a turn
-        that did not complete. side_chat.state carries state, contextMode,
-        errorMessage and rebuilt (true when the conversation was started
-        again from its recorded history).
+        summary and decisions for an approval; requestId, mode, message and
+        schema or url for a subagent's question, then its action and content;
+        error or reason for a turn that did not complete.
+        side_chat.turn_waiting says a queued turn waits because the session
+        already runs as many side chats as it may (reason running_limit, and
+        limit); it starts by itself once one of them finishes. side_chat.state
+        carries state, contextMode, errorMessage and rebuilt (true when the
+        conversation was started again from its recorded history).
       required: [sessionId, sequence, type, payload, createdAt]
       properties:
         sessionId:
@@ -20480,11 +22749,14 @@ components:
           enum:
             - side_chat.state
             - side_chat.user_message
+            - side_chat.turn_waiting
             - side_chat.turn_started
             - side_chat.assistant_delta
             - side_chat.activity
             - side_chat.approval_requested
             - side_chat.approval_decided
+            - side_chat.input_requested
+            - side_chat.input_resolved
             - side_chat.turn_completed
             - side_chat.turn_interrupted
             - side_chat.turn_aborted
@@ -20576,6 +22848,9 @@ components:
         mergeRequestsVersion:
           type: string
           description: Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none.
+        repositoryRequestsVersion:
+          type: string
+          description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
         you:
           type: string
           format: uuid
@@ -20642,6 +22917,68 @@ components:
           type: string
         name:
           type: string
+    RepositoryRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A session's request that a repository outside its project be added to
+        the project (listProjectRepositoryRequests).
+      required: [id, projectId, sessionId, sessionName, repository, action, requestedBy, status, canDecide, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        repository:
+          type: object
+          additionalProperties: false
+          required: [fullName, url]
+          properties:
+            fullName:
+              type: string
+              description: owner/name, as GitHub names it.
+            url:
+              type: string
+              format: uri
+              description: https://github.com/<owner>/<name>.
+            githubRepositoryId:
+              type: string
+              pattern: "^[1-9][0-9]*$"
+              description: >-
+                Present when the organization's GitHub App grants the
+                repository, so approving can add it. Absent otherwise:
+                approving is refused until the App is installed on it.
+        action:
+          type: string
+          description: >-
+            What the session was doing when it was refused: push (pushing
+            commits), pull_request (opening a pull request), review (reviewing
+            a pull request or commenting on its code), label (adding or
+            removing labels), edit (changing, closing, reopening or deleting
+            an issue, pull request or comment), or other. Clients show a value
+            they do not know as other.
+        requestedBy:
+          $ref: "#/components/schemas/MergeRequestPerson"
+          description: The person the session works for, on whose behalf it asked.
+        status:
+          type: string
+          enum: [pending, approved, declined]
+        canDecide:
+          type: boolean
+          description: Whether the caller may approve or decline it (approveRepositoryRequest).
+        decidedBy:
+          $ref: "#/components/schemas/MergeRequestPerson"
+        decidedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
     SharedSessionParticipants:
       type: object
       additionalProperties: false
@@ -20724,6 +23061,12 @@ components:
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+        fastMode:
+          type: boolean
+          description: >-
+            Turns run on the model's faster tier (Claude Code's Fast mode),
+            where the model offers one (ChatModel.supportsFast). Send it only
+            when true: a control plane that predates it refuses the field.
         mode:
           $ref: "#/components/schemas/SessionMode"
         approvalMode:
@@ -20874,6 +23217,20 @@ components:
             senderLabel:
               type: string
               description: With origin automation, who sent the message (Orchestrator, a worker, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With origin automation, the session of the agent that sent the
+                message: the orchestrator relaying to its worker, or the worker
+                reporting to its orchestrator. Absent for any other sender.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name when the message was sent.
             displayText:
               type: string
               description: >-
@@ -21259,12 +23616,17 @@ components:
               description: 0 for a turn stopped while still queued, before the agent started on it.
             reason:
               type: string
-              enum: [deleted, interface_switch, session_ended, steered]
+              enum: [deleted, interface_switch, session_ended, steered, plan_limit]
               description: >-
                 Why the turn ended, for any end other than a person's Stop of
                 the running turn: deleted, interface_switch and steered end a
                 queued turn before it started, and session_ended ends a
-                running or queued one. deleted: the person took
+                running or queued one. plan_limit: the usage enforcer paused
+                the session while the turn ran, because the organization
+                reached its plan's limit (limit says which, resetsAt when it
+                resets); the work is kept, and when the session resumes (on
+                its own or by hand) the same turn starts again with a new
+                chat.turn_started, so a client shows it running again then. deleted: the person took
                 the queued message back (cancelTurn), so a client drops it from
                 the transcript. interface_switch: a stop-now switch to the
                 terminal ended the queued message, which a client keeps, shown
@@ -21279,6 +23641,20 @@ components:
                 running turn a person stopped (stoppedBy says who) and for
                 events written before reasons existed; a client reads a missing
                 or unknown reason as a plain interruption and keeps the message.
+            limit:
+              type: string
+              description: >-
+                With reason plan_limit, the plan refusal the session was
+                paused for: WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED,
+                WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, PLAN_REQUIRED or
+                FREE_CLOUD_USED. A client reads an unknown value as a plan
+                limit.
+            resetsAt:
+              type: string
+              format: date-time
+              description: >-
+                With reason plan_limit and a usage window or week, when it
+                resets.
             endedBy:
               type: object
               additionalProperties: false
@@ -21447,6 +23823,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -21472,6 +23860,20 @@ components:
             senderLabel:
               type: string
               description: With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub).
+            senderSessionId:
+              type: string
+              format: uuid
+              description: >-
+                With queuedTurnId and origin automation, the session of the
+                agent whose message it is (the orchestrator, or a reporting
+                worker), as on its chat.user_message.
+            senderProjectId:
+              type: string
+              format: uuid
+              description: With senderSessionId, that session's project.
+            senderDisplayName:
+              type: string
+              description: With senderSessionId, that session's name.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
             authorUserId:
@@ -21525,6 +23927,18 @@ components:
               format: uuid
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -21580,6 +23994,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -22021,8 +24447,114 @@ components:
         createdAt:
           type: string
           format: date-time
+    ChatInputRequestedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The agent asked the person a question in its turn (see
+        resolveChatInput). The turn waits for the answer.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_requested
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, mode]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
+            turnId:
+              type: string
+              format: uuid
+            mode:
+              type: string
+              enum: [form, url]
+            message:
+              type: string
+            schema:
+              type: object
+              description: With mode form, the requested JSON schema.
+              additionalProperties: true
+            url:
+              type: string
+              description: With mode url, the https URL to open.
+            async:
+              type: boolean
+              description: >-
+                The agent asked without waiting (a Codex async question): its
+                turn ends, the question stays open, and an accepted answer is
+                sent as the person's next message.
+        createdAt:
+          type: string
+          format: date-time
+    ChatInputResolvedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        A question was answered, declined or cancelled: by a person, or as
+        cancel by the worker once it stopped waiting.
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.input_resolved
+        payload:
+          type: object
+          additionalProperties: false
+          required: [requestId, turnId, action]
+          properties:
+            requestId:
+              type: string
+              format: uuid
+              description: The question's id, as resolveChatInput takes it.
+            turnId:
+              type: string
+              format: uuid
+            action:
+              type: string
+              enum: [accept, decline, cancel]
+            content:
+              type: object
+              description: With accept on a form, the answers given.
+              additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+    PaneSplitEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
+        - $ref: "#/components/schemas/PaneSplitEvent"
         - $ref: "#/components/schemas/UserMessageEvent"
         - $ref: "#/components/schemas/UserMessageEditedEvent"
         - $ref: "#/components/schemas/ChatBranchActivatedEvent"
@@ -22045,6 +24577,8 @@ components:
         - $ref: "#/components/schemas/AsideReplyEditedEvent"
         - $ref: "#/components/schemas/AsideReplyDeletedEvent"
         - $ref: "#/components/schemas/AsideDeletedEvent"
+        - $ref: "#/components/schemas/ChatInputRequestedEvent"
+        - $ref: "#/components/schemas/ChatInputResolvedEvent"
     ClientEventPage:
       type: object
       additionalProperties: false

@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as R
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, Smartphone, Square } from "@/components/app-icons";
+import { Ban, BookOpen, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, Smartphone, Square } from "@/components/app-icons";
 import { AndroidIcon, AppleIcon } from "./icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import type { components } from "../../api/schema";
 import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { useSharedPollingOwner } from "../hooks/useSharedPollingOwner";
 import { useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { playH264, playMjpeg } from "../lib/device-stream";
 import { deviceHubUrl, deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
@@ -16,7 +17,8 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
-import { chromeForScreen, deviceChromeRoutes } from "../lib/device-chrome";
+import { chromeForScreen, deviceChromeRoutes, type DeviceChrome } from "../lib/device-chrome";
+import { encodeFold, foldPose, rawPoint, readHubMessage, screenTurn, type FoldPose, type HubMessage, type ScreenConfig, type ScreenTurn } from "../lib/device-screen";
 import { useDeviceChrome } from "../hooks/useDeviceChrome";
 import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
@@ -32,9 +34,17 @@ type DeviceSummary = components["schemas"]["DeviceSummary"];
 type DevicePlatformStatus = components["schemas"]["DevicePlatformStatus"];
 
 const devicesQueryKey = ["devices"] as const;
+// How long a screen the hub reports must hold before the frame takes it, so a
+// screen the hub only passes through is never drawn. A Duo's fold does not wait:
+// its hinge leads (see hubMessageRef).
+const SCREEN_SETTLE_MS = 500;
+// The longest a Duo's frame leads the display its hinge promised; past it, the hub's word shows.
+const FOLD_LEAD_MS = 3000;
+/** What decides the frame and the picture's way up: the lit display, its size and its orientation. */
+const screenShape = (screen: ScreenConfig) => `${screen.screenId} ${screen.orientation} ${screen.width}x${screen.height}`;
 // Under devicesQueryKey, so invalidating the status refreshes it too.
 const deviceSupportQueryKey = ["devices", "support"] as const;
-const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
+export const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
 
 async function fetchDeviceStatus(): Promise<DeviceStatus> {
 	const { data, error } = await apiClient.GET("/api/v1/devices");
@@ -87,11 +97,12 @@ async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
  * device is worth polling while it is off. Undefined until the first answer.
  */
 function useDeviceSupportOn(enabled: boolean): boolean | undefined {
+	const ownsPoll = useSharedPollingOwner("devices:support", enabled);
 	const support = useQuery({
 		queryKey: deviceSupportQueryKey,
 		queryFn: fetchDeviceSupportOn,
 		enabled,
-		refetchInterval: 30_000,
+		refetchInterval: ownsPoll ? 30_000 : false,
 	});
 	// A failed check counts as off, as before: a dead daemon is not polled.
 	return support.isError ? false : support.data;
@@ -865,7 +876,29 @@ function DeviceScreen({
 	const chromes = useDeviceChrome(hubUrl, sessionId, device.id, platform === "ios" && device.physical !== true, lease.suspended === true);
 	// Art that will not load (the hub lost Xcode's files) gives way for good.
 	const [brokenArt, setBrokenArt] = useState<string>();
-	const chrome = chromes && brokenArt !== device.id ? chromeForScreen(chromes, screenAspect) : undefined;
+	// What the hub says of a simulator's screen on the input socket: the lit
+	// display, which way up it is, and whether it folds. Kept per device, so a
+	// switch to another never shows the last one's.
+	const [hubScreen, setHubScreen] = useState<{ deviceId: string; config: ScreenConfig }>();
+	const screenInfo = platform === "ios" && hubScreen?.deviceId === device.id ? hubScreen.config : undefined;
+	const screenSettle = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(screenSettle.current), []);
+	// A new display or way up the frame has not taken yet: its picture would show
+	// sideways in the old frame, so the screen stays dark, as Simulator's does.
+	const [screenChanging, setScreenChanging] = useState(false);
+	// A Duo's two displays: the cover is the smaller.
+	const displays = chromes?.filter((c) => c.screenId !== undefined).sort((a, b) => a.frame.width * a.frame.height - b.frame.width * b.frame.height) ?? [];
+	const foldDisplays = displays.length >= 2 ? { cover: displays[0], inner: displays[displays.length - 1] } : undefined;
+	// The display a Duo's hinge has just promised, drawn ahead of the hub's switch to it (about a second later).
+	const [leading, setLeading] = useState<{ deviceId: string; chrome: DeviceChrome; turn: ScreenTurn }>();
+	const lead = leading?.deviceId === device.id ? leading : undefined;
+	const leadLimit = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(leadLimit.current), []);
+	// Which way up each display last stood, so the frame a hinge promises is drawn turned as it will be.
+	const displayTurns = useRef(new Map<number, ScreenTurn>());
+	const chrome = chromes && brokenArt !== device.id ? (lead?.chrome ?? chromeForScreen(chromes, screenAspect, screenInfo?.screenId)) : undefined;
+	// Only Xcode's frame turns with the screen; the drawn frame shows the stream as it comes.
+	const turn = chrome ? (lead?.turn ?? screenTurn(screenInfo)) : 0;
 	// The stream waits for the frame to be known: a change between the two
 	// frames puts the screen in a new canvas, and the stream starts again in it.
 	const frameLook = chromes === undefined ? undefined : chrome ? "apple" : "drawn";
@@ -967,8 +1000,16 @@ function DeviceScreen({
 			socket.binaryType = "arraybuffer";
 			socketRef.current = socket;
 			socket.onopen = () => setState("live");
+			// The hub's word on the screen and on fold requests (iOS only).
+			if (platform === "ios") {
+				socket.onmessage = (event: MessageEvent) => {
+					const message = readHubMessage(event.data);
+					if (message) hubMessageRef.current(message);
+				};
+			}
 			socket.onclose = () => {
 				if (stopped || socketRef.current !== socket) return;
+				setFolding(undefined);
 				setState("reconnecting");
 				retry = setTimeout(connect, 1_500);
 			};
@@ -982,8 +1023,11 @@ function DeviceScreen({
 			const socket = socketRef.current;
 			socketRef.current = null;
 			socket?.close();
+			// A fold on its way is answered on this socket or not at all: not asked again,
+			// as the simulator may have folded already.
+			setFolding(undefined);
 		};
-	}, [watching, routes.input]);
+	}, [watching, routes.input, platform]);
 
 	const send = useCallback((payload: Uint8Array<ArrayBuffer> | string | null) => {
 		const socket = socketRef.current;
@@ -993,12 +1037,75 @@ function DeviceScreen({
 		(phase: TouchPhase, event: ReactPointerEvent<HTMLCanvasElement>) => {
 			const rect = screenRef.current?.getBoundingClientRect();
 			if (!rect) return;
-			const point = normalizedPoint(rect, event.clientX, event.clientY);
+			// Where on the picture, then where on the stream's own frame when the picture is turned.
+			const shown = normalizedPoint(rect, event.clientX, event.clientY);
+			const point = rawPoint(turn, shown.x, shown.y);
 			send(encodeTouch(platform, phase, point.x, point.y));
 		},
-		[platform, send],
+		[platform, send, turn],
 	);
 	const [pressError, setPressError] = useState<string>();
+	// A fold asked for and not yet answered: the hub answers each by its id.
+	const [folding, setFolding] = useState<FoldPose>();
+	const foldRequest = useRef(0);
+	const fold = (pose: FoldPose) => {
+		setPressError(undefined);
+		foldRequest.current += 1;
+		setFolding(pose);
+		send(encodeFold(foldRequest.current, pose));
+	};
+	const hubMessageRef = useRef<(message: HubMessage) => void>(() => {});
+	hubMessageRef.current = (message) => {
+		if (message.kind === "config") {
+			const next = { deviceId: device.id, config: message.config };
+			clearTimeout(screenSettle.current);
+			const { screenId } = message.config;
+			if (screenId !== undefined) displayTurns.current.set(screenId, screenTurn(message.config));
+			// A Duo's hinge leads, as in Simulator: the frame folds as soon as the hinge
+			// moves, and the picture stays dark until the hub lights the display it
+			// promised, about a second later, passing over any screen in between.
+			const pose = foldPose(message.config);
+			const promised = pose && foldDisplays ? foldDisplays[pose === "closed" ? "cover" : "inner"] : undefined;
+			if (promised) {
+				clearTimeout(leadLimit.current);
+				setHubScreen(next);
+				if (promised.screenId === screenId) {
+					setLeading(undefined);
+					setScreenChanging(false);
+					return;
+				}
+				// Closed, the cover stands upright; open, the inner display as it last stood (on its side, as Simulator shows it, if never seen).
+				const promisedTurn = pose === "closed" ? 0 : (displayTurns.current.get(promised.screenId ?? -1) ?? 90);
+				setLeading({ deviceId: device.id, chrome: promised, turn: promisedTurn });
+				setScreenChanging(true);
+				leadLimit.current = setTimeout(() => {
+					setLeading(undefined);
+					setScreenChanging(false);
+				}, FOLD_LEAD_MS);
+				return;
+			}
+			clearTimeout(leadLimit.current);
+			setLeading(undefined);
+			// The first word on a device shows at once, dark no longer (a device opened
+			// in place of a Duo mid-fold); later ones once they hold.
+			if (!screenInfo) {
+				setHubScreen(next);
+				setScreenChanging(false);
+				return;
+			}
+			setScreenChanging(screenShape(next.config) !== screenShape(screenInfo));
+			screenSettle.current = setTimeout(() => {
+				setHubScreen(next);
+				setScreenChanging(false);
+			}, SCREEN_SETTLE_MS);
+			return;
+		}
+		if (message.requestId !== foldRequest.current) return;
+		setFolding(undefined);
+		if (!message.ok) setPressError(t("device.foldFailed"));
+	};
+	// A Duo part-way open counts as open: the button folds it.
+	const unfolds = foldPose(screenInfo) === "closed";
 	const press = (button: DeviceButton) => {
 		const viaSocket = () => send(encodeButton(platform, button));
 		setPressError(undefined);
@@ -1036,13 +1143,13 @@ function DeviceScreen({
 				    or live. Starting and connecting show Ruto at work on the dark screen,
 				    never a line of text. */}
 				<DeviceFrame
-					apple={chrome ? { chrome, image: deviceChromeRoutes(hubUrl).image, onBroken: () => setBrokenArt(device.id) } : undefined}
+					apple={chrome ? { chrome, image: deviceChromeRoutes(hubUrl).image, onBroken: () => setBrokenArt(device.id), turn } : undefined}
 					kind={deviceFrameKind(platform, device.name, screenAspect)}
 					screenAspect={screenAspect}
 				>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
-						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}
+						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted || screenChanging) && "invisible")}
 						role="img"
 						onPointerCancel={(event) => {
 							if (!pointerDown.current) return;
@@ -1095,14 +1202,30 @@ function DeviceScreen({
 			<div className="flex shrink-0 flex-col items-center gap-1 px-3 pb-3">
 				{pressError || error ? <p className="text-xs text-destructive" role="alert">{pressError || error}</p> : null}
 				<div className="flex items-center divide-x divide-border overflow-hidden rounded-full border border-border bg-card">
-					{buttons.map(({ button, icon: Icon, label }) => (
-						<Button className="h-8 gap-1.5 rounded-none px-3" disabled={state !== "live"} key={button} onClick={() => press(button)} size="sm" type="button" variant="ghost">
-							<Icon aria-hidden="true" className="size-icon-sm" />
-							{label}
-						</Button>
+					{buttons.map(({ button, icon, label }) => (
+						<DeviceBarButton disabled={state !== "live"} icon={icon} key={button} label={label} onClick={() => press(button)} />
 					))}
+					{/* A simulator that folds (iPhone Duo): one button that folds it when open and opens it when folded. */}
+					{screenInfo?.foldable ? (
+						<DeviceBarButton
+							disabled={state !== "live" || folding !== undefined}
+							icon={unfolds ? BookOpen : Smartphone}
+							label={t(unfolds ? "device.unfold" : "device.fold")}
+							onClick={() => fold(unfolds ? "open" : "closed")}
+						/>
+					) : null}
 				</div>
 			</div>
 		</>
+	);
+}
+
+/** A button in the bar under the device: its own buttons, and a foldable's fold. */
+function DeviceBarButton({ disabled, icon: Icon, label, onClick }: { disabled: boolean; icon: typeof House; label: string; onClick: () => void }) {
+	return (
+		<Button className="h-8 gap-1.5 rounded-none px-3" disabled={disabled} onClick={onClick} size="sm" type="button" variant="ghost">
+			<Icon aria-hidden="true" className="size-icon-sm" />
+			{label}
+		</Button>
 	);
 }

@@ -16,6 +16,8 @@ import {
 	launchOrchestrator as apiLaunchOrchestrator,
 	mergePR as apiMergePR,
 	pinSession as apiPinSession,
+	markSessionRead as apiMarkSessionRead,
+	markSessionUnread as apiMarkSessionUnread,
 	renameSession as apiRenameSession,
 	restoreSession,
 	resumeSessionAgent,
@@ -64,6 +66,7 @@ import {
 import { IncompatibleHostVersionError } from "./race";
 import { lastAnsweredRequestAt, onRequestAnswered } from "./answeredRequests";
 import { primeInstallId } from "./installId";
+import { syncSharedDictationLanguage } from "./voice/dictationSettings";
 import { collectPRs } from "./prView";
 import { rememberLastProject } from "./lastProject";
 import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine, resolveActiveProject, retainProjects, sessionRowsForMachine, type KnownProjects } from "./projectFilter";
@@ -87,6 +90,11 @@ import type { ApprovalMode } from "./spawnApproval";
 import { viewMachine } from "./viewMachine";
 
 const ACTIVE_PROJECT_KEY = "ao.activeProject";
+
+// The dictation preference is shared, so a change made on the desktop must
+// reach a phone that is already connected. Refreshing it on every poll would
+// be wasteful; this keeps normal use within a minute without a settings visit.
+const DICTATION_SYNC_MS = 60_000;
 
 // Board-level connection state is derived from the REST poll. The session screen
 // tracks its own terminal mux connection separately.
@@ -244,6 +252,8 @@ type AppState = {
 	kill: (id: string, hostId?: string) => Promise<void>;
 	renameWorker: (id: string, displayName: string, hostId?: string) => Promise<void>;
 	setWorkerPinned: (id: string, pinned: boolean, hostId?: string) => Promise<void>;
+	/** Marks a worker's last reply read (up to `replyAt`, the one shown) or unread. Cloud keeps no read state. */
+	setWorkerRead: (id: string, read: boolean, replyAt?: string | null, hostId?: string) => Promise<void>;
 	restore: (id: string, hostId?: string) => Promise<void>;
 	/** Restart a stopped agent without restoring a terminated AO session. */
 	resumeAgent: (id: string, hostId?: string) => Promise<void>;
@@ -386,6 +396,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			kill: (id) => app.kill(id, hostId),
 			renameWorker: (id, name) => app.renameWorker(id, name, hostId),
 			setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, hostId),
+			setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, hostId),
 			restore: (id) => app.restore(id, hostId),
 			resumeAgent: (id) => app.resumeAgent(id, hostId),
 			send: (id, message) => app.send(id, message, hostId),
@@ -433,6 +444,7 @@ function cloudScope(app: AppState): AppState {
 		kill: (id) => app.kill(id, CLOUD_HOST_ID),
 		renameWorker: (id, name) => app.renameWorker(id, name, CLOUD_HOST_ID),
 		setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, CLOUD_HOST_ID),
+		setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, CLOUD_HOST_ID),
 		restore: (id) => app.restore(id, CLOUD_HOST_ID),
 		resumeAgent: (id) => app.resumeAgent(id, CLOUD_HOST_ID),
 		send: (id, message) => app.send(id, message, CLOUD_HOST_ID),
@@ -683,6 +695,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		void primeInstallId();
 	}, []);
+
+	const lastDictationSyncRef = useRef(0);
+	useEffect(() => {
+		lastDictationSyncRef.current = Date.now();
+		void syncSharedDictationLanguage(config, selectedHostId ?? undefined);
+	}, [config, selectedHostId]);
 
 	// Load persisted active project once.
 	useEffect(() => {
@@ -1461,6 +1479,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// the candidates again and pick up the tunnel.
 			if (lastTickOkRef.current) {
 				failStreak.current = 0;
+				if (Date.now() - lastDictationSyncRef.current >= DICTATION_SYNC_MS) {
+					lastDictationSyncRef.current = Date.now();
+					void syncSharedDictationLanguage(config, selectedHostIdRef.current ?? undefined);
+				}
 			} else {
 				failStreak.current += 1;
 				const now = Date.now();
@@ -1757,6 +1779,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		[requireConfig, refreshHost],
 	);
 
+	const setWorkerRead = useCallback(
+		async (id: string, read: boolean, replyAt?: string | null, hostId?: string) => {
+			if (isCloudHost(hostId)) return;
+			if (read && !replyAt) return;
+			const c = requireConfig(hostId);
+			await (read && replyAt ? apiMarkSessionRead(c, id, replyAt) : apiMarkSessionUnread(c, id));
+			await refreshHost(c.hostId ?? "");
+		},
+		[requireConfig, refreshHost],
+	);
+
 	const restore = useCallback(
 		async (id: string, hostId?: string) =>
 			trackFeature("restore", async () => {
@@ -1851,6 +1884,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,
@@ -1902,6 +1936,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,

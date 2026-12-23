@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/codexops"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -25,6 +27,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -527,5 +530,94 @@ func TestCDCPollerReceivesSessionAndPREvents(t *testing.T) {
 	}
 	if len(got) < 2 {
 		t.Fatalf("want CDC events, got %d", len(got))
+	}
+}
+
+func TestDeletingAForkKeepsItsArtifactsUnlessAskedToDeleteThem(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		delete func(context.Context, *sessionsvc.Service, domain.SessionID) error
+		kept   bool
+	}{
+		{"keeping its artifacts", func(ctx context.Context, svc *sessionsvc.Service, id domain.SessionID) error {
+			return svc.DeleteKeepingArtifacts(ctx, id, true)
+		}, true},
+		{"expired", func(ctx context.Context, svc *sessionsvc.Service, _ domain.SessionID) error {
+			return svc.DeleteExpired(ctx, 30)
+		}, true},
+		{"with its artifacts", func(ctx context.Context, svc *sessionsvc.Service, id domain.SessionID) error {
+			return svc.Delete(ctx, id, true)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dataDir := t.TempDir()
+			store := sqlitetest.MustOpenAt(t, dataDir)
+			if err := store.UpsertProject(ctx, domain.ProjectRecord{
+				ID: "mer", Path: filepath.Join(dataDir, "repo"), RegisteredAt: time.Now(),
+				Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			lcm := lifecycle.New(store, &captureMessenger{})
+			mgr := sessionmanager.New(sessionmanager.Deps{
+				Runtime: &stubRuntime{}, Agents: stubAgents{}, Workspace: &stubWorkspace{}, Store: store, Lifecycle: lcm, DataDir: dataDir,
+				LookPath: func(string) (string, error) { return "/usr/bin/true", nil },
+			})
+			svc := sessionsvc.NewWithDeps(sessionsvc.Deps{
+				Manager: mgr, Store: store, DataDir: dataDir, ArtifactDeleter: artifactversions.New(store, dataDir, nil),
+				Clock: func() time.Time { return time.Now().AddDate(0, 0, 60) },
+			})
+			fork, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "b", Prompt: "do it"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordSessionFork(ctx, domain.SessionFork{ForkSessionID: fork.ID, SourceSessionID: "mer-0", RootSessionID: "mer-0", ForkNumber: 1, CreatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			canvasDir, err := canvas.Dir(dataDir, fork.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := sessionartifacts.Dir(dataDir, fork.ID)
+			report := filepath.Join(dir, "report.md")
+			for _, path := range []string{report, filepath.Join(canvasDir, "frames", "a.html")} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("final"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := mgr.Kill(ctx, fork.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := tc.delete(ctx, svc, fork.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, found, err := store.GetSession(ctx, fork.ID); err != nil || found {
+				t.Fatalf("session after the delete: found = %v, %v", found, err)
+			}
+			if _, err := os.Stat(canvasDir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("canvas left behind: %v", err)
+			}
+			sets, err := svc.ListKeptArtifacts(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.kept {
+				if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || len(sets) != 0 {
+					t.Fatalf("artifacts left behind: %v, kept sets = %+v", err, sets)
+				}
+				return
+			}
+			if data, err := os.ReadFile(report); err != nil || string(data) != "final" {
+				t.Fatalf("kept file = %q, %v", data, err)
+			}
+			if len(sets) != 1 || sets[0].SessionID != fork.ID || len(sets[0].Files) != 1 {
+				t.Fatalf("kept sets = %+v, want the fork's report", sets)
+			}
+		})
 	}
 }

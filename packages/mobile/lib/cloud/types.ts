@@ -6,14 +6,6 @@
 // than guessed; the control plane may send more, and nothing here validates
 // responses strictly (its contract lags the server in places).
 
-export type CloudErrorEnvelope = {
-	error: string;
-	code: string;
-	message: string;
-	requestId: string;
-	details?: Record<string, unknown>;
-};
-
 export type CloudPageInfo = { hasMore: boolean; nextCursor?: string };
 export type CloudPage<T> = { items: T[]; page: CloudPageInfo };
 
@@ -61,7 +53,7 @@ export type CloudMe = {
 
 // ---- Projects ---------------------------------------------------------------
 
-export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; reasoningEffort?: string } };
+export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string } };
 
 export type CloudProjectConfig = {
 	worker?: CloudRoleConfig;
@@ -183,6 +175,12 @@ export type CloudSession = {
 	artifactsUpdatedAt?: string;
 	/** The turn its coding agent stopped on at its own usage limit, held with the queue behind it; absent on an older control plane. */
 	agentUsageLimit?: CloudAgentUsageLimit;
+	/**
+	 * Why the control plane paused its sandbox, other than for being idle:
+	 * `free_cloud_used` once the organization's free hour is used (its work is
+	 * kept, and it resumes on its own once the organization is on a plan).
+	 */
+	pausedReason?: string;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -469,6 +467,8 @@ export type CloudSendMessageInput = {
 	attachmentIds?: string[];
 	model?: string;
 	reasoningEffort?: string;
+	/** Runs the turn on the model's faster tier; sent only for a model with supportsFast. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
@@ -484,6 +484,7 @@ export type CloudChatModel = {
 	efforts?: string[];
 	defaultEffort?: string;
 	approvalModes?: CloudApprovalMode[];
+	supportsFast?: boolean;
 };
 
 export type CloudChatModels = {
@@ -495,6 +496,7 @@ export type CloudChatModels = {
 	source?: string;
 	cliVersion?: string;
 	accountListed?: boolean;
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 };
 
 // ---- Terminal ---------------------------------------------------------------
@@ -551,9 +553,29 @@ export type CloudBillingUsage = {
 };
 
 /**
+ * The free first hour of Orchestrator Cloud: a one-time allowance of working
+ * minutes per person. A minute counts while one of the organization's cloud
+ * sessions has an agent turn running.
+ */
+export type CloudFreeHour = {
+	/** The allowance is configured and this organization's kind can use it. */
+	enabled: boolean;
+	/** This organization can use free minutes now: not on a plan, and the person hasn't used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
+};
+
+/**
  * The organization's plan. Plans apply only when `enabled` and `billingMode` is
  * self_serve; without an entitled subscription the organization is on Free,
- * which runs no cloud sessions (402 PLAN_REQUIRED).
+ * which runs no cloud sessions (402 PLAN_REQUIRED) unless its free hour applies
+ * (`freeCloud`): it then runs on Starter's limits until the hour is used, and
+ * creating or waking a session answers 402 FREE_CLOUD_USED after that.
  */
 export type CloudBillingSummary = {
 	enabled: boolean;
@@ -567,6 +589,31 @@ export type CloudBillingSummary = {
 	cancelAt?: string;
 	limits?: CloudPlanLimits;
 	usage?: CloudBillingUsage;
+	/** The free first hour; absent when the server has no allowance configured. Read through `freeHourFromSummary`. */
+	freeCloud?: CloudFreeHour;
+	/** The organization's usage credits; absent from a control plane without them. Read through `cloudCredits`. */
+	credits?: CloudCredits;
+};
+
+/**
+ * The organization's usage credits. One credit is one hour of a running
+ * session; amounts in minutes are exact. Credits pay for sessions on the
+ * organization's own compute and, with `overflowEnabled`, for running past
+ * the plan's usage limits.
+ */
+export type CloudCredits = {
+	/** The control plane meters credits for this organization. */
+	enabled: boolean;
+	balance: number;
+	/** Negative when credits already spent were refunded: new credits pay that off first. */
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Sessions keep running, and new ones start, on credits once the plan's limit is reached. */
+	overflowEnabled: boolean;
+	/** The control plane's own call that the balance is running low. */
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
 };
 
 // ---- Notifications ----------------------------------------------------------
@@ -709,6 +756,8 @@ export type CloudSessionViewer = {
 export type CloudSessionChatSettings = {
 	model?: string;
 	reasoningEffort?: string;
+	/** Sent only when on: a control plane that predates it refuses the field. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 };

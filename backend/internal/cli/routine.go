@@ -42,7 +42,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		Long:  long,
 	}
 
-	var addJSON, onlyIfChanged bool
+	var addJSON, onlyIfChanged, deliversDigest bool
 	var name, schedule, runAs, catchUp string
 	add := &cobra.Command{
 		Use:     "add <" + noun + "> <instruction>",
@@ -54,11 +54,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 			r := routineConfig{
 				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
 				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
-				RunAs:       strings.TrimSpace(runAs),
-				CatchUp:     strings.TrimSpace(catchUp),
-			}
-			if err := domain.ValidateRoutineCatchUp(r.CatchUp); err != nil {
-				return usageError{err}
+				RunAs:       strings.TrimSpace(runAs), DeliversDigest: deliversDigest,
 			}
 			if r.RunAs != string(domain.RoutineRunAsWorker) && r.RunAs != string(domain.RoutineRunAsOrchestrator) {
 				return usageError{fmt.Errorf("usage: --run-as must be %s or %s", domain.RoutineRunAsWorker, domain.RoutineRunAsOrchestrator)}
@@ -90,8 +86,10 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	add.Flags().StringVar(&name, "name", "", "Routine name, such as \"Morning brief\"")
 	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule in local time, such as \"0 9 * * *\"")
 	add.Flags().StringVar(&runAs, "run-as", string(domain.RoutineRunAsWorker), "Who runs it: worker (a hidden worker in a fresh checkout reports the result) or orchestrator (the orchestrator does it in its own turn)")
-	add.Flags().StringVar(&catchUp, "catch-up", domain.RoutineCatchUpNext, "How late a run missed while Orchestrator was off may still happen, such as 2h for a reminder; next (the default) means until the next scheduled time")
-	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", true, "Skip a run when nothing in the project changed since the last one")
+	// --catch-up is deprecated and ignored, but still accepted so older scripts and agents keep working.
+	add.Flags().StringVar(&catchUp, "catch-up", "", "Deprecated and ignored: a run missed while Orchestrator was off always runs once when it is back, marked late")
+	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", false, "Skip a run when nothing in the project changed since the last one (by default every run happens)")
+	add.Flags().BoolVar(&deliversDigest, "delivers-digest", false, "For a brief: first show the user their waiting background updates, then run")
 	ctx.bindJSON(add, &addJSON)
 
 	var listJSON bool
@@ -262,18 +260,14 @@ func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) err
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tCATCH UP\tONLY IF CHANGED\tINSTRUCTION")
+	_, _ = fmt.Fprintln(tw, "ID\t"+strings.ToUpper(noun)+"\tNAME\tSCHEDULE\tRUN AS\tONLY IF CHANGED\tINSTRUCTION")
 	for _, e := range entries {
-		onlyIfChanged := e.OnlyIfChanged == nil || *e.OnlyIfChanged
+		onlyIfChanged := e.OnlyIfChanged != nil && *e.OnlyIfChanged
 		runAs := e.RunAs
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)
 		}
-		catchUp := e.CatchUp
-		if catchUp == "" {
-			catchUp = domain.RoutineCatchUpNext
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, domain.DescribeCron(e.Schedule), runAs, catchUp, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", e.ID, e.ProjectID, e.Name, domain.DescribeCron(e.Schedule), runAs, onlyIfChanged, strings.ReplaceAll(e.Instruction, "\n", " "))
 	}
 	return tw.Flush()
 }
