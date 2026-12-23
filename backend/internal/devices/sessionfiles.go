@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +38,8 @@ const (
 	psTimeout  = 10 * time.Second
 )
 
+var errFilesInUse = apierr.Conflict(codeStorageInUse, "Something is running from this session's packages, or they are being installed.", nil)
+
 // SessionFiles is what a session's folder holds that an install or a build
 // makes again: node_modules, Pods and app build outputs.
 type SessionFiles struct {
@@ -50,17 +53,18 @@ type SessionFiles struct {
 	InUse      bool
 }
 
-// folderSize is what one session folder had to delete when last measured.
+// folderSize is what one session folder had to delete when last measured. One
+// with nothing to delete has no dirs.
 type folderSize struct {
 	dirs  []string
 	bytes int64
+	at    time.Time
 }
 
 // folderSizes keeps the sizes of session folders, by folder.
 type folderSizes struct {
 	mu        sync.Mutex
 	byTree    map[string]folderSize
-	at        time.Time
 	measuring bool
 }
 
@@ -99,8 +103,8 @@ func (s *Service) sessionFiles(ctx context.Context) (files []SessionFiles, measu
 	s.sizes.mu.Lock()
 	defer s.sizes.mu.Unlock()
 	for _, folder := range folders {
-		size, ok := s.sizes.byTree[folder.Path]
-		if !ok {
+		size := s.sizes.byTree[folder.Path]
+		if len(size.dirs) == 0 {
 			continue
 		}
 		files = append(files, SessionFiles{
@@ -131,6 +135,10 @@ func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
 		}
 		ids := identities(ws.Path)
 		ws.Path = ids[len(ids)-1]
+		if !inside(roots, ws.Path) {
+			// A link to a folder elsewhere, which is not Orchestrator's.
+			continue
+		}
 		if ws.Busy {
 			busy = append(busy, ws.Path)
 		}
@@ -152,8 +160,8 @@ func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
 	return folders, nil
 }
 
-// measureFolders starts measuring in the background when the sizes are missing
-// or old, and reports whether that is under way.
+// measureFolders starts measuring the folders whose size is missing or old in
+// the background, and reports whether that is under way.
 func (s *Service) measureFolders(folders []sessionFolder) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -166,15 +174,23 @@ func (s *Service) measureFolders(folders []sessionFolder) bool {
 	if life == nil {
 		life = context.Background()
 	}
-	fresh := !s.sizes.at.IsZero() && s.cfg.Now().Sub(s.sizes.at) < measureEvery
-	if fresh || len(folders) == 0 || life.Err() != nil {
+	maps.DeleteFunc(s.sizes.byTree, func(tree string, _ folderSize) bool {
+		return !slices.ContainsFunc(folders, func(f sessionFolder) bool { return f.Path == tree })
+	})
+	var due []sessionFolder
+	for _, folder := range folders {
+		if size, ok := s.sizes.byTree[folder.Path]; !ok || s.cfg.Now().Sub(size.at) >= measureEvery {
+			due = append(due, folder)
+		}
+	}
+	if len(due) == 0 || life.Err() != nil {
 		return false
 	}
 	s.sizes.measuring = true
 	s.background.Add(1)
 	go func() {
 		defer s.background.Done()
-		s.measure(life, folders)
+		s.measure(life, due)
 	}()
 	return true
 }
@@ -184,21 +200,23 @@ func (s *Service) measureFolders(folders []sessionFolder) bool {
 func (s *Service) measure(ctx context.Context, folders []sessionFolder) {
 	defer func() {
 		s.sizes.mu.Lock()
-		s.sizes.measuring, s.sizes.at = false, s.cfg.Now()
+		s.sizes.measuring = false
 		s.sizes.mu.Unlock()
 	}()
 	found := map[string][]string{}
 	for _, folder := range folders {
-		if dirs := installedDirs(folder.Path); len(dirs) > 0 {
-			found[folder.Path] = dirs
-		}
+		found[folder.Path] = installedDirs(ctx, folder.Path)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	s.sizes.mu.Lock()
-	before := s.sizes.byTree
-	s.sizes.byTree = map[string]folderSize{}
+	if s.sizes.byTree == nil {
+		s.sizes.byTree = map[string]folderSize{}
+	}
 	for tree, dirs := range found {
-		size, ok := before[tree]
-		if !ok {
+		size := s.sizes.byTree[tree]
+		if len(size.dirs) == 0 {
 			size.bytes = -1
 		}
 		s.sizes.byTree[tree] = folderSize{dirs: dirs, bytes: size.bytes}
@@ -231,9 +249,9 @@ func (s *Service) measureFolder(ctx context.Context, tree string, dirs []string)
 	s.sizes.mu.Lock()
 	defer s.sizes.mu.Unlock()
 	if size.bytes == 0 {
-		delete(s.sizes.byTree, tree)
-		return
+		size.dirs = nil
 	}
+	size.at = s.cfg.Now()
 	// One deleted while it was being measured stays gone.
 	if _, listed := s.sizes.byTree[tree]; listed {
 		s.sizes.byTree[tree] = size
@@ -241,9 +259,12 @@ func (s *Service) measureFolder(ctx context.Context, tree string, dirs []string)
 }
 
 // installedDirs finds the packages and app build outputs in a worktree.
-func installedDirs(worktree string) []string {
-	dirs := buildOutputDirs(worktree)
+func installedDirs(ctx context.Context, worktree string) []string {
+	dirs := buildOutputDirs(ctx, worktree)
 	_ = filepath.WalkDir(worktree, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || !d.IsDir() || path == worktree {
 			return nil //nolint:nilerr // an unreadable folder holds nothing to delete here
 		}
@@ -287,23 +308,45 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 	if err != nil {
 		return err
 	}
-	dirs := slices.DeleteFunc(installedDirs(folder.Path), func(dir string) bool {
-		return !removable(folder.Path, dir) || holdsWork(ctx, folder.Path, dir)
-	})
+	deletable := func(dir string) bool { return removable(folder.Path, dir) && !holdsWork(ctx, folder.Path, dir) }
+	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(dir) })
+	// An install or a build may write deep inside without its folder changing.
+	recent := s.cfg.Now().Add(-writingFor)
+	if slices.ContainsFunc(dirs, func(dir string) bool { return writtenSince(dir, recent) }) {
+		return errFilesInUse
+	}
 	s.emptySweptDir()
-	defer s.emptySweptDir()
+	var moved []string
 	for _, dir := range dirs {
-		if _, err := s.freeFolder(ctx, id, dirs); err != nil {
-			return err
+		if _, err = s.freeFolder(ctx, id, dirs); err != nil {
+			break
 		}
-		if err := s.moveAside(dir); err != nil {
-			return apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+err.Error())
+		if !deletable(dir) {
+			continue
+		}
+		aside, moveErr := s.moveAside(dir)
+		if moveErr != nil {
+			err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+moveErr.Error())
+			break
+		}
+		moved = append(moved, aside)
+	}
+	for _, aside := range moved {
+		if stays := os.RemoveAll(aside); stays != nil && err == nil {
+			err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+stays.Error())
 		}
 	}
+	_ = os.Remove(s.sweptDir())
 	s.sizes.mu.Lock()
-	delete(s.sizes.byTree, folder.Path)
-	s.sizes.mu.Unlock()
-	return nil
+	defer s.sizes.mu.Unlock()
+	if err == nil {
+		delete(s.sizes.byTree, folder.Path)
+	} else if size, ok := s.sizes.byTree[folder.Path]; ok && len(moved) > 0 {
+		// Part of it is gone: measure it again.
+		size.at = time.Time{}
+		s.sizes.byTree[folder.Path] = size
+	}
+	return err
 }
 
 // freeFolder is the session's folder, once nothing works in it or runs from
@@ -325,22 +368,24 @@ func (s *Service) freeFolder(ctx context.Context, id domain.SessionID, dirs []st
 		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Could not tell whether something is running from this session's packages.", nil)
 	}
 	if s.usedByProcess(commands, folders[i], dirs) {
-		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Something is running from this session's packages, or they are being installed.", nil)
+		return sessionFolder{}, errFilesInUse
 	}
 	return folders[i], nil
 }
 
-// moveAside moves a folder into sweptDir in one step.
-func (s *Service) moveAside(dir string) error {
+// moveAside moves a folder into a new one in sweptDir in one step, and returns
+// that.
+func (s *Service) moveAside(dir string) (string, error) {
 	if err := os.MkdirAll(s.sweptDir(), 0o700); err != nil {
-		return err
+		return "", err
 	}
 	aside, err := os.MkdirTemp(s.sweptDir(), "folder-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := renameDir(dir, filepath.Join(aside, "x")); err != nil {
-		return errors.Errorf("move %s: %w", filepath.Base(dir), err)
+		_ = os.Remove(aside)
+		return "", errors.Errorf("move %s: %w", filepath.Base(dir), err)
 	}
-	return nil
+	return aside, nil
 }

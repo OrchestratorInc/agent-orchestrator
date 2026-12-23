@@ -110,9 +110,9 @@ func simRuntimeName(runtimeID string) string {
 }
 
 func (p *Provider) storedEmulators(ctx context.Context, dir string) ([]ports.StoredDevice, error) {
-	names := avdNames(dir)
-	if len(names) == 0 {
-		return nil, nil
+	names, err := avdNames(dir)
+	if err != nil || len(names) == 0 {
+		return nil, err
 	}
 	boots := p.emulatorBoots(ctx)
 	if boots == nil {
@@ -137,11 +137,14 @@ func (p *Provider) storedEmulators(ctx context.Context, dir string) ([]ports.Sto
 	return devices, nil
 }
 
-// avdNames are the emulators whose data is in dir.
-func avdNames(dir string) []string {
+// avdNames are the emulators whose data is in dir. None when it does not exist.
+func avdNames(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, errors.Errorf("list emulators: %w", err)
 	}
 	var names []string
 	for _, entry := range entries {
@@ -153,7 +156,7 @@ func avdNames(dir string) []string {
 			names = append(names, name)
 		}
 	}
-	return names
+	return names, nil
 }
 
 func avdUsedAt(name string) time.Time {
@@ -185,7 +188,10 @@ func (p *Provider) DeleteStored(ctx context.Context, platform ports.DevicePlatfo
 // that no path is made from the id asked for.
 func (p *Provider) findStored(ctx context.Context, platform ports.DevicePlatform, id string) (listed string, booted bool, err error) {
 	if platform == ports.DevicePlatformAndroid {
-		names := avdNames(avdHome())
+		names, err := avdNames(avdHome())
+		if err != nil {
+			return "", false, err
+		}
 		i := slices.Index(names, id)
 		if i < 0 {
 			return "", false, ports.ErrStoredDeviceGone
