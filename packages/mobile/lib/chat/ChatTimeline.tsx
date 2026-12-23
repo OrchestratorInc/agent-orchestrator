@@ -1120,7 +1120,7 @@ function Timeline({
 							// 0.88 cannot do once it has removed that row, while editing, so the
 							// field keeps its focus off screen, and for VoiceOver, which can only
 							// swipe to rows that are there.
-							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing && !screenReader)}
+							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing && screenReader === false)}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
