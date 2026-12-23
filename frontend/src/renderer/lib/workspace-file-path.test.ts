@@ -126,6 +126,7 @@ describe("workspace file lookup for a case-insensitive host", () => {
 		expect(find("Cloud/HTTP.ts", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
 		expect(find("cloud/HTTP.ts#L12", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
 		expect(find("PACKAGES/SERVER/SRC/CLOUD/HTTP.TS", paths, caseInsensitive)).toBe("packages/server/src/cloud/http.ts");
+		expect(find("SRC/INDEX.TS", ["src/index.ts", "lib/index.ts"], caseInsensitive)).toBe("src/index.ts");
 		expect(find("README.MD", paths, caseInsensitive)).toBe("docs/Readme.md");
 		expect(find("docs/readme.md", paths, caseInsensitive)).toBe("docs/Readme.md");
 	});
@@ -139,6 +140,8 @@ describe("workspace file lookup for a case-insensitive host", () => {
 	it.each(lookups)("preserves ambiguity instead of choosing a case variant", (find) => {
 		expect(find("A.TS", ["src/A.ts", "lib/A.ts"], caseInsensitive)).toBeUndefined();
 		expect(find("SRC/A.TS", ["x/Src/A.ts", "y/src/a.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("SRC/a.ts", ["x/src/a.ts", "y/src/A.ts"], caseInsensitive)).toBeUndefined();
+		expect(find("Index.TS", ["src/index.ts", "SRC/INDEX.TS"], caseInsensitive)).toBeUndefined();
 		expect(find("SRC/a.ts", ["src/A.ts", "lib/b.ts"], caseInsensitive)).toBe("src/A.ts");
 	});
 

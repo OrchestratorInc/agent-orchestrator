@@ -101,7 +101,6 @@ import {
 	createWorkspaceDirLookup,
 	namedPath,
 } from "../../lib/workspace-file-path";
-import { isWindowsPlatform } from "../../lib/platform";
 import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
@@ -337,7 +336,7 @@ export function ChatLinkProvider({
 	onSessionLinkOpen,
 	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
-	filePathsCaseInsensitive = isWindowsPlatform(),
+	filePathsCaseInsensitive = false,
 	children,
 }: {
 	sessionId?: string;
@@ -354,8 +353,8 @@ export function ChatLinkProvider({
 	workspacePaths?: string[];
 	/**
 	 * The workspace lives on a case-insensitive host, so a link that differs from
-	 * a catalog path only in case still opens it. Defaults to this machine's
-	 * platform; a remote session passes its host's.
+	 * a catalog path only in case still opens it. Off unless the surface knows its
+	 * workspace host: a Windows local host, or a remote host whose root says so.
 	 */
 	filePathsCaseInsensitive?: boolean;
 	children: ReactNode;

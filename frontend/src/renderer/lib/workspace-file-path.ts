@@ -97,6 +97,7 @@ function endsWithPathIgnoringCase(path: string, suffix: string): boolean {
 }
 
 function matchesPathSuffixIgnoringCase(normalized: string, candidate: string): boolean {
+	if (sameIgnoringCase(normalized, candidate)) return true;
 	if (endsWithPathIgnoringCase(candidate, normalized)) return true;
 	if (!endsWithPathIgnoringCase(normalized, candidate)) return false;
 	const prefix = normalized.slice(0, normalized.length - candidate.length);
@@ -137,6 +138,9 @@ export function findWorkspaceFilePath(
 	if (caseInsensitive) {
 		const folded = paths.filter((path) => matchesPathSuffixIgnoringCase(normalized, normalizeWorkspacePath(path)));
 		if (folded.length === 1) return folded[0];
+		// An ambiguous case-folded suffix stays ambiguous: the basename cannot
+		// tell which of the matches the link meant.
+		if (folded.length > 1) return undefined;
 	}
 
 	if (!allowsBasenameFallback(normalized)) return undefined;
@@ -194,6 +198,7 @@ export function createWorkspaceFileLookup(
 		if (caseInsensitive) {
 			const folded = foldedCandidates.filter(({ normalized: candidate }) => matchesPathSuffixIgnoringCase(normalized, candidate));
 			if (folded.length === 1) return folded[0]?.path;
+			if (folded.length > 1) return undefined;
 		}
 		if (!allowsBasenameFallback(normalized)) return undefined;
 		if (candidates.length === 1) return candidates[0]?.path;

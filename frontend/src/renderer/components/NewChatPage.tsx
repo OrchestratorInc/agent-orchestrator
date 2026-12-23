@@ -6,7 +6,7 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -320,7 +320,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// person's own and the Scratchpad beside one shared with them. A report page
 	// already goes back to Scratchpad by itself (below), keeping its report flag.
 	const listedWorkspaces = useWorkspaceQuery({ enabled: !hostId }).data;
-	const caseInsensitiveFilePaths = !task.isCloudProject && (isWindowsWorkspacePath(listedWorkspaces?.find((workspace) => workspace.id === projectId)?.path) || (!hostId && isWindowsPlatform()));
+	// A remote host's projects live under its own cache key; the local list above
+	// says nothing about that machine's paths.
+	const { data: hostWorkspaces } = useQuery<WorkspaceSummary[]>({ queryKey: workspaceQueryKeyForHost(hostId), enabled: false });
+	const workspaceRootPath = (hostId ? hostWorkspaces : listedWorkspaces)?.find((workspace) => workspace.id === projectId)?.path;
+	const caseInsensitiveFilePaths = !task.isCloudProject && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
 	const agentWorkspace = hostId ? undefined : listedWorkspaces?.find((workspace) => workspace.id === projectId && workspace.standaloneAgent);
 	useEffect(() => {
 		if (!agentWorkspace || pendingLaunch || report) return;
