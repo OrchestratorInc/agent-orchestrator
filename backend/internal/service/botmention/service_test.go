@@ -472,6 +472,24 @@ func TestAnExitedBotIsNotLeftWorking(t *testing.T) {
 	}
 }
 
+func TestABotExitedBeforeARestartGetsTimeToComeBack(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	session, _, err := f.store.GetSession(ctx, f.target)
+	must(t, err)
+	session.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: f.now.Add(-time.Hour)}
+	must(t, f.store.UpdateSession(ctx, session))
+	run, stop := context.WithCancel(ctx)
+	done := f.service.Start(run)
+	f.service.RunPending(ctx)
+	stop()
+	<-done
+	if len(f.chat.replyKeys) != 0 {
+		t.Fatalf("notices = %q, want none right after the daemon started", f.chat.replyKeys)
+	}
+}
+
 func TestAnOldMentionIsCheckedLessOftenAndThenGivenUp(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

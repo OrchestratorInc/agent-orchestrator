@@ -75,6 +75,8 @@ type Service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	wake  chan struct{}
+	// startedAt is when the watcher started, since orchestrators that ran before a restart come back after it.
+	startedAt time.Time
 	// settling keeps a mention to one final outcome.
 	settling sync.Mutex
 
@@ -292,6 +294,7 @@ func sharedText(mention domain.BotMention, all []domain.BotMention, text string)
 
 // Start follows pending mentions until ctx ends.
 func (s *Service) Start(ctx context.Context) <-chan struct{} {
+	s.startedAt = s.now()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -388,7 +391,11 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 		return s.fail(ctx, m, m.TargetName+" was stopped before it answered.")
 	}
 	// A dead agent process leaves its turn running until someone restores it.
-	exited := session.Activity.State == domain.ActivityExited && s.now().Sub(session.Activity.LastActivityAt) >= deliveryGrace
+	exitedSince := session.Activity.LastActivityAt
+	if s.startedAt.After(exitedSince) {
+		exitedSince = s.startedAt
+	}
+	exited := session.Activity.State == domain.ActivityExited && s.now().Sub(exitedSince) >= deliveryGrace
 	if !running || exited {
 		return s.fail(ctx, m, m.TargetName+" stopped running before it answered.")
 	}
