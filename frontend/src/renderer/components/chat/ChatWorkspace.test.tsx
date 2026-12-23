@@ -16,7 +16,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, ChatBotIdentity, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, ChatBotIdentity, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -5169,6 +5169,31 @@ describe("ChatWorkspace timeline", () => {
 			expect(document.querySelector("[data-turn-live-row]")).not.toBeNull();
 			await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
 			expect(screen.getByText("1 File Changed")).toBeInTheDocument();
+		});
+
+		it.each([false, true])("shows the turn's changed files in a session chat but never in a bot's chat (bubbles %s)", (bubbles) => {
+			const chat = (bot: boolean) => (
+				<HideTurnChanges.Provider value={bot}>
+					<BubbleReplies.Provider value={bubbles}>
+						<ChatWorkspace snapshot={turnSnapshot("completed")} onRollback={vi.fn()} onOpenFiles={vi.fn()} />
+					</BubbleReplies.Provider>
+				</HideTurnChanges.Provider>
+			);
+			const turnStack = () => screen.getByText("The report script is ready.").closest(".relative.flex-col.gap-2\\.5")!;
+			const session = render(chat(false));
+			const card = bubbles ? document.querySelector("[data-turn-changes]")! : screen.getByText("1 File Changed").closest(".rounded-lg")!;
+			expect(card).toBeInTheDocument();
+			expect(turnStack().lastElementChild).toBe(card);
+			const sessionChildren = turnStack().childElementCount;
+			session.unmount();
+
+			render(chat(true));
+			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
+			expect(document.querySelector("[data-turn-changes]")).toBeNull();
+			expect(screen.getByText("Write the report script")).toBeInTheDocument();
+			// Nothing stands where the card was: the turn ends on its reply's own rows.
+			expect(turnStack().childElementCount).toBe(sessionChildren - 1);
+			expect(turnStack().lastElementChild).not.toBeEmptyDOMElement();
 		});
 
 		// A cached copy, still live, caught up as the chat opens (a bot's chat switched
