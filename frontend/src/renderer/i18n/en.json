@@ -6651,6 +6651,8 @@
 	"bots.working.waiting": "Waiting for the session",
 	"bots.working.working": "Working on it",
 	"bots.working.you": "Waiting on you",
+	"chat.botReply": "Reply",
+	"chat.botReact": "Add reaction",
 	"chat.newMessages": "New messages",
 	"orchestratorView.pageTitle": "What should this orchestrator take on?",
 	"bots.repos.trayAdd": "Repo",

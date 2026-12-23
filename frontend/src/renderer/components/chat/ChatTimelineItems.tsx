@@ -155,6 +155,7 @@ import { useComposerTokenRenderer } from "./sentComposerTokens";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { BotMessageAction, BotMessageActions, BotReactionMarker } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
@@ -1363,14 +1364,16 @@ export function TurnActions({
 	rollbackDisabled = false,
 	timestamp,
 	className,
-}: TurnActionsProps & { className?: string }) {
+	messageActions,
+}: TurnActionsProps & { className?: string; messageActions?: ReactNode }) {
 	const copyOnly = useContext(TurnActionsCopyOnly);
 	// Copy-only hides Roll back, so a turn with only that has no row at all.
-	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
+	if (!messageActions && !retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
 			<div className="-ml-1.5 flex h-7 items-center gap-0.5" data-turn-actions="">
+				{messageActions}
 				{retry ? <RetryTurnButton retry={retry} /> : null}
 				{copyText !== undefined ? (
 					<div className="size-7 shrink-0">
@@ -1876,6 +1879,9 @@ export function HumanMessage({
 					<Pencil aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			) : null}
+			{!queued && !aside && !message.fromAside && body ? (
+				<BotMessageActions message={message} text={body} start={message.text.indexOf(body)} />
+			) : null}
 			<CopyButton
 				text={visibleMessageText}
 				label="Copy user message"
@@ -2283,7 +2289,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
 	const rowCopy = copyReady && !bubble;
-	const showActions = rowCopy || rollbackReady || retryReady;
+	const botAction = useContext(BotMessageAction);
+	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
+	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
 	// Replies in a row read as one group: a reply that opens or closes on a text
 	// bubble joins the reply beside it (styles.css closes the gap and the corners).
 	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew;
@@ -2346,8 +2354,10 @@ export const AssistantMessage = memo(function AssistantMessage({
 							</div>
 							</BubbleMenu>
 							)}
+							<BotReactionMarker message={message} start={part.start} />
 							{copyReady ? (
-								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+								<div className="flex shrink-0 items-center gap-0.5 self-start opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									{!renderingStreaming ? <BotMessageActions message={message} text={part.text} start={part.start} /> : null}
 									<div className="size-7 shrink-0">
 										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
 									</div>
@@ -2375,6 +2385,14 @@ export const AssistantMessage = memo(function AssistantMessage({
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
 					copyText={rowCopy ? message.text : undefined}
+					messageActions={rowBotActions ? (
+						<>
+							<BotReactionMarker message={message} start={0} />
+							<div className="flex items-center opacity-0 focus-within:opacity-100 group-hover/message:opacity-100">
+								<BotMessageActions message={message} text={message.text} start={0} />
+							</div>
+						</>
+					) : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					// A bubble's time is beside its Copy, so the row does not repeat it.

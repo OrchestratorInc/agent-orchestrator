@@ -196,12 +196,14 @@ import {
 	type TurnOutcomeRetryControl,
 	TurnCommandRuns,
 	BotEraLook,
+	ChatBotIdentity,
 	BubbleReplies,
 	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
+import { BotMessageAction, BotReactions, botReactions, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -2921,7 +2923,67 @@ function ChatWorkspaceContent({
 		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
 	);
 
+	const bot = Boolean(useContext(ChatBotIdentity));
+	const reactions = useMemo(() => bot ? botReactions(snapshot.items) : undefined, [bot, snapshot.items]);
+	const [botActionError, setBotActionError] = useState<string>();
+	const reacting = useRef(false);
+	const replyExcerptId = useRef<string | undefined>(undefined);
+	const translateBotError = useChatDraftTranslation();
+	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
+	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
+		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
+		const source = snapshot.items.find(item => item.kind === "message" && item.id === message.id);
+		if (source?.kind !== "message" || source.revision !== message.revision || source.text !== message.text) return;
+		setBotActionError(undefined);
+		const excerpt: ChatDraftExcerptReference = {
+			id: crypto.randomUUID(),
+			order: Date.now(),
+			conversationId: snapshot.conversationId,
+			messageId: message.id,
+			revision: message.revision,
+			role: message.role,
+			text,
+			snapshot: {
+				version: 1,
+				referenceFormat: "numbered-v1",
+				captureMode: "exact",
+				rawText: text,
+				sourceTurnId: message.turnId,
+				...(start >= 0 ? { sourceRange: { start, end: start + text.length, offsetUnit: "utf-16" } } : {}),
+			},
+		};
+		const composer = readChatSessionDraft(draftScope).composer;
+		const excerpts = emoji ? [excerpt] : [
+			...(composer.excerpts ?? []).filter(ref => ref.id !== replyExcerptId.current || ref.comment),
+			excerpt,
+		];
+		const sizeError = excerptSizeError(excerpts);
+		if (sizeError) return setBotActionError(sizeError);
+		if (emoji) {
+			if (reacting.current || message.role !== "assistant") return;
+			reacting.current = true;
+			try {
+				await onSend(emoji, undefined, crypto.randomUUID(), excerpts);
+			} catch {
+				setBotActionError(t("chat.login.sendFailed"));
+			} finally {
+				reacting.current = false;
+			}
+			return;
+		}
+		if (getChatComposerMutation(draftScope).pending || composer.delivery) {
+			return setBotActionError("chat.draft.excerptPendingDelivery");
+		}
+		const result = writeChatExcerptReferences(draftScope, excerpts);
+		if (!result.ok) return setBotActionError("chat.draft.excerptSaveFailed");
+		replyExcerptId.current = excerpt.id;
+		composerFocusRef.current?.focus();
+	});
+
 	return (
+ <BotReactions.Provider value={reactions}>
+ <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
  <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
 			ref={surfaceRef}
@@ -3181,6 +3243,7 @@ function ChatWorkspaceContent({
 								data-chat-column="composer"
 								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-slow ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
+								{botActionError ? <p role="alert" className="text-xs text-destructive">{translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice
@@ -3429,6 +3492,8 @@ function ChatWorkspaceContent({
 			/>
 		</section>
  </FileAnnotationContext.Provider>
+ </BotMessageAction.Provider>
+ </BotReactions.Provider>
 	);
 }
 
