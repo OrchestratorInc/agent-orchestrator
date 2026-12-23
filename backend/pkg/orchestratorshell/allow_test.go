@@ -218,6 +218,7 @@ func TestAllowed(t *testing.T) {
 // Codex on Windows wraps every shell command in PowerShell or cmd, so the
 // checker has to read the script inside that wrapper.
 func TestWindowsShellWrappers(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\Windows`)
 	artifacts := filepath.Join(t.TempDir(), "artifacts")
 	allowed := []string{
 		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'gh auth status --hostname github.com'`,
@@ -244,6 +245,9 @@ func TestWindowsShellWrappers(t *testing.T) {
 		`cmd.exe /d /c 'rg hello f.txt # --pre C:/path/to/artifacts/pre.cmd'`,
 		`cmd.exe /d /c 'sort /o C:/repo/main.go C:/repo/input.txt'`,
 		`cmd.exe /d /c 'sort "/o" C:/repo/main.go C:/repo/input.txt'`,
+		`cmd.exe /d /c 'rg hello f.txt; echo --pre C:/path/to/artifacts/pre.cmd f.txt'`,
+		`"D:\Windows\System32\pwsh.exe" -Command 'git status'`,
+		`"D:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status'`,
 		`pwsh -NoProfile -Command 'echo "\"; Set-Content -LiteralPath C:/repo/marker -Value bypass; #"'`,
 		"pwsh -Command 'echo hi #x\rSet-Content C:/repo/marker bypass'",
 		"pwsh -Command 'rg x\u00a0--pre\u00a0C:/path/to/artifacts/pre.cmd'",
@@ -260,6 +264,19 @@ func TestWindowsShellWrappers(t *testing.T) {
 	for _, command := range refused {
 		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
 			t.Errorf("Allowed(%q) = true, want false", command)
+		}
+	}
+}
+
+// The Windows sort.exe switch rule must not leak into POSIX sort.
+func TestPOSIXSortKeepsAbsolutePaths(t *testing.T) {
+	artifacts := filepath.Join(t.TempDir(), "artifacts")
+	for _, command := range []string{
+		"sort /repo/input.txt",
+		"bash -lc 'sort /repo/input.txt'",
+	} {
+		if ok, reason := localshell.Orchestrator.Allowed(command, artifacts); !ok {
+			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
 		}
 	}
 }

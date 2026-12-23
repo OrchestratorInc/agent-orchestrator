@@ -31,11 +31,15 @@ func New(aoCommands map[string][]string) Shell {
 // Allowed reports whether command may run for an orchestrator whose writable
 // folder is artifactsDir, and why not when it may not.
 func (s Shell) Allowed(command, artifactsDir string) (bool, string) {
+	return s.allowed(command, artifactsDir, false)
+}
+
+func (s Shell) allowed(command, artifactsDir string, cmd bool) (bool, string) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
 		return false, "the command could not be parsed"
 	}
-	c := checker{shell: s, artifactsDir: artifactsDir}
+	c := checker{shell: s, artifactsDir: artifactsDir, cmd: cmd}
 	syntax.Walk(file, c.visit)
 	if c.reason != "" {
 		return false, c.reason
@@ -46,6 +50,7 @@ func (s Shell) Allowed(command, artifactsDir string) (bool, string) {
 type checker struct {
 	shell        Shell
 	artifactsDir string
+	cmd          bool
 	reason       string
 }
 
@@ -120,7 +125,7 @@ func (c *checker) visit(node syntax.Node) bool {
 			return true
 		}
 		if inner, ok := c.shellWrapper(n.Args); ok {
-			if allowed, reason := c.shell.Allowed(inner, c.artifactsDir); !allowed {
+			if allowed, reason := c.shell.allowed(inner, c.artifactsDir, isCmdWrapper(n.Args)); !allowed {
 				return c.refuse(reason)
 			}
 			return false
@@ -266,15 +271,17 @@ var checkedCommands = map[string]commandCheck{
 	"rg": {fn: func(_ *checker, args []arg) string {
 		return refuseFlags(args, "--pre", "--hostname-bin")
 	}},
-	"sort": {fn: func(_ *checker, args []arg) string {
+	"sort": {fn: func(c *checker, args []arg) string {
 		if bundledShortFlag(args, 'o') {
 			return "-o is not allowed"
 		}
-		// Windows sort.exe reads /O as its output file, and the other slash
-		// switches change which files it reads.
-		for _, a := range args {
-			if strings.HasPrefix(a.text, "/") {
-				return a.text + " is not allowed"
+		if c.cmd {
+			// Windows sort.exe reads /O as its output file, and the other
+			// slash switches change which files it reads.
+			for _, a := range args {
+				if strings.HasPrefix(a.text, "/") {
+					return a.text + " is not allowed"
+				}
 			}
 		}
 		return refuseFlags(args, "--output", "--compress-program")
@@ -698,6 +705,19 @@ func (c *checker) shellWrapper(words []*syntax.Word) (string, bool) {
 	return c.windowsShellWrapper(words)
 }
 
+// isCmdWrapper reports whether words name cmd.exe.
+func isCmdWrapper(words []*syntax.Word) bool {
+	if len(words) == 0 {
+		return false
+	}
+	name, ok := wordText(words[0])
+	if !ok {
+		return false
+	}
+	base := pathpkg.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
+	return base == "cmd" || base == "cmd.exe"
+}
+
 // posixShellWrapper unwraps `sh|bash|zsh -c|-lc '<literal>'`.
 func posixShellWrapper(words []*syntax.Word) (string, bool) {
 	if len(words) != 3 {
@@ -752,7 +772,7 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 				rest = rest[1:]
 			case "/c":
 				script, ok := scriptArg(rest[1:])
-				if !ok || strings.ContainsAny(script, "&|<>^%!#") {
+				if !ok || strings.ContainsAny(script, "&|<>^%!#;") {
 					return "", false
 				}
 				return script, true
@@ -807,7 +827,7 @@ func (c *checker) windowsShellPath(name string) bool {
 // "windows/system32" is not trusted.
 func windowsShellDir(dir string) bool {
 	parts := strings.Split(dir, "/")
-	if len(parts) < 2 || len(parts[0]) != 2 || parts[0][1] != ':' {
+	if len(parts) < 2 || len(parts[0]) != 2 || parts[0][1] != ':' || parts[0] != systemDrive() {
 		return false
 	}
 	switch parts[1] {
@@ -839,6 +859,16 @@ func versionComponent(s string) bool {
 		}
 	}
 	return true
+}
+
+// systemDrive is the drive Windows is installed on, lower case, read from
+// SystemRoot. An unknown drive trusts nothing.
+func systemDrive() string {
+	root := os.Getenv("SystemRoot")
+	if len(root) >= 2 && root[1] == ':' {
+		return strings.ToLower(root[:2])
+	}
+	return ""
 }
 
 // scriptArg accepts exactly one literal script argument, the shape Codex sends.
