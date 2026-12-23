@@ -192,7 +192,7 @@ describe("repairStreamingInline", () => {
 		expect(repairStreamingInline("***italic* bold")).toBe("***italic* bold**");
 		expect(repairStreamingInline("***both")).toBe("***both");
 		expect(repairStreamingInline("\\** a **")).toBe("\\** a ");
-		for (const literal of ["~~ a ~~", "** a **", "key sk-******abcd", "a ******"]) {
+		for (const literal of ["~~ a ~~", "** a **", "key sk-******abcd", "a ******", "a ******bold", "**bold****** tail", "~~gone~~~~~~ tail"]) {
 			expect(repairStreamingInline(literal)).toBe(literal);
 		}
 	});

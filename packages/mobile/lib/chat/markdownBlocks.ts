@@ -320,7 +320,7 @@ function unmatched(text: string, marker: string): boolean {
 function justOpened(text: string, marker: string): boolean {
 	if (marker.length === 1) return unmatched(text, marker);
 	const prose = outsideCode(text);
-	if (!prose.endsWith(marker)) return false;
+	if (!prose.endsWith(marker) || prose.endsWith(marker + marker)) return false;
 	const before = prose.slice(0, -marker.length);
 	if (openedAt(before, marker) !== -1) return !/\S$/.test(before);
 	const last = before.replaceAll(`\\${marker}`, "\u0000\u0000\u0000").lastIndexOf(marker);
@@ -336,6 +336,13 @@ function openedAt(prose: string, marker: string): number {
 	let open = -1;
 	for (let at = prose.indexOf(marker); at !== -1; at = prose.indexOf(marker, at + marker.length)) {
 		if (prose[at - 1] === "\\") continue;
+		// A run of four or more, as in `sk-******`, can end a span but never open one.
+		const long = /^(.)\1{3,}/.exec(prose.slice(at));
+		if (long) {
+			open = -1;
+			at += long[0].length - marker.length;
+			continue;
+		}
 		if (open !== -1 && /\S/.test(prose[at - 1])) open = -1;
 		else open = /\S/.test(prose[at + marker.length] ?? "") ? at : -1;
 	}
@@ -348,8 +355,7 @@ function outsideCode(text: string): string {
 	// next to an opener that touches inline code.
 	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "\u0000");
 	const open = closed.indexOf("`");
-	// A run of four or more delimiters, as in a masked `sk-******`, is text.
-	return (open === -1 ? closed : closed.slice(0, open)).replace(/\*{4,}|_{4,}|~{4,}/g, "\u0000");
+	return open === -1 ? closed : closed.slice(0, open);
 }
 
 function countUnescaped(text: string, marker: string): number {
