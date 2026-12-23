@@ -2451,13 +2451,13 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; fallbackModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			const { models: listed, pendingModel: pending } = listedModelsRef.current;
-			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
+			const { models: listed, fallbackModel: fallback } = listedModelsRef.current;
+			const model = cloudCatalogModel(listed, next.model ?? fallback) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
 			if (leftOut) setFastLeftOut(settingsKey);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
@@ -2678,9 +2678,9 @@ export function CloudSessionChatSurface({
 		model: fallbackModel,
 		reasoningEffort: settings.reasoningEffort ?? fallbackEffort,
 	}, [fallbackEffort, fallbackModel, settings]);
-	listedModelsRef.current = { models: listedModels, pendingModel };
+	listedModelsRef.current = { models: listedModels, fallbackModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
-		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
+		? (cloudCatalogModel(listedModels, settings.model ?? fallbackModel) ?? listedModels.find((model) => model.default))
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
@@ -2915,7 +2915,7 @@ export function CloudSessionChatSurface({
 			// cannot run is sent as the mode the composer shows in its place.
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
-			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
+			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? fallbackModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
