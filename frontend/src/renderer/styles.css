@@ -5010,23 +5010,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding-bottom: 18px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-	[data-bubble-turn] [data-bubble-row] {
-		transition: padding-bottom var(--duration-moderate) var(--ease-out);
-	}
-
-	.chat-bot-reaction > button {
-		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
-	}
-}
-
-@keyframes chat-reaction-in {
-	from {
-		transform: scale(0);
-		opacity: 0;
-	}
-}
-
 /* The pieces of one reply sit as close as its bubbles do. */
 [data-bubble-turn] [data-bubble-parts] {
 	row-gap: 4px;
@@ -5166,7 +5149,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 .chat-agent-card {
 	border-radius: var(--radius-chat-bubble);
 	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
-	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .chat-agent-card:hover {
@@ -5181,59 +5163,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-@keyframes chat-bot-row-in {
-	from { opacity: 0; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-	.chat-bot-row-enter {
-		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
-	}
-
-	[data-turn-live-row] .chat-bot-row-enter {
-		animation-delay: var(--duration-quick);
-	}
-}
-
-/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
-   will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view's own glide to the end (shared
-   with every chat) brings it into sight, and a rise on top of that read as two
-   motions at once. */
-@keyframes chat-bubble-in {
-	from {
-		opacity: 0;
-		transform: scale(0.96);
-	}
-}
-
-.chat-reply-enter {
-	transform-origin: 0 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
-}
-
-[data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
 .bot-working-label.bot-working-label.chat-bubble {
 	padding: 5.5px 0 5px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.chat-reply-enter {
-		animation: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-bubble-turn] .chat-human-message-enter {
-		animation: none;
-	}
 }
 
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the

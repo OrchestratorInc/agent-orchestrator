@@ -396,9 +396,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	remarkPlugins,
 	rehypePlugins,
 	sourceOffset = 0,
+	fades = true,
 }: {
 	text: string;
 	streaming?: boolean;
+	/** Streamed words fade in as they land. Off in a bubbles chat, where text is just there. */
+	fades?: boolean;
 	/**
 	 * Prose that is not the answer. Reasoning is the case: it reads alongside the
 	 * agent's reply and must not compete with it, so it steps back a tone rather than
@@ -462,7 +465,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					className,
 				)}
 			>
-				{streaming ? <StreamingMarkdown text={text} math={renderMath} /> : settledElement}
+				{streaming ? <StreamingMarkdown text={text} math={renderMath} fades={fades} /> : settledElement}
 			</div>
 			</LinkPreviews.Provider>
 			</InertImages.Provider>
@@ -575,7 +578,7 @@ const STREAM_ISLANDS: ReactiveIslands = {
 	[IMAGE_ISLAND]: { render: ({ src, alt }) => typeof src === "string" && typeof alt === "string" ? <MarkdownImage src={src} alt={alt} /> : null },
 };
 
-function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
+function StreamingMarkdown({ text, math, fades }: { text: string; math: boolean; fades: boolean }) {
 	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
 	"use no memo";
 	const gate = useContext(ChatEntrance);
@@ -632,7 +635,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
+			animated={fades && mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}

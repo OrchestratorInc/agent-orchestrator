@@ -1847,7 +1847,10 @@ export function HumanMessage({
 	 */
 	status?: ReactNode;
 }) {
-	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested);
+	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
+	// Nothing there animates: a sent bubble is just there.
+	const bubbleChat = useContext(BubbleReplies);
+	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested && !bubbleChat);
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
 	// Artifact comments sent with the message are drawn as their own line, above it.
@@ -1886,8 +1889,6 @@ export function HumanMessage({
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
-	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
-	const bubbleChat = useContext(BubbleReplies);
 	// Only a turn drawn as bubbles: a bot's chat keeps the orchestrator's history above its switch line as it was.
 	const stamps = useContext(TimeStampedMessages);
 	const timeStamped = bubbleChat && stamps.has(message.id) && !queued;
@@ -1931,7 +1932,7 @@ export function HumanMessage({
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? (
-				<time className={cn("self-center pb-2 text-xs tabular-nums text-muted-foreground", animateIn && "chat-bot-row-enter")} dateTime={message.createdAt} data-message-time-stamp="">
+				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
@@ -2004,7 +2005,7 @@ export function HumanMessage({
 						<div className={cn("flex max-w-[min(78%,560px)] flex-col items-start gap-1", animateIn && "chat-human-message-enter")} data-chat-aside={aside}>
 							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
 								<MentionTintContext.Provider value={NO_MENTION_TINT}>
-									<CollapsibleHumanBody stateKey={visibleMessageText}>
+									<CollapsibleHumanBody stateKey={visibleMessageText} instant={bubbleChat}>
 										{body ? (
 											<div data-chat-message-body="" className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 												<UserMarkdown text={body} renderText={renderText} />
@@ -2017,7 +2018,7 @@ export function HumanMessage({
 					) : showBubble ? (
 						<div className={besideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
 						{besideBubble ? (
-							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
+							<div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/message:opacity-100" data-bubble-actions="">
 								{messageActions}
 							</div>
 						) : null}
@@ -2029,7 +2030,7 @@ export function HumanMessage({
 							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
-							<CollapsibleHumanBody stateKey={visibleMessageText}>
+							<CollapsibleHumanBody stateKey={visibleMessageText} instant={bubbleChat}>
 								{body ? (
 									<div data-chat-message-body="" className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 										<UserMarkdown
@@ -2295,9 +2296,6 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const visibleText = useSmoothStreamingText(message);
 	const bubble = useContext(BubbleReplies);
 	const firstNew = useContext(FirstNewMessage) === message.id;
-	// A reply that lands while the reader watches grows in, and so does each bubble it
-	// adds as it streams (each mounts with the class); one read from history is just there.
-	const bubblesEnter = useChatEntrance(`reply:${message.id}`, message.sequence);
 	const { t } = useTranslation();
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
@@ -2340,8 +2338,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			{firstNew ? (
-				// Fades in with a reply that lands while the reader watches; one the chat opened on is just there.
-				<div role="separator" className={cn("flex items-center gap-3 pb-3 text-xs text-muted-foreground", bubblesEnter && "chat-live-label")} data-new-messages="">
+				<div role="separator" className="flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
 					{t("chat.newMessages")}
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
@@ -2361,8 +2358,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
-						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="">
+						<div key={part.start} className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
@@ -2380,13 +2376,13 @@ export const AssistantMessage = memo(function AssistantMessage({
 								// A table sits in a bubble like any text, so it reads as something the bot said.
 								className={part.kind === "text" || part.kind === "table" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
 							>
-								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
+								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} fades={false} />
 							</div>
 							</BubbleMenu>
 							)}
 							<BotReactionMarker message={message} start={part.start} />
 							{copyReady ? (
-								<div className="flex shrink-0 items-center opacity-0 has-[[data-state=open]]:opacity-100 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+								<div className="flex shrink-0 items-center opacity-0 has-[[data-state=open]]:opacity-100 focus-within:opacity-100 group-hover/part:opacity-100" data-bubble-copy="">
 									{botAction && !renderingStreaming ? (
 										<>
 											<BotMessageActions message={message} text={part.text} start={part.start} />
@@ -2645,10 +2641,11 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const labelKind = startupLabel ? "startup" : reconnect ? "reconnect" : compacting ? "compaction" : task ? "task" : undefined;
 	// A row that mounts with its chat (a switch to a working session) shows the
 	// label it opened with in place; any label after that fades in.
+	// A bubbles chat never fades it.
 	const labelEnters = useChatEntrance(entranceKey ?? labelId);
 	const quietLabelKind = useRef<string | null | undefined>(labelEnters ? null : labelKind);
 	if (quietLabelKind.current !== null && quietLabelKind.current !== labelKind) quietLabelKind.current = null;
-	const labelEntrance = quietLabelKind.current === null;
+	const labelEntrance = !bubbles && quietLabelKind.current === null;
 	// The mark takes the step rows' icon slot and gap (STEP_MARK_SLOT_CLASS), so the
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
@@ -2662,7 +2659,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
+			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
 				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "waiting" || phrase === "you"} />
 			</div>
 		);

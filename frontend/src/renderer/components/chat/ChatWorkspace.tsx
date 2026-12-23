@@ -5743,8 +5743,10 @@ export function Timeline({
 	// Keyed by identity, not row id: the local echo already played the entrance, so the
 	// durable row that replaces it must not announce itself a second time. A layout
 	// effect, so the flag lands before the bubble's first paint: set after it, the
-	// entrance would restart from opacity 0 and the bubble would blink.
+	// entrance would restart from opacity 0 and the bubble would blink. A bubbles chat
+	// has no entrances: a sent message is just there.
 	useLayoutEffect(() => {
+		if (followsBubbles) return;
 		const humanMessages = timelineItems.filter(
 			(item): item is ConversationMessage =>
 				item.kind === "message" && item.role === "user" && item.origin === "human",
@@ -5776,10 +5778,7 @@ export function Timeline({
 		);
 		seenHumanMessageIds.current = humanMessageKeys;
 		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) {
-			if (followsBubbles && pinnedRef.current && initialLayoutDone.current) glideRequested.current = true;
-			setNewHumanMessageIds(added);
-		}
+		if (added.size > 0) setNewHumanMessageIds(added);
 	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
@@ -5966,11 +5965,6 @@ export function Timeline({
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
 	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
-	const latestPromptKey = groups[lastHumanPromptIndex]?.key;
-	const laidOutPromptKey = useRef(latestPromptKey);
-	useLayoutEffect(() => {
-		laidOutPromptKey.current = latestPromptKey;
-	}, [latestPromptKey]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6724,7 +6718,6 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
-			if (followsBubbles && latestPromptKey && latestPromptKey !== laidOutPromptKey.current) return;
 			syncStreamedGrowth();
 			return;
 		}
@@ -6881,7 +6874,8 @@ export function Timeline({
 		// A turn that settled while the reader was away (a cached copy caught up as the
 		// chat opens, or rows landing just after it was shown again) was never on screen
 		// as live: it lands in place, as history does, with nothing sliding into it.
-		if (reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
+		// A bubbles chat never slides.
+		if (followsBubbles || reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
@@ -6897,7 +6891,7 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
+	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate, followsBubbles]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
@@ -7647,7 +7641,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
-									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
+									reserveWorkingRow={turn === groups.at(-1)}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
 										? loginLines?.get(turn.turnId)
@@ -7999,8 +7993,9 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
  * stayed under the finished answer with its timer still counting. Effects run
  * again when the chat is shown, so this one always ends the row.
  */
-function LiveRowPresence({ reducedMotion, className, children, ref }: {
-	reducedMotion: boolean;
+function LiveRowPresence({ instant, className, children, ref }: {
+	/** Leaves at once, with no fade: reduced motion, or a bubbles chat. */
+	instant: boolean;
 	className?: string;
 	children: ReactNode;
 	/** PopChild measures the leaving row through this. */
@@ -8023,7 +8018,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	useEffect(() => {
 		if (isPresent) return;
 		// A turn that settled while the reader was away goes without a fade (see restoreSettle).
-		const duration = reducedMotion || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
+		const duration = instant || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
 		const fade = duration > 0 && typeof row.current?.animate === "function"
@@ -8038,7 +8033,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 			fade?.cancel();
 			hidden?.style.removeProperty("opacity");
 		};
-	}, [isPresent, reducedMotion, entranceGate]);
+	}, [isPresent, instant, entranceGate]);
 	return (
 		<div
 			ref={setRow}
@@ -8615,9 +8610,8 @@ const TurnGroup = memo(function TurnGroup({
 				onOpenArtifact={onOpenArtifact}
 			>
 			{body}
-			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
-				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
-			) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md">&nbsp;</div> : null}
+			{/* A bubbles chat keeps the working row's line under its last turn, so the row coming and going moves nothing above it. */}
+			{reserveWorkingRow && bubbleReplies && !workingRow ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the
@@ -8629,7 +8623,7 @@ const TurnGroup = memo(function TurnGroup({
 					{workingRow ? (
 						<LiveRowPresence
 							key="turn-working"
-							reducedMotion={Boolean(reducedMotion)}
+							instant={Boolean(reducedMotion) || bubbleReplies}
 							// Under a reply, sit where that reply's action row will (its 4px
 							// gap, not the turn's 10px).
 							className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}

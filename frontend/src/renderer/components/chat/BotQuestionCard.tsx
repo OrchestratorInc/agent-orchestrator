@@ -306,7 +306,7 @@ function OptionRow({ checked, disabled, label, description, quiet, role, onPick 
 			aria-checked={role ? Boolean(checked) : undefined}
 			disabled={disabled}
 			onClick={onPick}
-			className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/40"
+			className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/40"
 			data-question-option=""
 			data-checked={checked ? "" : undefined}
 		>

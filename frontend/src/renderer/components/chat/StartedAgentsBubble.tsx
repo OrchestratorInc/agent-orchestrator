@@ -40,7 +40,7 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 				{list}
 				{after}
 			</p>
-			<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/started:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+			<div className="flex shrink-0 items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/started:opacity-100" data-bubble-copy="">
 				<div className="size-7 shrink-0">
 					<CopyButton text={() => words.current?.textContent ?? ""} label="Copy message" compact />
 				</div>

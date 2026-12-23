@@ -46,12 +46,9 @@ function shrinkToText(el: HTMLElement) {
 		}
 	}
 	if (right === 0) return;
-	// Client rects include transforms: a just-sent bubble mounts scaled to 0.96 by its entrance.
-	const layoutWidth = el.offsetWidth;
-	const scale = layoutWidth > 0 && Math.abs(box.width - layoutWidth) >= 1 ? box.width / layoutWidth : 1;
 	// A pixel to spare so the text never re-wraps at the width it was measured at.
-	const width = Math.ceil((right - box.left) / scale + edge) + 1;
-	if (width >= box.width / scale - 1) return;
+	const width = Math.ceil(right - box.left + edge) + 1;
+	if (width >= box.width - 1) return;
 	el.style.width = `${width}px`;
 	// Balanced wrapping can break the text differently at the narrower width. A line
 	// more would change the bubble's height, and the resize that follows would undo

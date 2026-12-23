@@ -1156,7 +1156,6 @@ export const ChatComposer = memo(function ChatComposer({
   : { kind: "file" as const, id: annotation.reference.id, text: annotation.reference.path, order: annotation.reference.order, fileReference: annotation.reference });
 	const reply = chatReferences.find(ref => ref.id.startsWith(REPLY_PREFIX) && !ref.comment);
 	const stripReferences = reply ? contextReferences.filter(ref => ref.id !== reply.id) : contextReferences;
-	const reduceReplyMotion = useReducedMotion();
  const [appliedAcceptanceSequence, setAppliedAcceptanceSequence] = useState(0);
 	const composerRevision = useRef(persistedDraft?.composer.revision ?? 0);
 	const unsavedText = useRef<{ text: string; revision: number } | undefined>(undefined);
@@ -4326,34 +4325,23 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				<AnimatePresence key={ownSendInFlight ? "sending" : "draft"} initial={false}>
-					{reply && !ownSendInFlight ? (
-						<motion.div
-							key="bot-reply"
-							className="-mb-2 min-w-0 overflow-hidden"
-							initial={{ height: 0, opacity: 0, y: 4 }}
-							animate={{ height: "auto", opacity: 1, y: 0 }}
-							exit={{ height: 0, opacity: 0, y: 4 }}
-							transition={{ duration: reduceReplyMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
-						>
-							<div className="pb-2">
-								<BotReplyPreview
-									quote={reply}
-									onSelect={onSelectAnnotation}
-									disabled={controlsDisabled || draftMutationPending}
-									onClose={() => {
-										if (!draftScope || submitInFlight.current) return;
-										flushPendingDraftPersist();
-										const result = writeChatExcerptReferences(draftScope, chatReferences.filter(item => item.id !== reply.id));
-										composerRevision.current = result.draft.composer.revision;
-										setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
-										editor.current?.focus();
-									}}
-								/>
-							</div>
-						</motion.div>
-					) : null}
-				</AnimatePresence>
+				{reply && !ownSendInFlight ? (
+					<div className="-mb-2 min-w-0 pb-2">
+						<BotReplyPreview
+							quote={reply}
+							onSelect={onSelectAnnotation}
+							disabled={controlsDisabled || draftMutationPending}
+							onClose={() => {
+								if (!draftScope || submitInFlight.current) return;
+								flushPendingDraftPersist();
+								const result = writeChatExcerptReferences(draftScope, chatReferences.filter(item => item.id !== reply.id));
+								composerRevision.current = result.draft.composer.revision;
+								setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+								editor.current?.focus();
+							}}
+						/>
+					</div>
+				) : null}
 				{!preparingSend && (contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 || stripReferences.length > 0 || pendingCanvasComments.length > 0) ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
