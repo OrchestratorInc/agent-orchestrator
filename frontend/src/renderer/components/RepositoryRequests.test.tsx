@@ -1,0 +1,197 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CloudCpError, type CloudCpRepositoryRequest } from "../lib/cloud-cp";
+import { projectReposQueryKey } from "../hooks/useProjectBot";
+import { ProjectRepositoryRequests, SessionRepositoryRequests } from "./RepositoryRequests";
+
+const mocks = vi.hoisted(() => ({
+	list: vi.fn(), approve: vi.fn(), decline: vi.fn(), navigate: vi.fn(), closeSettings: vi.fn(), connect: vi.fn(),
+	features: ["repository-requests"] as string[], orgId: "org",
+}));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({
+	client: { listRepositoryRequests: mocks.list, approveRepositoryRequest: mocks.approve, declineRepositoryRequest: mocks.decline },
+	baseUrl: "https://cp.test", ready: true,
+}) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: mocks.features }) }));
+vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
+vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ signIn: vi.fn() }) }));
+vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
+vi.mock("../stores/ui-store", () => ({ useUiStore: (pick: (state: unknown) => unknown) => pick({ closeSettings: mocks.closeSettings }) }));
+vi.mock("./CloudProjectSetup", async () => {
+	const { useState } = await import("react");
+	return {
+		useCloudGitHubAppConnection: () => {
+			const [busy, setBusy] = useState(false);
+			return { busy, error: null, connect: async () => { setBusy(true); await mocks.connect(); setBusy(false); } };
+		},
+		CloudGitHubConnectionStatus: () => null,
+	};
+});
+
+let server: CloudCpRepositoryRequest[];
+let queryClient: QueryClient;
+
+function request(id: string, repo: string, over: Partial<CloudCpRepositoryRequest> = {}): CloudCpRepositoryRequest {
+	return {
+		id, projectId: "project", sessionId: "session", sessionName: "Fix login", action: "push", status: "pending", canDecide: true,
+		repository: { fullName: repo, url: `https://github.com/${repo}`, githubRepositoryId: "7" },
+		requestedBy: { userId: "u1", name: "Ada" }, createdAt: `2026-12-23T10:00:0${id}Z`, ...over,
+	};
+}
+const decided = (id: string, status: "approved" | "declined") => {
+	server = server.map((entry) => entry.id === id ? { ...entry, status, canDecide: false, decidedBy: { userId: "u2", name: "Grace" } } : entry);
+	return server.find((entry) => entry.id === id)!;
+};
+const chat = (version?: string) => <QueryClientProvider client={queryClient}><SessionRepositoryRequests orgId="org" projectId="project" sessionId="session" version={version} /></QueryClientProvider>;
+const settings = () => <QueryClientProvider client={queryClient}><ProjectRepositoryRequests orgId="org" projectId="project" /></QueryClientProvider>;
+const card = (repo: string) => screen.findByRole("group", { name: repo });
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.features = ["repository-requests"];
+	mocks.orgId = "org";
+	server = [request("1", "acme/api")];
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.list.mockImplementation(async () => ({ repositoryRequests: server }));
+	mocks.approve.mockImplementation(async (_org: string, id: string) => ({ repositoryRequest: decided(id, "approved") }));
+	mocks.decline.mockImplementation(async (_org: string, id: string) => ({ repositoryRequest: decided(id, "declined") }));
+});
+
+describe("SessionRepositoryRequests", () => {
+	it("reads nothing until the live stream says the project has requests, then again on each change", async () => {
+		const view = render(chat());
+		await act(async () => undefined);
+		expect(mocks.list).not.toHaveBeenCalled();
+		view.rerender(chat("v1"));
+		await card("acme/api");
+		expect(mocks.list).toHaveBeenCalledTimes(1);
+		expect(mocks.list.mock.calls[0]?.slice(0, 3)).toEqual(["org", "project", { sessionId: "session" }]);
+		server = [...server, request("2", "acme/web", { action: "something_new" })];
+		view.rerender(chat("v2"));
+		expect(within(await card("acme/web")).getByText("The agent wants to make changes there.")).toBeInTheDocument();
+		view.rerender(chat());
+		expect(screen.getAllByRole("group")).toHaveLength(2);
+	});
+
+	it("approves, says so, and makes the project's repositories stale", async () => {
+		queryClient.setQueryData(projectReposQueryKey("project", { cloudOrgId: "org" }), []);
+		queryClient.setQueryData(["cloud-project-settings", "https://cp.test", "org", "project"], {});
+		render(chat("v1"));
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("for every new session, not just the one that asked");
+		await userEvent.click(within(shown).getByRole("button", { name: "Approve" }));
+		expect(await screen.findByText("acme/api was added to this project")).toBeInTheDocument();
+		expect(mocks.approve).toHaveBeenCalledWith("org", "1");
+		expect(queryClient.getQueryState(projectReposQueryKey("project", { cloudOrgId: "org" }))?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(["cloud-project-settings", "https://cp.test", "org", "project"])?.isInvalidated).toBe(true);
+		await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		expect(screen.queryByRole("group")).not.toBeInTheDocument();
+	});
+
+	it("says a decline stands before declining one of several", async () => {
+		server = [request("1", "acme/api"), request("2", "acme/web")];
+		render(chat("v1"));
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("Declining stands for the rest of the session that asked.");
+		await userEvent.click(within(shown).getByRole("button", { name: "Decline" }));
+		expect(await screen.findByText("acme/api was declined")).toBeInTheDocument();
+		expect(within(await card("acme/web")).getByRole("button", { name: "Approve" })).toBeEnabled();
+		expect(mocks.approve).not.toHaveBeenCalled();
+	});
+
+	it("tells someone who may not decide who can, without buttons", async () => {
+		server = [request("1", "acme/api", { canDecide: false })];
+		render(chat("v1"));
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("An organization owner or admin has to decide.");
+		expect(within(shown).queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("shows the outcome quietly when someone else decided first", async () => {
+		mocks.approve.mockImplementation(async () => {
+			decided("1", "declined");
+			throw new CloudCpError("already declined", { status: 409, code: "repository_request_decided" });
+		});
+		render(chat("v1"));
+		await userEvent.click(within(await card("acme/api")).getByRole("button", { name: "Approve" }));
+		expect(await screen.findByText("acme/api was declined")).toBeInTheDocument();
+		expect(screen.getByText("Decided by Grace.")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("drops the buttons when the role changed before the decision", async () => {
+		mocks.approve.mockImplementation(async () => {
+			server = [request("1", "acme/api", { canDecide: false })];
+			throw new CloudCpError("forbidden", { status: 403, code: "admin_required" });
+		});
+		render(chat("v1"));
+		await userEvent.click(within(await card("acme/api")).getByRole("button", { name: "Approve" }));
+		expect(await screen.findByText("An organization owner or admin has to decide.")).toBeInTheDocument();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["the project's repository limit", new CloudCpError("at most 9 additional repositories are allowed", { status: 422, code: "validation_error" }), /can't take this repository: at most 9/],
+		["an unreachable control plane", new CloudCpError("offline", { status: 0 }), /reach/],
+	])("keeps the request open after %s", async (_name, error, message) => {
+		mocks.approve.mockRejectedValueOnce(error);
+		render(chat("v1"));
+		await userEvent.click(within(await card("acme/api")).getByRole("button", { name: "Approve" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(message);
+		await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+		expect(await screen.findByText("acme/api was added to this project")).toBeInTheDocument();
+	});
+
+	it("asks for the GitHub App first and allows approving once it reaches the repository", async () => {
+		const unreachable = { fullName: "acme/api", url: "https://github.com/acme/api" };
+		server = [request("1", "acme/api", { repository: unreachable })];
+		mocks.connect.mockImplementation(async () => { server = [request("1", "acme/api")]; });
+		render(chat("v1"));
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("Orchestrator's GitHub App can't reach acme/api yet.");
+		expect(within(shown).getByRole("button", { name: "Approve" })).toBeDisabled();
+		expect(within(shown).getByRole("button", { name: "Decline" })).toBeEnabled();
+		await userEvent.click(within(shown).getByRole("button", { name: "Manage GitHub access" }));
+		expect(mocks.connect).toHaveBeenCalledOnce();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled());
+	});
+
+	it("shows nothing to someone the control plane refuses the list, and does not retry", async () => {
+		mocks.list.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
+		const { container } = render(chat("v1"));
+		await waitFor(() => expect(mocks.list).toHaveBeenCalled());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.list).toHaveBeenCalledTimes(1);
+		expect(container).toBeEmptyDOMElement();
+	});
+});
+
+describe("ProjectRepositoryRequests", () => {
+	it("reads and shows nothing while the server does not offer the feature", async () => {
+		mocks.features = [];
+		const { container } = render(settings());
+		await act(async () => undefined);
+		expect(mocks.list).not.toHaveBeenCalled();
+		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("lists pending requests only and opens the session that asked", async () => {
+		server = [request("1", "acme/api"), request("2", "acme/old", { status: "declined" })];
+		render(settings());
+		const shown = await card("acme/api");
+		expect(shown).toHaveTextContent("From Ada's session.");
+		expect(screen.queryByRole("group", { name: "acme/old" })).not.toBeInTheDocument();
+		await userEvent.click(within(shown).getByRole("button", { name: "Open session: Fix login" }));
+		expect(mocks.closeSettings).toHaveBeenCalledOnce();
+		expect(mocks.navigate).toHaveBeenCalledWith("project", "session");
+	});
+
+	it("offers a retry when the list could not be read", async () => {
+		mocks.list.mockRejectedValueOnce(new CloudCpError("x", { status: 503 })).mockRejectedValueOnce(new CloudCpError("x", { status: 503 }));
+		render(settings());
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }, { timeout: 4000 }));
+		expect(await card("acme/api")).toBeInTheDocument();
+	});
+});

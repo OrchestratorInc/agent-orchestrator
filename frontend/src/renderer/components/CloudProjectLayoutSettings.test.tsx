@@ -14,16 +14,19 @@ const mocks = vi.hoisted(() => ({
 	orgCoderConfig: null as Record<string, unknown> | null,
 	org: { id: "org-1", role: "admin" } as { id: string; role?: string },
 	workerWorkingFolder: undefined as boolean | undefined,
+	features: [] as string[],
+	repositoryRequests: vi.fn(),
+	approve: vi.fn(),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listGitHubRepositories: mocks.listRepos, createGitHubRepository: mocks.createRepository },
+		client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listGitHubRepositories: mocks.listRepos, createGitHubRepository: mocks.createRepository, listRepositoryRequests: mocks.repositoryRequests, approveRepositoryRequest: mocks.approve },
 		ready: true,
 		baseUrl: "https://cloud.test",
 	}),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, coderWorkerWorkingFolder: mocks.workerWorkingFolder }),
+	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, features: mocks.features, coderWorkerWorkingFolder: mocks.workerWorkingFolder }),
 }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.org }) }));
 vi.mock("../hooks/useOrgCoderConfig", () => ({ useOrgCoderConfig: () => ({ data: mocks.orgCoderConfig, isLoading: false }) }));
@@ -40,6 +43,9 @@ const repository = (id: string, name: string) => ({
 beforeEach(() => {
 	mocks.orgCoderConfig = null;
 	mocks.workerWorkingFolder = undefined;
+	mocks.features = [];
+	mocks.repositoryRequests.mockReset();
+	mocks.approve.mockReset();
 	mocks.org = { id: "org-1", role: "admin" };
 	mocks.get.mockReset().mockResolvedValue({ project: project({ repos: [{ url: "https://github.com/acme/11x", branch: "develop" }] }) });
 	mocks.patch.mockReset().mockImplementation((_org: string, _id: string, body: { config: Record<string, unknown> }) =>
@@ -69,6 +75,29 @@ it("adds an additional repository and keeps a stored branch for one that stays",
 	expect(mocks.patch.mock.calls[0][2]).toEqual({
 		config: { repos: [{ url: "https://github.com/acme/11x", branch: "develop" }, { url: "https://github.com/acme/voice-calling-ai" }] },
 	});
+});
+
+it("keeps a repository approved while the page is open when other changes are saved", async () => {
+	mocks.features = ["repository-requests"];
+	const stored = { url: "https://github.com/acme/11x", branch: "develop" };
+	const billing = { url: "https://github.com/acme/billing" };
+	const request = {
+		id: "r", projectId: "p", sessionId: "s", sessionName: "Fix totals", action: "push", status: "pending", canDecide: true,
+		repository: { fullName: "acme/billing", url: billing.url, githubRepositoryId: "9" }, requestedBy: { userId: "u", name: "Ada" }, createdAt: "2026-10-16T00:00:00Z",
+	};
+	mocks.repositoryRequests.mockResolvedValue({ repositoryRequests: [request] });
+	mocks.approve.mockImplementation(async () => {
+		mocks.repositoryRequests.mockResolvedValue({ repositoryRequests: [{ ...request, status: "approved" }] });
+		mocks.get.mockResolvedValue({ project: project({ repos: [stored, billing] }) });
+	});
+	renderWith(<CloudProjectRepositoriesSettings projectId="p" cloudOrgId="org-1" />);
+	await userEvent.click(await screen.findByRole("button", { name: "Add a repository" }));
+	await userEvent.click(await screen.findByRole("option", { name: /acme\/voice-calling-ai/ }));
+	await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+	expect(await screen.findByText("../billing")).toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { repos: [stored, { url: "https://github.com/acme/voice-calling-ai" }, billing] } });
 });
 
 it("opens the picker for a newly added repository and drops the row when it is dismissed", async () => {

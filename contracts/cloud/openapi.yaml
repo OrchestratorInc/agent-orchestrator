@@ -13544,7 +13544,11 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. Empty when none apply.
+            Desktop tab and doesn't poll the desktop. repository-requests
+            when a session may ask for a repository outside its project
+            (listProjectRepositoryRequests); without it no new requests are
+            recorded and a client shows none and reads none. Empty when none
+            apply.
           items:
             type: string
         maxAttachmentBytes:

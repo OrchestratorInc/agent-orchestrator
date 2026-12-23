@@ -23,7 +23,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "" }) }));
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, customCoder: false, selfServeBilling: false }),
+	useCloudOffering: () => ({ defaultProvider: "coder", hasCoder: true, features: [], customCoder: false, selfServeBilling: false }),
 }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1", role: "admin" } }) }));
 vi.mock("../hooks/useOrgCoderConfig", () => ({ useOrgCoderConfig: () => ({ data: null, isLoading: false }) }));

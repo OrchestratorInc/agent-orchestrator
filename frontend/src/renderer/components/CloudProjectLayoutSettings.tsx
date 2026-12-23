@@ -34,6 +34,7 @@ import { additionalReposProblemMessage, CloudAdditionalReposEditor } from "./Clo
 import { useMountedRef, useReportBusy } from "./CloudProjectSetup";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { ProjectRepositoryRequests } from "./RepositoryRequests";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter as SaveFooter } from "./settings/SettingsSaveFooter";
 import { Input } from "./ui/input";
@@ -203,6 +204,16 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 		savedRef.current = next;
 		setSaved(next);
 	};
+	// A repository added elsewhere (an approved request) joins the draft, or the next save would drop it.
+	const storedUrls = JSON.stringify(storedRepos.map((repo) => repo.url));
+	useEffect(() => {
+		const missingFrom = (list: readonly string[]) => (JSON.parse(storedUrls) as string[]).filter((url) => !list.some((item) => sameRepository(item, url)));
+		const added = missingFrom(savedRef.current.extras);
+		if (added.length === 0) return;
+		savedRef.current = { ...savedRef.current, extras: [...savedRef.current.extras, ...added] };
+		setSaved(savedRef.current);
+		setExtras((current) => [...current, ...missingFrom(current).filter((url) => added.includes(url))]);
+	}, [storedUrls]);
 	// Saves run one at a time, each on top of what the one before it saved.
 	const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
 	const queueSave = <T,>(save: () => Promise<T>): Promise<T> => {
@@ -264,6 +275,7 @@ function RepositoriesForm({ project, readOnly, onSaveState }: LoadedProps) {
 	};
 	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		{readOnly ? <p role="note" className="text-xs text-settings-label">{t("settings.cloudProject.layoutAdminOnly", { defaultValue: "Only organization owners and admins can change a project's repositories and layout." })}</p> : null}
+		<ProjectRepositoryRequests orgId={project.orgId} projectId={project.id} />
 		{standalone ? (
 			<Field label={t("settings.cloudProject.repositories", { defaultValue: "Repositories" })}>
 				<p className="text-sm text-settings-muted">{t("settings.cloudProject.standaloneRepositories", { defaultValue: "No repository. Sessions start in an empty folder." })}</p>

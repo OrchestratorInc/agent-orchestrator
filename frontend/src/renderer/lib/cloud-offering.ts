@@ -87,6 +87,7 @@ export const MENTIONS_FEATURE = "mentions";
  * Without it the Desktop tab doesn't show and nothing polls the desktop.
  */
 export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
+export const REPOSITORY_REQUESTS_FEATURE = "repository-requests";
 /**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the
