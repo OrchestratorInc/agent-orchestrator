@@ -53,7 +53,7 @@ import { Spinner } from "../Spinner";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useAppSnapshot } from "../store";
 import type { Theme } from "../theme";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { toolbarIcon } from "../toolbarIcon";
 import { Button, EmptyState } from "../ui";
@@ -80,7 +80,13 @@ import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabe
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
-import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
+import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./mapping";
+import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { onlyGreetingNote } from "../chat/orchestratorChat";
+import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
+import { useExperiment } from "../experiments/store";
+import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -288,7 +294,20 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const standaloneAgent = sessionProject?.standaloneAgent === true;
 	const project = standaloneAgent ? undefined : sessionProject;
 	const harness = session?.harness ?? "";
-	const title = session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
+	// A V2 project's orchestrator, with the Orchestrator V2 experiment on: its own name and face, and a chat of its messages.
+	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
+	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
+	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
+	const { scheme } = useThemeState();
+	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
+	const orchestratorChat = useMemo(() => ({
+		on: orchestratorOn,
+		v2: faceName !== undefined,
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme]);
+	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
 	// session row lagging the live chat on the runtime link is not a reconnect
@@ -611,6 +630,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, [cardShowing, navigation]);
 
 	// "41 free min left", the desktop's chip beside the title, short enough for the bar.
+	const faceWorking = Boolean(orchestratorFace) && focused && agentWorking && !request;
 	const freeHourLeft = freeHour && !freeHourPaused ? freeHourShortLabel(freeHour.minutesLeft) : undefined;
 	useLayoutEffect(() => {
 		navigation.setOptions({
@@ -621,13 +641,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// and the dot its state (the sandbox's own steps are banners below).
 					// A shared session also says what this person may do in it, as the
 					// desktop's access tag does ("Can watch · via Platform").
-					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
+					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : project?.displayName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
+					face={orchestratorFace?.look}
+					working={faceWorking}
 				/>
 			),
 		});
-	}, [accessLabel, freeHourLeft, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, project?.displayName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -864,7 +886,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	});
 	// The setup checklist lives in the conversation, so only the chat shows it.
 	const checklist = current === "chat" && Boolean(startup);
-	const timelineStartup: TimelineStartup | undefined = startup ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
+	// A new orchestrator, until its hello: its face, not a workspace's checklist.
+	const settingUp = Boolean(orchestratorFace) && !terminated && !startup?.failed && Boolean(startup) && (!snapshot || onlyGreetingNote(snapshot.items));
+	const timelineStartup: TimelineStartup | undefined = startup && !settingUp ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
 	const startingAgentName = timelineStartup?.visible && !startup?.failed ? startup?.agentName : undefined;
 	// One notice, in the order the desktop shows them (the shared model): Paused
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
@@ -1004,6 +1028,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		);
 	}
 
+	if (orchestratorFace && settingUp && !snapshot) {
+		return <View style={[styles.screen, { paddingTop: headerOverlap }]}>{headerItems}<SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+	}
+
 	if (!snapshot) {
 		return (
 			<View style={[styles.screen, { paddingTop: headerOverlap }]}>
@@ -1022,8 +1050,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
-		// Not padded for the keyboard: the timeline makes its own room, and the
-		// composer floats and rides the keys, as a local chat's do (FloatingComposerLayout).
+		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		{/* Not padded for the keyboard: the timeline makes its own room, and the
+		    composer floats and rides the keys, as a local chat's do (FloatingComposerLayout). */}
 		<FloatingComposerLayout
 			keyboard={chatKeyboard}
 			style={styles.screen}
@@ -1051,6 +1080,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								onJumpHandled={clearJumpToSequence}
 								answeredBelow={answeredBelow}
 								startup={timelineStartup}
+								emptyHeading={orchestratorFace?.objective}
 								nextTurnId={turnLifecycle?.nextTurnId}
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
@@ -1145,6 +1175,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					startingAgentName={startingAgentName}
 					starting={agentOnItsWay}
 					queuePlaceholder={queuePlaceholder}
+					idlePlaceholder={orchestratorFace ? `Message ${orchestratorFace.name}…` : undefined}
 					fileUploads={attachmentLimit ? { maxBytes: attachmentLimit } : undefined}
 					attachmentsUnavailable={!attachmentLimit}
 					changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}
@@ -1155,6 +1186,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			}
 			overlay={switchCard}
 		/>
+		</OrchestratorChatContext.Provider>
 	);
 }
 

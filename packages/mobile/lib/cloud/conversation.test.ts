@@ -1,3 +1,4 @@
+import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
@@ -377,6 +378,25 @@ describe("cloud conversation projection", () => {
 		const whole = cloudConversationSnapshot(session(), events);
 		expect(whole.hasMoreBefore).toBe(false);
 		expect(groupConversationByTurn(whole).map((group) => group.turnId)).toEqual(["t2", "t1"]);
+	});
+});
+
+describe("a Cloud V2 orchestrator's chat", () => {
+	it("shows what it told the user, with or without a turn, and hides the turns that woke it", () => {
+		const told = (id: string, text: string) => ({ activity: { id, kind: "system", summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text } } } });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "hello", origin: "automation", clientMessageId: "orchestrator-greeting:1", text: "Say hello" }),
+			event("chat.assistant_delta", { turnId: "hello", itemId: "a", text: "Hi, I'm QA." }),
+			event("chat.turn_completed", { turnId: "hello" }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Worker finished" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Noted for myself." }),
+			event("chat.activity", { turnId: "wake", ...told("m1", "The run passed.") }),
+			event("chat.turn_completed", { turnId: "wake" }),
+			event("chat.activity", told("m2", "Two PRs wait on you.")),
+			event("chat.activity", told("m2", "Two PRs wait on you.")),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = orchestratorV2Items(snapshot.items, snapshot.turns);
+		expect(shown.map((item) => orchestratorMessageOf(item)?.text ?? (item.kind === "message" ? item.text : item.summary))).toEqual(["Hi, I'm QA.", "The run passed.", "Two PRs wait on you."]);
 	});
 });
 

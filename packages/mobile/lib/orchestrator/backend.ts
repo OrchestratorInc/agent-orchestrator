@@ -1,0 +1,144 @@
+// What the V2 orchestrator screens (New orchestrator, Details, opening a chat)
+// ask for, from a paired machine or from Orchestrator Cloud: one set of
+// screens, and only this file knows the difference.
+import * as Crypto from "expo-crypto";
+import { useMemo } from "react";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
+import { defaultCloudAgent } from "../cloud/agents";
+import { useCloud } from "../cloud/CloudProvider";
+import { collectPages, type CloudClient } from "../cloud/client";
+import { CloudError } from "../cloud/errors";
+import { cloudProjectInfo } from "../cloud/mapping";
+import type { CloudProject, CloudProviderConnection } from "../cloud/types";
+import type { ServerConfig } from "../config";
+import { parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
+
+/** The offering feature a control plane that makes orchestrators sends. */
+export const CLOUD_ORCHESTRATORS_FEATURE = "orchestrators";
+const CLOUD_OBJECTIVES_FEATURE = "orchestrator.objectives";
+
+/** `source` is what adding it again would take: a folder's path, or a GitHub repository's id. */
+export type OrchestratorRepo = { name: string; source?: string; detail?: string; fixed: boolean };
+
+export type OrchestratorBackend = {
+	/** Its repos are GitHub repositories, not a machine's folders. */
+	cloud: boolean;
+	create(input: NewOrchestratorInput): Promise<string>;
+	/** Whether a failed create surely made nothing; otherwise its answer was lost. */
+	refused(cause: unknown): boolean;
+	listProjects(): Promise<ProjectInfo[]>;
+	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string }): Promise<void>;
+	ensureChat(projectId: string): Promise<EnsureChatAnswer>;
+	listRepos(projectId: string): Promise<OrchestratorRepo[]>;
+	/** One already in the project is not an error. */
+	addRepo(projectId: string, source: string): Promise<void>;
+	removeRepo(projectId: string, name: string): Promise<void>;
+	/** Without those Orchestrator runs for its objective. */
+	listRoutines(projectId: string): Promise<OrchestratorRoutine[]>;
+	setRoutinePaused(projectId: string, routineId: string, paused: boolean): Promise<void>;
+};
+
+const wasRefused = (status: number) => status >= 400 && status < 500 && status !== 408;
+
+export function machineOrchestrators(config: ServerConfig): OrchestratorBackend {
+	return {
+		cloud: false,
+		create: (input) => createOrchestratorProject(config, input),
+		refused: (cause) => cause instanceof ApiError && cause.status !== undefined && wasRefused(cause.status),
+		listProjects: () => getProjects(config),
+		saveIdentity: (projectId, body) => setOrchestratorIdentity(config, projectId, body),
+		ensureChat: (projectId) => ensureOrchestratorChat(config, projectId),
+		listRepos: async (projectId) => (await listProjectRepos(config, projectId)).map(({ name, path, fixed }) => ({ name, fixed, ...(path ? { source: path } : {}) })),
+		addRepo: (projectId, path) => addProjectRepo(config, projectId, path),
+		removeRepo: (projectId, name) => removeProjectRepo(config, projectId, name),
+		listRoutines: (projectId) => listProjectRoutines(config, projectId),
+		setRoutinePaused: (projectId, routineId, paused) => setRoutinePaused(config, projectId, routineId, paused),
+	};
+}
+
+export type CloudOrchestratorDeps = {
+	client: CloudClient;
+	orgId: string;
+	connections: readonly CloudProviderConnection[];
+	features: readonly string[];
+	/** Shows a project the moment it is made or changed, before the list is read again. */
+	onProject(project: CloudProject): void;
+};
+
+/** A create whose answer was lost keeps its key, so asking again makes nothing twice. */
+const createKeys = new Map<string, string>();
+
+export function cloudOrchestrators({ client, orgId, connections, features, onProject }: CloudOrchestratorDeps): OrchestratorBackend {
+	return {
+		cloud: true,
+		create: async ({ name, color, objective, objectiveTemplate }) => {
+			const goal = objective?.trim();
+			// An older control plane refuses a field it doesn't know.
+			const template = goal && objectiveTemplate && features.includes(CLOUD_OBJECTIVES_FEATURE) ? { objectiveTemplate } : {};
+			const input = { name: name.trim(), color, ...(goal ? { objective: goal, ...template } : {}) };
+			const request = JSON.stringify([orgId, input]);
+			const key = createKeys.get(request) ?? Crypto.randomUUID();
+			createKeys.set(request, key);
+			const { project } = await client.createOrchestrator(orgId, input, key);
+			createKeys.delete(request);
+			onProject(project);
+			return project.id;
+		},
+		refused: (cause) => cause instanceof CloudError && wasRefused(cause.status),
+		listProjects: async () => (await collectPages((cursor) => client.listProjects(orgId, { cursor, standaloneAgents: "exclude" }))).map((project) => ({ ...cloudProjectInfo(project), ...(project.privateOrchestrator ? { rootManaged: true } : {}) })),
+		saveIdentity: async (projectId, body) => onProject((await client.setOrchestratorIdentity(orgId, projectId, body)).project),
+		ensureChat: async (projectId) => {
+			// Only a fallback: the control plane starts the agent the project names when it names one.
+			const harness = defaultCloudAgent(connections);
+			return parseEnsureChat(await client.ensureChatOrchestrator(orgId, projectId, harness ? { harness } : {}));
+		},
+		listRepos: async (projectId) => (await client.listProjectRepositories(orgId, projectId)).repositories.map(({ name, url, githubRepositoryId, fullName }) => ({
+			name, fixed: false, detail: fullName || url.replace(/^https:\/\/github\.com\//i, ""), ...(githubRepositoryId ? { source: githubRepositoryId } : {}),
+		})),
+		addRepo: async (projectId, githubRepositoryId) => {
+			try {
+				await client.addProjectRepository(orgId, projectId, githubRepositoryId);
+			} catch (cause) {
+				if (!(cause instanceof CloudError && cause.code === "repository_already_added")) throw cause;
+			}
+		},
+		removeRepo: async (projectId, name) => { await client.removeProjectRepository(orgId, projectId, name); },
+		listRoutines: async (projectId) => {
+			const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+			return (await client.listProjectRoutines(orgId, projectId)).routines
+				.filter((routine) => !routine.objectiveManaged)
+				.map(({ id, name, scheduleText, timezone, paused, lastResult }) => ({
+					id, name, paused, ...(lastResult ? { lastResult } : {}),
+					scheduleText: !timezone || sameTimeZone(timezone, here) ? scheduleText : `${scheduleText} (${timezone})`,
+				}));
+		},
+		setRoutinePaused: async (projectId, routineId, paused) => { await client.pauseProjectRoutine(orgId, projectId, routineId, paused); },
+	};
+}
+
+/** The same clock all year, so the old and new names of one zone (Asia/Calcutta, Asia/Kolkata) match. */
+export function sameTimeZone(a: string, b: string): boolean {
+	if (a === b) return true;
+	const clock = (timeZone: string, at: number) => new Date(at).toLocaleString("en-US", { timeZone, hourCycle: "h23" });
+	try {
+		return [Date.UTC(2026, 0, 15), Date.UTC(2026, 6, 15)].every((at) => clock(a, at) === clock(b, at));
+	} catch {
+		return false;
+	}
+}
+
+/** Orchestrator Cloud's orchestrators, once signed in. */
+export function useCloudOrchestrators(): OrchestratorBackend | undefined {
+	const { client, org, connections, status, upsertProject } = useCloud();
+	const orgId = status === "ready" ? org?.id : undefined;
+	const features = org?.offering?.features;
+	return useMemo(
+		() => (orgId ? cloudOrchestrators({ client, orgId, connections, features: features ?? [], onProject: upsertProject }) : undefined),
+		[client, connections, features, orgId, upsertProject],
+	);
+}
+
+/** Whether this person may change a Cloud project's orchestrator: its owner's own, else an owner's or admin's of the organization. */
+export function canManageCloudOrchestrator(project: Pick<CloudProject, "privateOrchestrator"> | undefined, role: string | undefined): boolean {
+	return Boolean(project?.privateOrchestrator) || role === "owner" || role === "admin";
+}

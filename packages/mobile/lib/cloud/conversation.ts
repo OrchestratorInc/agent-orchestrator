@@ -18,6 +18,7 @@ import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { ORCHESTRATOR_MESSAGE_EVENT } from "../chat/orchestratorChat";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
 import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import { cloudDelivery } from "./turnLifecycle";
@@ -224,6 +225,18 @@ function authorOf(payload: Payload, viewerUserId: string | undefined): { authorN
 	return name ? { authorName: name } : {};
 }
 
+function orchestratorActivity(raw: unknown): { id: string; summary: string; detail: ActivityDetail } | undefined {
+	const value = (raw && typeof raw === "object" ? raw : {}) as Payload;
+	const id = str(value.id);
+	const detail = (value.detail && typeof value.detail === "object" ? value.detail : {}) as Payload;
+	const summary = str(value.summary) ?? "";
+	if (!id || value.kind !== "system") return undefined;
+	if (detail.event === "orchestrator.v1" || detail.event === "orchestrator.v2") return { id, summary, detail: { event: detail.event } };
+	if (detail.event !== ORCHESTRATOR_MESSAGE_EVENT || !detail.orchestratorMessage || typeof detail.orchestratorMessage !== "object") return undefined;
+	const told = detail.orchestratorMessage as Payload;
+	return { id, summary: str(told.text) ?? summary, detail: { event: ORCHESTRATOR_MESSAGE_EVENT, orchestratorMessage: told } };
+}
+
 /** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
 export function promptAuthorName(payload: Record<string, unknown>, viewerUserId: string | undefined): string | undefined {
 	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
@@ -341,6 +354,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
 		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
+		// Who opened a turn, for an orchestrator's chat, whose own wakes are hidden.
+		if (turn && event.type === "chat.user_message") {
+			if (payload.origin !== "automation") turn.hasHumanPrompt = true;
+			else if (!payload.agentWake) turn.hasEventPrompt = true;
+		}
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
@@ -408,6 +426,21 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				activity.detail = { ...activity.detail, decision: str(payload.decision) };
 			}
 			continue;
+		}
+		if (event.type === "chat.activity") {
+			// What a V2 orchestrator told the user, and where the chat changed between V1 and V2: neither needs a turn.
+			const shown = orchestratorActivity(payload.activity);
+			if (shown) {
+				const key = `${turnId ?? "session"}:${shown.id}`;
+				if (activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, ...(turnId ? { turnId } : {}), sequence: event.sequence, revision: 1,
+					activityKind: "system", status: "completed", summary: shown.summary, detail: shown.detail, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
 		}
 		if (turn && event.type === "chat.activity") {
 			const raw = payload.activity;
@@ -561,6 +594,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
+				// The note that asks a new orchestrator to say hello is known by this.
+				...(automation && str(payload.clientMessageId) ? { clientMessageId: str(payload.clientMessageId) } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
 				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,

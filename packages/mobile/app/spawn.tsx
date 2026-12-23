@@ -71,7 +71,11 @@ import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
 import { useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
-import { askOrchestrator } from "../lib/orchestrator/askOrchestrator";
+import { askOrchestrator, type AskTarget } from "../lib/orchestrator/askOrchestrator";
+import { machineOrchestrators, useCloudOrchestrators } from "../lib/orchestrator/backend";
+import { sendCloudShare } from "../lib/share/sendCloudShare";
+import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
+import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
 import { AskTargetSwitch } from "../lib/orchestrator/AskTargetSwitch";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
@@ -228,13 +232,32 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
-	// On a V2 machine a project is its orchestrator: New task asks it by default,
+	// With Orchestrator V2 a project is its orchestrator: New task asks it by default,
 	// and it decides who does the work. Starting a worker directly stays one tap away.
-	const pickedProject = !cloudSelected && projectId ? projects.find((item) => item.id === projectId) : undefined;
-	const askTarget = useOrchestratorPresentation(cloudSelected ? null : selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
+	const pickedProject = projectId ? projects.find((item) => item.id === projectId) : undefined;
+	const askTarget = useOrchestratorPresentation(selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
 	const [startWorker, setStartWorker] = useState(false);
 	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
 	const asking = askable && !startWorker;
+	const cloudOrchestrators = useCloudOrchestrators();
+	const cloudFiles = useRef<{ request: string; sessionId: string; memo: ShareSendMemo }>(undefined);
+	const askTargetFor = (requestId: string): AskTarget | undefined => {
+		if (!cloudSelected) return config ? { ensureChat: machineOrchestrators(config).ensureChat, send: (message, memo, onStaged) => sendShare(config, message, memo, onStaged) } : undefined;
+		const orgId = cloudState.org?.id;
+		if (!cloudOrchestrators || !orgId) return undefined;
+		const chat = cloud?.orchestrators.find((item) => item.projectId === projectId && item.mode === "chat");
+		return {
+			ensureChat: cloudOrchestrators.ensureChat,
+			chatSessionId: chat?.id,
+			send: (message) => {
+				// Uploaded once: a retry of the same message names the same files.
+				const kept = cloudFiles.current;
+				const memo = kept?.request === requestId && kept.sessionId === message.sessionId ? kept.memo : {};
+				cloudFiles.current = { request: requestId, sessionId: message.sessionId, memo };
+				return sendCloudShare(cloudState.client, { ...message, orgId, maxBytes: cloudAttachmentLimit(cloudState.org) }, cloudUploadDeps, memo);
+			},
+		};
+	};
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -679,14 +702,14 @@ function SpawnPage() {
 	// Cloud takes files where the organization's plan does, on the task's first
 	// Chat message; elsewhere attaching is off rather than refused after a pick.
 	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
-	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
+	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && (asking || mode === "chat"));
 	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
 	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
 	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
 	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
 	const cloudFileNotice = !cloudSelected || attachments.length === 0 || !cloudState.org ? undefined
 		: cloudFileLimit === undefined ? "Cloud doesn't take files on this plan. Remove them to start."
-		: mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
+		: !asking && mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
 		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
 		: undefined;
 	const cloudNotices = [
@@ -1315,7 +1338,7 @@ function SpawnPage() {
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
 	const onAsk = async (prompt: string) => {
-		if (!config || !selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
+		if (!selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
 		if (pickingAttachments.current) {
 			setAttachmentError("Wait for attachments to finish loading.");
 			return;
@@ -1334,7 +1357,9 @@ function SpawnPage() {
 			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
 			requestRef.current = sent;
 			if (await saveBeforeStart(draftSaver, { ...draft, request: sent }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-			const result = await askOrchestrator(config, {
+			const target = askTargetFor(sent.id);
+			if (!target) throw new AoError("ORCHESTRATOR_UNREACHABLE", `${askTarget.name} can't be reached right now. Try again in a moment.`);
+			const result = await askOrchestrator(target, {
 				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
 				onStaged: async (staged) => {
 					// The account changed while the files went up: the draft is no longer this one's.
@@ -1365,7 +1390,7 @@ function SpawnPage() {
 		} catch (e) {
 			holding.current = false;
 			haptics.error();
-			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
+			setError(cloudSelected ? userFacingError(e) : e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
 			setBusy(false);
 		}
 	};

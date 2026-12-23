@@ -1,61 +1,81 @@
-// New orchestrator on a V2 machine, as desktop's NewOrchestratorOnboarding:
-// what it works toward, then meeting it (name, look, objective), then where its
-// agents work. Nothing is made until Create. Then the phone waits for its chat
-// and opens it, where it says hello.
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+// New orchestrator, as desktop's NewOrchestratorOnboarding: what it works
+// toward, then meeting it (name, look, objective), then where it lives (a
+// machine or Orchestrator Cloud) and the repos its agents work in. Nothing is
+// made until Create. Then the phone waits for its chat and opens it, where it
+// says hello.
+import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
-import { agentErrorCopy } from "../agentError";
-import { AgentLogo } from "../AgentLogo";
-import { chatAgents, defaultAgentChoice, noOrchestratorAgentReason, orchestratorAgents, rankAgents, type AgentDefault, type RankedAgent } from "../agentPicker";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getSettings, type AgentModelCatalog } from "../api";
-import { EffortSliderGauge, EffortSliderHost } from "../effort-slider-host";
-import { effortLabel, spawnEffortChoices, spawnEffortToSend } from "../modelEffort";
-import { agentSheetRoute, modelSheetRoute } from "../sheetResult";
-import { spawnModelLabel } from "../spawnModel";
-import { useEffortSliderSwitch } from "../useEffortSlider";
+import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
-import { listDirectories, type DirectoryEntry } from "../localProject/api";
-import type { ProjectInfo } from "../api";
+import { loadProjectPlaces } from "../localProject/recentFolders";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { gutter, iconSize, radius, space, type } from "../tokens";
+import { gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
+import type { OrchestratorBackend } from "./backend";
+import { cloneOntoMachine } from "./cloneRepo";
 import { waitForOrchestratorChat } from "./ensureChat";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
-import { recoverLostCreate, type LostCreate } from "./lostCreate";
-import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, repoCandidates, startingIdentity, type OrchestratorObjective } from "./objectives";
+import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
+import { PlaceChoice } from "./PlaceChoice";
+import { folderHints, repoOwner, type GitHubPick } from "./repoChoices";
+import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
 import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
+import { useGitHubRepoSource } from "./useGitHubRepoSource";
+import { useRepoFolders } from "./useRepoFolders";
+
+/** Somewhere an orchestrator can live: a machine, with its folders, or Orchestrator Cloud. */
+export type OrchestratorPlace = {
+	id: string;
+	label: string;
+	backend: OrchestratorBackend;
+	/** The machine; none for Cloud. */
+	config?: ServerConfig;
+	/** It answers now. What was entered waits for it otherwise. */
+	connected: boolean;
+	/** Its projects: their names and looks are taken. */
+	projects: readonly ProjectInfo[];
+};
 
 type Step = "objective" | "meet" | "repos" | "creating";
+type Made = { name: string; look: string; objective: string };
+/** A Create whose answer never came: its place may have made it all the same. */
+type LostCreate = Made & { placeId: string; known: ReadonlySet<string>; projectId?: string };
+type JoiningRepo = { name: string; source: string };
 
-export function NewOrchestratorFlow({ config, hostId, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
-	config: ServerConfig;
-	hostId: string;
-	/** The machine answers now. What was entered waits for it otherwise. */
-	connected: boolean;
-	machineName: string;
-	/** Where else it can be made; shown on the first step in place of the machine's name. */
-	places?: ReactNode;
-	/** The machine's projects: their names and looks are taken. */
-	projects: readonly ProjectInfo[];
+/** The orchestrator a lost Create made; undefined when it made none. */
+async function findCreated(backend: OrchestratorBackend, lost: LostCreate): Promise<string | undefined> {
+	return (await backend.listProjects()).find((project) => project.rootManaged && !lost.known.has(project.id) &&
+		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
+}
+
+const isGone = (cause: unknown) => String((cause as { code?: unknown } | undefined)?.code ?? "").toUpperCase() === "PROJECT_NOT_FOUND";
+
+export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], onElsewhere, onCreated, onSetUpFailed }: {
+	places: readonly OrchestratorPlace[];
+	initialPlaceId: string;
+	/** Machines without Orchestrator V2, which make a project instead. */
+	elsewhere?: readonly { id: string; label: string }[];
+	onElsewhere?(id: string): void;
 	/** Made, and its chat is up: open it. */
-	onCreated(projectId: string, sessionId: string): void | Promise<void>;
+	onCreated(placeId: string, projectId: string, sessionId: string): void | Promise<void>;
 	/** Made, but its chat didn't come up: open its project instead. */
-	onSetUpFailed(projectId: string, message: string): void;
+	onSetUpFailed(placeId: string, projectId: string, message: string): void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const [placeId, setPlaceId] = useState(initialPlaceId);
+	const place = places.find((item) => item.id === placeId) ?? places[0];
 	const [lost, setLost] = useState<LostCreate>();
-	const taken = useMemo(() => projects.flatMap((project) => (project.id === lost?.projectId ? [] : [project.name, project.identity?.name ?? ""])).filter(Boolean), [lost?.projectId, projects]);
-	const usedLooks = useMemo(() => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : [])), [projects]);
+	const lostHere = lost?.placeId === place.id ? lost : undefined;
+	const usedLooks = useMemo(() => places.flatMap(({ projects }) => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : []))), [places]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
 	const [suggestedName, setSuggestedName] = useState("");
@@ -68,72 +88,13 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 	const look = botLookToken(color, character);
 	const trimmedName = name.trim();
 	const tooLong = objectiveTooLong(objectiveText);
-	// The name a lost Create may have taken is its own.
-	const nameTaken = trimmedName !== lost?.name && taken.some((item) => item.trim().toLowerCase() === trimmedName.toLowerCase());
-
-	const router = useRouter();
-	const [agents, setAgents] = useState<RankedAgent[]>();
-	const [agentsError, setAgentsError] = useState<string>();
-	const [noOrchestratorAgent, setNoOrchestratorAgent] = useState<string>();
-	const [run, setRun] = useState<AgentDefault | null>();
-	useEffect(() => {
-		if (agents || !connected) return;
-		let cancelled = false;
-		setAgentsError(undefined);
-		Promise.all([getAgents(config), getSettings(config)])
-			.then(async ([catalog, settings]) => {
-				const chat = chatAgents(rankAgents(catalog), settings.chatHarnesses);
-				const ready = chat.filter((agent) => agent.selectable).map((agent) => agent.id);
-				const modes = ready.length ? await getChatPermissionModes(config, ready).catch(() => new Map<string, string[]>()) : new Map<string, string[]>();
-				if (cancelled) return;
-				const offered = orchestratorAgents(chat, modes, settings.harnessPermissions);
-				setAgents(offered);
-				setNoOrchestratorAgent(noOrchestratorAgentReason(chat, offered));
-				setRun((current) => current === undefined ? defaultAgentChoice(offered, settings.standaloneDefault) : current);
-			})
-			.catch((cause) => { if (!cancelled) setAgentsError(agentErrorCopy(cause)); });
-		return () => { cancelled = true; };
-	}, [agents, config, connected]);
-	const runAgent = run?.agent;
-	const [modelCatalog, setModelCatalog] = useState<{ agent: string; catalog: AgentModelCatalog }>();
-	useEffect(() => {
-		if (!runAgent || !connected) return;
-		let cancelled = false;
-		const polling = new AbortController();
-		getAgentModels(config, runAgent, undefined, polling.signal)
-			.then((catalog) => { if (!cancelled) setModelCatalog({ agent: runAgent, catalog }); })
-			.catch(() => {});
-		return () => { cancelled = true; polling.abort(); };
-	}, [config, connected, runAgent]);
-	const catalog = modelCatalog?.agent === runAgent ? modelCatalog?.catalog : undefined;
-	const runModel = run?.model ?? "";
-	const runningModel = runModel ? catalog?.models.find((item) => item.id === runModel) : catalog?.models.find((item) => item.isDefault);
-	const effortChoices = useMemo(() => spawnEffortChoices(runningModel, run?.effort), [run?.effort, runningModel]);
-	const effortToSend = catalog ? spawnEffortToSend(effortChoices, run?.effort, runningModel, false) : run?.effort;
-	const effortSlider = useEffortSliderSwitch();
-	useEffect(() => effortSlider.setBottom(space.xl), [effortSlider]);
-	const chooseAgent = () => router.push(agentSheetRoute({
-		selected: runAgent ?? "",
-		allowed: (agents ?? []).map((agent) => agent.id),
-		mode: "chat",
-		hostId,
-		onSelect: (id) => setRun((current) => (current?.agent === id ? current : { agent: id })),
-	}));
-	const chooseModel = () => { if (runAgent) router.push(modelSheetRoute({
-		agentId: runAgent,
-		projectId: "",
-		selected: runModel,
-		hostId,
-		onSelect: (id) => setRun((current) => (!current || (current.model ?? "") === id ? current : { agent: current.agent, ...(id ? { model: id } : {}) })),
-	})); };
-	const chooseEffort = (level: string) => setRun((current) => current && { ...current, effort: level });
-	const orchestratorAgent = run ? {
-		id: run.agent,
-		...(runModel ? (catalog?.selectionMode === "mode" ? { mode: runModel } : { model: runModel }) : {}),
-		...(effortToSend ? { effort: effortToSend } : {}),
-	} : undefined;
+	// Once made, or perhaps made by a lost Create, its name is its own.
+	const [madeId, setMadeId] = useState<string>();
+	const nameTaken = !madeId && trimmedName !== lostHere?.name && place.projects.some((project) => project.id !== lostHere?.projectId &&
+		[project.name, project.identity?.name].some((item) => item?.trim().toLowerCase() === trimmedName.toLowerCase()));
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
+		const taken = places.flatMap(({ projects }) => projects.flatMap((project) => [project.name, project.identity?.name ?? ""])).filter(Boolean);
 		const start = startingIdentity(picked, taken, usedLooks);
 		setObjective(picked);
 		setSuggestedName(start.name);
@@ -144,104 +105,140 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 		setStep("meet");
 	};
 
-	// The machine's project folders, then the git folders in its home folder, read once the repos step opens.
-	const [homeFolders, setHomeFolders] = useState<DirectoryEntry[]>();
-	const [foldersError, setFoldersError] = useState<string>();
-	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-	useEffect(() => {
-		if (step !== "repos" || homeFolders || !connected) return;
-		let cancelled = false;
-		setFoldersError(undefined);
-		listDirectories(config)
-			.then((listing) => { if (!cancelled) setHomeFolders(listing.entries); })
-			.catch((cause) => { if (!cancelled) setFoldersError(userFacingError(cause)); });
-		return () => { cancelled = true; };
-	}, [config, connected, homeFolders, step]);
-	const folders = homeFolders === undefined && !projects.some((project) => project.path) ? undefined : repoCandidates(projects, homeFolders ?? []);
+	const cloud = place.backend.cloud;
+	const [folderPicks, setFolderPicks] = useState<ReadonlySet<string>>(new Set());
+	const [gitHubPicks, setGitHubPicks] = useState<readonly GitHubPick[]>([]);
+	const [fromGitHub, setFromGitHub] = useState(false);
+	const [folderQuery, setFolderQuery] = useState("");
+	const onRepos = step === "repos";
+	const gitHub = useGitHubRepoSource(onRepos && (cloud || fromGitHub));
+	const { folders, loading: foldersLoading, error: foldersError } = useRepoFolders(place.config, place.projects, onRepos && place.connected);
+	// A machine's folders and Cloud's repos are not each other's.
+	const choosePlace = (id: string) => {
+		setPlaceId(id);
+		setFolderPicks(new Set());
+		setGitHubPicks([]);
+		setFolderQuery("");
+		setError(undefined);
+	};
 
-	// Made by an earlier Create whose repos then failed: Create only adds them again.
-	const made = useRef<string | undefined>(undefined);
+	// A Create whose repos then failed: the next one only adds those, and what it cloned stays cloned.
+	const joined = useRef(new Set<string>());
+	const cloned = useRef(new Map<string, string>());
+	const [status, setStatus] = useState<string>();
+	const reposToJoin = async (): Promise<JoiningRepo[]> => {
+		const repos = folders.filter((folder) => folderPicks.has(folder.path)).map(({ name: repo, path }) => ({ name: repo, source: path }));
+		for (const pick of gitHubPicks) {
+			let source = pick.id;
+			if (place.config) {
+				const key = `${place.id} ${pick.key}`;
+				source = cloned.current.get(key);
+				if (!source) {
+					setStatus(`Cloning ${pick.name}…`);
+					source = await cloneOntoMachine(place.config, pick.cloneUrl, (await loadProjectPlaces(place.id)).destination);
+					cloned.current.set(key, source);
+				}
+			}
+			// A clone can be one of the folders ticked: it joins once.
+			if (source && !repos.some((repo) => repo.source === source)) repos.push({ name: pick.name, source });
+		}
+		setStatus(undefined);
+		return repos;
+	};
+	const make = async (): Promise<string> => {
+		const { backend } = place;
+		const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
+		if (lostHere) {
+			const found = lostHere.projectId ?? await findCreated(backend, lostHere);
+			if (found) {
+				if (lostHere.projectId || wanted.name !== lostHere.name || wanted.look !== lostHere.look || wanted.objective !== lostHere.objective) {
+					// Kept first: this answer can be lost too, and then its old look no longer finds it.
+					setLost({ ...lostHere, projectId: found });
+					await backend.saveIdentity(found, { name: wanted.name, color: wanted.look, objective: wanted.objective });
+				}
+				return found;
+			}
+		}
+		try {
+			return await backend.create({ name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });
+		} catch (cause) {
+			setLost(backend.refused(cause) ? undefined : { ...wanted, placeId: place.id, known: new Set(place.projects.map((project) => project.id)) });
+			throw cause;
+		}
+	};
 	const create = async () => {
 		setError(undefined);
 		setStep("creating");
-		let projectId = made.current;
-		try {
-			if (!projectId) {
-				const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
-				if (lost) projectId = await recoverLostCreate(config, lost, wanted, orchestratorAgent, setLost);
-				if (!projectId) {
-					try {
-						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}), ...(orchestratorAgent ? { agent: orchestratorAgent } : {}) });
-					} catch (cause) {
-						const refused = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
-						setLost(refused ? undefined : { ...wanted, known: new Set(projects.map((project) => project.id)), agent: orchestratorAgent });
-						throw cause;
-					}
-				}
-				made.current = projectId;
-			}
-			for (const path of picked) await addProjectRepo(config, projectId, path);
-		} catch (cause) {
+		const stop = (message: string) => {
 			haptics.error();
-			if (cause instanceof ApiError && cause.code === "PROJECT_NOT_FOUND") {
-				// Removed since it was made: the next Create makes another.
-				made.current = undefined;
-				setLost(undefined);
+			setStatus(undefined);
+			setError(message);
+			setStep("repos");
+		};
+		let projectId = madeId;
+		const failed: string[] = [];
+		try {
+			const repos = await reposToJoin();
+			projectId ??= await make();
+			setMadeId(projectId);
+			for (const repo of repos) {
+				if (joined.current.has(repo.source)) continue;
+				try {
+					await place.backend.addRepo(projectId, repo.source);
+					joined.current.add(repo.source);
+				} catch (cause) {
+					if (isGone(cause)) throw cause;
+					failed.push(`${repo.name}: ${userFacingError(cause)}`);
+				}
 			}
-			setError(userFacingError(cause));
-			setStep(made.current ? "repos" : "meet");
+		} catch (cause) {
+			if (isGone(cause)) {
+				// Removed since it was made: the next Create makes another.
+				setMadeId(undefined);
+				setLost(undefined);
+				joined.current.clear();
+			}
+			stop(userFacingError(cause));
 			return;
 		}
+		if (failed.length) {
+			stop(failed.join("\n"));
+			return;
+		}
+		const id = projectId;
 		try {
-			const chat = await waitForOrchestratorChat(() => ensureOrchestratorChat(config, projectId));
+			const chat = await waitForOrchestratorChat(() => place.backend.ensureChat(id));
 			haptics.success();
-			if (chat.kind === "open") await onCreated(projectId, chat.sessionId);
-			else onSetUpFailed(projectId, "Its agent can't chat, so it opens as a project.");
+			if (chat.kind === "open") await onCreated(place.id, id, chat.sessionId);
+			else onSetUpFailed(place.id, id, "Its agent can't chat, so it opens as a project.");
 		} catch (cause) {
-			onSetUpFailed(projectId, cause instanceof Error ? cause.message : userFacingError(cause));
+			onSetUpFailed(place.id, id, userFacingError(cause));
 		}
 	};
 
 	if (step === "creating") {
-		return <SettingUpOrchestrator name={trimmedName} look={look} />;
+		return <SettingUpOrchestrator name={trimmedName} look={look} status={status} />;
 	}
 
 	if (step === "objective") {
-		const agentLabel = agents?.find((agent) => agent.id === runAgent)?.label ?? runAgent;
-		const modelLabel = runModel ? spawnModelLabel(runAgent ?? "", catalog?.models ?? [], runModel) : "Default model";
-		const shownEffort = effortChoices.find((choice) => choice.selected)?.value;
 		return (
-			<View style={styles.screen}>
-				<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
-					<Text style={styles.heading}>What should it work toward?</Text>
-					{places ?? <Text style={styles.machine}>{`On ${machineName}`}</Text>}
-					<View style={styles.list}>
-						<SettingRow title="Agent" value={agents === undefined && !agentsError ? "Loading…" : agents?.length === 0 ? "None available" : agentLabel ?? "Choose an agent"} mark={runAgent ? <AgentLogo harness={runAgent} size={iconSize.lg} /> : undefined} onPress={chooseAgent} disabled={!agents?.length} styles={styles} testID="orchestrator-agent" />
-						{runAgent ? <SettingRow title={catalog?.selectionMode === "mode" ? "Mode" : "Model"} value={modelLabel} onPress={chooseModel} disabled={!connected} styles={styles} testID="orchestrator-model" /> : null}
-						{runAgent && effortChoices.length ? (
-							<View style={styles.row}>
-								<Text style={[styles.rowTitle, styles.rowText]}>Effort</Text>
-								<Text style={styles.rowValue} numberOfLines={1}>{shownEffort ? effortLabel(shownEffort) : ""}</Text>
-								<EffortSliderGauge slider={effortSlider} choices={effortChoices} disabled={!connected} testID="orchestrator-effort" />
-							</View>
-						) : null}
-						{noOrchestratorAgent && !agentsError ? <Text style={styles.error} testID="orchestrator-no-agent">{noOrchestratorAgent}</Text> : null}
-						{agentsError ? <Text accessibilityRole="alert" style={styles.error}>{agentsError}</Text> : null}
-					</View>
-					<View style={styles.list}>
-						<ObjectiveRow title="Start from scratch" subtitle="Write your own objective" onPress={() => pickObjective(undefined)} styles={styles} testID="objective-scratch" />
-						{ORCHESTRATOR_OBJECTIVES.map((item) => (
-							<ObjectiveRow key={item.id} title={item.title} subtitle={item.subtitle} look={botLookToken(item.color, item.character)} onPress={() => pickObjective(item)} styles={styles} testID={`objective-${item.id}`} />
-						))}
-					</View>
-				</ScrollView>
-				<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={false} onChoose={chooseEffort} />
-			</View>
+			<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
+				<Text style={styles.heading}>What should it work toward?</Text>
+				<View style={styles.list}>
+					<ObjectiveRow title="Start from scratch" subtitle="Write your own objective" onPress={() => pickObjective(undefined)} styles={styles} testID="objective-scratch" />
+					{ORCHESTRATOR_OBJECTIVES.map((item) => (
+						<ObjectiveRow key={item.id} title={item.title} subtitle={item.subtitle} look={botLookToken(item.color, item.character)} onPress={() => pickObjective(item)} styles={styles} testID={`objective-${item.id}`} />
+					))}
+				</View>
+				{elsewhere.map((item) => <Button key={item.id} title={`New project on ${item.label}`} variant="ghost" onPress={() => onElsewhere?.(item.id)} />)}
+			</ScrollView>
 		);
 	}
 
+	const nameTakenError = nameTaken ? <Text accessibilityRole="alert" style={styles.error}>{`Another orchestrator or project ${cloud ? "in Cloud" : `on ${place.label}`} is called ${trimmedName}.`}</Text> : null;
 	if (step === "meet") {
-		const canContinue = Boolean(trimmedName) && !nameTaken && !tooLong;
+		// Elsewhere the name may be free: the last step checks it where it is made.
+		const canContinue = Boolean(trimmedName) && !(nameTaken && places.length === 1) && !tooLong;
 		return (
 			<View style={styles.screen}>
 				<ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
@@ -261,7 +258,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 						{...textSelectionColors(t)}
 						style={styles.nameInput}
 					/>
-					{nameTaken ? <Text accessibilityRole="alert" style={styles.error}>{`Another orchestrator or project here is called ${trimmedName}.`}</Text> : null}
+					{places.length === 1 ? nameTakenError : null}
 					<LookPicker color={color} character={character} onChange={(next) => { setColor(next.color); setCharacter(next.character); }} />
 					<Text style={styles.label}>Objective</Text>
 					<TextInput
@@ -276,60 +273,56 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 						style={styles.objectiveInput}
 					/>
 					{tooLong ? <Text accessibilityRole="alert" style={styles.error}>This objective is too long. Shorten it to continue.</Text> : null}
-					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 				</ScrollView>
 				<View style={styles.actions}>
 					<Button title="Back" variant="secondary" onPress={() => setStep("objective")} style={styles.action} />
-					<Button title="Next" onPress={() => setStep("repos")} disabled={!canContinue} style={styles.action} />
+					<Button title="Next" onPress={() => { setError(undefined); setStep("repos"); }} disabled={!canContinue} style={styles.action} />
 				</View>
 			</View>
 		);
 	}
 
-	const toggle = (path: string) => setPicked((current) => {
+	const toggleFolder = (path: string) => setFolderPicks((current) => {
 		const next = new Set(current);
 		if (next.has(path)) next.delete(path); else next.add(path);
 		return next;
 	});
+	const toggleGitHub = (pick: GitHubPick) => setGitHubPicks((current) => (current.some((item) => item.key === pick.key) ? current.filter((item) => item.key !== pick.key) : [...current, pick]));
+	const hints = folderHints(folders);
+	const needle = folderQuery.trim().toLowerCase();
+	const shownFolders = folders.filter((folder) => folder.name.toLowerCase().includes(needle));
+	const picked = folderPicks.size + gitHubPicks.length;
+	const createLabel = madeId ? (picked ? "Try again" : `Open ${trimmedName}`) : picked ? `Create ${trimmedName}` : "Add repos later";
 	return (
 		<View style={styles.screen}>
-			<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
+			<ScrollView contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
 				<Text style={styles.heading}>Where should its agents work?</Text>
-				<Text style={styles.machine}>{`Folders on ${machineName}`}</Text>
-				{folders === undefined && !foldersError ? <View style={styles.loading}><Spinner accessibilityLabel="Loading folders" /></View> : null}
-				{foldersError ? <Text style={styles.error}>{foldersError}</Text> : null}
-				{folders && folders.length === 0 && homeFolders ? <Text style={styles.machine}>No repos found on this machine yet. Add them later.</Text> : null}
+				{places.length > 1
+					? <PlaceChoice places={places} selected={place.id} disabled={Boolean(madeId)} onSelect={choosePlace} />
+					: <Text style={styles.machine}>{cloud ? "In Cloud" : `On ${place.label}`}</Text>}
+				{nameTakenError}
 				<View style={styles.list}>
-					{(folders ?? []).map((folder) => {
-						const on = picked.has(folder.path);
-						return (
-							<Pressable key={folder.path} testID={`repo-${folder.name}`} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={folder.name} onPress={() => toggle(folder.path)} style={[styles.row, on && styles.rowOn]}>
-								<View style={styles.rowText}>
-									<Text style={styles.rowTitle} numberOfLines={1}>{folder.name}</Text>
-									<Text style={styles.rowSubtitle} numberOfLines={1}>{folder.path}</Text>
-								</View>
-								<View style={[styles.check, on && styles.checkOn]} />
-							</Pressable>
-						);
-					})}
+					{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
+					<GitHubRepos key={place.id} source={gitHub} cloud={cloud} open={cloud || fromGitHub} picks={gitHubPicks} owner={cloud && gitHubPicks.length ? repoOwner(gitHubPicks[0]) : undefined} onToggle={toggleGitHub} />
 				</View>
-				{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+				{cloud ? null : (
+					<View style={styles.list}>
+						{folders.length > LONG_REPO_LIST ? <RepoSearchField testID="repo-search" value={folderQuery} onChange={setFolderQuery} placeholder={`Search ${place.label}`} /> : null}
+						{shownFolders.map((folder) => (
+							<RepoRow key={folder.path} testID={`repo-${folder.name}`} name={folder.name} detail={hints.get(folder.path)} checked={folderPicks.has(folder.path)} onPress={() => toggleFolder(folder.path)} />
+						))}
+						{foldersLoading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading repos" /></View> : null}
+						{foldersError ? <Text style={styles.error}>{foldersError}</Text> : null}
+						{folderQuery.trim() && !shownFolders.length ? <Text style={styles.machine}>{`No repos match “${folderQuery.trim()}”`}</Text> : null}
+					</View>
+				)}
 			</ScrollView>
+			{error ? <Text accessibilityRole="alert" style={[styles.error, styles.stepError]}>{error}</Text> : null}
 			<View style={styles.actions}>
-				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(made.current)} style={styles.action} />
-				<Button title={picked.size ? `Create ${trimmedName}` : "Add repos later"} onPress={() => void create()} disabled={!connected} style={styles.action} />
+				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />
+				<Button title={createLabel} onPress={() => void create()} disabled={!place.connected || nameTaken} style={styles.action} />
 			</View>
 		</View>
-	);
-}
-
-function SettingRow({ title, value, mark, onPress, disabled, styles, testID }: { title: string; value: string; mark?: ReactNode; onPress(): void; disabled: boolean; styles: ReturnType<typeof makeStyles>; testID: string }) {
-	return (
-		<Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${title}: ${value}`} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowOn]}>
-			<Text style={[styles.rowTitle, styles.rowText]}>{title}</Text>
-			{mark}
-			<Text style={styles.rowValue} numberOfLines={1}>{value}</Text>
-		</Pressable>
 	);
 }
 
@@ -359,14 +352,12 @@ const makeStyles = (t: Theme) =>
 		scratch: { color: t.textSecondary, fontSize: 18 },
 		rowText: { flex: 1, minWidth: 0 },
 		rowTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
-		rowValue: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
 		rowSubtitle: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		check: { width: 22, height: 22, borderRadius: radius.pill, borderWidth: 2, borderColor: t.borderStrong },
-		checkOn: { backgroundColor: t.textPrimary, borderColor: t.textPrimary },
 		meetFace: { alignItems: "center", paddingVertical: space.sm },
 		nameInput: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title2.fontSize, lineHeight: type.title2.lineHeight, textAlign: "center", paddingVertical: space.xs },
 		objectiveInput: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, minHeight: 96, maxHeight: 200, padding: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface, textAlignVertical: "top" },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		stepError: { paddingHorizontal: gutter, paddingTop: space.sm },
 		loading: { paddingVertical: space.lg, alignItems: "center" },
 		actions: { flexDirection: "row", gap: space.sm, paddingHorizontal: gutter, paddingTop: space.sm, paddingBottom: space.xl },
 		action: { flex: 1 },

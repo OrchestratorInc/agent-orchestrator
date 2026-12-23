@@ -38,6 +38,7 @@ import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorListSections, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
+import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -88,7 +89,8 @@ export default function ProjectsScreen() {
 	// On an Orchestrator V2 machine a new project is a new orchestrator.
 	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const modeOf = useOrchestratorModes();
-	const newOrchestrator = orchestratorsOn && hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2");
+	const cloudOrchestrators = useCloudOrchestratorOffer();
+	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
 	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
 	// With no machine connected the sheet can only make a cloud project, so it says so.
 	const newProjectLabel = newOrchestrator ? "New orchestrator" : canCreateLocalProject ? "New project" : "New cloud project";

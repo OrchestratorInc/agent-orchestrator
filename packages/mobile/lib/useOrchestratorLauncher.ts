@@ -1,14 +1,15 @@
 import { useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Alert, Platform } from "react-native";
-import { ApiError, ensureOrchestratorChat } from "./api";
+import { ApiError } from "./api";
 import { chatErrorCopy, isChatPreflightError } from "./chatError";
-import { classifyConnectionFailure, describeConnectionFailure } from "./connectionError";
+import { classifyConnectionFailure, describeConnectionFailure, userFacingError } from "./connectionError";
 import { haptics } from "./haptics";
 import { orchestratorLaunchRefusal, type OrchestratorProjectRow } from "./orchestratorView";
 import { hostedRowKey } from "./hostedRows";
 import { useApp } from "./store";
 import { isCloudHost } from "./cloud/mapping";
+import { machineOrchestrators, useCloudOrchestrators } from "./orchestrator/backend";
 import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
 import { useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 
@@ -32,6 +33,7 @@ export function useOrchestratorLauncher() {
 	// not slip a second launch in before the first one has re-rendered.
 	const launching = useRef(new Set<string>());
 	const modeOf = useShownOrchestratorModes();
+	const cloudBackend = useCloudOrchestrators();
 
 	const setBusy = useCallback((projectId: string, busy: boolean) => {
 		setBusyProjects((current) => {
@@ -100,7 +102,8 @@ export function useOrchestratorLauncher() {
 		const key = hostedRowKey(hostId, row.project.id);
 		if (launching.current.has(key)) return;
 		const target = configForHost(hostId);
-		if (!target) {
+		const backend = isCloudHost(hostId) ? cloudBackend : target ? machineOrchestrators(target) : undefined;
+		if (!backend) {
 			void runLaunch(row);
 			return;
 		}
@@ -110,7 +113,7 @@ export function useOrchestratorLauncher() {
 		try {
 			const giveUpAt = Date.now() + ENSURE_CHAT_GIVE_UP_MS;
 			for (;;) {
-				const step = ensureChatStep(await ensureOrchestratorChat(target, row.project.id));
+				const step = ensureChatStep(await backend.ensureChat(row.project.id));
 				if (step.kind === "open") {
 					openSession(row, step.sessionId);
 					void refreshHost(hostId);
@@ -133,6 +136,10 @@ export function useOrchestratorLauncher() {
 			}
 		} catch (cause) {
 			haptics.error();
+			if (!target) {
+				Alert.alert("Couldn't open the orchestrator", userFacingError(cause));
+				return;
+			}
 			const httpStatus = cause instanceof ApiError ? cause.status : undefined;
 			const copy = describeConnectionFailure(classifyConnectionFailure(httpStatus), { host: target.host, port: target.httpPort, platform: Platform.OS });
 			Alert.alert(copy.title, copy.message);
@@ -142,13 +149,15 @@ export function useOrchestratorLauncher() {
 			// Its agent cannot chat: it opens as the project's orchestrator always has.
 			if (fallBack) void runLaunch(row);
 		}
-	}, [configForHost, openSession, refreshHost, runLaunch, setBusy]);
+	}, [cloudBackend, configForHost, openSession, refreshHost, runLaunch, setBusy]);
 
 	/** Opens a running orchestrator, or starts or resumes one that is not. */
 	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = rowHostId(row, currentHostId);
-		const v2 = !isCloudHost(hostId) && modeOf(hostId) === "v2" && !row.project.identity?.chatUnsupported;
-		if (row.action === "open" && row.link?.id && (!v2 || row.link.mode === "chat")) {
+		const v2 = modeOf(hostId) === "v2" && Boolean(row.project.identity) && !row.project.identity?.chatUnsupported;
+		// A Cloud one whose sandbox sleeps opens too: its screen wakes it.
+		const opens = row.action === "open" || (v2 && isCloudHost(hostId));
+		if (opens && row.link?.id && (!v2 || row.link.mode === "chat")) {
 			haptics.select();
 			openSession(row, row.link.id);
 			return;

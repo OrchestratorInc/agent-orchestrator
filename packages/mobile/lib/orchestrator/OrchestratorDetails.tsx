@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
-import { setOrchestratorIdentity, type DashboardSession, type ProjectInfo } from "../api";
+import type { DashboardSession, ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -13,6 +13,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
 import { gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
+import type { OrchestratorBackend } from "./backend";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { CHARACTER_NAMES, COLOR_NAMES, objectiveTooLong } from "./objectives";
@@ -22,8 +23,10 @@ import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
 type Shown = Extract<OrchestratorPresentation, { kind: "orchestrator" }>;
 
-export function OrchestratorDetails({ config, projectId, presentation, machineName, projects, workers, onSaved, onOpenChat, onOpenWorker }: {
-	config: ServerConfig;
+export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, workers, readOnly = false, onSaved, onOpenChat, onOpenWorker }: {
+	backend: OrchestratorBackend;
+	/** Its machine, whose folders can be added; none for Cloud. */
+	config?: ServerConfig;
 	projectId: string;
 	presentation: Shown;
 	machineName: string;
@@ -31,6 +34,8 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	projects: readonly ProjectInfo[];
 	/** The workers its session started. */
 	workers: readonly DashboardSession[];
+	/** Someone else's: it can be talked to, with nothing here to change. */
+	readOnly?: boolean;
 	/** Saved: read the machine again so every face and name follows. */
 	onSaved(): void;
 	onOpenChat(): void;
@@ -49,11 +54,11 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
 
-	const save = async (body: Parameters<typeof setOrchestratorIdentity>[2], undo: () => void) => {
+	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void) => {
 		setError(undefined);
 		setSaving(true);
 		try {
-			await setOrchestratorIdentity(config, projectId, body);
+			await backend.saveIdentity(projectId, body);
 			onSaved();
 			return true;
 		} catch (cause) {
@@ -90,9 +95,10 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			<View style={styles.header}>
 				<Pressable
 					testID="details-face"
-					accessibilityRole="button"
+					accessibilityRole={readOnly ? "image" : "button"}
+					disabled={readOnly}
 					accessibilityLabel={`Look: ${CHARACTER_NAMES[look.character]}, ${COLOR_NAMES[look.color]}`}
-					accessibilityHint={picking ? "Hides the looks" : "Shows the looks"}
+					accessibilityHint={readOnly ? undefined : picking ? "Hides the looks" : "Shows the looks"}
 					onPress={() => setPicking((open) => !open)}
 				>
 					<LiveOrchestratorFace look={token} size={72} />
@@ -106,7 +112,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 					onBlur={() => void commitName()}
 					returnKeyType="done"
 					maxLength={64}
-					editable={!saving}
+					editable={!saving && !readOnly}
 					{...textSelectionColors(t)}
 					style={styles.name}
 				/>
@@ -123,6 +129,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 				value={objective}
 				onChangeText={setObjective}
 				multiline
+				editable={!readOnly}
 				placeholder="What should it work toward?"
 				placeholderTextColor={t.textFaint}
 				{...textSelectionColors(t)}
@@ -131,7 +138,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			{tooLong ? <Text accessibilityRole="alert" style={styles.error}>This objective is too long. Shorten it to save.</Text> : null}
 			{objectiveChanged ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong} onPress={() => void saveObjective()} /> : null}
 
-			<OrchestratorRoutines config={config} projectId={projectId} />
+			<OrchestratorRoutines backend={backend} projectId={projectId} readOnly={readOnly} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
@@ -146,7 +153,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 				);
 			})}
 
-			<OrchestratorRepos config={config} projectId={projectId} projects={projects} />
+			<OrchestratorRepos backend={backend} config={config} projectId={projectId} projects={projects} readOnly={readOnly} />
 		</ScrollView>
 	);
 }

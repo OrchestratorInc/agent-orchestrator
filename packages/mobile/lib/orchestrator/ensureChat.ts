@@ -33,7 +33,7 @@ export type EnsureChatStep =
 export function ensureChatStep(answer: EnsureChatAnswer): EnsureChatStep {
 	if (answer.state === "ready") return answer.sessionId ? { kind: "open", sessionId: answer.sessionId } : { kind: "wait" };
 	if (answer.state === "failed") {
-		if (answer.reasonCode === "CHAT_UNSUPPORTED") return { kind: "project" };
+		if (answer.reasonCode?.toUpperCase() === "CHAT_UNSUPPORTED") return { kind: "project" };
 		return { kind: "fail", message: answer.reason ?? "The orchestrator couldn't open in Chat." };
 	}
 	return { kind: "wait" };

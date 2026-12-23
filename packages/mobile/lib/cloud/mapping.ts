@@ -1,5 +1,6 @@
 import type { DashboardPR, DashboardSession, OrchestratorLink, ProjectInfo } from "../api";
 import type { MachineAppearance } from "../machineAppearance";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "../orchestrator/identity";
 import { cloudLifecycleStage, cloudStageLabel, cloudStartFailed, cloudStartupProblem } from "./lifecycle";
 import type { CloudProject, CloudSession, CloudSessionPullRequest } from "./types";
 
@@ -94,9 +95,15 @@ export function cloudStandaloneAgentRow(session: CloudSession): DashboardSession
 	return cloudSessionRow({ ...session, projectId: "" });
 }
 
+/** A project's orchestrator as V2 shows it. Cloud sets the mode per project, so a V1 one has none here. */
+export function cloudOrchestratorIdentity(project: CloudProject): OrchestratorIdentity | undefined {
+	return project.orchestratorMode === "v2" ? parseOrchestratorIdentity(project.identity) : undefined;
+}
+
 /** A cloud orchestrator as the Projects tab's orchestrator link. */
-export function cloudOrchestratorLink(session: CloudSession, projectName: string): OrchestratorLink {
+export function cloudOrchestratorLink(session: CloudSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
+		...(identity ? { identity } : {}),
 		id: session.id,
 		projectId: session.projectId,
 		projectName,
@@ -113,7 +120,9 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 }
 
 export function cloudProjectInfo(project: CloudProject): ProjectInfo {
+	const identity = cloudOrchestratorIdentity(project);
 	return {
+		...(identity ? { identity } : {}),
 		id: project.id,
 		name: project.displayName,
 		kind: project.standalone || !project.repositoryUrl ? "scratch" : "single_repo",
@@ -160,6 +169,7 @@ export function createCloudEnvironment() {
 	const orchestratorRows = stableRows<CloudSession, OrchestratorLink>();
 	return (projects: readonly CloudProject[], sessions: readonly CloudSession[]): CloudEnvironment => {
 		const names = new Map(projects.map((project) => [project.id, project.displayName]));
+		const identities = new Map(projects.map((project) => [project.id, cloudOrchestratorIdentity(project)]));
 		// A standalone agent's project is never listed as a project.
 		const agents = new Set(projects.filter((project) => project.standaloneAgent).map((project) => project.id));
 		return {
@@ -178,8 +188,8 @@ export function createCloudEnvironment() {
 			),
 			orchestrators: orchestratorRows(
 				sessions.filter((session) => session.kind === "orchestrator" && !session.isTerminated),
-				(session) => cloudOrchestratorLink(session, names.get(session.projectId) ?? "Project"),
-				JSON.stringify([...names]),
+				(session) => cloudOrchestratorLink(session, names.get(session.projectId) ?? "Project", identities.get(session.projectId)),
+				JSON.stringify([...names, ...identities]),
 			),
 		};
 	};
