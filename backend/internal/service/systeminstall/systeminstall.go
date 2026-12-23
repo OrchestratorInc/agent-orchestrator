@@ -210,8 +210,7 @@ type Plan struct {
 	// keepPreviousRelease asks the installer to leave the replaced release on
 	// disk because live sessions still run it.
 	keepPreviousRelease bool
-	// launchDuringInstall lets sessions start on the installed release while
-	// this update downloads the next one beside it.
+	// launchDuringInstall lets sessions start on the installed release during the download.
 	launchDuringInstall bool
 	// managed installs this update side by side in AO's versioned directory
 	// (see managed.go) instead of rewriting the installed copy.
@@ -1068,8 +1067,7 @@ func (s *Service) harnessGate(harness domain.AgentHarness) *sync.RWMutex {
 	return gate
 }
 
-// allowLaunches gives up target's harness gate, which the caller holds. The
-// returned func takes it back once the launches in progress are recorded.
+// allowLaunches releases target's held gate; hold takes it back once launches in progress are recorded.
 func (s *Service) allowLaunches(target Target) (hold func()) {
 	gate := s.harnessGate(domain.AgentHarness(target))
 	gate.Unlock()
