@@ -16,6 +16,7 @@ vi.mock("./api-client", () => ({ apiClient: api }));
 const texts = { loadFailed: "load failed", updateFailed: "update failed" };
 const idle: DictationStatus = {
 	selected: "native-macos",
+	language: "",
 	installing: "",
 	stage: "",
 	error: "",

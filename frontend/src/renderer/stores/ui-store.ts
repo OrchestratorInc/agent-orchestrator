@@ -49,11 +49,6 @@ export function useBotChatStyle(botId: string): BotChatStyle {
 	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
 }
 
-/** Whether the bot's right panel is open: kept per bot, like a session's panel, for as long as the app runs. */
-export function useBotPanelOpen(botId: string): boolean {
-	return useUiStore((state) => state.botPanels[botId] ?? false);
-}
-
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
@@ -112,8 +107,8 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}`;
+/** A tab's id: a panel, one pull request's own tab (`pr:<url>`) or one worker session's chat (`session:<id>`), so several can be open at once. */
+export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}` | `session:${string}`;
 
 export function isBrowserInspectorView(view: InspectorView | undefined | null): boolean {
 	return view === "browser" || Boolean(view?.startsWith("browser:"));
@@ -322,8 +317,10 @@ export type LoginReturn = {
 
 /** What the archive modal shows. */
 export type ArchiveModalRequest = {
+	scope?: "workers" | "all";
 	/** The project it starts scoped to; unset shows every project on the host. */
 	projectId?: string;
+	cloudProject?: boolean;
 	hostId?: string;
 	/** Prefills the search. */
 	query?: string;
@@ -368,6 +365,8 @@ export type UiState = {
 	/** Experimental: connect to AO daemons on other machines. Default off. */
 	remoteHosts: boolean;
 	autoUpdateRemoteHosts: boolean;
+	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
+	syncHarnessUpdates: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
 	/** Voice dictation in the chat composer and Settings; off is the kill switch. Default on. */
@@ -400,8 +399,6 @@ export type UiState = {
 	chatFollowUpMode: ChatFollowUpMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
-	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
-	botPanels: Record<string, boolean>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
@@ -448,7 +445,7 @@ export type UiState = {
 	// every request so a repeat press (even for the same project) still re-fires;
 	// the always-mounted NewTaskNavigator consumes it by opening the new chat
 	// page. Selection still lives in the URL — this is a one-shot action.
-	newTaskRequest: { projectId: string; hostId?: string; report?: boolean; nonce: number } | null;
+	newTaskRequest: { projectId: string; hostId?: string; cloudProject?: boolean; report?: boolean; nonce: number } | null;
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
@@ -505,6 +502,7 @@ export type UiState = {
 	setDeveloperMode: (enabled: boolean) => void;
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
+	setSyncHarnessUpdates: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
@@ -520,7 +518,6 @@ export type UiState = {
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
-	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
@@ -622,7 +619,7 @@ export type UiState = {
 	showGlobalToast: (title: string, body?: string, style?: GlobalToast["tone"] | GlobalToast["placement"] | GlobalToastOptions) => void;
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
-	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
 	clearNewTaskRequest: () => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
@@ -653,6 +650,7 @@ const sidebarStorageKey = "ao.sidebar.open";
 const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
+const syncHarnessUpdatesStorageKey = "ao.syncHarnessUpdates";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
@@ -895,6 +893,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	developerMode: initialDeveloperModeValue,
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
+	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
@@ -910,7 +909,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	chatSendKeyMode: initialChatSendKeyMode(),
 	chatFollowUpMode: initialChatFollowUpMode(),
 	botChatStyles: initialBotChatStyles(),
-	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
@@ -1056,6 +1054,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(autoUpdateRemoteHostsStorageKey, String(autoUpdateRemoteHosts));
 		set({ autoUpdateRemoteHosts });
 	},
+	setSyncHarnessUpdates: (syncHarnessUpdates) => {
+		try {
+			getLocalStorage()?.setItem(syncHarnessUpdatesStorageKey, String(syncHarnessUpdates));
+		} catch {
+			// Best effort: the choice still applies for this run.
+		}
+		set({ syncHarnessUpdates });
+	},
 	setDiagnostics: (diagnostics) => {
 		getLocalStorage()?.setItem(diagnosticsStorageKey, String(diagnostics));
 		set({ diagnostics });
@@ -1184,10 +1190,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Storage is full or blocked: the style still applies, until the app restarts.
 		}
 		set({ botChatStyles });
-	},
-	setBotPanelOpen: (botId, open) => {
-		if ((get().botPanels[botId] ?? false) === open) return;
-		set({ botPanels: { ...get().botPanels, [botId]: open } });
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
@@ -1775,7 +1777,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set((state) => {
 			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
-			return { newTaskRequest: { projectId, hostId, report: options?.report, nonce: newTaskRequestNonce } };
+			return { newTaskRequest: { projectId, hostId, cloudProject: options?.cloudProject, report: options?.report, nonce: newTaskRequestNonce } };
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),

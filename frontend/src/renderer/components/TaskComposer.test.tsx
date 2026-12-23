@@ -422,6 +422,95 @@ describe("TaskComposer", () => {
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(h.post).toHaveBeenCalledTimes(1);
 	});
+	it("does not send OpenCode effort on a terminal-default launch", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "catalog", models: [{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go", isDefault: true, efforts: ["low", "high", "max"] }], allowCustom: false } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: ["opencode"] } };
+			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
+		});
+		h.post.mockResolvedValue({ data: { workerId: "tui-task" } });
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Fix it" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
+		const body = h.post.mock.calls.find(([path]) => path === "/api/v1/orchestrators/delegate")?.[1].body;
+		expect(body.agent).toBe("opencode");
+		expect(body.effort).toBeUndefined();
+	});
+	it("exposes advertised reasoning levels when selecting a non-default OpenCode model", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: { agent?: string }; query?: { model?: string } } }) => {
+			if (path === "/api/v1/agents/{agent}/models/efforts") {
+				if (init?.params?.query?.model !== "opencode-go/deepseek-v4.1-flash") {
+					return { data: { efforts: [] } };
+				}
+				return { data: { efforts: ["low", "high", "max"], defaultEffort: "high" } };
+			}
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "opencode-v2",
+						selectionMode: "catalog",
+						models: [
+							{ id: "opencode-go/muse-ember-1.1", label: "Muse Ember 1.1", provider: "opencode-go", isDefault: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+							{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go" },
+						],
+						allowCustom: false,
+					},
+				};
+			}
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+
+		const model = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(model).toHaveTextContent("Muse Ember 1.1"));
+		await userEvent.click(model);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "DeepSeek V4.1 Flash" }));
+
+		expect(await screen.findByRole("button", { name: "Effort" })).toHaveTextContent("High");
+		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+		expect(await screen.findByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("menuitemradio", { name: "Max" })).toBeInTheDocument();
+	});
+
+	it("keeps the discovered OpenCode models when the selected model effort probe fails", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/{agent}/models/efforts") return { error: { code: "MODEL_EFFORT_PROBE_FAILED", message: "timeout" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "opencode-v2",
+						selectionMode: "catalog",
+						models: [
+							{ id: "opencode-go/muse-ember-1.1", label: "Muse Ember 1.1", provider: "opencode-go", isDefault: true, efforts: ["low", "high"] },
+							{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go" },
+						],
+						allowCustom: false,
+					},
+				};
+			}
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+
+		const model = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(model).toHaveTextContent("Muse Ember 1.1"));
+		await userEvent.click(model);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "DeepSeek V4.1 Flash" }));
+		await waitFor(() => expect(h.get).toHaveBeenCalledWith("/api/v1/agents/{agent}/models/efforts", expect.anything()));
+
+		expect(model).toHaveTextContent("DeepSeek V4.1 Flash");
+		await userEvent.click(model);
+		expect(screen.getByRole("menuitem", { name: "Muse Ember 1.1" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "DeepSeek V4.1 Flash" })).toBeInTheDocument();
+	});
+
 	it("explains how to resolve a missing base branch", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { error: { code: "DEFAULT_BRANCH_UNRESOLVED", message: "unresolved" } }

@@ -4,33 +4,15 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
+import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
 import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
-/**
- * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
- * bots, or a cloud one whose control plane offers orchestrators, as long as
- * its orchestrator agent can run in Chat. A project on an agent with no Chat
- * UI, a standalone agent and a project shared from another organization stay
- * as they are.
- */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
-		&& (!workspace.shared || isGuestOrchestrator(workspace));
-}
-
-/**
- * A whole Cloud project shared from another organization that its creator
- * switched to V2: the guest sees that orchestrator and talks to it, but can't
- * start or change it. Single shared sessions stay in their project's list.
- */
-export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
-	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
-}
+export { isGuestOrchestrator, isProjectBotWorkspace } from "../../types/workspace";
 
 /**
  * Whether a project shows as Orchestrator V2. A Cloud project its creator
@@ -44,6 +26,32 @@ export function showsInV2(workspace: Pick<WorkspaceSummary, "cloudOrchestratorMo
 export function useProjectOrchestratorBot(workspace: WorkspaceSummary): WorkspaceSummary["identity"] | undefined {
 	const mode = useOrchestratorMode();
 	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+}
+
+export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
+	const parents = new Map<string, WorkspaceSummary>();
+	const cloudParents = new Map<string, WorkspaceSummary>();
+	const parentsFor = (project: WorkspaceSummary) => project.kind === CLOUD_PROJECT_KIND ? cloudParents : parents;
+	for (const project of projects) {
+		if (!isProjectBotWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session)) {
+				parentsFor(project).set(sessionUiKey(session.id, session.hostId ?? project.hostId), project);
+			}
+		}
+	}
+	const owners = new Map<string, WorkspaceSummary>();
+	for (const project of projects) {
+		if (isScratchpadWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session) || isArchivedSession(session)) continue;
+			const hostId = session.hostId ?? project.hostId;
+			const parent = session.parentSessionId ? parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId)) : undefined;
+			const owner = parent ?? (isProjectBotWorkspace(project) ? project : undefined);
+			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
+		}
+	}
+	return owners;
 }
 
 /** Whether the orchestrator view of this project is the page showing. */
@@ -68,13 +76,15 @@ export function sidebarOrchestrators(
 		ReturnType<typeof useSidebarViewStore.getState>,
 		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
 	>,
+	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
-	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
+	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
-	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const projectIds = new Set(orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt));
+	for (const owner of workerOwners.values()) projectIds.add(key(owner));
+	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
 	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
 	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];

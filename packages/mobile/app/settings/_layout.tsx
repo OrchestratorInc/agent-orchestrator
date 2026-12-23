@@ -20,10 +20,12 @@ export default function SettingsLayout() {
 		<Stack screenOptions={{ ...stackScreenOptions(t), ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} screenLayout={pillScreenLayout}>
 			<Stack.Screen name="index" options={{ title: "Settings" }} />
 			<Stack.Screen name="theme" options={{ title: "Theme" }} />
+			<Stack.Screen name="dictation" options={{ title: "Dictation" }} />
 			<Stack.Screen name="experimental" options={{ title: "Experimental" }} />
 			{/* A machine's page renames itself to the machine once it loads. */}
 			<Stack.Screen name="machine/[id]/index" options={{ title: "Machine" }} />
 			<Stack.Screen name="machine/[id]/edit" options={{ title: "Edit machine" }} />
+			<Stack.Screen name="machine/[id]/orchestrators" options={{ title: "Orchestrator notifications" }} />
 			{/* Orchestrator Cloud's machine row opens its page; a coding agent's
 			    page renames itself to the agent. */}
 			<Stack.Screen name="cloud/index" options={{ title: "Orchestrator Cloud" }} />

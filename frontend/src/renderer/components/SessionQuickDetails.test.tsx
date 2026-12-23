@@ -567,7 +567,7 @@ describe("SessionQuickDetailsPanel", () => {
 		// The Sessions row opens Summary, so the card has no View all.
 		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
 		const row = screen.getByTestId("quick-details-link-sessions");
-		expect(row).toHaveTextContent("Sessions");
+		expect(row).toHaveTextContent("Workers");
 		expect(row).not.toHaveTextContent("2");
 		fireEvent.click(row);
 		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");

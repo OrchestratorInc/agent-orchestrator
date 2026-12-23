@@ -91,5 +91,5 @@ WHERE id = sqlc.arg(id) AND status = 'open';
 
 -- name: MatchOrchestratorPRWatch :execrows
 UPDATE orchestrator_follow_ups
-SET due_at = sqlc.arg(due_at), outcome = sqlc.arg(outcome)
+SET due_at = sqlc.arg(due_at), outcome = sqlc.arg(outcome), pr_seen = sqlc.arg(pr_seen)
 WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr' AND due_at IS NULL;

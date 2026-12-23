@@ -323,10 +323,10 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Session" }));
+			await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Standalone session" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
@@ -348,12 +348,12 @@ describe("NewChatPage", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await screen.findByRole("menuitem", { name: "Local repo" });
 		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
 		// project's name ends with its Cloud mark.
 		const items = screen.getAllByRole("menuitem");
-		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		const order = [/^Standalone session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
 		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
@@ -898,7 +898,7 @@ describe("Home (the New session page the app opens on)", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Session" }));
+		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Project" }));
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
 	});

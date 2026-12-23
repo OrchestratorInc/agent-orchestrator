@@ -107,6 +107,7 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateSecretRequest,
 	CloudCpUpdateSecretRequest,
 	CloudCpProjectIntakeStatus,
+	CloudCpBrowserSignins,
 	CloudCpAutomation,
 	CloudCpAutomationList,
 	CloudCpAutomationRun,
@@ -285,6 +286,8 @@ export interface CloudCpMutationOptions extends CloudCpRequestOptions {
 export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOptions {
 	/** The link version to read; omit for the current one. */
 	version?: number;
+	/** Every version's threads, in place of one version's. */
+	allVersions?: boolean;
 	/** The ETag of the copy the caller has; sent as If-None-Match. */
 	etag?: string;
 }
@@ -345,6 +348,7 @@ export interface CloudCpClient {
 	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
 	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
+	getBrowserSignins(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserSignins>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -1475,6 +1479,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
+		getBrowserSignins: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/browser-signins`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },
@@ -1572,7 +1578,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
 		listArtifactShareComments: async (linkId, o) => {
 			const response = await send("GET", `/artifact-shares/${seg(linkId)}/comments`, {
-				query: { version: o?.version },
+				query: { version: o?.version, versions: o?.allVersions ? "all" : undefined },
 				headers: o?.etag === undefined ? undefined : { "If-None-Match": o.etag },
 				passStatuses: [304],
 				resourceForbidden: true,

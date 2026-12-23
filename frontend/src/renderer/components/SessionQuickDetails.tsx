@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -26,6 +27,7 @@ import {
 	Package,
 	Settings2,
 } from "@/components/app-icons";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceSummaryEvents } from "../hooks/useCloudWorkspaceReview";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
@@ -263,6 +265,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	botRoutines,
 }: SessionQuickDetailsProps) {
 	const { t, i18n } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	const uiSessionId = sessionUiKey(session.id, hostId);
@@ -484,7 +487,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button
-								aria-label={t("quickDetails.actions")}
+								aria-label={t(workerLabels ? "worker.actions" : "quickDetails.actions")}
 								className="shrink-0 text-muted-foreground transition-none before:inset-0 before:transition-none! hover:text-foreground"
 								data-testid="quick-details-actions-trigger"
 								size="icon-xs"
@@ -1386,6 +1389,7 @@ export function SessionQuickDetailsFloatingPanel({
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const cardRef = useRef<HTMLElement>(null);
 	const { animate, motionMode, transition } = useQuickDetailsMotion(sessionKey, isOpen, inspectorOpen);
 
@@ -1481,7 +1485,7 @@ export function SessionQuickDetailsFloatingPanel({
 			) : null}
 			<aside
 				aria-hidden={hidden}
-				aria-label={t("quickDetails.aria")}
+				aria-label={t(workerLabels ? "worker.details" : "quickDetails.aria")}
 				className={cn(
 					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
@@ -1522,13 +1526,17 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
+	const { settings } = useSettings(undefined, false);
+	const label = settings?.orchestratorMode === "v2"
+		? t("quickDetails.label")
+		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					aria-expanded={isOpen}
-					aria-label={isOpen ? t("quickDetails.close") : t("quickDetails.open")}
+					aria-label={label}
 					aria-pressed={isOpen}
 					data-testid="quick-details-trigger"
 					onClick={onToggle}
@@ -1540,9 +1548,7 @@ export function SessionQuickDetailsTrigger({
 					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">
-				{isOpen ? t("quickDetails.close") : t("quickDetails.open")}
-			</TooltipContent>
+			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
 }
