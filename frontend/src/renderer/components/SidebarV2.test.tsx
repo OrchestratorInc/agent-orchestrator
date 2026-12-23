@@ -1003,7 +1003,7 @@ describe("Sessions view menu (group by, density)", () => {
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
 		});
 		useSidebarViewStore.setState({ orchestratorProjectIds: null, pinnedOrchestratorIds: ["proj-old"] });
-		const remove = renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-old", "proj-a"]);
 	});
 
