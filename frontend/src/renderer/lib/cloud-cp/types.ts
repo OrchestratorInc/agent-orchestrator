@@ -2349,6 +2349,8 @@ export interface CloudCpMovePreviewResponse {
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
 	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	/** What is beside the session's repositories, in none of them: a move does not carry it. */
+	looseFiles?: string[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
 }
@@ -2364,6 +2366,8 @@ export interface CloudCpMoveExportResponse {
 		branch: string;
 		tip: string;
 		wip: boolean;
+		/** Every repository of a session with several; the fields above then name the first one pushed. */
+		repos?: { name: string; repoKey: string; branch: string; tip: string; wip: boolean; defaultBranch?: string; pushed: boolean }[];
 		harness: string;
 		model?: string;
 		displayName?: string;

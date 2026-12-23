@@ -17,9 +17,10 @@ import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import type { CloudCpBillingSummary } from "../lib/cloud-cp";
+import type { CloudCpBillingSummary, CloudCpProject } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
-import { CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_WORKSPACE_LAYOUT, projectRepositoryUrls, projectWithRepositories, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
+import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, MoveError, moveSession, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import type { WorkspaceSession } from "../types/workspace";
 
@@ -164,13 +165,28 @@ export function useSessionMove(session: WorkspaceSession) {
 	// old owner or name (the repository was renamed or transferred) reaches the
 	// same repository, which Cloud and its GitHub App know by the current name.
 	const originKey = sourceRepo.data?.key ?? "";
-	const repo = sourceRepo.data?.canonicalKey || originKey;
+	// A workspace session has its repositories side by side, the ones it changed
+	// first here: its Cloud project needs them all.
+	const movedRepos = (preview.data?.repos ?? []).toSorted((a, b) => Number(b.pushed) - Number(a.pushed)).map((candidate) => candidate.repoKey);
+	const sideBySide = movedRepos.length > 0;
+	// A workspace project has no origin of its own, so its sessions name theirs.
+	const ofWorkspace = sideBySide || Boolean(!originKey && preview.data?.repoKey);
+	const repositoriesOffered = !ofWorkspace || offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
+	// An organization has one shared project for each main repository, so a new one takes a main that is free.
+	const mainOf = (key: string) => (cloudProjects.data ?? []).find((candidate) => !candidate.privateOrchestrator && repoKey(candidate.repositoryUrl) === key);
+	const newMain = movedRepos.find((key) => !mainOf(key));
+	const repo = sideBySide ? newMain ?? movedRepos[0] ?? "" : sourceRepo.data?.canonicalKey || originKey || preview.data?.repoKey || "";
 	const repoKeys = new Set([originKey, repo].filter(Boolean));
-	const repoName = repo.split("/").slice(1).join("/");
-	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKeys.has(repoKey(candidate.repositoryUrl))) : undefined;
+	const project = sideBySide
+		? projectWithRepositories(cloudProjects.data ?? [], movedRepos)
+		: repo ? (cloudProjects.data ?? []).find((candidate) => repoKeys.has(repoKey(candidate.repositoryUrl))) : undefined;
+	// Every main is taken, by projects that each lack some of the repositories.
+	const partialProject = sideBySide && !project && !newMain ? mainOf(repo) : undefined;
+	const layoutProblem = sideBySide && !project ? workspaceRepositoriesProblem([repo, ...movedRepos.filter((key) => key !== repo)].map((key) => `https://${key}`)) : undefined;
 	// Cloud has no project for this GitHub repository: the move connects the
 	// repository to Cloud first, through the organization's GitHub App.
-	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && repo.startsWith("github.com/");
+	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && repositoriesOffered && !partialProject && !layoutProblem &&
+		(sideBySide ? movedRepos.every((key) => key.startsWith("github.com/")) : repo.startsWith("github.com/"));
 	// Checked before anything is pushed, so the dialog can offer to connect
 	// GitHub instead of failing after the push.
 	const githubRepos = useCloudGitHubAppRepositories(org?.id, needsProject && !finishing, { retry: false });
@@ -181,6 +197,10 @@ export function useSessionMove(session: WorkspaceSession) {
 		? (canonicalId ? githubRepos.data?.find((candidate) => candidate.githubRepositoryId === canonicalId) : undefined) ??
 			githubRepos.data?.find((candidate) => repoKeys.has(repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`)))
 		: undefined;
+	const ungranted = needsProject && sideBySide
+		? movedRepos.find((key) => !githubRepos.data?.some((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === key))
+		: undefined;
+	const repoName = (ungranted ?? repo).split("/").slice(1).join("/");
 	const githubPending = needsProject && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
 	// The plan is read before anything moves: without one Cloud refuses the
 	// session only after the agent stopped and the branch was pushed. A summary
@@ -196,7 +216,17 @@ export function useSessionMove(session: WorkspaceSession) {
 	// GitHub App when it grants the repository, else from its URL for someone
 	// who still has a GitHub token saved in Cloud from before the App.
 	const newProject: MoveNewProject | undefined = !loading && !githubPending && needsProject
-		? grant
+		? sideBySide
+			? grant && !ungranted
+				? {
+					kind: "github", repositoryKey: repo, repositories: movedRepos,
+					request: {
+						githubRepositoryId: grant.githubRepositoryId, displayName,
+						config: { layout: CLOUD_WORKSPACE_LAYOUT, repos: movedRepos.filter((key) => key !== repo).map((key) => ({ url: `https://${key}` })) },
+					},
+				}
+				: undefined
+			: grant
 			? { kind: "github", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
 			: hasSavedGitHubToken(connections.data)
 				? { kind: "token", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
@@ -228,6 +258,12 @@ export function useSessionMove(session: WorkspaceSession) {
 			? undefined
 			: needsPlan
 				? t("move.planNeeded")
+			: !repositoriesOffered && !finishing
+				? t("move.repositoriesNotOffered")
+			: layoutProblem && !finishing
+				? t("move.repositoriesUnsupported", { repo: repoKey(layoutProblem.url).split("/").slice(1).join("/") })
+			: partialProject && !finishing
+				? t("move.projectMissesRepositories", { project: partialProject.displayName, repos: missingRepositories(partialProject, movedRepos) })
 			: access === "github"
 				? t("move.githubNeeded", { repo: repoName })
 			: !project && !newProject && !(finishing && createdProject.current)
@@ -258,6 +294,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	const changes = preview.data?.changes ?? [];
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
+	// Files outside every repository, which no branch carries.
+	const looseFiles = preview.data?.looseFiles ?? [];
 	const transcript = preview.data?.transcript;
 	// Artifact files live outside the worktree, so they stay behind too.
 	const artifacts = preview.data?.artifacts;
@@ -283,6 +321,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					sessionId: session.id,
 					moveId,
 					target: { ...target, projectId },
+					...(sideBySide ? { repositories: true } : {}),
 					...(artifacts ? { artifacts } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(hostLabel ? { sourceLabel: hostLabel } : {}),
@@ -340,10 +379,18 @@ export function useSessionMove(session: WorkspaceSession) {
 
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
-		target, changes, withheld, transcript, artifacts, carriesTranscript, start,
+		target, changes, withheld, looseFiles, transcript, artifacts, carriesTranscript, start,
+		/** What a Cloud project this move creates holds: sessions with the same one can share it. */
+		repositoriesKey: sideBySide ? movedRepos.toSorted().join(" ") : repo,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};
+}
+
+/** The owner/name of each of repoKeys a Cloud project does not have. */
+function missingRepositories(project: CloudCpProject, repoKeys: readonly string[]): string {
+	const has = new Set(projectRepositoryUrls(project).map(repoKey));
+	return repoKeys.filter((key) => !has.has(key)).map((key) => key.split("/").slice(1).join("/")).join(", ");
 }
 
 /**

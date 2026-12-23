@@ -35,6 +35,9 @@ interface RowState {
 	withheld: number;
 	artifactFiles: number;
 	artifactBytes: number;
+	/** Files outside the session's repositories, which stay here: how many, and the first. */
+	looseFiles: number;
+	looseFile?: string;
 	/** What this session's move needs first (sign in, GitHub access), asked for once above the rows. */
 	access?: MoveAccess;
 	/** The repository (owner/name) the access is for. */
@@ -86,6 +89,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			const previous = current[id];
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
 				previous.artifactFiles === state.artifactFiles && previous.artifactBytes === state.artifactBytes &&
+				previous.looseFiles === state.looseFiles && previous.looseFile === state.looseFile &&
 				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed &&
 				previous.warned === state.warned) return current;
 			return { ...current, [id]: state };
@@ -102,6 +106,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const movable = states.filter((state) => state?.status === "ready" || state?.status === "moving");
 	const artifactFiles = movable.reduce((sum, state) => sum + (state?.artifactFiles ?? 0), 0);
 	const artifactBytes = movable.reduce((sum, state) => sum + (state?.artifactBytes ?? 0), 0);
+	const looseFiles = movable.reduce((sum, state) => sum + (state?.looseFiles ?? 0), 0);
+	const looseFile = movable.find((state) => state?.looseFile)?.looseFile;
 	const anyUntracked = states.some((state) => (state?.untracked ?? 0) > 0);
 	// Signing in comes first and covers every row; then GitHub access, for each repository that needs it.
 	const access: MoveAccess | undefined = states.some((state) => state?.access === "sign_in")
@@ -124,9 +130,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		for (const session of ready) {
 			const move = moves.current.get(session.id);
 			if (!move) continue;
-			const result = await move.start({ projectId: move.repo ? createdProjects.get(move.repo) : undefined });
+			const result = await move.start({ projectId: move.repositoriesKey ? createdProjects.get(move.repositoriesKey) : undefined });
 			const created = result?.projectId ?? move.createdProjectId();
-			if (move.repo && created && !move.project) createdProjects.set(move.repo, created);
+			if (move.repositoriesKey && created && !move.project) createdProjects.set(move.repositoriesKey, created);
 			if (result) moved += 1;
 			// Something left behind (a transcript, a sidecar) is said on its row, as
 			// the single move says it, so the dialog stays open to show it.
@@ -180,6 +186,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							{anyUntracked ? <p className="text-sm text-warning">{t("move.untrackedNote")}</p> : null}
 							{anyWithheld ? <p className="text-sm text-settings-muted">{t("cloudSuggest.batch.withheld")}</p> : null}
 							{artifactFiles > 0 ? <p className="text-sm text-warning">{t("move.noteArtifacts", { count: artifactFiles, size: formatBytes(artifactBytes) })}</p> : null}
+							{looseFiles > 0 ? <p className="text-sm text-warning">{t("move.noteLooseFiles", { count: looseFiles, file: looseFile })}</p> : null}
 						</>
 					) : failedCount > 0 ? (
 						<p role="alert" className="text-sm text-settings-label">
@@ -225,12 +232,14 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const withheld = move.withheld.length;
 	const artifactFiles = move.artifacts?.files ?? 0;
 	const artifactBytes = move.artifacts?.bytes ?? 0;
+	const looseFiles = move.looseFiles.length;
+	const looseFile = move.looseFiles[0];
 	const access = status === "unavailable" ? move.access : undefined;
-	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
+	const repo = move.repoName || undefined;
 	const completeFailed = Boolean(move.result?.completeError);
 	const warned = (move.result?.warnings?.length ?? 0) > 0;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repo, completeFailed, warned });
+		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, looseFiles, looseFile, access, repo, completeFailed, warned });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
@@ -242,7 +251,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				: status === "moving"
 					? move.step
 						? move.step === "project"
-							? t("move.step.project", { repo: move.repo.split("/").slice(1).join("/") })
+							? t("move.step.project", { repo: move.repoName })
 							: move.step === "clone"
 								? t("move.moving")
 								: t(`move.step.${move.step}`, { branch: move.branch })

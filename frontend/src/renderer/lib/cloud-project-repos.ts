@@ -10,6 +10,7 @@
 //   by side in one folder, where the agent starts, like a local workspace. Its
 //   first repository is the project's main one only for authorization.
 
+import { repoKey } from "./repo-key";
 import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectRepo } from "./cloud-cp/types";
 
 export const STANDALONE_REPOSITORY_HOST = "scratch.ao.local";
@@ -40,6 +41,21 @@ export function isStandaloneCloudProject(project: Pick<CloudCpProject, "reposito
 /** True for a project laid out as a workspace (config.layout "workspace"). */
 export function isCloudWorkspaceProject(project: Pick<CloudCpProject, "config"> | undefined): boolean {
 	return (project?.config as ConfigLike)?.layout === CLOUD_WORKSPACE_LAYOUT;
+}
+
+/**
+ * The project a session with the repositories repoKeys can move into: one that
+ * has them all. A workspace with nothing else comes first, as its folders are
+ * the session's; then the one with the fewest other repositories.
+ */
+export function projectWithRepositories<T extends Pick<CloudCpProject, "repositoryUrl" | "config">>(projects: readonly T[], repoKeys: readonly string[]): T | undefined {
+	const extras = (project: T) => projectRepositoryUrls(project).length - repoKeys.length;
+	return projects
+		.filter((project) => {
+			const keys = new Set(projectRepositoryUrls(project).map(repoKey));
+			return repoKeys.every((key) => keys.has(key));
+		})
+		.sort((a, b) => Number(isCloudWorkspaceProject(b)) - Number(isCloudWorkspaceProject(a)) || extras(a) - extras(b))[0];
 }
 
 /** Every repository of a project, the main one first. */

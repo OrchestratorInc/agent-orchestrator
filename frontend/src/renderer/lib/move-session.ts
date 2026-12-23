@@ -2,12 +2,16 @@ import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
+import { projectWithRepositories } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
 
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
 
 /** The session-move feature AO Cloud advertises once createSession takes a branch and a session can move out. */
 export const CLOUD_BRANCH_FEATURE = "session.branch";
+
+/** The feature Cloud advertises once a session with several repositories, or one of a workspace project, can move. */
+export const CLOUD_REPOSITORIES_FEATURE = "session.moveRepositories";
 
 /** The AO Cloud project a session moves to; an empty projectId has the move create one. */
 export interface MoveTarget {
@@ -191,6 +195,8 @@ export type MoveNewProject = (
 	 * or transferred. Only repositoryKey when unset.
 	 */
 	repositoryKeys?: readonly string[];
+	/** Every repository the project gets, for a session that has them side by side: an existing project must have them all. */
+	repositories?: readonly string[];
 };
 
 /** AO Cloud's answer when the organization already has a live project for the repository. */
@@ -245,6 +251,8 @@ export async function moveSession(
 		target: MoveTarget;
 		createProject?: MoveNewProject;
 		moveId?: string;
+		/** The Cloud project has every repository the preview listed. */
+		repositories?: boolean;
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
 	},
@@ -276,7 +284,7 @@ export async function moveSession(
 			// The organization has a project for the repository already, one this
 			// computer did not list: the session moves into it.
 			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
-				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey]).catch(() => undefined)
+				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey], create.repositories).catch(() => undefined)
 				: undefined;
 			if (!existing) {
 				const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
@@ -417,7 +425,7 @@ export async function moveSession(
 		() =>
 			deps.source.POST("/api/v1/sessions/{sessionId}/move/export", {
 				...path,
-				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}) },
+				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}), ...(input.repositories ? { repositories: true } : {}) },
 			}),
 		"export",
 		noAnswer,
@@ -453,7 +461,7 @@ export async function moveSession(
 		...(transcriptImportId ? { transcriptImportId } : {}),
 	};
 	state.current = request;
-	state.pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	state.pushed = movePushed(m);
 	return startInCloud(request, state.pushed);
 }
 
@@ -580,6 +588,8 @@ export async function moveSessionHere(
 		projectId?: string;
 		clone?: MoveHereClone;
 		moveId: string;
+		/** The session's project has several repositories, all of which move. */
+		repositories?: boolean;
 		settings: MoveHereSettings;
 		/** Cloud's preview listed a conversation: the move must bring it, or keep the Cloud session. */
 		expectTranscript?: boolean;
@@ -632,7 +642,8 @@ export async function moveSessionHere(
 	let exportMoveId = input.exportMoveId;
 	let exported: CloudCpMoveExportResponse;
 	try {
-		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId ? { moveId: exportMoveId } : undefined);
+		const repositories = input.repositories ? { repositories: true } : undefined;
+		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId ? { moveId: exportMoveId, ...repositories } : repositories);
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;
 			deps.onExportMove?.(exportMoveId);
@@ -644,7 +655,7 @@ export async function moveSessionHere(
 			}
 			deps.onExportRunning?.(now() - started);
 			await wait(exportPollDelay(answer.retryAfterMs));
-			answer = await deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId);
+			answer = await deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId, ...(repositories ? [repositories] : []));
 		}
 		exported = answer;
 	} catch (error) {
@@ -714,7 +725,7 @@ export async function moveSessionHere(
 
 	deps.onStep?.("import");
 	const { interface: cloudInterface, ...m } = exported.manifest;
-	const pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	const pushed = movePushed(m);
 	// The session starts here in the interface it had in Cloud; this computer
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
@@ -794,25 +805,33 @@ export async function moveSessionHere(
 	return { ...moved, ...(deleteError ? { deleteError } : {}) };
 }
 
+/** What an export pushed; with several repositories, the first commit of uncommitted files among them. */
+function movePushed(m: { branch: string; tip: string; wip: boolean; repos?: readonly { tip: string; wip: boolean }[] | null }): MovePushed {
+	const wip = m.repos?.find((repo) => repo.wip);
+	return { branch: m.branch, tip: wip?.tip ?? m.tip, wip: Boolean(wip) || m.wip };
+}
+
 /** Pages read looking for a project, at most: 2,000 projects. */
 const MAX_PROJECT_PAGES = 20;
 
 /**
  * The id of the organization's live Cloud project for the repository whose
  * repoKey is any of repositoryKeys (its names before and after a rename),
- * reading every page of its projects; undefined when none is listed.
+ * reading every page of its projects; undefined when none is listed. With
+ * repositories the project must have all of them, its main one or not.
  */
 export async function findCloudProject(
 	cloud: Pick<CloudCpClient, "listProjects">,
 	orgId: string,
 	repositoryKeys: readonly string[],
+	repositories?: readonly string[],
 ): Promise<string | undefined> {
 	const keys = new Set(repositoryKeys.filter(Boolean));
 	if (keys.size === 0) return undefined;
 	let cursor: string | undefined;
 	for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
 		const answer = await cloud.listProjects(orgId, { limit: 100, cursor, standaloneAgents: "exclude" });
-		const found = answer.items.find((project) => keys.has(repoKey(project.repositoryUrl)));
+		const found = repositories ? projectWithRepositories(answer.items, repositories) : answer.items.find((project) => keys.has(repoKey(project.repositoryUrl)));
 		if (found) return found.id;
 		if (!answer.page.hasMore || !answer.page.nextCursor || answer.page.nextCursor === cursor) return undefined;
 		cursor = answer.page.nextCursor;

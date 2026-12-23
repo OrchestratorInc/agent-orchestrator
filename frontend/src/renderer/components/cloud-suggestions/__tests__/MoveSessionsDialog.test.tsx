@@ -10,7 +10,7 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; loose?: string[]; outcome: "moved" | "failed"; newProject?: boolean };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -29,8 +29,10 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			target: script.unavailable ? undefined : { orgId: "org", projectId: "cp", harness: "claude-code" },
 			changes: Array.from({ length: script.changes ?? 0 }, (_, i) => ({ path: `f${i}`, status: "modified", untracked: script.untracked })),
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
+			looseFiles: script.loose ?? [],
 			branch: `branch-${session.id}`,
-			repo: "github.com/acme/api",
+			repoName: "acme/api",
+			repositoriesKey: "github.com/acme/api",
 			project: script.newProject ? undefined : { id: "cp" },
 			step: moving ? "export" : undefined,
 			result,
@@ -105,6 +107,14 @@ describe("moving several sessions", () => {
 		open();
 		expect(screen.getByText(/They are committed and pushed too, so check them for secrets/)).toBeInTheDocument();
 		expect(screen.getByText(/Secret environment files such as .env are never pushed/)).toBeInTheDocument();
+	});
+
+	it("says which files outside the repositories stay behind", () => {
+		scripts.set("w1", { loose: ["notes.md"], outcome: "moved" });
+		scripts.set("w2", { loose: ["plan.md"], outcome: "moved" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		expect(screen.getByText("2 files outside the repositories, such as notes.md, stay on this computer.")).toBeInTheDocument();
 	});
 
 	it("moves them one after another, closes, and records the suggestion accepted", async () => {

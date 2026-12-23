@@ -516,6 +516,66 @@ it("connects a repository the GitHub App grants to Cloud through the App, with n
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-app", branch: "feat/x" });
 });
 
+describe("a workspace session, with several repositories side by side", () => {
+	const grant = (name: string, id: string) => ({ githubRepositoryId: id, name, fullName: `acme/${name}`, htmlUrl: `https://github.com/acme/${name}`, defaultBranch: "main", isArchived: false });
+	const cloudProject = (id: string, main: string, ...others: string[]) => ({
+		id, displayName: id, repositoryUrl: `https://github.com/acme/${main}`, config: others.length > 0 ? { layout: "workspace", repos: others.map((name) => ({ url: `https://github.com/acme/${name}` })) } : {},
+	});
+
+	beforeEach(() => {
+		daemon.posts = moveReplies;
+		daemon.repo = "";
+		daemon.preview = { data: {
+			branch: "feat/x", repoKey: "github.com/acme/web", changes: [{ path: "web/login.ts", status: "modified" }], looseFiles: ["notes.md"],
+			repos: [
+				{ name: "api", repoKey: "github.com/acme/api", branch: "feat/x", tip: "a", wip: false, pushed: false },
+				{ name: "web", repoKey: "github.com/acme/web", branch: "feat/x", tip: "b", wip: true, pushed: true },
+			],
+		} };
+		cloud.features = ["session.branch", "session.moveRepositories"];
+		cloud.projects = [];
+		cloud.installations = [appInstallation];
+		cloud.appRepos = [grant("api", "1"), grant("web", "2")];
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	});
+
+	const move = async () => {
+		renderDialog();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to cloud" }));
+	};
+
+	it("creates a Cloud project with every repository, then moves all of them", async () => {
+		cloud.createGitHubProject.mockResolvedValue({ project: { id: "cloud-ws" } });
+		renderDialog();
+		expect(await screen.findByText("notes.md is outside the repositories, so it stays on this computer.")).toBeTruthy();
+		await userEvent.setup().click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-ws", "cloud-9"));
+		expect(cloud.createGitHubProject.mock.calls[0][1]).toEqual({
+			githubRepositoryId: "2", displayName: "app", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/api" }] },
+		});
+		expect(daemon.postCalls.find((call) => call.path.endsWith("/move/export"))?.body).toMatchObject({ repositories: true });
+	});
+
+	it("moves into the Cloud project that has every repository, not one that has some", async () => {
+		cloud.projects = [cloudProject("web-only", "web"), cloudProject("bigger", "docs", "web", "api"), cloudProject("same", "api", "web")];
+		await move();
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("same", "cloud-9"));
+		expect(cloud.createGitHubProject).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["Cloud does not take several repositories yet", () => { cloud.features = ["session.branch"]; }, "Orchestrator Cloud can't take sessions from a project with several repositories yet."],
+		["every repository's Cloud project lacks another", () => { cloud.projects = [cloudProject("web-only", "web"), cloudProject("api-only", "api")]; }, "Your Cloud project web-only doesn't have acme/api. Add it in the project's settings, then move the session."],
+		["GitHub does not grant one", () => { cloud.appRepos = [grant("web", "2")]; }, /can't reach acme\/api yet/],
+	])("stays here, unchanged, when %s", async (_, setup, message) => {
+		setup();
+		renderDialog();
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
+		expect(daemon.postCalls).toEqual([]);
+	});
+});
+
 it("moves into the organization's existing Cloud project when Cloud says it has one for the repository", async () => {
 	daemon.posts = moveReplies;
 	daemon.repo = "git@github.com:acme/other.git";
@@ -894,6 +954,21 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app-new", "local-9"));
 		expect(cloud.exportSessionMove).toHaveBeenCalled();
+	});
+
+	it("moves every repository of a workspace, and never clones only its main one", async () => {
+		cloud.features = ["session.branch", "session.moveRepositories"];
+		cloud.projects = [{ id: "cloud-proj", displayName: "ws", repositoryUrl: "https://github.com/acme/app", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/web" }] } }];
+		const rendered = renderHere();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(cloud.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { repositories: true });
+		rendered.unmount();
+
+		daemon.targets = { data: { targets: [] } };
+		renderHere();
+		expect(await screen.findByText("No project on this computer has all of acme/app, acme/web. Create one with them, then move the session.")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Move to this computer" }).hasAttribute("disabled")).toBe(true);
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {

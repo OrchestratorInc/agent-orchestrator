@@ -17,7 +17,8 @@ import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { projectRepositoryUrls } from "../lib/cloud-project-repos";
+import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -64,7 +65,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, looseFiles, transcript, artifacts, carriesTranscript } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -165,6 +166,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								changes={changes.length}
 								untracked={untracked.map((change) => change.path)}
 								withheld={withheld}
+								looseFiles={looseFiles}
 								artifacts={artifacts}
 								tooLarge={transcript?.unavailable === "too_large"}
 								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
@@ -255,12 +257,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
  * the conversation can't upload, and that the worktree is removed with its
  * ignored files (unless secret env files keep it here).
  */
-function MoveNotes({ host, agentWorking, changes, untracked, withheld, artifacts, tooLarge, sidecarTooLarge }: {
+function MoveNotes({ host, agentWorking, changes, untracked, withheld, looseFiles, artifacts, tooLarge, sidecarTooLarge }: {
 	host?: string;
 	agentWorking: boolean;
 	changes: number;
 	untracked: string[];
 	withheld: string[];
+	looseFiles: string[];
 	artifacts?: MoveArtifacts;
 	tooLarge: boolean;
 	sidecarTooLarge: boolean;
@@ -271,11 +274,12 @@ function MoveNotes({ host, agentWorking, changes, untracked, withheld, artifacts
 	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
 	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
+	if (looseFiles.length > 0) notes.push({ key: "loose", text: t("move.noteLooseFiles", { count: looseFiles.length, file: looseFiles[0] }), warning: true });
 	if (artifacts?.files) notes.push({ key: "artifacts", text: t(host ? "move.noteArtifactsOnHost" : "move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes), host }), warning: true });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
-	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
-	if (withheld.length === 0) notes.push({ key: "worktree", text: t("move.noteWorktreeRemoved") });
+	// The archive keeps a worktree that still holds files (withheld or outside the repositories), so it is removed only when none stay.
+	if (withheld.length === 0 && looseFiles.length === 0) notes.push({ key: "worktree", text: t("move.noteWorktreeRemoved") });
 	if (notes.length === 0) return null;
 	return (
 		<ul className="flex flex-col gap-1.5" data-testid="move-notes">
@@ -421,15 +425,19 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// The folder the New project flow last cloned into, as it defaults to.
 	const cloneParent = useRef(window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects").current;
 
-	const repositoryUrl = cloudProjects.data?.find((project) => project.id === session.workspaceId)?.repositoryUrl ?? "";
+	const cloudProject = cloudProjects.data?.find((project) => project.id === session.workspaceId);
+	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
 	const repo = repoKey(repositoryUrl);
+	const repos = cloudProject ? projectRepositoryUrls(cloudProject).map(repoKey) : [];
+	const severalRepos = repos.length > 1;
+	const repositoriesOffered = !severalRepos || offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
 	const repoName = repo.split("/").slice(1).join("/");
 	const preview = useQuery({
 		queryKey: ["move-here-preview", orgId, session.id],
-		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id).catch((error: unknown) => {
+		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, severalRepos ? { repositories: true } : undefined).catch((error: unknown) => {
 			throw withMoveStateText(error);
 		}),
-		enabled: Boolean(cloudClient),
+		enabled: Boolean(cloudClient) && repositoriesOffered,
 		retry: false,
 		gcTime: 0,
 	});
@@ -437,10 +445,10 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// Refetched when a project is added here.
 	const localProjectIds = (localProjects.data ?? []).map((project) => project.id).sort().join(",");
 	const targets = useQuery({
-		queryKey: ["move-here-targets", repo, branch, localProjectIds],
+		queryKey: ["move-here-targets", repos.join(" "), branch, localProjectIds],
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(LOCAL_HOST).GET("/api/v1/sessions/move/targets", {
-				params: { query: { repoKey: repo, branch } },
+				params: { query: { repoKey: repos, branch } },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not look for a project here");
 			return data.targets;
@@ -451,17 +459,19 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	});
 	const agent = readiness.data?.agents.find((candidate) => candidate.id === localHarness(session.provider));
 	// The targets query stops once a move starts; a clone then changes its key, leaving it pending.
-	const loading = Boolean(cloudClient) && (preview.isPending || cloudProjects.isPending || (step === undefined && Boolean(repo && branch) && targets.isPending));
+	const loading = Boolean(cloudClient) && ((repositoriesOffered && preview.isPending) || cloudProjects.isPending || (step === undefined && Boolean(repo && branch) && targets.isPending));
 	const candidates = targets.data ?? [];
 	const target = candidates.find((candidate) => candidate.projectId === chosen) ?? candidates.find((candidate) => !candidate.refusal) ?? candidates[0];
 	// No project here has the repository: the move clones it first.
-	const cloneInto = !loading && targets.isSuccess && candidates.length === 0 ? cloneParent : undefined;
+	const cloneInto = !loading && !severalRepos && targets.isSuccess && candidates.length === 0 ? cloneParent : undefined;
 	const unavailable = !cloudClient
 		? t("move.signedOut")
 		: loading
 			? undefined
 			: !offering.features.includes(CLOUD_BRANCH_FEATURE)
 				? t("move.cloudNeedsUpdate")
+				: !repositoriesOffered
+					? t("move.repositoriesNotOffered")
 				: preview.error
 					? preview.error instanceof CloudCpError && (preview.error.status === 0 || preview.error.status >= 500)
 						? t("moveHere.sandboxUnreachable")
@@ -475,10 +485,13 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 								: // Finishing an earlier move replays it here; its own session may hold the branch.
 									savedHere
 									? undefined
-									: target?.refusal?.message;
+									: severalRepos && !target
+										? t("moveHere.noProjectWithRepositories", { repos: repos.map((key) => key.split("/").slice(1).join("/")).join(", ") })
+										: target?.refusal?.message;
 	// Try again moves into the project the first attempt chose or cloned, so it needs neither.
 	const ready = !loading && !unavailable && (step !== undefined || savedHere !== undefined || target !== undefined || cloneInto !== undefined);
 	const changes = preview.data?.changes ?? [];
+	const looseFiles = preview.data?.looseFiles ?? [];
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 
 	const start = async () => {
@@ -501,6 +514,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					cloudSessionId: session.id,
 					...(projectId ? { projectId } : { clone: { remoteUrl: repositoryUrl, destinationParent: cloneParent, repoKey: repo } }),
 					moveId,
+					...(severalRepos ? { repositories: true } : {}),
 					expectTranscript: Boolean(preview.data?.transcript),
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
 					...(branch ? { branch } : {}),
@@ -654,6 +668,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 										<p className="text-sm text-settings-muted">
 											{changes.length > 0 ? t("moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
 										</p>
+										{looseFiles.length > 0 ? <p className="text-sm text-warning">{t("moveHere.looseFiles", { count: looseFiles.length, file: looseFiles[0] })}</p> : null}
 									</>
 								)}
 							</>
