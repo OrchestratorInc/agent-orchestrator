@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, SquareTerminal, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -25,6 +25,7 @@ import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
+import { PersonalToolSignInsSection } from "./ToolSignInsSection";
 import { SettingsSection } from "./SettingsSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -88,6 +89,8 @@ type CatalogContext = {
 	apiKeys?: boolean;
 	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
 	secrets?: boolean;
+	/** The control plane signs Cloud sessions in to command-line tools (offering feature toolSignIns). */
+	toolSignIns?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -162,6 +165,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.secrets.title"),
 		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
 		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "tools",
+		icon: SquareTerminal,
+		label: (t) => t("toolSignIn.title"),
+		visible: ({ cloudEnabled, toolSignIns }) => cloudEnabled && toolSignIns === true,
+		render: (_t, titleHidden) => <PersonalToolSignInsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",
