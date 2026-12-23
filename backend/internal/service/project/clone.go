@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -178,9 +179,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		if retErr == nil {
 			return
 		}
-		for _, clone := range prepared {
-			m.cleanupPreparedCloneAfterFailure(ctx, clone)
-		}
+		m.rollBackWorkspaceClone(context.WithoutCancel(ctx), root, prepared)
 		if createsRoot {
 			_ = os.Remove(root)
 		}
@@ -207,6 +206,30 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		removeClonePreparationMarker(clone.Path)
 	}
 	return project, nil
+}
+
+// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile.
+func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: kept the clones of a failed workspace", "path", root, "error", err)
+		return
+	}
+	if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
+		return samePath(comparablePath(p.Path), comparablePath(root))
+	}) {
+		for _, clone := range prepared {
+			removeClonePreparationMarker(clone.Path)
+		}
+		return
+	}
+	for _, clone := range prepared {
+		if err := m.cleanupPreparedCloneLocked(ctx, clone.Path, ClonePreparationCleanupInput{PreparationID: clone.PreparationID}); err != nil {
+			m.logger.Warn("project: failed to clean up prepared clone", "path", clone.Path, "error", err)
+		}
+	}
 }
 
 func errCloneEmptyRepository() error {
@@ -246,7 +269,10 @@ func (m *Service) CleanupPreparedClone(ctx context.Context, in ClonePreparationC
 	}
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
+	return m.cleanupPreparedCloneLocked(ctx, path, in)
+}
 
+func (m *Service) cleanupPreparedCloneLocked(ctx context.Context, path string, in ClonePreparationCleanupInput) error {
 	markerID, exists, err := readClonePreparationID(path)
 	if !exists && err == nil {
 		return nil

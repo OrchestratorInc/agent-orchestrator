@@ -88,7 +88,11 @@ func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err
 	if err := FetchOrigin(ctx, repo); err != nil {
 		return "", "", err
 	}
-	if branch, err = OriginDefaultBranch(ctx, repo); err != nil {
+	// A fetch does not refresh the cached default branch.
+	if branch, err = advertisedDefaultBranch(ctx, repo); err == nil && branch == "" {
+		branch, err = OriginDefaultBranch(ctx, repo)
+	}
+	if err != nil {
 		return "", "", err
 	}
 	tip, ok := resolveRef(ctx, repo, "refs/remotes/origin/"+branch)

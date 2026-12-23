@@ -423,4 +423,12 @@ func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	if to.fc.spawnCalls != 0 {
 		t.Fatal("the session was started")
 	}
+
+	webOrigin := filepath.Join(origins, "web.git")
+	trunk := moveGit(t, webOrigin, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit-tree", "-m", "trunk", "HEAD^{tree}")
+	moveGit(t, webOrigin, "branch", "trunk", trunk)
+	moveGit(t, webOrigin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	if branch, tip, err := sessionmove.OriginDefaultTip(context.Background(), web); err != nil || branch != "trunk" || tip != trunk {
+		t.Fatalf("after origin changed its default branch: %s at %s, %v; want trunk at %s", branch, tip, err, trunk)
+	}
 }
