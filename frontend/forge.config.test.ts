@@ -112,6 +112,15 @@ describe("native runtime resources", () => {
 		expect(extraResourcesForPlatform("win32")).not.toContain("update-helper");
 	});
 
+	it("ships the license notice of the presentation viewer's MPL-2.0 code on every platform", () => {
+		for (const platform of ["darwin", "linux", "win32"] as const) {
+			expect(extraResourcesForPlatform(platform)).toContain("assets/mtx-decompressor.LICENSE");
+		}
+		const notice = readFileSync(join(process.cwd(), "assets/mtx-decompressor.LICENSE"), "utf8");
+		expect(notice).toContain("https://github.com/ChristopherVR/mtx-decompressor");
+		expect(notice).toContain("Mozilla Public License Version 2.0");
+	});
+
 	it("bundles both menu bar wake icon resolutions", () => {
 		expect(extraResourcesForPlatform("darwin")).toEqual(expect.arrayContaining([
 			"assets/trayAwakeIconTemplate.png",

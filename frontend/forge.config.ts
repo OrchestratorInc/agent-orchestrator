@@ -140,6 +140,8 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		"assets/trayAwakeIconTemplate.png",
 		"assets/trayAwakeIconTemplate@2x.png",
 		"assets/trayAwakeIcon.LICENSE",
+		// MPL-2.0 code in the presentation viewer: its notice and where its source is.
+		"assets/mtx-decompressor.LICENSE",
 		"app-update.yml",
 	];
 }
