@@ -69,8 +69,6 @@ describe("findActiveTrigger", () => {
 	});
 });
 
-// The detector skips whole blocks of a long token that hold no sigil or
-// whitespace, so a trigger or boundary on either side of a block edge matters.
 describe("findActiveTrigger in a long unbroken token", () => {
 	const filler = "x".repeat(5000);
 
