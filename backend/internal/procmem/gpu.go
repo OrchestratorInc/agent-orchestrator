@@ -38,7 +38,7 @@ func CollectGPU(ctx context.Context, run Runner) GPUSample {
 }
 
 var (
-	ioAcceleratorUtilPattern = regexp.MustCompile(`"Device Utilization %"\s*=\s*([0-9]+(?:\.[0-9]+)?)`)
+	ioAcceleratorUtilPattern = regexp.MustCompile(`"Device Utilization %"\s*=\s*(\d+(?:\.\d+)?)`)
 	ioAcceleratorMemPattern  = regexp.MustCompile(`"In use system memory"\s*=\s*(\d+)`)
 )
 
