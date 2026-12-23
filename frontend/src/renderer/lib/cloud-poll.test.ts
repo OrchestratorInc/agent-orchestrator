@@ -327,6 +327,19 @@ describe("cloud pacer", () => {
 			}
 		});
 
+		it.each([
+			["ended", 1_500],
+			["is still under way", 100],
+		])("is not read again on return when a read that began after it %s", async (_how, ms) => {
+			const { observer, server, hear, comeBack } = shown();
+			await vi.advanceTimersByTimeAsync(1_500);
+			await hear(100);
+			void observer.refetch();
+			await vi.advanceTimersByTimeAsync(ms);
+			await comeBack();
+			expect([server.reads, observer.getCurrentResult().data]).toEqual([2, 2]);
+		});
+
 		it("is left to the next view when nothing shows the query on return", async () => {
 			const { server, hear, comeBack } = shown();
 			await vi.advanceTimersByTimeAsync(1_500);

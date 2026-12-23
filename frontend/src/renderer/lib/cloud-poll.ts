@@ -69,9 +69,7 @@ export function jitteredMs(ms: number, unit: number = Math.random()): number {
 /** What pacing reads from, and does with, a TanStack query. */
 export interface PacedQuery {
 	readonly queryHash: string;
-	readonly state: { readonly dataUpdatedAt: number; readonly errorUpdatedAt: number; readonly isInvalidated: boolean; readonly status: string; readonly fetchStatus: string };
-	/** The newest read, under way or done. */
-	readonly promise: Promise<unknown> | undefined;
+	readonly state: { readonly dataUpdatedAt: number; readonly errorUpdatedAt: number; readonly isInvalidated: boolean; readonly status: string; readonly fetchStatus: string; readonly data: unknown; readonly dataUpdateCount: number };
 	readonly observers: ReadonlyArray<{ readonly options: unknown; setOptions(options: unknown): void }>;
 	isActive(): boolean;
 	invalidate(): void;
@@ -87,6 +85,17 @@ export interface CloudPacer {
 	readsPaused(): boolean;
 	/** Keeps for the return that what `query` reads changed while nobody could see the app. */
 	readOnReturn(query: PacedQuery): void;
+}
+
+/** A change heard while nobody could see the app. */
+interface AwayChange {
+	/**
+	 * How often the query had been read when the change came: one success more
+	 * is a read from after it. Unset while a read from before it may still end.
+	 */
+	successes: number | undefined;
+	/** Whether its read on return is under way. */
+	reading: boolean;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -125,12 +134,8 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 	const paced = new Set<PacedQuery>();
 	/** While a query's views compute their timers again (onPresence), the wait of each that polls it. */
 	let asked: { query: PacedQuery; waits: number[] } | undefined;
-	/**
-	 * What changed while away (readOnReturn), with the newest read each had begun
-	 * by then. A read from before the change says nothing of it, however it
-	 * ends, so the change stays until one that began later succeeds.
-	 */
-	const changed = new Map<PacedQuery, Promise<unknown> | undefined>();
+	/** What changed while away (readOnReturn), kept until a read that began after the change succeeds. */
+	const changed = new Map<PacedQuery, AwayChange>();
 	const tickers = new Map<string, Ticker>();
 	let seen: PresenceLevel | undefined;
 
@@ -163,16 +168,20 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 	};
 
 	/** Reads a query for a change it was not read for yet, whatever its age, backoff or pace. */
-	const readChanged = async (query: PacedQuery, before: Promise<unknown> | undefined): Promise<void> => {
-		const readSince = () => query.promise !== before;
-		const settled = (status: string) => query.state.fetchStatus === "idle" && query.state.status === status;
-		const read = () => query.fetch(undefined, { cancelRefetch: true }).catch(() => undefined);
-		if (!readSince()) {
-			await read();
-			// TanStack only joins a first read, which has no data yet: one more follows it.
-			if (!readSince() && presence.level() !== "away") await read();
-		} else if (settled("error")) await read();
-		if (readSince() && settled("success") && changed.get(query) === before) changed.delete(query);
+	const readChanged = async (query: PacedQuery, change: AwayChange): Promise<void> => {
+		if (change.reading) return;
+		change.reading = true;
+		const read = (cancelRefetch: boolean) => query.fetch(undefined, { cancelRefetch }).catch(() => undefined);
+		const covered = () => change.successes !== undefined && query.state.dataUpdateCount > change.successes;
+		// TanStack only joins a first read, which has no data yet: the change is read after it.
+		if (change.successes === undefined && query.state.fetchStatus !== "idle" && query.state.data === undefined) await read(false);
+		if (!covered() && changed.get(query) === change && presence.level() !== "away") {
+			const replace = change.successes === undefined;
+			change.successes ??= query.state.dataUpdateCount;
+			await read(replace);
+		}
+		change.reading = false;
+		if (covered() && changed.get(query) === change) changed.delete(query);
 	};
 
 	const onPresence = (): void => {
@@ -182,6 +191,17 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 		if (next === previous) return;
 		const back = cameBack(previous, next);
 		const now = Date.now();
+		if (back) {
+			for (const [query, change] of [...changed]) {
+				if (query.isActive()) {
+					void readChanged(query, change);
+				} else {
+					// Nothing shows it now: the next view that does reads it.
+					changed.delete(query);
+					query.invalidate();
+				}
+			}
+		}
 		for (const query of [...paced]) {
 			if (query.observers.length === 0) {
 				paced.delete(query);
@@ -198,17 +218,6 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 			// Marked as changed while away, it is read whatever its age. A failed read sets the same mark, and keeps its backoff.
 			const marked = query.state.isInvalidated && query.state.status !== "error";
 			if (back && !changed.has(query) && waits.length > 0 && query.isActive() && (marked || now - lastReadAt(query) >= Math.min(...waits))) void query.fetch().catch(() => undefined);
-		}
-		if (back) {
-			for (const [query, before] of [...changed]) {
-				if (query.isActive()) {
-					void readChanged(query, before);
-				} else {
-					// Nothing shows it now: the next view that does reads it.
-					changed.delete(query);
-					query.invalidate();
-				}
-			}
 		}
 		for (const ticker of tickers.values()) {
 			const due = cloudPollMs(next, ticker.baseMs, ticker.options);
@@ -259,7 +268,7 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 		},
 		readOnReturn(query) {
 			listen();
-			changed.set(query, query.promise);
+			changed.set(query, { successes: query.state.fetchStatus === "idle" ? query.state.dataUpdateCount : undefined, reading: false });
 		},
 	};
 }
