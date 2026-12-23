@@ -409,12 +409,16 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 	}
 	if response.Action != ports.ChatInputActionAccept {
 		delete(c.asyncQuestions, requestID)
+		idle := c.activeTurn == ""
 		c.mu.Unlock()
 		detail, _ := json.Marshal(map[string]any{"action": response.Action})
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventInputResolved, RequestID: requestID, ProviderItemID: requestID,
 			ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
 		})
+		if idle {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusIdle}})
+		}
 		return true, nil
 	}
 	question.answer, _ = json.Marshal(map[string]any{"action": response.Action, "content": response.Content})

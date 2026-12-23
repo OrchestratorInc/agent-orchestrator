@@ -170,7 +170,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
 				const harness = selectCloudOrchestratorHarness(connections);
-				const result = cloudEnsureChatResult(await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}));
+				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
+					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
+				});
+				const result = cloudEnsureChatResult(answer);
 				if (result.state === "ready") {
 					const sessionId = result.session?.id;
 					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
