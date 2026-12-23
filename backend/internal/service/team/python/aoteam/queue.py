@@ -83,6 +83,11 @@ QUEUE_ROLES = ("worker", "planner", "orchestrator")
 DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove",
                    "review", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
+# Assessment of a task. The levels are coarse on purpose: no points or numbers.
+LEVELS = ("low", "medium", "high")
+SCOPES = ("small", "medium", "large")
+ASSESSMENT_KEYS = ("judgement", "risk", "scope", "skills", "allowed_agents", "reason")
+ASSESSMENT_REQUIRED = ("judgement", "risk", "scope", "reason")
 FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
 
 
@@ -104,6 +109,11 @@ def initialize(db):
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
         db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','4')")
+    # The assessment column is additive and the schema version stays 4. An older
+    # build, which accepts only version 4, then opens and uses the same
+    # database: it ignores the column and keeps its value.
+    if not any(r[1] == "assessment" for r in db.execute("PRAGMA table_info(queue_tasks)")):
+        db.execute("ALTER TABLE queue_tasks ADD COLUMN assessment TEXT")
     db.commit()
 
 
@@ -158,6 +168,57 @@ def task_definition(actor, summary, definition, ste_reviewed, title, fields, exi
     return json.dumps(result) if result else None
 
 
+def tag_list(value, name, pattern, limit):
+    if not isinstance(value, list) or len(value) > 16 or len(set(value)) != len(value):
+        raise ContractError(f"Assessment {name} must be a list of at most 16 different items")
+    for item in value:
+        if not isinstance(item, str) or not re.fullmatch(pattern, item):
+            raise ContractError(f"Invalid item in assessment {name}")
+        if len(item) > limit:
+            raise ContractError(f"An item in assessment {name} is longer than {limit} characters")
+    return list(value)
+
+
+def assessment_value(value, existing=None):
+    """Check the assessment of a task. The given keys replace the old keys.
+
+    A task has no assessment until a planner gives one. The first assessment
+    must have the judgement, the risk, the scope and the reason.
+    """
+    if not isinstance(value, dict):
+        raise ContractError("The assessment must be an object")
+    unknown = set(value).difference(ASSESSMENT_KEYS)
+    if unknown:
+        raise ContractError(f"Allowed assessment fields are {', '.join(ASSESSMENT_KEYS)}")
+    result = dict(existing or {})
+    for key, item in value.items():
+        if item is None:
+            if key in ASSESSMENT_REQUIRED:
+                raise ContractError(f"Assessment {key} cannot be empty")
+            result.pop(key, None)
+        else:
+            result[key] = item
+    for key, levels in (("judgement", LEVELS), ("risk", LEVELS), ("scope", SCOPES)):
+        if key in result and result[key] not in levels:
+            raise ContractError(f"Assessment {key} must be {', '.join(levels[:-1])} or {levels[-1]}")
+    missing = [key for key in ASSESSMENT_REQUIRED if key not in result]
+    if missing:
+        raise ContractError(f"The assessment needs {', '.join(missing)}")
+    if "skills" in result:
+        result["skills"] = tag_list(result["skills"], "skills", r"[a-z0-9][a-z0-9-]*", 40)
+    if "allowed_agents" in result:
+        result["allowed_agents"] = tag_list(result["allowed_agents"], "allowed_agents", r"[A-Za-z0-9][A-Za-z0-9_.:/-]*", 128)
+        if not result["allowed_agents"]:
+            del result["allowed_agents"]
+    reason = text(result["reason"], "assessment reason", 300).strip()
+    if not reason or "\n" in reason:
+        raise ContractError("The assessment reason is one sentence")
+    if len(reason.split()) > 25:
+        raise ContractError("Shorten the assessment reason. Use at most 25 words.")
+    result["reason"] = reason
+    return {key: result[key] for key in ASSESSMENT_KEYS if key in result}
+
+
 def metadata(values):
     return {field: text(value, field, FIELDS[field]) for field, value in values.items()
             if value is not None}
@@ -203,6 +264,8 @@ def decode(row):
     item["summary"] = bool(item["summary"])
     if item["definition"]:
         item["definition"] = json.loads(item["definition"])
+    # An old task has no assessment: null means "not assessed".
+    item["assessment"] = json.loads(item["assessment"]) if item.get("assessment") else None
     return item
 
 
@@ -400,7 +463,8 @@ class TaskQueue:
         item = get_task(db, task)
         if action in ("archived", "restored") or (action in ("created", "edited", "submitted", "reviewed") and not item["summary"]):
             snapshot = {key: item[key] for key in (
-                "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation", "archived_at")}
+                "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation", "archived_at",
+                "assessment")}
             if action in ("submitted", "reviewed"):
                 snapshot.update(result=item["result"], evidence=item["evidence"])
             if action == "reviewed":
@@ -414,7 +478,7 @@ class TaskQueue:
         return {"task": item}
 
     def create(self, db, title, priority="P2", summary=False, parent=None, hosts=None, after=None, review=None,
-               brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False):
+               brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False, assessment=None):
         decision = self.permit(db, "create")
         if type(summary) is not bool or (summary and (after or review or hosts)):
             raise ContractError("Summary tasks group work and cannot have hosts, prerequisites or a reviewer")
@@ -429,12 +493,15 @@ class TaskQueue:
         placement = self.placement(["any"] if hosts is None else hosts)
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
         encoded = task_definition(self.actor, summary, definition, ste_reviewed, title, fields)
+        if assessment is not None and summary:
+            raise ContractError("Groups cannot have an assessment")
+        checked = None if assessment is None else json.dumps(assessment_value(assessment))
         db.execute("""INSERT INTO queue_tasks
-            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition)
-            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)""",
+            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition,assessment)
+            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)""",
                    (seq, task, text(title, "task title", 500), self.actor, now(), summary, parent,
                     priority_value(priority), json.dumps(placement), review,
-                    fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded))
+                    fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded, checked))
         for dep in after or ():
             add_edge(db, task, dep)
         return self.record(db, decision, "created", task, parent=parent, after=after or [])
@@ -489,23 +556,29 @@ class TaskQueue:
         return item, decision
 
     def edit(self, db, task, revision, title=None, priority=None, hosts=None,
-             brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False, review=None):
+             brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False, review=None,
+             assessment=None):
         item, decision = self.plan(db, task, revision)
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
         if review is not None and (review != PRINCIPAL or item["summary"] or item["reviewer"] or
                                    not is_principal(self.actor)):
             raise ContractError("Only the principal can add a review to a task without a reviewer")
-        if title is None and priority is None and hosts is None and not fields and definition is None and review is None:
+        if (title is None and priority is None and hosts is None and not fields and definition is None
+                and review is None and assessment is None):
             raise ContractError("Specify at least one change")
+        if assessment is not None and item["summary"]:
+            raise ContractError("Groups cannot have an assessment")
+        checked = item["assessment"] if assessment is None else assessment_value(assessment, item["assessment"])
         if hosts is not None and item["summary"]:
             raise ContractError("Summary tasks do not have placement")
         encoded = task_definition(self.actor, item["summary"], definition, ste_reviewed, title, fields, item)
         db.execute("""UPDATE queue_tasks SET title=?,priority=?,hosts=?,brief=?,acceptance=?,source=?,definition=?,reviewer=?,
-                   revision=revision+1 WHERE id=?""",
+                   assessment=?,revision=revision+1 WHERE id=?""",
                    (item["title"] if title is None else text(title, "task title", 500),
                     item["priority"] if priority is None else priority_value(priority),
                     json.dumps(item["hosts"] if hosts is None else self.placement(hosts)),
-                    *(fields.get(field, item[field]) for field in FIELDS), encoded, review or item["reviewer"], task))
+                    *(fields.get(field, item[field]) for field in FIELDS), encoded, review or item["reviewer"],
+                    None if checked is None else json.dumps(checked), task))
         return self.record(db, decision, "edited", task)
 
     def move(self, db, task, revision, parent):

@@ -14,6 +14,8 @@ from aoteam.runtime import Team
 EXECUTION = dict(type="execution", objective="Check the result.", inputs="See T-1.",
                  implementation="Run the test.", deliverables="Save the test log.",
                  verification="Check the test count and the result.")
+ASSESSED = dict(judgement="medium", risk="low", scope="small", skills=["python", "desktop-verify"],
+                reason="The change is small and has tests.")
 DISCOVERY = dict(type="discovery", question="Which input fails?", background="See log 14.",
                  method="Change only the input.", expected_output="Record the input and the error.")
 
@@ -121,6 +123,67 @@ class QueueTests(unittest.TestCase):
         update = DISCOVERY | {"hypothesis": "The file is empty."}
         self.run_action("edit", None, task=task, revision=1, definition=update)
         self.assertEqual(self.run_action("claim", task=task)["task"]["definition"], update)
+
+    def test_assessment_on_create_edit_and_batch(self):
+        task = self.create(assessment=ASSESSED)
+        shown = self.run_action("show", task=task)["task"]
+        self.assertEqual(shown["assessment"], ASSESSED)
+        # Given keys replace old keys. Other keys stay.
+        edited = self.run_action("edit", None, task=task, revision=1, assessment=dict(risk="high", skills=None))["task"]
+        self.assertEqual(edited["assessment"], {k: v for k, v in dict(ASSESSED, risk="high").items() if k != "skills"})
+        self.assertEqual(self.run_action("list")["tasks"][0]["assessment"]["risk"], "high")
+        self.assertEqual(self.run_action("tree")["tasks"][0]["assessment"]["risk"], "high")
+        history = self.run_action("show", task=task)["history"]
+        self.assertEqual(history[-1]["assessment"]["risk"], "high")
+        self.assertEqual(history[0]["assessment"], ASSESSED)
+        result = self.run_action("batch", tasks=[
+            dict(key="a", title="Build", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED),
+            dict(key="b", title="Check", definition=EXECUTION, ste_reviewed=True)])
+        self.assertEqual(self.run_action("show", task=result["ids"]["a"])["task"]["assessment"], ASSESSED)
+        self.assertIsNone(self.run_action("show", task=result["ids"]["b"])["task"]["assessment"])
+
+    def test_assessment_contract(self):
+        bad = ([], "high", {}, ASSESSED | {"risk": "critical"}, ASSESSED | {"scope": "huge"},
+               ASSESSED | {"judgement": 3}, ASSESSED | {"extra": 1}, ASSESSED | {"reason": ""},
+               ASSESSED | {"reason": "word " * 26}, ASSESSED | {"reason": "One.\nTwo."},
+               ASSESSED | {"skills": "go"}, ASSESSED | {"skills": ["Go Lang"]}, ASSESSED | {"skills": ["go", "go"]},
+               ASSESSED | {"skills": ["x"] * 17}, ASSESSED | {"allowed_agents": [5]},
+               {k: v for k, v in ASSESSED.items() if k != "reason"})
+        for invalid in bad:
+            with self.assertRaises(ContractError, msg=repr(invalid)):
+                self.run_action("create", title="Test", definition=EXECUTION, ste_reviewed=True, assessment=invalid)
+        with self.assertRaises(ContractError):
+            self.run_action("create", title="Group", summary=True, assessment=ASSESSED)
+        task = self.create()
+        # A first assessment must be complete. A partial one is refused.
+        with self.assertRaisesRegex(ContractError, "needs"):
+            self.run_action("edit", None, task=task, revision=1, assessment=dict(risk="low"))
+        with self.assertRaises(ContractError):
+            self.run_action("edit", None, task=task, revision=1, assessment=dict(reason=None))
+        self.assertIsNone(self.run_action("show", task=task)["task"]["assessment"])
+
+    def test_assessment_keeps_allowed_agents_and_drops_an_empty_list(self):
+        task = self.create(assessment=ASSESSED | {"allowed_agents": ["alice", "gpt-5", "claude-code:opus"]})
+        self.assertEqual(self.run_action("show", task=task)["task"]["assessment"]["allowed_agents"],
+                         ["alice", "gpt-5", "claude-code:opus"])
+        edited = self.run_action("edit", None, task=task, revision=1, assessment=dict(allowed_agents=[]))["task"]
+        self.assertNotIn("allowed_agents", edited["assessment"])
+
+    def test_old_tasks_are_not_assessed(self):
+        task = self.create()
+        with self.store.connect(True) as db:
+            db.execute("ALTER TABLE queue_tasks DROP COLUMN assessment")
+        self.assertIsNone(self.run_action("show", task=task)["task"]["assessment"])
+        self.assertIsNone(self.run_action("list")["tasks"][0]["assessment"])
+        edited = self.run_action("edit", None, task=task, revision=1, assessment=ASSESSED)["task"]
+        self.assertEqual(edited["assessment"], ASSESSED)
+
+    def test_assessment_keeps_the_schema_version_for_rollback(self):
+        self.create(assessment=ASSESSED)
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()[0], "4")
+            columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
+        self.assertIn("assessment", columns)
 
     def test_upgrade_v2(self):
         task = self.create()
