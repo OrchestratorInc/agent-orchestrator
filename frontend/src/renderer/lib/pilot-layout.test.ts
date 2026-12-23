@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-	activeTab, closeTab, findTab, focusedPane, initialLayout, panes, parseLayout, pruneTabs, replaceTab, revealTab, splitPane, tabKey,
-	type PilotLayout, type PilotTab,
+	activeTab, closeTab, dropTab, findPane, findTab, focusedPane, initialLayout, moveTabBy, panes, parseLayout, pruneTabs, replaceTab, revealTab, splitPane, tabKey,
+	type PilotLayout, type PilotNode, type PilotSplit, type PilotTab,
 } from "./pilot-layout";
 
 const tasksA: PilotTab = { kind: "tasks", project: "aoq-a" };
@@ -135,5 +135,81 @@ describe("save and restore", () => {
 	it("returns the same layout when every tab exists", () => {
 		const layout = fourPanes();
 		expect(pruneTabs(layout, () => true)).toBe(layout);
+	});
+});
+
+describe("dropTab", () => {
+	const a: PilotTab = { kind: "tasks", project: "p1" };
+	const b: PilotTab = { kind: "tasks", project: "p2" };
+	const c: PilotTab = { kind: "chat", project: "p1", session: "s1" };
+	const two = (): PilotLayout => ({ focused: "L", root: { type: "split", id: "S", dir: "row", children: [
+		{ type: "pane", id: "L", tabs: [a, b], active: tabKey(a) }, { type: "pane", id: "R", tabs: [c], active: tabKey(c) }] } });
+	const shape = (node: PilotNode): unknown => node.type === "pane" ? node.id + ":" + node.tabs.map(tabKey).join(",") : [node.dir, ...node.children.map(shape)];
+
+	it("adds a new item as a tab in the middle, shows it, and keeps the earlier tab open", () => {
+		const next = dropTab(two(), { kind: "tasks", project: "p3" }, { pane: "R", zone: "middle" });
+		const pane = findPane(next, "R")!;
+		expect(pane.tabs.map(tabKey)).toEqual(["chat::s1", "tasks:p3"]);
+		expect(pane.active).toBe("tasks:p3");
+		expect(next.focused).toBe("R");
+	});
+
+	it.each([
+		["left", "row", true], ["right", "row", false], ["top", "column", true], ["bottom", "column", false],
+	] as const)("splits on the %s edge and opens the item in the new pane", (zone, dir, before) => {
+		const next = dropTab(two(), { kind: "tasks", project: "p3" }, { pane: "R", zone }, "N");
+		// The panes are in a row. A drop on a left or right edge adds a sibling to that row.
+		// A drop on a top or bottom edge makes a column inside it.
+		const split = next.root as PilotSplit;
+		const container = dir === "row" ? split : split.children[1] as PilotSplit;
+		expect(container.dir).toBe(dir);
+		expect(container.children.map(node => node.id)).toEqual(dir === "row" ?
+			(before ? ["L", "N", "R"] : ["L", "R", "N"]) : (before ? ["N", "R"] : ["R", "N"]));
+		expect(findPane(next, "N")!.tabs.map(tabKey)).toEqual(["tasks:p3"]);
+		expect(next.focused).toBe("N");
+	});
+
+	it("moves an open tab and keeps one copy", () => {
+		const next = dropTab(two(), b, { pane: "R", zone: "middle" });
+		expect(shape(next.root)).toEqual(["row", "L:tasks:p1", "R:chat::s1,tasks:p2"]);
+	});
+
+	it("closes the pane when its last tab moves out", () => {
+		const next = dropTab(two(), c, { pane: "L", zone: "middle" });
+		expect(next.root.type).toBe("pane");
+		expect(shape(next.root)).toBe("L:tasks:p1,chat::s1,tasks:p2");
+		expect(next.focused).toBe("L");
+	});
+
+	it("closes the pane when its last tab moves to an edge of another pane", () => {
+		const next = dropTab(two(), c, { pane: "L", zone: "bottom" }, "N");
+		expect(shape(next.root)).toEqual(["column", "L:tasks:p1,tasks:p2", "N:chat::s1"]);
+	});
+
+	it("does not split a pane from its only tab", () => {
+		const layout = two();
+		expect(dropTab(layout, c, { pane: "R", zone: "left" })).toBe(layout);
+	});
+
+	it("changes the place of a tab in its own row", () => {
+		const layout: PilotLayout = { focused: "L", root: { type: "pane", id: "L", tabs: [a, b, c], active: tabKey(a) } };
+		expect(findPane(dropTab(layout, a, { pane: "L", zone: "middle", index: 3 }), "L")!.tabs.map(tabKey)).toEqual(["tasks:p2", "chat::s1", "tasks:p1"]);
+		expect(findPane(dropTab(layout, c, { pane: "L", zone: "middle", index: 0 }), "L")!.tabs.map(tabKey)).toEqual(["chat::s1", "tasks:p1", "tasks:p2"]);
+	});
+
+	it("splits a pane that keeps other tabs when one of its own tabs drops on its edge", () => {
+		const next = dropTab(two(), b, { pane: "L", zone: "right" }, "N");
+		expect(shape(next.root)).toEqual(["row", "L:tasks:p1", "N:tasks:p2", "R:chat::s1"]);
+	});
+
+	it("ignores a drop on a pane that does not exist", () => {
+		const layout = two();
+		expect(dropTab(layout, a, { pane: "missing", zone: "middle" })).toBe(layout);
+	});
+
+	it("moves a tab one place with the keyboard actions and stops at the ends", () => {
+		const layout = two();
+		expect(findPane(moveTabBy(layout, "L", tabKey(a), 1), "L")!.tabs.map(tabKey)).toEqual(["tasks:p2", "tasks:p1"]);
+		expect(moveTabBy(layout, "L", tabKey(a), -1)).toBe(layout);
 	});
 });
