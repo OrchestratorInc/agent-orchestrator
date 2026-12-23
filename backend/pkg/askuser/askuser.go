@@ -178,7 +178,7 @@ func Answers(questions []Question, content map[string]any) []Answer {
 	out := make([]Answer, 0, len(questions))
 	for index, question := range questions {
 		id := fieldID(index)
-		var given []string
+		given := []string{}
 		switch value := content[id].(type) {
 		case string:
 			given = appendText(given, value)
