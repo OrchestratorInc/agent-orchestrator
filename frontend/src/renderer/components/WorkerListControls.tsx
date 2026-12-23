@@ -177,6 +177,7 @@ export function WorkerFilterPills({ filters, onFilters, shown, total }: { filter
 export function WorkerRowActions({
 	child,
 	className,
+	killLabel,
 	menuOpen,
 	tabIndex,
 	onCompose,
@@ -186,6 +187,7 @@ export function WorkerRowActions({
 }: {
 	child: OrchestratorChildView;
 	className?: string;
+	killLabel?: string;
 	menuOpen: boolean;
 	tabIndex: number;
 	onCompose: () => void;
@@ -247,8 +249,8 @@ export function WorkerRowActions({
 					{child.isTerminated ? null : (
 						<>
 							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={onKill} variant="destructive">
-								{t("inspector.workersKill")}
+							<DropdownMenuItem onSelect={onKill} variant={killLabel ? undefined : "destructive"}>
+								{killLabel ?? t("inspector.workersKill")}
 							</DropdownMenuItem>
 						</>
 					)}

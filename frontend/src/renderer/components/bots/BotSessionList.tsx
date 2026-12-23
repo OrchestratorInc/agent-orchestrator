@@ -1,13 +1,16 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readBotSessionAhead } from "../../lib/bot-navigation";
 import type { OrchestratorChildView } from "../../hooks/useOrchestratorChildren";
+import { useTerminateSession } from "../../hooks/useTerminateSession";
 import { useWorkerActions } from "../../hooks/useWorkerActions";
 import { cloudSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
+import { apiErrorException } from "../../lib/api-error-exception";
 import { formatTimeTerse } from "../../lib/format-time";
+import { clientForSessionHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { getSessionRowIndicator, isSessionRowWorkingIndicator } from "../../lib/session-presentation";
@@ -17,6 +20,7 @@ import { useSessionListOptions } from "../../lib/worker-list-options";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { SessionArchiveDialog } from "../SessionArchiveDialog";
 import { SESSION_MARKER_ICONS, SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -136,8 +140,7 @@ function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSess
 	const status = getDisplayStatusLabel(session.displayStatus ?? "", (key, values) => t(key as never, values));
 	const pr = session.prs?.[0];
 	const time = formatTimeTerse(session.lastInteractionAt ?? session.lastUserMessageAt ?? session.updatedAt);
-	// Messaging and killing go through the control plane, so only a Cloud session's row has them.
-	const actions = framed && session.cloud !== undefined;
+	const actions = framed;
 	const openPr = child.prs.find(isOpenPr);
 	return (
 		<li className={actions ? "group/row relative" : undefined}>
@@ -185,29 +188,17 @@ function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSess
 				</span>
 			</Pressable>
 			{actions ? (
-				<CloudSessionActions
-					child={child}
-					composing={composing}
-					menuOpen={menuOpen}
-					onComposing={setComposing}
-					onMenuOpenChange={setMenuOpen}
-					onOpen={onOpen}
-					session={session}
-				/>
+				session.cloud === undefined ? (
+					<LocalSessionActions child={child} composing={composing} menuOpen={menuOpen} onComposing={setComposing} onMenuOpenChange={setMenuOpen} onOpen={onOpen} session={session} />
+				) : (
+					<CloudSessionActions child={child} composing={composing} menuOpen={menuOpen} onComposing={setComposing} onMenuOpenChange={setMenuOpen} onOpen={onOpen} session={session} />
+				)
 			) : null}
 		</li>
 	);
 }
 
-function CloudSessionActions({
-	session,
-	child,
-	composing,
-	menuOpen,
-	onComposing,
-	onMenuOpenChange,
-	onOpen,
-}: {
+type SessionActionsProps = {
 	session: WorkspaceSession;
 	child: OrchestratorChildView;
 	composing: boolean;
@@ -215,26 +206,83 @@ function CloudSessionActions({
 	onComposing: (on: boolean) => void;
 	onMenuOpenChange: (open: boolean) => void;
 	onOpen: () => void;
+};
+
+/** A row's hover actions and its message box; the caller sends the message and ends the session its own way. */
+function SessionRowActions({ child, composing, menuOpen, sending, killLabel, onComposing, onMenuOpenChange, onOpen, onKill, onSend }: Omit<SessionActionsProps, "session"> & {
+	sending: boolean;
+	killLabel?: string;
+	onKill: () => void;
+	onSend: (text: string) => Promise<unknown>;
 }) {
+	const { t } = useTranslation();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [draft, setDraft] = useState("");
+	const send = (text: string) => {
+		onSend(text.trim()).then(
+			() => {
+				setDraft((current) => (current === text ? "" : current));
+				onComposing(false);
+				showGlobalToast(t("inspector.workersMessageSent", { name: child.title }), undefined, "success");
+			},
+			() => showGlobalToast(t("inspector.workersMessageFailed", { name: child.title }), undefined, "error"),
+		);
+	};
+	return (
+		<>
+			<WorkerRowActions
+				child={child}
+				className={cn("invisible top-2 group-hover/row:visible group-focus-within/row:visible", menuOpen && "visible")}
+				killLabel={killLabel}
+				menuOpen={menuOpen}
+				onCompose={() => onComposing(true)}
+				onKill={onKill}
+				onMenuOpenChange={onMenuOpenChange}
+				onOpen={onOpen}
+				tabIndex={0}
+			/>
+			{composing ? <WorkerMessageForm child={child} className="px-3" draft={draft} onClose={() => onComposing(false)} onDraftChange={setDraft} onSend={send} sending={sending} /> : null}
+		</>
+	);
+}
+
+/** A session on this computer or a connected host: messaged through its daemon, and archived as the sidebar archives it. */
+function LocalSessionActions({ session, child, ...row }: SessionActionsProps) {
+	const { t } = useTranslation();
+	const [archiving, setArchiving] = useState(false);
+	const terminate = useTerminateSession();
+	const sendMessage = useMutation({
+		mutationFn: async (text: string) => {
+			const { error } = await clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/send", {
+				params: { path: { sessionId: session.id } },
+				body: { message: text, userAuthored: true },
+			});
+			if (error) throw apiErrorException(error);
+		},
+	});
+	return (
+		<>
+			<SessionRowActions {...row} child={child} killLabel={t("shell.archiveSession")} onKill={() => setArchiving(true)} onSend={sendMessage.mutateAsync} sending={sendMessage.isPending} />
+			<SessionArchiveDialog
+				onConfirm={({ deleteArtifacts }) => {
+					setArchiving(false);
+					terminate.mutate({ ...session, deleteArtifacts });
+				}}
+				onOpenChange={setArchiving}
+				open={archiving}
+				session={session}
+			/>
+		</>
+	);
+}
+
+/** A Cloud session: messaged and killed through the control plane. */
+function CloudSessionActions({ session, child, ...row }: SessionActionsProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const actions = useWorkerActions(session);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const [draft, setDraft] = useState("");
 	const [killing, setKilling] = useState(false);
-	const send = (text: string) => {
-		actions.sendMessage.mutate(
-			{ worker: child, text: text.trim() },
-			{
-				onSuccess: () => {
-					setDraft((current) => (current === text ? "" : current));
-					onComposing(false);
-					showGlobalToast(t("inspector.workersMessageSent", { name: child.title }), undefined, "success");
-				},
-				onError: () => showGlobalToast(t("inspector.workersMessageFailed", { name: child.title }), undefined, "error"),
-			},
-		);
-	};
 	const kill = () => {
 		actions.kill.mutate(child, {
 			onSuccess: () => {
@@ -249,19 +297,7 @@ function CloudSessionActions({
 	};
 	return (
 		<>
-			<WorkerRowActions
-				child={child}
-				className={cn("invisible group-hover/row:visible group-focus-within/row:visible", "top-2", menuOpen && "visible")}
-				menuOpen={menuOpen}
-				onCompose={() => onComposing(true)}
-				onKill={() => setKilling(true)}
-				onMenuOpenChange={onMenuOpenChange}
-				onOpen={onOpen}
-				tabIndex={0}
-			/>
-			{composing ? (
-				<WorkerMessageForm child={child} className="px-3" draft={draft} onClose={() => onComposing(false)} onDraftChange={setDraft} onSend={send} sending={actions.sendMessage.isPending} />
-			) : null}
+			<SessionRowActions {...row} child={child} onKill={() => setKilling(true)} onSend={(text) => actions.sendMessage.mutateAsync({ worker: child, text })} sending={actions.sendMessage.isPending} />
 			<ConfirmDialog
 				busy={actions.kill.isPending}
 				confirmLabel={t("inspector.workersKillConfirm")}
