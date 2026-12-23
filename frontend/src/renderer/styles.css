@@ -9223,7 +9223,7 @@ html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-si
 /* The first nav row (Search) starts on the centre panel's top line: the
  * sidebar starts just under the 50px band, whose last pixel is the panel's
  * top edge, so the header drops its padding and rises that 1px. */
-html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-slot="sidebar-header"] {
+html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-topbar-offset] [data-slot="sidebar-header"] {
 	margin-top: -1px;
 	padding-top: 0;
 }

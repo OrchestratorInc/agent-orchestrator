@@ -62,12 +62,14 @@ function TitlebarBrand({ brandRef }: { brandRef: React.Ref<HTMLSpanElement> }) {
 }
 
 export function TitlebarNav({
+  inlineSidebarToggle = false,
   sidebarV2 = false,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
+  inlineSidebarToggle?: boolean;
   sidebarV2?: boolean;
   onBack?: () => void;
   historyLocked?: boolean;
@@ -156,6 +158,7 @@ export function TitlebarNav({
   }, [isFullScreen, showBrand, zoomFactor]);
 
   if (!isMac && !isLinux) return null;
+  if (inlineSidebarToggle && isSidebarOpen) return null;
 
   const toggle = (
     <TitlebarButton

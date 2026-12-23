@@ -379,6 +379,7 @@ function SectionBody({ open, children, className }: { open: boolean; children: R
 	);
 }
 type SidebarProps = {
+	inlineSidebarToggle?: boolean;
 	underTopbar?: boolean;
 	/** Chrome height to clear when underTopbar is set. Defaults to --size-toolbar. */
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
@@ -543,6 +544,7 @@ type SessionRowMutations = {
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
 export const SidebarV2 = memo(function SidebarV2({
+	inlineSidebarToggle = false,
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
@@ -565,6 +567,7 @@ export const SidebarV2 = memo(function SidebarV2({
 	const selection = useSelection();
 	const { isMobile, state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
+	const clearTopbar = underTopbar && (!inlineSidebarToggle || isCollapsed);
 	const notificationsRevamp = useNotificationsRevampEnabled();
 	const footerBell = !notificationsRevamp || isMobile || isCollapsed ? null : <NotificationCenter placement="footer" />;
 	const railBell = notificationsRevamp && !isMobile && isCollapsed ? <NotificationCenter placement="rail" /> : null;
@@ -878,7 +881,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			resizeScopeRef={resizeScopeRef}
 			data-telemetry-surface="sidebar"
 			data-expanded-chrome={expandedChromeVisible ? "visible" : "hidden"}
-			data-topbar-offset={underTopbar ? topbarOffset : undefined}
+			data-topbar-offset={clearTopbar ? topbarOffset : undefined}
 			className={cn(
 				"sidebar-focusless",
 				// Keep the transparent 1px border on every route so navigation
@@ -886,7 +889,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				"pl-px border-transparent",
 				// Prefer top/bottom over h-svh/inset-y so titlebar offset (`top-(--sidebar-chrome-offset)`)
 				// clears chrome without fighting a second height constraint.
-				!underTopbar
+				!clearTopbar
 					? "top-0 bottom-0"
 					: "top-(--sidebar-chrome-offset) bottom-0 h-auto!",
 			)}
@@ -936,6 +939,11 @@ export const SidebarV2 = memo(function SidebarV2({
 							</TooltipTrigger>
 							<TooltipContent shortcut="command-palette" side="bottom">{t("shell.search")}</TooltipContent>
 						</Tooltip>
+						{inlineSidebarToggle ? (
+							<SidebarStripButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
+								<PanelLeft aria-hidden="true" />
+							</SidebarStripButton>
+						) : null}
 					</div>
 				) : null}
 				<Tooltip>

@@ -72,6 +72,7 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
+import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -549,6 +550,8 @@ function ShellLayout() {
 	const setActiveShellTerminal = useUiStore((state) => state.setActiveShellTerminal);
 	// Single subscription for sidebar clearance + drag strip (macOS no-ops inside the hook).
 	const isFullScreen = useWindowFullScreen();
+	const isMobile = useIsMobile();
+	const inlineSidebarToggle = sidebarV2 && isFullScreen && !isMobile;
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
@@ -1964,6 +1967,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					onOpenChange={handleSidebarOpenChange}
 					sidebar={
 						<LeftSidebar
+							inlineSidebarToggle={inlineSidebarToggle}
 							underTopbar={isMac || isWindows || isLinux}
 							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 							onCloneProject={cloneProject}
@@ -2013,6 +2017,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
+							inlineSidebarToggle={inlineSidebarToggle}
 							sidebarV2={sidebarV2}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
