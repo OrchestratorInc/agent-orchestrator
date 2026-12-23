@@ -1252,9 +1252,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetOrchestratorMode(settingsSvc.LoadOrchestratorMode)
-	if usage != nil {
-		usage.setOrchestratorMode(settingsSvc.LoadOrchestratorMode)
-	}
 	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

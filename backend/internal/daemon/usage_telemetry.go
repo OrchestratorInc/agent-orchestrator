@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
@@ -28,24 +27,15 @@ type usageTelemetryFlusher struct {
 	milestones ports.InstallMilestones
 	log        *slog.Logger
 	archive    chan struct{}
-	// orchestratorMode stamps orchestrator batches with V1 or V2. Unset omits it.
-	orchestratorMode atomic.Pointer[func(context.Context) (domain.OrchestratorMode, error)]
 }
 
-func (f *usageTelemetryFlusher) setOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error)) {
-	f.orchestratorMode.Store(&mode)
-}
-
+// currentOrchestratorMode is the saved V1/V2 mode, or "" when settings cannot be read.
 func (f *usageTelemetryFlusher) currentOrchestratorMode(ctx context.Context) string {
-	mode := f.orchestratorMode.Load()
-	if mode == nil {
-		return ""
-	}
-	current, err := (*mode)(ctx)
+	settings, err := f.store.GetAppSettings(ctx)
 	if err != nil {
 		return ""
 	}
-	return string(current.WithDefault())
+	return string(settings.OrchestratorMode.WithDefault())
 }
 
 func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.EventSink, identity ports.TelemetryIdentityStore, milestones ports.InstallMilestones, log *slog.Logger) *usageTelemetryFlusher {

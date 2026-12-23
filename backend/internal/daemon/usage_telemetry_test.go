@@ -134,7 +134,9 @@ func TestUsageFlusherStampsOrchestratorModeOnOrchestratorBatchesOnly(t *testing.
 	}
 	sink := &usageTestSink{}
 	f := &usageTelemetryFlusher{store: store, sink: sink, identity: &usageTestIdentity{}, log: slog.Default()}
-	f.setOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
+	if err := store.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, now); err != nil {
+		t.Fatal(err)
+	}
 	f.flush(ctx, false)
 	if len(sink.events) != 2 {
 		t.Fatalf("events = %+v, want two batches", sink.events)
