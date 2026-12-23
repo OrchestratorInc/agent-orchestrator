@@ -819,12 +819,17 @@ func Run(buildVersion string) (retErr error) {
 			return fmt.Errorf("configure project queue: %w", err)
 		}
 	}
-	var teamCredentials *teamcredential.Credentials
-	if os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != "" {
-		teamCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)
+	requireTeamCredentials := os.Getenv(teamcredential.RequireEnv) == "1" || linkedQueue != ""
+	var principalCredentials *teamcredential.Credentials
+	if requireTeamCredentials || cfg.RuntimeProfiles {
+		principalCredentials, err = teamcredential.LoadOrCreate(cfg.DataDir)
 		if err != nil {
-			return fmt.Errorf("load team credentials: %w", err)
+			return fmt.Errorf("load Principal credential: %w", err)
 		}
+	}
+	var teamCredentials *teamcredential.Credentials
+	if requireTeamCredentials {
+		teamCredentials = principalCredentials
 		managed, ok := wiredSessMgr.(interface{ SetTeamSessionCredential(func(string) string) })
 		if !ok {
 			return errors.New("session manager does not support team session credentials")
@@ -1274,6 +1279,7 @@ func Run(buildVersion string) (retErr error) {
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		Team:               teamSvc,
 		TeamCredentials:    teamCredentials,
+		ProfileCredentials: principalCredentials,
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,

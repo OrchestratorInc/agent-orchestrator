@@ -75,6 +75,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/awake",
 	"/shutdown",
 	"/internal/",
+	runtimeProfilePrefix,
 	"/api/v1/mobile",
 	"/api/v1/dev",
 	"/api/v1/browser",

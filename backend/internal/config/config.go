@@ -139,6 +139,8 @@ type Config struct {
 	Port int
 	// RequestTimeout bounds REST request handling.
 	RequestTimeout time.Duration
+	// RuntimeProfiles enables local heap and goroutine profiles.
+	RuntimeProfiles bool
 	// ShutdownTimeout is the hard graceful-shutdown deadline.
 	ShutdownTimeout          time.Duration
 	InstallerShutdownTimeout time.Duration
@@ -249,6 +251,7 @@ func (c Config) Addr() string {
 //
 //	AO_PORT              bind port           (default 3001)
 //	AO_REQUEST_TIMEOUT   per-request timeout (Go duration > 0, default 60s)
+//	AO_RUNTIME_PROFILES  enable local runtime profiles with 1 (default off)
 //	AO_SHUTDOWN_TIMEOUT  shutdown deadline   (Go duration > 0, default 10s)
 //	AO_INSTALLER_SHUTDOWN_TIMEOUT harness installer drain (Go duration > 0, default systeminstall.DefaultShutdownTimeout)
 //	AO_RUN_FILE          running.json path   (default ~/.ao/running.json)
@@ -278,6 +281,7 @@ func Load() (Config, error) {
 		Host:            LoopbackHost,
 		Port:            DefaultPort,
 		RequestTimeout:  DefaultRequestTimeout,
+		RuntimeProfiles: os.Getenv("AO_RUNTIME_PROFILES") == "1",
 		ShutdownTimeout: DefaultShutdownTimeout,
 		Agent:           DefaultAgent,
 		AllowedOrigins:  DefaultAllowedOrigins,

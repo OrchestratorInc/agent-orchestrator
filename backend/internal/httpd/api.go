@@ -57,6 +57,7 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	Team               controllers.TeamService
 	TeamCredentials    *teamcredential.Credentials
+	ProfileCredentials *teamcredential.Credentials
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	Import             controllers.ImportService
