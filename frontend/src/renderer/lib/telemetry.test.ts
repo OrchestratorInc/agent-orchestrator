@@ -693,6 +693,15 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
 	});
 
+	it("keeps only known Orchestrator modes and change sources", async () => {
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", orchestrator_mode: "v2" })).toEqual({ channel: "renderer", orchestrator_mode: "v2" });
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", orchestrator_mode: "v3" })).toEqual({ channel: "renderer" });
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings", project_id: "secret" }),
+		).toEqual({ from: "v2", to: "v1", source: "settings" });
+		expect(await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "x", to: 2, source: "cmdk" })).toEqual({});
+	});
+
 	it("keeps only bounded session-state fallback diagnostics", async () => {
 		expect(
 			await sanitizeRendererProperties("ao.renderer.session_state_unknown", {

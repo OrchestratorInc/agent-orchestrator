@@ -11,7 +11,7 @@ import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
-import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
+import { setArchiveOnMergeSnapshot, setOrchestratorModeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
@@ -97,7 +97,10 @@ export function settingsQueryOptions(hostId?: string) {
 			});
 			if (error) throw error;
 			// This computer's setting rides the daily ao.app.active heartbeat.
-			if (!hostId) setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+			if (!hostId) {
+				setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+				setOrchestratorModeSnapshot(data?.orchestratorMode);
+			}
 			return {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},

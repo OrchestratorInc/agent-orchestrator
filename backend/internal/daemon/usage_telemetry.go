@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
@@ -27,6 +28,24 @@ type usageTelemetryFlusher struct {
 	milestones ports.InstallMilestones
 	log        *slog.Logger
 	archive    chan struct{}
+	// orchestratorMode stamps orchestrator batches with V1 or V2. Unset omits it.
+	orchestratorMode atomic.Pointer[func(context.Context) (domain.OrchestratorMode, error)]
+}
+
+func (f *usageTelemetryFlusher) setOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error)) {
+	f.orchestratorMode.Store(&mode)
+}
+
+func (f *usageTelemetryFlusher) currentOrchestratorMode(ctx context.Context) string {
+	mode := f.orchestratorMode.Load()
+	if mode == nil {
+		return ""
+	}
+	current, err := (*mode)(ctx)
+	if err != nil {
+		return ""
+	}
+	return string(current.WithDefault())
 }
 
 func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.EventSink, identity ports.TelemetryIdentityStore, milestones ports.InstallMilestones, log *slog.Logger) *usageTelemetryFlusher {
@@ -83,6 +102,7 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 	if installID == "" {
 		return
 	}
+	orchestratorMode := f.currentOrchestratorMode(ctx)
 	for {
 		batches, err := f.store.DrainUsageMessages(ctx, 1000, terminatedOnly, installID)
 		if err != nil {
@@ -93,24 +113,27 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 			if f.identity.ExportSuppressed() {
 				return
 			}
+			payload := map[string]any{
+				"project_telemetry_id": b.ProjectTelemetryID,
+				"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
+				// count keeps its first meaning (direct human Chat
+				// messages); the rest add the other human sends and split
+				// all of them by client.
+				"count":         b.Count,
+				"steer_count":   b.SteerCount,
+				"send_count":    b.SendCount,
+				"desktop_count": b.DesktopCount,
+				"mobile_count":  b.MobileCount,
+				"cli_count":     b.CLICount,
+				"kind":          telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
+				"harness":       b.Harness,
+			}
+			if orchestratorMode != "" && domain.SessionKind(b.Kind) == domain.KindOrchestrator {
+				payload["orchestrator_mode"] = orchestratorMode
+			}
 			f.sink.Emit(ctx, ports.TelemetryEvent{
 				Name: "ao.usage.messages_sent", Source: "daemon", OccurredAt: time.Now().UTC(),
-				Level: ports.TelemetryLevelInfo,
-				Payload: map[string]any{
-					"project_telemetry_id": b.ProjectTelemetryID,
-					"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
-					// count keeps its first meaning (direct human Chat
-					// messages); the rest add the other human sends and split
-					// all of them by client.
-					"count":         b.Count,
-					"steer_count":   b.SteerCount,
-					"send_count":    b.SendCount,
-					"desktop_count": b.DesktopCount,
-					"mobile_count":  b.MobileCount,
-					"cli_count":     b.CLICount,
-					"kind":          telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
-					"harness":       b.Harness,
-				},
+				Level: ports.TelemetryLevelInfo, Payload: payload,
 			})
 		}
 		if len(batches) < 1000 {

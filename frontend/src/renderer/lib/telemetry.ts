@@ -34,7 +34,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
-import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
+import { archiveOnMergeSnapshot, orchestratorModeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -54,6 +54,9 @@ const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProje
 const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
+const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -1387,6 +1390,7 @@ export async function sanitizeRendererProperties(
 				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
 			}
 			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
+			if (oneOf(properties?.orchestrator_mode, ORCHESTRATOR_MODES)) safe.orchestrator_mode = properties?.orchestrator_mode;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1414,6 +1418,15 @@ export async function sanitizeRendererProperties(
 		case "ao.sessions.archive_on_merge_changed": {
 			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
 			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.orchestrators.mode_changed": {
+			const from = oneOf(properties?.from, ORCHESTRATOR_MODES);
+			const to = oneOf(properties?.to, ORCHESTRATOR_MODES);
+			const source = oneOf(properties?.source, ORCHESTRATOR_MODE_CHANGE_SOURCES);
+			if (from) safe.from = from;
+			if (to) safe.to = to;
 			if (source) safe.source = source;
 			break;
 		}
@@ -1983,6 +1996,7 @@ export async function initTelemetry(): Promise<boolean> {
 								channel: "renderer",
 								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
 								archive_on_merge: archiveOnMergeSnapshot(),
+								orchestrator_mode: orchestratorModeSnapshot(),
 								...(await heartbeatSessionStates()),
 							}),
 						),
