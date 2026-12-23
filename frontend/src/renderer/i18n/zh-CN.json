@@ -6770,6 +6770,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "添加到编排器的提示词中。",
 	"settings.project.kind.cloudStandalone": "云端，无仓库",
 	"settings.cloudProject.noRepository": "无仓库",
+	"settings.cloudProject.repositoriesUnavailable": "无法加载此编排器的仓库。",
 	"settings.cloudProject.additionalRepositoryN": "附加仓库 {{number}}",
 	"createProject.chooseAgent": "选择智能体",
 	"createProject.cloudHarnessLoginNeeded": "云端尚未登录任何 Harness。请登录 Claude Code、Codex、Cursor 或 OpenCode 以运行此项目的会话。",

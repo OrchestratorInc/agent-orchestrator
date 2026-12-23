@@ -10,11 +10,12 @@ import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSettings } from "../hooks/useSettings";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
+import { CODER_PROVIDER, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -26,7 +27,7 @@ import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } fr
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
+import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SecretsSection } from "./settings/SecretsSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
@@ -176,6 +177,8 @@ function useSettingsLayer(
 	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
 		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
 		: orchestratorMode === "v2");
+	const orchestratorWorkspace = asOrchestrator && isCloudProjectSettings && isCloudWorkspaceProject(cloudSettingsProject);
+	const orgOwnsCoder = useOrgCoderConfig(orchestratorWorkspace && offering.hasCoder, cloudOrgId).data != null;
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -211,9 +214,14 @@ function useSettingsLayer(
 	// instructions added to its agents' prompts live on the control plane.
 	if (isCloudProjectSettings) {
 		// A workspace's repositories are all its own, side by side in its folder.
-		const workspace = isCloudWorkspaceProject(cloudProjectRecord.data ?? cloudProject);
-		// An orchestrator's General page already lists, adds and removes them.
-		if (!(asOrchestrator && workspace)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
+		const workspace = isCloudWorkspaceProject(cloudSettingsProject);
+		// An orchestrator's General page already lists, adds and removes them. The page
+		// stays while it shows the working folder, which is edited nowhere else.
+		const workingFolder = cloudSettingsProject !== undefined &&
+			((orgOwnsCoder && projectSandboxProvider(cloudSettingsProject.config, offering) === CODER_PROVIDER) ||
+				normalizeWorkingDirectory(projectConfigText(cloudSettingsProject.config, "workingDirectory")) !== "");
+		// Not offered until the project has loaded, so it never shows and then goes.
+		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
 	} else if (canShowInstructions) {
@@ -233,7 +241,7 @@ function useSettingsLayer(
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded));
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {

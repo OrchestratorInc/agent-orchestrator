@@ -279,6 +279,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			},
 		);
 	};
+	// A refused folder has no tick to check it again with: fixed on disk, it is read again when the window comes back.
+	useEffect(() => {
+		const paths = Object.keys(blocked);
+		if (cloud || paths.length === 0) return;
+		const recheck = () => paths.forEach((path) => checkFolder(path));
+		window.addEventListener("focus", recheck);
+		return () => window.removeEventListener("focus", recheck);
+	});
 	const toggleLocal = (key: string, on: boolean) => {
 		update({ localPicked: on ? [...localPicked.filter((item) => item !== key), key] : localPicked.filter((item) => item !== key) });
 		if (on && !key.startsWith("clone:")) checkFolder(key);

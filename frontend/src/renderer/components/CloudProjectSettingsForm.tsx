@@ -11,7 +11,7 @@ import { changedParameterOverrides, parameterOverridesUpdate } from "../lib/code
 import { CoderTemplateOptions } from "./CoderTemplateOptions";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
-import { cloudProjectsQueryKey, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
@@ -27,6 +27,7 @@ import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettin
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
+import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 import { useUiStore } from "../stores/ui-store";
 
@@ -66,6 +67,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// Orchestrator V2 names the page after the orchestrator; the project keeps its own name.
 	const savedName = useRef(project.identity?.name ?? project.displayName);
 	const row = useWorkspaceQuery().data?.find((candidate) => candidate.id === project.id && candidate.cloudOrgId === project.orgId);
+	const projectList = useCloudProjectsQuery({ enabled: asOrchestrator });
 	const editorDraft = (values: CloudProjectSettingsDraft) => ({ ...toEditorDraft(values), ...(asOrchestrator ? { displayName: savedName.current } : {}) });
 	// Coder settings belong only to a project that runs on Coder: the provider
 	// stored on the project, else the org's default, and only while the org's
@@ -141,7 +143,14 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		]}
 		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
 		generalExtra={extra} orchestratorExtra={extra}
-		repositories={asOrchestrator && row ? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} /> : undefined}
+		repositories={!asOrchestrator ? undefined : row
+			? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} />
+			: projectList.isLoading
+				? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>
+				: <div className="flex flex-wrap items-center gap-3 px-(--settings-row-inset)">
+					<p role="alert" className="text-sm text-error">{t("settings.cloudProject.repositoriesUnavailable")}</p>
+					<Button size="sm" variant="secondary" onClick={() => { void projectList.refetch(); }}>{t("settings.compute.retry")}</Button>
+				</div>}
 		modelScope={(agent) => agent === "opencode" && opencodeCredential ? credentialModelScope(opencodeCredential) : ""}
 		// The models offered are Cloud's for the account, so a saved model is one its sessions run.
 		cloudOrgId={project.orgId}

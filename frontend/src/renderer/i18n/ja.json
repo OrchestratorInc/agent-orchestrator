@@ -6788,6 +6788,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "オーケストレーターのプロンプトに追加されます。",
 	"settings.project.kind.cloudStandalone": "クラウド (リポジトリなし)",
 	"settings.cloudProject.noRepository": "リポジトリなし",
+	"settings.cloudProject.repositoriesUnavailable": "このオーケストレーターのリポジトリを読み込めませんでした。",
 	"settings.cloudProject.additionalRepositoryN": "追加リポジトリ {{number}}",
 	"createProject.chooseAgent": "エージェントを選択",
 	"createProject.cloudHarnessLoginNeeded": "クラウドにログイン済みのハーネスがまだありません。このプロジェクトのセッションを実行するには、Claude Code、Codex、Cursor、OpenCode のいずれかにログインしてください。",

@@ -6788,6 +6788,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "Wird dem Prompt des Orchestrators hinzugefügt.",
 	"settings.project.kind.cloudStandalone": "Cloud, ohne Repository",
 	"settings.cloudProject.noRepository": "Kein Repository",
+	"settings.cloudProject.repositoriesUnavailable": "Die Repositorys dieses Orchestrators konnten nicht geladen werden.",
 	"settings.cloudProject.additionalRepositoryN": "Zusätzliches Repository {{number}}",
 	"createProject.chooseAgent": "Agent auswählen",
 	"createProject.cloudHarnessLoginNeeded": "Für die Cloud ist noch kein Harness angemeldet. Melde dich bei Claude Code, Codex, Cursor oder OpenCode an, um die Sitzungen dieses Projekts auszuführen.",
