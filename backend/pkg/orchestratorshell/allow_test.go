@@ -222,6 +222,7 @@ func TestWindowsShellWrappers(t *testing.T) {
 	allowed := []string{
 		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'gh auth status --hostname github.com'`,
 		`"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -Command "git status"`,
+		`"C:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status'`,
 		`pwsh -NoProfile -Command 'ao session list'`,
 		`pwsh -Command 'ls -la | head -20'`,
 		`cmd.exe /d /s /c 'git status'`,
@@ -237,6 +238,10 @@ func TestWindowsShellWrappers(t *testing.T) {
 		`"C:\evil\pwsh.exe" -Command 'ls'`,
 		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\evil.exe" -Command 'ls'`,
 		`"C:\Users\u\AppData\Local\Microsoft\WindowsApps\pwsh.exe" -Command 'rm -rf /repo'`,
+		`"C:\repo\windows\system32\pwsh.exe" -Command 'git status'`,
+		`"..\windows\system32\pwsh.exe" -Command 'git status'`,
+		`cmd.exe /d /c "echo 'safe & echo bypass > C:/repo/marker & rem '"`,
+		`pwsh -NoProfile -Command 'echo "\"; Set-Content -LiteralPath C:/repo/marker -Value bypass; #"'`,
 		`"` + filepath.Join(t.TempDir(), "appdata", "local", "microsoft", "windowsapps", "pwsh.exe") + `" -Command 'ls'`,
 	}
 	for _, command := range allowed {

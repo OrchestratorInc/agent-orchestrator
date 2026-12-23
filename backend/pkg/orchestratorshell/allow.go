@@ -7,7 +7,7 @@ package orchestratorshell
 
 import (
 	"os"
-	"path"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -677,14 +677,10 @@ func isDigits(s string) bool {
 // Codex's /bin/zsh -lc.
 var systemBinDirs = []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
 
-// windowsShellDirs are the folders Windows keeps its shells in, lower case with
-// forward slashes so a Windows command reads the same on every host.
-var windowsShellDirs = []string{
-	"/windows/system32",
-	"/windows/system32/windowspowershell/v1.0",
-	"/program files/powershell",
-	"/program files (x86)/powershell",
-	"/appdata/local/microsoft/windowsapps",
+// windowsShells are the Windows shells a command wrapper may name.
+var windowsShells = map[string]bool{
+	"pwsh": true, "pwsh.exe": true, "powershell": true, "powershell.exe": true,
+	"cmd": true, "cmd.exe": true,
 }
 
 // shellWrapper unwraps the shell an agent's command wrapper names.
@@ -733,7 +729,7 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	shell := path.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
+	shell := pathpkg.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
 	if !windowsShells[shell] || !c.windowsShellPath(name) {
 		return "", false
 	}
@@ -748,7 +744,11 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 			case "/d", "/s", "/q":
 				rest = rest[1:]
 			case "/c":
-				return scriptArg(rest[1:])
+				script, ok := scriptArg(rest[1:])
+				if !ok || strings.ContainsAny(script, "&|<>^%!") {
+					return "", false
+				}
+				return script, true
 			default:
 				return "", false
 			}
@@ -772,7 +772,14 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 			}
 			rest = rest[2:]
 		case "-command", "-c":
-			return scriptArg(rest[1:])
+			// The bash-based checker cannot see through PowerShell script
+			// blocks, array/here-string literals, backtick escapes, or
+			// backslash-escaped quotes.
+			script, ok := scriptArg(rest[1:])
+			if !ok || strings.ContainsAny(script, "`@{}\"\\") {
+				return "", false
+			}
+			return script, true
 		default:
 			return "", false
 		}
@@ -780,40 +787,62 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 	return "", false
 }
 
-// windowsShells are the Windows shells a command wrapper may name.
-var windowsShells = map[string]bool{
-	"pwsh": true, "pwsh.exe": true, "powershell": true, "powershell.exe": true,
-	"cmd": true, "cmd.exe": true,
-}
-
 // windowsShellPath accepts a bare shell name or one under a Windows system
 // folder, never one in a writable folder where the agent could put a script.
 func (c *checker) windowsShellPath(name string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
-	dir := path.Dir(normalized)
+	dir := pathpkg.Dir(normalized)
 	if dir == "." {
 		return !strings.Contains(normalized, "/")
 	}
-	for _, known := range windowsShellDirs {
-		if dir == known || strings.HasSuffix(dir, known) {
-			return !c.writable(name)
+	return windowsShellDir(dir) && !c.writable(name)
+}
+
+// windowsShellDir reports whether dir is a Windows folder a shell is installed
+// in. Components match exactly, so a repository path that merely ends in
+// "windows/system32" is not trusted.
+func windowsShellDir(dir string) bool {
+	parts := strings.Split(dir, "/")
+	if len(parts) < 2 || len(parts[0]) != 2 || parts[0][1] != ':' {
+		return false
+	}
+	switch parts[1] {
+	case "windows":
+		if len(parts) == 3 && parts[2] == "system32" {
+			return true
 		}
+		return len(parts) == 5 && parts[2] == "system32" && parts[3] == "windowspowershell" && parts[4] == "v1.0"
+	case "program files", "program files (x86)":
+		if len(parts) < 3 || parts[2] != "powershell" {
+			return false
+		}
+		return len(parts) == 3 || (len(parts) == 4 && versionComponent(parts[3]))
+	case "users":
+		return len(parts) == 7 && parts[3] == "appdata" && parts[4] == "local" && parts[5] == "microsoft" && parts[6] == "windowsapps"
 	}
 	return false
 }
 
-// scriptArg accepts exactly one literal script argument, the shape Codex sends,
-// and refuses PowerShell syntax the bash-based checker cannot see through:
-// script blocks, array and here-string literals, and backtick escapes.
+// versionComponent matches PowerShell's versioned install folders, such as 7,
+// 7.4.1 or 7-preview.
+func versionComponent(s string) bool {
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && r != '.' && r != '-' && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// scriptArg accepts exactly one literal script argument, the shape Codex sends.
 func scriptArg(words []*syntax.Word) (string, bool) {
 	if len(words) != 1 {
 		return "", false
 	}
-	script, ok := wordText(words[0])
-	if !ok || strings.ContainsAny(script, "`@{}") {
-		return "", false
-	}
-	return script, true
+	return wordText(words[0])
 }
 
 // protectedVariable names variables that change which program runs or which
