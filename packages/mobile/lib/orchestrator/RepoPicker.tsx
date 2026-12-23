@@ -9,7 +9,8 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, radius, space, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
-import { gitHubPick, linkPick, repoOwner, shownRepositories, type GitHubPick } from "./repoChoices";
+import { cloudRepoProblem, gitHubPick, linkPick, shownRepositories, type GitHubPick } from "./repoChoices";
+import { baseName } from "../localProject/newLocalProject";
 import type { GitHubRepoSource } from "./useGitHubRepoSource";
 
 /** Past this many a list gets a search field. */
@@ -88,7 +89,7 @@ export function RepoSearchField({ value, onChange, placeholder, testID }: { valu
 }
 
 /** GitHub's repositories to pick from, with those already picked kept in view when the list closes or a search leaves them out. */
-export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey, disabled = false, onToggle }: {
+export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabled = false, onToggle }: {
 	source: GitHubRepoSource;
 	/** Only what the GitHub App reaches; a machine also clones a pasted link. */
 	cloud: boolean;
@@ -97,8 +98,6 @@ export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey,
 	picks?: readonly GitHubPick[];
 	/** Keys of those already in the project, left out. */
 	taken?: ReadonlySet<string>;
-	/** Cloud works through one GitHub account: others can't join. */
-	owner?: string;
 	busyKey?: string;
 	disabled?: boolean;
 	onToggle(pick: GitHubPick): void;
@@ -106,10 +105,9 @@ export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey,
 	const styles = useThemedStyles(makeStyles);
 	const [query, setQuery] = useState("");
 	const link = linkPick(query);
-	const otherAccount = (pick: Pick<GitHubPick, "detail">) => Boolean(owner) && repoOwner(pick) !== owner;
-	const addable = source.repos.filter((repo) => !taken?.has(repo.fullName.toLowerCase()));
-	// Only the first few show, so the ones it can take come first; not while ticking, when rows would move under the finger.
-	const repos = picks || !owner ? addable : [...addable].sort((a, b) => Number(otherAccount({ detail: a.fullName })) - Number(otherAccount({ detail: b.fullName })));
+	const held = picks ?? [...(taken ?? [])].map((key) => ({ key, name: baseName(key) }));
+	const problem = (pick: GitHubPick) => (cloud ? cloudRepoProblem(pick, held) : undefined);
+	const repos = source.repos.filter((repo) => !taken?.has(repo.fullName.toLowerCase()));
 	const found = open ? shownRepositories(repos, link?.detail ?? query).map(gitHubPick) : [];
 	const rows = open && !cloud && link && !found.some((pick) => pick.key === link.key) ? [link, ...found] : found;
 	const rest = (picks ?? []).filter((pick) => !rows.some((row) => row.key === pick.key));
@@ -121,14 +119,14 @@ export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey,
 			detail={pick.detail}
 			checked={picks ? picks.some((item) => item.key === pick.key) : undefined}
 			busy={busyKey === pick.key}
-			disabled={disabled || otherAccount(pick)}
+			disabled={disabled || Boolean(problem(pick))}
 			onPress={() => {
 				onToggle(pick);
 				if (pick === link) setQuery("");
 			}}
 		/>
 	);
-	const connect = source.signedIn && !source.loading && !source.error && (!source.connected || source.awaiting.length > 0);
+	const connect = source.signedIn && !source.loading && !source.error && (cloud || !source.connected || source.awaiting.length > 0);
 	return (
 		<>
 			{open && (!cloud || repos.length > LONG_REPO_LIST) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
@@ -136,14 +134,14 @@ export function GitHubRepos({ source, cloud, open, picks, taken, owner, busyKey,
 			{rows.map(row)}
 			{open && query.trim() && !rows.length && !source.loading ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}
 			{open && cloud && source.connected && !source.loading && !repos.length && !source.awaiting.length ? <Text style={styles.note}>No repos to add</Text> : null}
-			{rows.some(otherAccount) ? <Text style={styles.note}>{`Its repos all come from ${owner}`}</Text> : null}
+			{[...new Set(rows.flatMap((pick) => problem(pick) ?? []))].map((note) => <Text key={note} style={styles.note}>{note}</Text>)}
 			{open && source.error ? (
 				<>
 					<Text accessibilityRole="alert" style={styles.error}>{source.error}</Text>
 					<Button title="Try again" variant="secondary" onPress={source.retry} />
 				</>
 			) : null}
-			{open && connect ? <Button title={source.connected ? "Authorize GitHub" : "Connect GitHub"} variant="secondary" loading={source.connecting} disabled={disabled} onPress={source.connect} /> : null}
+			{open && connect ? <Button title={source.awaiting.length ? "Authorize GitHub" : source.connected ? "Connect more repos" : "Connect GitHub"} variant="secondary" loading={source.connecting} disabled={disabled} onPress={source.connect} /> : null}
 			{rest.map(row)}
 		</>
 	);

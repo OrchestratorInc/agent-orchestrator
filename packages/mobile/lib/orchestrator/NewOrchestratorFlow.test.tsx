@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const cloneOntoMachine = vi.hoisted(() => vi.fn());
 const gitHub = vi.hoisted(() => ({
 	signedIn: true, loading: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined,
-	repos: ["acme/api", "acme/web", "globex/site"].map((fullName) => ({ githubRepositoryId: `gh_${fullName}`, fullName, name: fullName.split("/")[1], htmlUrl: `https://github.com/${fullName}` })),
+	repos: ["acme/api", "acme/web", "globex/api", "globex/docs"].map((fullName) => ({ githubRepositoryId: `gh_${fullName}`, fullName, name: fullName.split("/")[1], htmlUrl: `https://github.com/${fullName}` })),
 }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
 vi.mock("./cloneRepo", () => ({ cloneOntoMachine }));
@@ -103,12 +103,13 @@ describe("NewOrchestratorFlow", () => {
 		expect(onCreated).toHaveBeenCalledWith("cloud", "p1", "s1");
 	});
 
-	it("keeps a Cloud orchestrator to one GitHub account, and starts its repos over when the place changes", async () => {
+	it("takes Cloud repos from any account but not two of one name, and starts its repos over when the place changes", async () => {
 		await toRepos();
 		await press("repo-docs");
 		await press("new-orchestrator-place-cloud");
 		await press("github-repo-acme/api");
-		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/site").props.disabled).toBe(true);
+		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/api").props.disabled).toBe(true);
+		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/docs").props.disabled).toBe(false);
 		await press("new-orchestrator-place-mac");
 		await tap("Add repos later");
 		expect(mac.addRepo).not.toHaveBeenCalled();

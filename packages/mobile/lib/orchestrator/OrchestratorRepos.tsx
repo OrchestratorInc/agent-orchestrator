@@ -11,7 +11,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, radius, space, type } from "../tokens";
 import type { OrchestratorBackend, OrchestratorRepo } from "./backend";
 import { cloneOntoMachine } from "./cloneRepo";
-import { folderHints, repoOwner, type GitHubPick } from "./repoChoices";
+import { folderHints, type GitHubPick } from "./repoChoices";
 import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
 import { useGitHubRepoSource } from "./useGitHubRepoSource";
 import { useRepoFolders } from "./useRepoFolders";
@@ -91,7 +91,7 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 			{adding ? (
 				<View style={styles.adding}>
 					{backend.cloud ? null : <RepoAction testID="details-repo-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
-					<GitHubRepos source={source} cloud={backend.cloud} open={gitHubOpen} taken={new Set(cloudRepos)} owner={cloudRepos.length ? repoOwner({ detail: cloudRepos[0] }) : undefined} busyKey={saving} disabled={Boolean(saving)} onToggle={addFromGitHub} />
+					<GitHubRepos source={source} cloud={backend.cloud} open={gitHubOpen} taken={new Set(cloudRepos)} busyKey={saving} disabled={Boolean(saving)} onToggle={addFromGitHub} />
 					{offered.length > LONG_REPO_LIST ? <RepoSearchField testID="details-repo-search" value={query} onChange={setQuery} placeholder="Search this machine" /> : null}
 					{shown.map((folder) => (
 						<RepoRow

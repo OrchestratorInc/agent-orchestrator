@@ -22,8 +22,11 @@ export function linkPick(text: string): GitHubPick | undefined {
 	return { key: (onGitHub ?? url).toLowerCase(), name, detail: onGitHub ?? url.replace(/^[a-z+]+:\/\/(?:[^@/]*@)?/i, ""), cloneUrl: url };
 }
 
-export function repoOwner(pick: Pick<GitHubPick, "detail">): string {
-	return pick.detail.split("/")[0].toLowerCase();
+/** Why Cloud can't hold this repo beside the others: each is checked out in a folder of its name. */
+export function cloudRepoProblem(pick: Pick<GitHubPick, "key" | "name">, others: readonly Pick<GitHubPick, "key" | "name">[]): string | undefined {
+	const folder = pick.name.toLowerCase();
+	if (folder.startsWith(".") || folder === "repository") return `Cloud can't hold a repo named ${pick.name}`;
+	return others.some((other) => other.key !== pick.key && other.name.toLowerCase() === folder) ? `Cloud can hold only one repo named ${pick.name}` : undefined;
 }
 
 const SHOWN = 8;

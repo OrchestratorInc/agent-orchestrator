@@ -25,7 +25,7 @@ import { LookPicker } from "./LookPicker";
 import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
 import { PlaceChoice } from "./PlaceChoice";
-import { folderHints, repoOwner, type GitHubPick } from "./repoChoices";
+import { folderHints, type GitHubPick } from "./repoChoices";
 import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
 import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 import { useGitHubRepoSource } from "./useGitHubRepoSource";
@@ -303,7 +303,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 				{nameTakenError}
 				<View style={styles.list}>
 					{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
-					<GitHubRepos key={place.id} source={gitHub} cloud={cloud} open={cloud || fromGitHub} picks={gitHubPicks} owner={cloud && gitHubPicks.length ? repoOwner(gitHubPicks[0]) : undefined} onToggle={toggleGitHub} />
+					<GitHubRepos key={place.id} source={gitHub} cloud={cloud} open={cloud || fromGitHub} picks={gitHubPicks} onToggle={toggleGitHub} />
 				</View>
 				{cloud ? null : (
 					<View style={styles.list}>
