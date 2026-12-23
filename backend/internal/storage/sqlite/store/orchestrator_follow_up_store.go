@@ -260,11 +260,11 @@ func (s *Store) SetPRWatchSeen(ctx context.Context, id, seen string) error {
 	return nil
 }
 
-// MatchPRWatch makes an open PR watch due with what happened; the health loop then delivers it like any due follow-up.
-func (s *Store) MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error) {
+// MatchPRWatch makes an open PR watch due with what happened and what it saw; the health loop then delivers it like any due follow-up.
+func (s *Store) MatchPRWatch(ctx context.Context, id, outcome, seen string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, ID: id})
+	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, PRSeen: seen, ID: id})
 	if err != nil {
 		return false, errors.Errorf("match PR watch %s: %w", id, err)
 	}
