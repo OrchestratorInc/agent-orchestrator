@@ -6583,6 +6583,8 @@
 	"bots.working.web": "ネットで調べています",
 	"bots.working.waiting": "セッションを待っています",
 	"bots.working.working": "作業しています",
+	"chat.botYou": "あなた",
+	"chat.cancelReply": "返信をキャンセル",
 	"chat.botReply": "返信",
 	"chat.botReact": "リアクションを追加",
 	"chat.newMessages": "新着メッセージ",

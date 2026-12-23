@@ -6565,6 +6565,8 @@
 	"bots.working.web": "正在上网查找",
 	"bots.working.waiting": "正在等待会话",
 	"bots.working.working": "正在处理",
+	"chat.botYou": "你",
+	"chat.cancelReply": "取消回复",
 	"chat.botReply": "回复",
 	"chat.botReact": "添加表情回应",
 	"chat.newMessages": "新消息",

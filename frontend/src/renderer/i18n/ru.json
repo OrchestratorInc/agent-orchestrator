@@ -6904,6 +6904,8 @@
 	"bots.working.web": "Ищу в интернете",
 	"bots.working.waiting": "Жду сеанс",
 	"bots.working.working": "Работаю над этим",
+	"chat.botYou": "Вы",
+	"chat.cancelReply": "Отменить ответ",
 	"chat.botReply": "Ответить",
 	"chat.botReact": "Добавить реакцию",
 	"chat.newMessages": "Новые сообщения",

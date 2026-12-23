@@ -203,7 +203,7 @@ import {
 	FirstNewMessage,
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
-import { BotMessageAction, BotReactions, botReactions, type BotMessageTarget } from "./BotMessageActions";
+import { BotMessageAction, BotReactions, botTranscript, reactionKey, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -1025,7 +1025,7 @@ function ChatWorkspaceContent({
 	onAnnotationNavigationHandled,
 	findRequest,
 	onFindRequestHandled,
-	snapshot,
+	snapshot: sourceSnapshot,
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
@@ -1174,7 +1174,7 @@ function ChatWorkspaceContent({
 	filePathsLoading,
 	onFileQuery,
 	composerStarting = false,
-	localEchos,
+	localEchos: sourceEchos,
 	sendAwaitingTurn = false,
 	onStageAttachments,
 	onUpdateAttachmentLeases,
@@ -1221,6 +1221,12 @@ function ChatWorkspaceContent({
 	onRetryDraftPersistence?: () => void;
 	welcomeHeadingSeed: number;
 }) {
+	const bot = Boolean(useContext(ChatBotIdentity));
+	const { snapshot, localEchos, reactionEntries } = useMemo(() => bot
+		? botTranscript(sourceSnapshot, sourceEchos)
+		: { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] },
+		[bot, sourceSnapshot, sourceEchos],
+	);
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
 	// The session's own chat is here for as long as it is mounted, so its artifacts bring no chat box of their own.
@@ -2923,11 +2929,15 @@ function ChatWorkspaceContent({
 		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
 	);
 
-	const bot = Boolean(useContext(ChatBotIdentity));
-	const reactions = useMemo(() => bot ? botReactions(snapshot.items) : undefined, [bot, snapshot.items]);
 	const [botActionError, setBotActionError] = useState<string>();
-	const reacting = useRef(false);
-	const replyExcerptId = useRef<string | undefined>(undefined);
+	const [pendingReaction, setPendingReaction] = useState<{ key: string; emoji: string }>();
+	const stableReactions = useStableList(reactionEntries, entry => entry[0], sameContent);
+	const visibleReactions = useMemo(() => {
+		if (!pendingReaction && !stableReactions.length) return undefined;
+		const reactions = new Map(stableReactions);
+		if (pendingReaction) reactions.set(pendingReaction.key, pendingReaction.emoji);
+		return reactions;
+	}, [pendingReaction, stableReactions]);
 	const translateBotError = useChatDraftTranslation();
 	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
 		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
@@ -2937,7 +2947,7 @@ function ChatWorkspaceContent({
 		if (source?.kind !== "message" || source.revision !== message.revision || source.text !== message.text) return;
 		setBotActionError(undefined);
 		const excerpt: ChatDraftExcerptReference = {
-			id: crypto.randomUUID(),
+			id: (emoji ? REACTION_PREFIX : REPLY_PREFIX + message.role + ":") + crypto.randomUUID(),
 			order: Date.now(),
 			conversationId: snapshot.conversationId,
 			messageId: message.id,
@@ -2955,20 +2965,21 @@ function ChatWorkspaceContent({
 		};
 		const composer = readChatSessionDraft(draftScope).composer;
 		const excerpts = emoji ? [excerpt] : [
-			...(composer.excerpts ?? []).filter(ref => ref.id !== replyExcerptId.current || ref.comment),
+			...(composer.excerpts ?? []).filter(ref => !ref.id.startsWith(REPLY_PREFIX) || ref.comment),
 			excerpt,
 		];
 		const sizeError = excerptSizeError(excerpts);
 		if (sizeError) return setBotActionError(sizeError);
 		if (emoji) {
-			if (reacting.current || message.role !== "assistant") return;
-			reacting.current = true;
+			const key = reactionKey(message.id, message.revision, start);
+			if (pendingReaction || message.role !== "assistant" || visibleReactions?.get(key) === emoji) return;
+			setPendingReaction({ key, emoji });
 			try {
 				await onSend(emoji, undefined, crypto.randomUUID(), excerpts);
 			} catch {
 				setBotActionError(t("chat.login.sendFailed"));
 			} finally {
-				reacting.current = false;
+				setPendingReaction(undefined);
 			}
 			return;
 		}
@@ -2977,12 +2988,11 @@ function ChatWorkspaceContent({
 		}
 		const result = writeChatExcerptReferences(draftScope, excerpts);
 		if (!result.ok) return setBotActionError("chat.draft.excerptSaveFailed");
-		replyExcerptId.current = excerpt.id;
 		composerFocusRef.current?.focus();
 	});
 
 	return (
- <BotReactions.Provider value={reactions}>
+ <BotReactions.Provider value={visibleReactions}>
  <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
  <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section

@@ -6789,6 +6789,8 @@
 	"bots.working.web": "Buscándolo en línea",
 	"bots.working.waiting": "Esperando a la sesión",
 	"bots.working.working": "Trabajando en ello",
+	"chat.botYou": "Tú",
+	"chat.cancelReply": "Cancelar respuesta",
 	"chat.botReply": "Responder",
 	"chat.botReact": "Añadir reacción",
 	"chat.newMessages": "Mensajes nuevos",

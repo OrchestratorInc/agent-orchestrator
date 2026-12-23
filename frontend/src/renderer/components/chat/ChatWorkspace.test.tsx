@@ -2260,6 +2260,15 @@ describe("ChatWorkspace timeline", () => {
 		expect(readChatSessionDraft(snapshot.sessionId).composer.excerpts).toMatchObject([{ messageId: "ask", text: "When?" }]);
 		await userEvent.click(second.getByRole("button", { name: "Reply" }));
 		expect(readChatSessionDraft(snapshot.sessionId).composer.excerpts).toEqual([target]);
+		const editor = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(editor, "Tell me more");
+		const cancel = screen.getByRole("button", { name: "Cancel reply" });
+		expect(cancel.closest("[data-bot-reply]")).toHaveTextContent("Atlas");
+		expect(cancel.closest("[data-bot-reply]")).toHaveTextContent("Ship today 🚀");
+		await userEvent.click(cancel);
+		expect(readChatSessionDraft(snapshot.sessionId).composer.excerpts ?? []).toHaveLength(0);
+		expect(editor).toHaveTextContent("Tell me more");
+		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {

@@ -6652,6 +6652,8 @@
 	"bots.working.waiting": "Waiting for the session",
 	"bots.working.working": "Working on it",
 	"bots.working.you": "Waiting on you",
+	"chat.botYou": "You",
+	"chat.cancelReply": "Cancel reply",
 	"chat.botReply": "Reply",
 	"chat.botReact": "Add reaction",
 	"chat.newMessages": "New messages",

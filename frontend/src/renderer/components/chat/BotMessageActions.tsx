@@ -1,10 +1,52 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Smile, Undo2 } from "@/components/app-icons";
-import type { ConversationItem, ConversationMessage } from "../../types/conversation";
+import { Smile, Undo2, X } from "@/components/app-icons";
+import type { ConversationLocalEcho } from "../../hooks/useConversation";
+import type { ConversationSnapshot, ConversationMessage } from "../../types/conversation";
+import { markdownPreviewLines } from "./AsideMarker";
+import type { ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
+import { Pressable } from "../ui/pressable";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+
+/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
+export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+
+export const REPLY_PREFIX = "bot-reply:";
+
+export function BotReplyPreview({ quote, onSelect, onClose, disabled }: {
+	quote: ChatAnnotationSummaryItem;
+	onSelect?: (quote: ChatAnnotationSummaryItem) => void;
+	onClose?: () => void;
+	disabled?: boolean;
+}) {
+	const { t } = useTranslation();
+	const bot = useContext(ChatBotIdentity);
+	const own = quote.id?.startsWith(REPLY_PREFIX + "user:");
+	const sender = own ? t("chat.botYou") : bot?.name ?? t("chat.excerpt.fromAgent");
+	const preview = useMemo(() => {
+		const snippet = quote.text.slice(0, 512);
+		return markdownPreviewLines(snippet).join(" ") || snippet;
+	}, [quote.text]);
+	return (
+		<div className="flex min-w-0 items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-2" data-bot-reply="">
+			<Pressable
+				className="min-w-0 flex-1 border-l-2 border-primary/70 pl-2 text-left"
+				disabled={!onSelect}
+				onClick={() => onSelect?.(quote)}
+			>
+				<span className="block truncate text-xs font-medium text-foreground">{sender}</span>
+				<span className="block truncate text-control text-muted-foreground">{preview}</span>
+			</Pressable>
+			{onClose ? (
+				<Button type="button" size="icon-sm" variant="quiet" aria-label={t("chat.cancelReply")} disabled={disabled} onClick={onClose}>
+					<X aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+		</div>
+	);
+}
 
 const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🤔", "🔥"];
 
@@ -18,23 +60,43 @@ export const BotMessageAction = createContext<((target: BotMessageTarget, emoji?
 
 export const BotReactions = createContext<ReadonlyMap<string, string> | undefined>(undefined);
 
-export function botReactions(items: readonly ConversationItem[]) {
+export const REACTION_PREFIX = "bot-reaction:";
+
+export function reactionKey(messageId: string, revision: number, start: number) {
+	return JSON.stringify([messageId, revision, start]);
+}
+
+export function botTranscript(source: ConversationSnapshot, echoes?: ConversationLocalEcho[]) {
 	const reactions = new Map<string, string>();
-	for (const item of items) {
-		if (item.kind !== "message" || item.role !== "user" || !REACTIONS.includes(item.text) || item.content?.length !== 1) continue;
+	const items = source.items.filter(item => {
+		if (item.kind !== "message" || item.role !== "user" || item.content?.length !== 1) return true;
 		const ref = item.content[0];
-		if (ref.type !== "excerpt" || !ref.sourceMessageId || !ref.snapshot?.sourceRange) continue;
-		const key = JSON.stringify([ref.sourceMessageId, ref.sourceRevision ?? 0, ref.snapshot.sourceRange.start]);
-		const previous = reactions.get(key) ?? "";
-		if (!previous.includes(item.text)) reactions.set(key, previous + item.text);
-	}
-	return reactions;
+		if (!ref.annotationId?.startsWith(REACTION_PREFIX) || ref.type !== "excerpt" ||
+			!ref.sourceMessageId || !ref.snapshot?.sourceRange || !REACTIONS.includes(item.text)) return true;
+		reactions.set(reactionKey(ref.sourceMessageId, ref.sourceRevision ?? 0, ref.snapshot.sourceRange.start), item.text);
+		return false;
+	});
+	const localEchos = echoes?.filter(echo => {
+		const ref = echo.excerpts?.[0];
+		if (!ref?.id?.startsWith(REACTION_PREFIX) || !ref.snapshot?.sourceRange) return true;
+		reactions.set(reactionKey(ref.messageId, ref.revision, ref.snapshot.sourceRange.start), echo.text);
+		return false;
+	});
+	return {
+		snapshot: items.length === source.items.length ? source : { ...source, items },
+		localEchos: localEchos?.length === echoes?.length ? echoes : localEchos,
+		reactionEntries: Array.from(reactions),
+	};
 }
 
 export function BotReactionMarker({ message, start }: Pick<BotMessageTarget, "message" | "start">) {
 	const reactions = useContext(BotReactions);
-	const emojis = reactions?.get(JSON.stringify([message.id, message.revision, start]));
-	return emojis ? <span className="shrink-0 text-label">{emojis}</span> : null;
+	const emoji = reactions?.get(reactionKey(message.id, message.revision, start));
+	return emoji ? (
+		<span className="chat-bot-reaction" data-bot-reaction="" contentEditable={false}>
+			<span key={emoji}>{emoji}</span>
+		</span>
+	) : null;
 }
 
 export function BotMessageActions(target: BotMessageTarget) {

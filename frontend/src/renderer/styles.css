@@ -4982,6 +4982,57 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-block: -2px;
 }
 
+[data-bubble-row] > .chat-bot-reaction {
+	position: relative;
+	align-self: flex-end;
+	flex: none;
+	width: 0;
+	height: 0;
+	margin-left: -4px;
+	z-index: 1;
+}
+
+.chat-bot-reaction > span {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 50%;
+	background: var(--color-raised);
+	border: 1px solid var(--color-border);
+	box-shadow: 0 0 0 2px var(--background);
+	font-size: var(--text-sm);
+	line-height: 1;
+	user-select: none;
+}
+
+[data-bubble-row] > .chat-bot-reaction > span {
+	position: absolute;
+	top: -19px;
+	right: -11px;
+}
+
+[data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
+	padding-bottom: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-bubble-turn] [data-bubble-row] {
+		transition: padding-bottom var(--duration-moderate) var(--ease-out);
+	}
+
+	.chat-bot-reaction > span {
+		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
+	}
+}
+
+@keyframes chat-reaction-in {
+	from {
+		transform: scale(0);
+		opacity: 0;
+	}
+}
+
 /* The pieces of one reply sit as close as its bubbles do. */
 [data-bubble-turn] [data-bubble-parts] {
 	row-gap: 4px;

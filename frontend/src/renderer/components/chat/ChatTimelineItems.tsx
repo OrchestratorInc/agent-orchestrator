@@ -155,7 +155,7 @@ import { useComposerTokenRenderer } from "./sentComposerTokens";
 import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
-import { BotMessageAction, BotMessageActions, BotReactionMarker } from "./BotMessageActions";
+import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
@@ -1638,8 +1638,7 @@ export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined
 /** How long a chat with nothing coming stays behind that loader. */
 export const STALLED_SETUP_MS = 30_000;
 
-/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
-export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+export { ChatBotIdentity } from "./BotMessageActions";
 
 /**
  * Set on the orchestrator's own chat of a project that has been a bot: how the
@@ -1946,7 +1945,11 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{annotations.length > 0 ? (
+					{annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment ? (
+						<div className={cn("min-w-0 max-w-[min(78%,560px)]", animateIn && "chat-human-message-enter")}>
+							<BotReplyPreview quote={annotations[0]} onSelect={onSelectAnnotation} />
+						</div>
+					) : annotations.length > 0 ? (
 						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
 					) : null}
 					{stripAttachments ? (

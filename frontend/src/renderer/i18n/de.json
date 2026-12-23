@@ -6583,6 +6583,8 @@
 	"bots.working.web": "Sucht online danach",
 	"bots.working.waiting": "Wartet auf die Sitzung",
 	"bots.working.working": "Arbeitet daran",
+	"chat.botYou": "Du",
+	"chat.cancelReply": "Antwort abbrechen",
 	"chat.botReply": "Antworten",
 	"chat.botReact": "Reaktion hinzufügen",
 	"chat.newMessages": "Neue Nachrichten",
