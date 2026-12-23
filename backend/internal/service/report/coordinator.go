@@ -109,7 +109,9 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
+	Why string
+	// Facts are what the user must hear if the orchestrator ends the wake without an outcome.
+	Facts  []string
 	Commit func(context.Context) error
 }
 

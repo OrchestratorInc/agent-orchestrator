@@ -1118,7 +1118,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		},
 	})
 	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
-	reportCoordinator.SetEventSource(wakeFilter)
 	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
 		Mode:     settingsSvc.OrchestratorMode,
 		Sink:     wakeFilter.Handle,
@@ -1134,6 +1133,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Cloud:   cloudProjects{client: newHostClient(), controlPlaneURL: cfg.CloudControlPlaneURL, hostID: hostIdentity.HostID, statePath: mobilebridge.Path(cfg.DataDir)},
 		Deliver: deliverPlaceMessage(placeSender),
 	})
+	remoteReports := orchestratorevent.NewRemoteReports(store, linkedProjects, reportCoordinator, settingsSvc.OrchestratorMode)
+	reportCoordinator.SetEventSource(orchestratorevent.DueEventSources{wakeFilter, remoteReports})
 	reportCreated := func(ctx context.Context, rec domain.ReportRecord) {
 		orchestratorEvents.ReportCreated(ctx, rec)
 		linkedProjects.ProjectChanged(rec.ProjectID)
@@ -1173,12 +1174,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagentsDone := subagents.Start(ctx)
 	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
 	followUpSvc.OnCreated(healthLoop.Poke)
+	followUpSvc.SetRemoteSessions(linkedProjects.RemoteSessions)
+	healthLoop.SetRemoteSessions(linkedProjects.RemoteSessions)
 	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
 	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
 		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.Notify,
 		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
 		Notifications: settingsSvc.OrchestratorNotifications,
 		ArtifactDir:   func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
+		Remote:        linkedProjects.RemoteSessions,
 	})
 	reportCoordinator.SetWakeComposer(wakeOutcomes)
 	botMentions := botmention.New(botmention.Deps{Store: store, Chat: chatSvc, Mode: settingsSvc.OrchestratorMode, Logger: log})
@@ -1188,6 +1192,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	healthLoop.AddTickHook(wakeOutcomes)
 	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
 	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthLoop.AddAnyModeTickHook(remoteReports)
+	linkedProjects.OnCards(healthLoop.Poke)
 	healthDone := healthLoop.Start(ctx)
 	unsubscribeLinkedProjects := cdcPipe.Broadcaster.Subscribe(linkedProjects.Observe)
 	linkedProjectsDone := linkedProjects.Start(ctx)

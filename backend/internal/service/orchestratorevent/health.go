@@ -73,6 +73,8 @@ type HealthLoop struct {
 	hooks []TickHook
 	// anyModeHooks run on every pass in V1 and V2, after hooks.
 	anyModeHooks []TickHook
+	// remote lists a project's sessions in other places; nil has none.
+	remote func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)
 	// digest delivers a project's waiting digest before a routine that is a brief runs.
 	digest func(ctx context.Context, projectID domain.ProjectID, why string) error
 }
@@ -85,6 +87,11 @@ func (h *HealthLoop) AddTickHook(hook TickHook) {
 // AddAnyModeTickHook runs hook on every pass in V1 and V2; in V2 it runs after the AddTickHook hooks. Set it before Start.
 func (h *HealthLoop) AddAnyModeTickHook(hook TickHook) {
 	h.anyModeHooks = append(h.anyModeHooks, hook)
+}
+
+// SetRemoteSessions makes a worker at work in another place count as running. Set it before Start.
+func (h *HealthLoop) SetRemoteSessions(list func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)) {
+	h.remote = list
 }
 
 // SetDigestDelivery lets a routine marked deliversDigest send the waiting digest. Set it before Start.
@@ -534,8 +541,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	}
 	working := map[domain.ProjectID]bool{}
 	for _, rec := range t.sessions {
-		if rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.IsTaskPreparation && rec.RequestedOutput != domain.RequestedOutputRoutine &&
-			(rec.Activity.State == domain.ActivityActive || rec.ProvisionState.IsProvisioning()) {
+		if workingHere(rec) {
 			working[rec.ProjectID] = true
 		}
 	}
@@ -552,6 +558,16 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 		}
 		if scheduled {
 			continue
+		}
+		if h.remote != nil {
+			elsewhere, err := h.remote(ctx, projectID)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if slices.ContainsFunc(elsewhere, func(s domain.RemoteSession) bool { return s.ReportsHere && s.Working() }) {
+				continue
+			}
 		}
 		if err := h.handle(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), t.now)); err != nil {
 			errs = append(errs, errors.Errorf("project %s workers idle: %w", projectID, err))

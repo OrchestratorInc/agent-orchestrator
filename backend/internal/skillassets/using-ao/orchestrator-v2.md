@@ -30,6 +30,11 @@ routines for anything recurring.
 - `--orchestrator <id>` is your ID; take session IDs from
   `ao session ls --orchestrator <id>`, never display names.
 - To wait for a worker, set a follow-up rather than polling `ao session get`.
+- A project the user linked also has workers in Cloud or on their other
+  computers. `ao session ls --orchestrator <id> --everywhere` shows where each
+  runs, `ao send` reaches them, and the reports of the ones that work for you
+  wake you like any other. `not reachable` is not a failure: don't replace the
+  worker.
 - Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
   the app as described in [commands/links.md](commands/links.md).
 - Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not

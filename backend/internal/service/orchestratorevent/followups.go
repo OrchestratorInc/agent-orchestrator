@@ -40,6 +40,8 @@ type FollowUps struct {
 	tell    WorkerMessenger
 	now     func() time.Time
 	created func()
+	// remote lists a project's sessions in other places; nil has none.
+	remote func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)
 	// prWatching is set while something looks at watched PRs; without it a PR watch would never fire, so none is set.
 	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)]
 }
@@ -47,6 +49,11 @@ type FollowUps struct {
 // SetPRWatching says whether watched PRs are looked at.
 func (s *FollowUps) SetPRWatching(baseline func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)) {
 	s.prWatching.Store(&baseline)
+}
+
+// SetRemoteSessions tells an unknown worker from one that runs in another place.
+func (s *FollowUps) SetRemoteSessions(list func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)) {
+	s.remote = list
 }
 
 // OnCreated calls fn after each follow-up is set, so its time is watched from then on.
@@ -358,6 +365,18 @@ func (s *FollowUps) requireWorker(ctx context.Context, projectID domain.ProjectI
 		return err
 	}
 	if !ok || rec.ProjectID != projectID || rec.Kind != domain.KindWorker {
+		if s.remote != nil {
+			elsewhere, err := s.remote(ctx, projectID)
+			if err != nil {
+				return err
+			}
+			for _, session := range elsewhere {
+				if session.ID == string(id) {
+					return apierr.Conflict("FOLLOW_UP_WORKER_ELSEWHERE", fmt.Sprintf("Session %s runs %s, so a follow-up cannot watch it. "+
+						"If it works for you, its reports reach you without one. To look at it again at a time, set a timer without --worker", id, session.Where()), nil)
+				}
+			}
+		}
 		return apierr.NotFound("FOLLOW_UP_WORKER_NOT_FOUND", "No worker with that id in this project")
 	}
 	if !watch || rec.ParentSessionID == "" {
