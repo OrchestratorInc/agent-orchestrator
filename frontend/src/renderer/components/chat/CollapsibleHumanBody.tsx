@@ -183,7 +183,7 @@ export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, insta
 					{t(open ? "shell.showLess" : "shell.showMore")}
 					<ChevronDown
 						aria-hidden="true"
-						className={cn("size-icon-sm transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
+						className={cn("size-icon-sm", !instant && "transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
 					/>
 				</Button>
 			) : null}
