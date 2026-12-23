@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DragButton, dropPlace, PaneDropZones, PilotDragProvider } from "./PilotDrag";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 afterEach(cleanup);
 
@@ -40,4 +41,29 @@ it("shows the five zones only while something is dragged, and a click is not a d
 		.toEqual(["bottom", "left", "middle", "right", "top"]);
 	fireEvent.pointerUp(document, { pointerId: 2, clientX: 40, clientY: 10 });
 	expect(document.querySelectorAll(".pilot-dropzone")).toHaveLength(0);
+});
+
+it("keeps the ref and the handlers of a tooltip trigger and still starts the drag", async () => {
+	const press = vi.fn();
+	const ref = vi.fn();
+	render(<TooltipProvider><PilotDragProvider>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<DragButton tab={{ kind: "tasks", project: "p1" }} label="Project one" ref={ref} onPointerDown={press}>Project one</DragButton>
+			</TooltipTrigger>
+			<TooltipContent>Tip text</TooltipContent>
+		</Tooltip>
+		<div id="body"><PaneDropZones paneId="p1" /></div>
+	</PilotDragProvider></TooltipProvider>);
+	const button = screen.getByRole("button", { name: "Project one" });
+	// The wrapper ref reaches the button, so that the tooltip has an anchor.
+	expect(ref).toHaveBeenCalledWith(button);
+	fireEvent.focus(button);
+	expect((await screen.findAllByText("Tip text")).length).toBeGreaterThan(0);
+	// The wrapper handler runs, and the drag still starts after a move.
+	fireEvent.pointerDown(button, { button: 0, isPrimary: true, pointerId: 3, clientX: 10, clientY: 10 });
+	expect(press).toHaveBeenCalledOnce();
+	fireEvent.pointerMove(document, { pointerId: 3, clientX: 40, clientY: 10 });
+	expect(document.querySelectorAll(".pilot-dropzone")).toHaveLength(5);
+	fireEvent.pointerUp(document, { pointerId: 3, clientX: 40, clientY: 10 });
 });
