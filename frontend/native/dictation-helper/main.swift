@@ -614,7 +614,7 @@ final class TinyASRDictation {
 			}
 		}
 		guard changed, emitPreview else { return }
-		let text = partial.isEmpty ? Self.joined(committed) : partial
+		let text = Self.joined(committed + openWords + tailWords)
 		if text != lastEmitted {
 			lastEmitted = text
 			emit(["type": "text", "text": text])
