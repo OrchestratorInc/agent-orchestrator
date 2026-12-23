@@ -31,6 +31,9 @@ const LEAD = /^(#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?)$/;
 const CONTINUES = /^(\s|[-*+]\s|\d+[.)]\s|>)/;
 const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
 const PROMPT = /^\s*\$\s+/;
+/** A terminal's prompt for a continued line. Run as it is, it would write to a file. */
+const CONTINUATION_PROMPT = /^\s*>(\s|$)/;
+const PLAIN_EXPANSION = /\$\{[^}"'`$\\]*\}/y;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
@@ -100,41 +103,60 @@ export function commandLines(block: string): string[] {
 /**
  * What running a shell block's body runs: the body as it was written, or, when
  * it is written with `$` prompts, its commands without them. Empty when a
- * prompted block also has other lines, which may be output.
+ * prompted block also has lines that may be output, or that can't be told apart.
  */
 export function commandToRun(body: string): string {
 	const lines = body.split("\n");
 	const aside = (line: string) => line.trim() === "" || line.trimStart().startsWith("#");
 	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) return body;
 	const commands: string[] = [];
-	let command = 0;
+	const open: string[] = [];
+	let last: LineEnd = "done";
 	for (const line of lines) {
-		if (PROMPT.test(line)) command = commands.length;
-		else if (!aside(line) && !goesOn(commands.slice(command).join("\n"))) return "";
-		commands.push(line.replace(PROMPT, ""));
+		const prompted = PROMPT.test(line);
+		if (last === "done" ? !prompted && !aside(line) : last === "unsure" ? !aside(line) : CONTINUATION_PROMPT.test(line) || (prompted && open.length === 0)) return "";
+		const command = last === "done" ? line.replace(PROMPT, "") : line;
+		commands.push(command);
+		last = lineEnd(command, open);
 	}
 	return commands.join("\n");
 }
 
-/** Whether a command's last line ends in a backslash that carries it on to the next: not an escaped one, nor one in a comment. */
-function goesOn(command: string): boolean {
-	if (!command.endsWith("\\")) return false;
-	let quote = "";
-	for (let at = 0; at < command.length; at++) {
-		const char = command[at]!;
-		if (char === "\\" && quote !== "'") {
-			if (at === command.length - 1) return true;
+type LineEnd = "done" | "goes on" | "unsure";
+
+/** Whether a command goes on after this line of it. `open` holds the quotes and parentheses open so far, and is updated. */
+function lineEnd(line: string, open: string[]): LineEnd {
+	for (let at = 0; at < line.length; at++) {
+		const char = line[at]!;
+		const inside = open.at(-1);
+		if (inside === "'") {
+			if (char === "'") open.pop();
+		} else if (char === "\\") {
+			if (at === line.length - 1) return "goes on";
 			at++;
-		} else if (quote) {
-			if (char === quote.at(-1)) quote = "";
-		} else if (char === "'" || char === '"') {
-			quote = char === "'" && command[at - 1] === "$" ? "$'" : char;
-		} else if (char === "#" && /^$|[\s;&|()<>]/.test(command[at - 1] ?? "")) {
-			at = command.indexOf("\n", at);
-			if (at < 0) return false;
+		} else if (char === "`" || (inside !== '"' && (line.startsWith("<<", at) || line.startsWith("$'", at)))) {
+			return "unsure";
+		} else if (line.startsWith("${", at)) {
+			PLAIN_EXPANSION.lastIndex = at;
+			if (!PLAIN_EXPANSION.test(line)) return "unsure";
+			at = PLAIN_EXPANSION.lastIndex - 1;
+		} else if (line.startsWith("$(", at)) {
+			open.push("(");
+			at++;
+		} else if (char === '"') {
+			if (inside === '"') open.pop();
+			else open.push(char);
+		} else if (inside === '"') {
+			continue;
+		} else if (char === "'" || char === "(") {
+			open.push(char);
+		} else if (char === ")" && inside === "(") {
+			open.pop();
+		} else if (char === "#" && (at === 0 || /[\s;&|()<>]/.test(line[at - 1]!))) {
+			break;
 		}
 	}
-	return quote === "'";
+	return open.length > 0 ? "goes on" : "done";
 }
 
 /**
