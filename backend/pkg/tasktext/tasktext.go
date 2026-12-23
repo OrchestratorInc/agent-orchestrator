@@ -88,7 +88,8 @@ func redactTaskCredentials(text string) string {
 			lines[i] = shown
 		}
 	}
-	return strings.ReplaceAll(strings.Join(lines, "\n"), taskUnsureEnd, "")
+	text = strings.ReplaceAll(strings.Join(lines, "\n"), taskUnsureEnd, "")
+	return taskAttachedText.ReplaceAllString(text, "")
 }
 
 // taskUnsureEnd follows a redacted value that stopped at an escaped quote, so
@@ -96,11 +97,20 @@ func redactTaskCredentials(text string) string {
 // callers strip control characters, so no input holds it.
 const taskUnsureEnd = "\x00"
 
+// taskQuotedEnd follows a redacted value that ended at its closing quote: text
+// attached to it is the same shell word, so it is dropped too.
+const taskQuotedEnd = "\x01"
+
+var taskAttachedText = regexp.MustCompile(taskQuotedEnd + `[^\s;&|"']*`)
+
 func redactedTaskValue(match string) string {
 	value := strings.TrimSuffix(match, `"`)
 	backslashes := len(value) - len(strings.TrimRight(value, `\`))
 	if backslashes%2 == 1 || strings.Contains(match, taskUnsureEnd) {
 		return "[redacted]" + taskUnsureEnd
+	}
+	if strings.HasSuffix(match, `"`) || strings.HasSuffix(match, "'") {
+		return "[redacted]" + taskQuotedEnd
 	}
 	return "[redacted]"
 }
