@@ -122,6 +122,7 @@ const ROUTES: Record<string, Surface> = {
 	pair: "pair",
 	connect: "connect",
 	settings: "settings",
+	"settings/dictation": "settings",
 	"settings/theme": "settings_theme",
 	"settings/notifications": "settings_notifications",
 	"settings/experimental": "settings_experimental",

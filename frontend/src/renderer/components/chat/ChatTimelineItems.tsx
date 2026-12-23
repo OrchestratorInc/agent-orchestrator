@@ -1,3 +1,4 @@
+import { BotReplyRow } from "./BotReplyRow";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -152,7 +153,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
@@ -1588,6 +1589,9 @@ export const BubbleReplies = createContext(false);
 /** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
 export const HideSubagentLaunches = createContext(false);
 
+/** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
+export const HideTurnChanges = createContext(false);
+
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
 export const FirstNewMessage = createContext<string | undefined>(undefined);
@@ -2884,6 +2888,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
+		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
+	);
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5765,6 +5772,7 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
  * appears in both.
  */
 export function TurnResults({
+	children,
 	diff,
 	reportedArtifacts,
 	items,
@@ -5772,6 +5780,7 @@ export function TurnResults({
 	onOpenFile,
 	onOpenArtifact,
 }: {
+	children?: ReactNode;
 	/** Absent for an agent that reports no diffs, or a turn that only wrote artifacts. */
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
@@ -5783,18 +5792,23 @@ export function TurnResults({
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
-	const pathHints = useMemo(() => turnPathHints(items), [items]);
-	const split = useMemo(
-		() => splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts),
-		[diff, source?.sessionId, source?.artifacts, pathHints, reportedArtifacts],
-	);
+	const hideChanges = useContext(HideTurnChanges);
+	const split = useMemo(() => {
+		if (!diff && !reportedArtifacts?.length) return { artifacts: [], files: [] };
+		const pathHints = turnPathHints(diff ? items : undefined);
+		return splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts);
+	}, [diff, source?.sessionId, source?.artifacts, items, reportedArtifacts]);
 	const files = useMemo<TurnDiff | undefined>(() => (diff ? { ...diff, files: split.files } : undefined), [diff, split.files]);
+	const turnPaths = useMemo(() => source && split.artifacts.length
+		? { sessionId: source.sessionId, paths: new Set(split.artifacts.map(({ artifact }) => artifact.path)) }
+		: undefined, [source, split.artifacts]);
 	return (
 		<>
+			<TurnArtifactPaths.Provider value={turnPaths}>{children}</TurnArtifactPaths.Provider>
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
-			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
+			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
 	);
 }

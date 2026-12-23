@@ -42,6 +42,7 @@ const screenRoutes = [
 	"device/[id].tsx",
 	"settings/theme.tsx",
 	"settings/notifications.tsx",
+	"settings/dictation.tsx",
 	"settings/experimental.tsx",
 	"notifications/index.tsx",
 	"onboarding.tsx",

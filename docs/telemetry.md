@@ -1354,7 +1354,8 @@ above.
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`, `inspector_desktop`,
   `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
-  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`, `cmdk`,
+  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`,
+  `inspector_session` (a worker's chat in its orchestrator's right sidebar), `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
@@ -1413,7 +1414,11 @@ above.
   `CHAT_EXCERPT_STALE`, `CHAT_SIDE_UNAVAILABLE`, `CHAT_SIDE_UNSUPPORTED`,
   `CHAT_SIDE_ANCHOR_UNAVAILABLE`, `CHAT_SIDE_INVALID_REQUEST`,
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
-  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
+  `CHAT_SIDE_IDEMPOTENCY_CONFLICT`, `BOT_MENTIONS_V2_ONLY`,
+  `BOT_MENTION_NEEDS_MESSAGE_ID`, `BOT_MENTIONS_ORCHESTRATOR_ONLY`,
+  `TOO_MANY_BOT_MENTIONS`, `BOT_MENTION_SELF`, `BOT_REMOVED`, `BOT_PAUSED`,
+  `BOT_UNAVAILABLE`, `BOT_MENTIONS_UNSUPPORTED`, `BOT_MENTIONS_USER_ONLY`,
+  `BOT_MENTION_ATTACHMENTS`, `BOT_MENTION_UNSUPPORTED`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
 - A failed agent switch shows in its own notice above the composer, not as a
   send error, and reports `composer_send_failed` with `AGENT_SWITCH_FAILED`

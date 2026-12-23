@@ -2601,7 +2601,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
-			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -4387,10 +4387,14 @@ func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID
 }
 
 func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.SessionRecord) error {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || strings.TrimSpace(rec.Metadata.AgentSessionID) == "" {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
 		return nil
 	}
+	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
 	if m.agents == nil {
+		if nativeID == "" {
+			return nil
+		}
 		return errors.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
@@ -4401,12 +4405,23 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 	if !ok {
 		return nil
 	}
+	if nativeID == "" {
+		resolver, ok := agent.(ports.AgentNativeSessionResolver)
+		if !ok {
+			return nil
+		}
+		resolved, found, err := resolver.ResolveNativeSessionID(ctx, ports.NativeSessionResolveConfig{DataDir: m.dataDir, SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID})
+		if err != nil || !found {
+			return err
+		}
+		nativeID = resolved
+	}
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
 		DataDir:       m.dataDir,
 		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
 }

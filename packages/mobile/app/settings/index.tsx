@@ -329,6 +329,7 @@ export default function SettingsScreen() {
 				<SettingsSection title="Preferences">
 					<AppearanceRow />
 					<ColorThemeRow />
+					<DictationRow />
 					{notificationsRow}
 					<ExperimentalRow />
 				</SettingsSection>
@@ -412,6 +413,18 @@ function ColorThemeRow() {
 			value={getThemeDefinition(style).label}
 			onPress={() => router.push("/settings/theme")}
 			testID="settings-theme"
+		/>
+	);
+}
+
+function DictationRow() {
+	const router = useRouter();
+	return (
+		<SettingsLinkRow
+			icon="notPublished"
+			label="Dictation"
+			onPress={() => router.push("/settings/dictation")}
+			testID="settings-dictation"
 		/>
 	);
 }

@@ -8,7 +8,6 @@ import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
-import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
@@ -44,8 +43,7 @@ export function useCanGoForward(): boolean {
   return canGoForward;
 }
 
-export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brandRef?: React.Ref<HTMLSpanElement> }) {
-  const { t } = useTranslation();
+function TitlebarBrand({ brandRef }: { brandRef: React.Ref<HTMLSpanElement> }) {
   const label = (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
@@ -58,30 +56,19 @@ export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brand
       data-sidebar-brand=""
       ref={brandRef}
     >
-      <BuildInfoTooltip>
-        {onHome ? (
-          <Pressable
-            aria-label={t("shell.goHome")}
-            className="inline-flex min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-            data-telemetry-id="sidebar.home"
-            onClick={onHome}
-          >
-            {label}
-          </Pressable>
-        ) : label}
-      </BuildInfoTooltip>
+      <BuildInfoTooltip>{label}</BuildInfoTooltip>
     </span>
   );
 }
 
 export function TitlebarNav({
-  onHome,
+  sidebarV2 = false,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
-  onHome?: () => void;
+  sidebarV2?: boolean;
   onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
@@ -94,8 +81,8 @@ export function TitlebarNav({
   const canGoBack = useCanGoBack();
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
-  const showBrand = isSidebarOpen;
-  const splitControls = Boolean(onHome && showBrand);
+  const showBrand = isSidebarOpen && !sidebarV2;
+  const splitControls = sidebarV2 && isSidebarOpen;
   // The sidebar's minimum width is measured from the brand label. Nudge the
   // sidebar's resize re-clamp so a stored or default width narrower than the
   // label grows to fit it. The label stays mounted while the sidebar is shut,
@@ -111,7 +98,7 @@ export function TitlebarNav({
     reclampPending.current = false;
     window.dispatchEvent(new Event("resize"));
   }, [showBrand]);
-  const chromeKey = `${isFullScreen}:${zoomFactor}:${Boolean(onHome)}`;
+  const chromeKey = `${isFullScreen}:${zoomFactor}:${sidebarV2}`;
   const lastChromeKey = useRef(chromeKey);
   useEffect(() => {
     if (lastChromeKey.current === chromeKey) return;
@@ -136,14 +123,14 @@ export function TitlebarNav({
 
   // With the sidebar open the brand sits where the history arrows would be;
   // collapsed, the arrows take its place immediately.
-  const arrowsVisible = !showBrand;
+  const arrowsVisible = !isSidebarOpen;
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!showBrand || splitControls) return;
+    if (!showBrand) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
     if (!sidebar || !brand) return;
@@ -166,7 +153,7 @@ export function TitlebarNav({
       observer.disconnect();
       brand.style.removeProperty("max-width");
     };
-  }, [isFullScreen, showBrand, splitControls, zoomFactor]);
+  }, [isFullScreen, showBrand, zoomFactor]);
 
   if (!isMac && !isLinux) return null;
 
@@ -186,7 +173,7 @@ export function TitlebarNav({
     <nav
       aria-label={t("shell.titlebarNavLabel")}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
-      data-sidebar-titlebar={onHome ? "" : undefined}
+      data-sidebar-titlebar={sidebarV2 ? "" : undefined}
       data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
       data-slot="titlebar-nav"
     >
@@ -202,7 +189,7 @@ export function TitlebarNav({
           inert={!showBrand}
           style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
         >
-          <TitlebarBrand brandRef={brandRef} onHome={onHome} />
+          {!sidebarV2 && <TitlebarBrand brandRef={brandRef} />}
         </div>
         <div
           aria-hidden={arrowsVisible ? undefined : true}
