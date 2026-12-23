@@ -245,7 +245,7 @@ function closesFence(line: string, opener: string, maxIndent: number): boolean {
 	return Boolean(fence) && fence![1].length <= maxIndent && fence![2][0] === opener[0] && fence![2].length >= opener.length && !fence![3].trim();
 }
 
-const INLINE_MARKERS = ["`", "**", "~~"] as const;
+const INLINE_MARKERS = ["`", "**", "__", "~~"] as const;
 
 /**
  * Ends an unfinished inline span in a reply that is still streaming, so the
@@ -299,13 +299,13 @@ export function repairStreamingInline(text: string): string {
 	// Close the code span first, then the spans around it, the latest opened first.
 	const closeCode = unmatched(body, "`") ? "`" : "";
 	const prose = outsideCode(body + closeCode);
-	const closers = (["**", "~~"] as const)
+	const closers = (["**", "__", "~~"] as const)
 		.filter((marker) => {
 			// A synthetic closer would show up as extra literal text unless a run can take it.
 			const at = openedAt(prose, marker);
 			if (at === -1) return false;
 			// A run of three is bold only once the italics it starts with have closed.
-			return prose[at + 2] !== marker[0] || /^\*\*\*[^*\n]*[^*\s]\*(?!\*)/.test(prose.slice(at));
+			return prose[at + 2] !== marker[0] || /^(?:\*\*\*[^*\n]*[^*\s]\*(?!\*)|___[^_\n]*[^_\s]_(?!_))/.test(prose.slice(at));
 		})
 		.sort((a, b) => prose.lastIndexOf(b) - prose.lastIndexOf(a));
 	return text.slice(0, start) + body + closeCode + closers.join("") + trailing;
@@ -323,6 +323,7 @@ function justOpened(text: string, marker: string): boolean {
 	if (!prose.endsWith(marker) || prose.endsWith(marker + marker)) return false;
 	const before = prose.slice(0, -marker.length);
 	if (openedAt(before, marker) !== -1) return !/\S$/.test(before);
+	if (marker === "__" && /\w$/.test(before)) return false;
 	const last = before.replaceAll(`\\${marker}`, "\u0000\u0000\u0000").lastIndexOf(marker);
 	// The other half of a literal pair, as in `~~ a ~~`, stays.
 	return !(last !== -1 && /\s/.test(before[last + marker.length] ?? "") && openedAt(before.slice(0, last), marker) === -1);
@@ -343,8 +344,10 @@ function openedAt(prose: string, marker: string): number {
 			at += long[0].length - marker.length;
 			continue;
 		}
-		if (open !== -1 && /\S/.test(prose[at - 1])) open = -1;
-		else open = /\S/.test(prose[at + marker.length] ?? "") ? at : -1;
+		// Underscores inside a word neither open nor close, as the renderer reads them.
+		const inWord = (char = "") => marker === "__" && /\w/.test(char);
+		if (open !== -1 && /\S/.test(prose[at - 1]) && !inWord(prose[at + marker.length])) open = -1;
+		else open = /\S/.test(prose[at + marker.length] ?? "") && !inWord(prose[at - 1]) ? at : -1;
 	}
 	return open;
 }

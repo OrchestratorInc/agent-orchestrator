@@ -197,6 +197,15 @@ describe("repairStreamingInline", () => {
 		}
 	});
 
+	it("pairs `__` only where underscores can open emphasis", () => {
+		expect(repairStreamingInline("__bold text")).toBe("__bold text__");
+		expect(repairStreamingInline("Here is __")).toBe("Here is ");
+		expect(repairStreamingInline("___italic_ bold")).toBe("___italic_ bold__");
+		for (const literal of ["snake__case", "snake__", "__init__ and", "___", "___both", "___both___"]) {
+			expect(repairStreamingInline(literal)).toBe(literal);
+		}
+	});
+
 	it("leaves finished text, escaped markers, and an open code fence alone", () => {
 		expect(repairStreamingInline("**done**")).toBe("**done**");
 		expect(repairStreamingInline("2 \\** 3")).toBe("2 \\** 3");
