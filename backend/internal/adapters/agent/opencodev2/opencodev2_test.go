@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,7 +197,7 @@ func TestPrepareACPConfigContentPreservesUserConfigAndConstrainsTheBuiltInAgent(
 		{ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(string(test.mode), func(t *testing.T) {
-			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode)
+			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,20 +307,27 @@ func TestV2AuthStatusUsesPrivateServerAndConnections(t *testing.T) {
 	for _, tc := range []struct {
 		output string
 		want   ports.AgentAuthStatus
+		fail   bool
 	}{
-		{`[]`, ports.AgentAuthStatusUnknown},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown},
-		{`bad output`, ports.AgentAuthStatusUnknown},
+		{`[]`, ports.AgentAuthStatusUnknown, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown, false},
+		{`bad output`, ports.AgentAuthStatusUnknown, true},
+		{`null`, ports.AgentAuthStatusUnknown, true},
+		{`[{}]`, ports.AgentAuthStatusUnknown, true},
+		{`[{"connections":[null]}]`, ports.AgentAuthStatusUnknown, true},
 	} {
 		t.Run(tc.output, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "other-account")
 			binary := fakeBinary(t, "2.0.0")
-			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\nprintf '%s\\n' '" + tc.output + "'\n"
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\n[ -z \"$OPENAI_API_KEY\" ] || exit 98\nprintf '%s\\n' '" + tc.output + "'\n"
 			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			status, err := New().AuthStatus(context.Background())
-			if err != nil || status != tc.want {
+			ctx := ports.WithAuthEnvironment(t.Context(), map[string]string{"OPENAI_API_KEY": ""})
+			status, err := New().AuthStatus(ctx)
+			if (err != nil) != tc.fail || status != tc.want {
 				t.Fatalf("auth=%q %v, want %q", status, err, tc.want)
 			}
 		})
@@ -424,4 +432,43 @@ func withoutDataHome(cmd []string) []string {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/opencodev2")
+}
+
+func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
+	content, err := PrepareACPConfigContent("", "AO standing rules", ports.PermissionModeBypassPermissions, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	want := []permissionRule{{Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want edit and bash asks %+v", got, want)
+	}
+}
+
+func TestPrepareACPConfigContentKeepsInlineBuildRulesWithoutFileEdits(t *testing.T) {
+	existing := `{"agents":{"build":{"permissions":[{"action":"bash","resource":"rm *","effect":"deny"}]}}}`
+	content, err := PrepareACPConfigContent(existing, "AO standing rules", ports.PermissionModeDefault, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want %+v", got, want)
+	}
 }

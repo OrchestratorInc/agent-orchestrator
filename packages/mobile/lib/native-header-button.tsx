@@ -1,8 +1,9 @@
-import { Button, Host } from "@expo/ui";
+import { Button } from "@expo/ui";
 import { AppSymbol } from "./AppSymbol";
 import { nativeHeaderGlyphs, type NativeHeaderButtonProps } from "./native-header-button.types";
 import { useThemeState } from "./ThemeProvider";
 import { iconSize, radius, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 export type { NativeHeaderButtonIcon, NativeHeaderButtonProps } from "./native-header-button.types";
 
@@ -11,7 +12,7 @@ export type { NativeHeaderButtonIcon, NativeHeaderButtonProps } from "./native-h
 export function NativeHeaderButton({ icon, label, onPress }: NativeHeaderButtonProps) {
 	const { scheme } = useThemeState();
 	return (
-		<Host style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
+		<InlineHost style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
 			<Button
 				onPress={onPress}
 				variant="outlined"
@@ -22,6 +23,6 @@ export function NativeHeaderButton({ icon, label, onPress }: NativeHeaderButtonP
 				    its only content, carries the control's name. */}
 				<AppSymbol name={nativeHeaderGlyphs[icon]} size={iconSize.lg} accessibilityLabel={label} />
 			</Button>
-		</Host>
+		</InlineHost>
 	);
 }

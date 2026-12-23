@@ -28,6 +28,8 @@ export const cloudInboxQueryKey = (baseUrl: string, userId: string) =>
 export const MENTIONED = "mentioned";
 /** Someone replied in an aside the recipient is in: one row per aside, replaced by a newer reply. */
 export const ASIDE_REPLY = "aside_reply";
+/** What a V2 orchestrator in the Cloud ended a wake by telling the user. */
+export const ORCHESTRATOR_MESSAGE = "orchestrator_message";
 
 /**
  * Whether the control plane predates mentions and the personal inbox: it has
@@ -203,6 +205,7 @@ export function shouldAlertCloudNotification(
 	if (event.kind !== "notification_created") return false;
 	const row = event.notification;
 	if (row.status !== "unread" || row.resolvedAt) return false;
+	if (row.type === ORCHESTRATOR_MESSAGE) return true;
 	if (row.type === ASIDE_REPLY) return preferences.asideReplies !== false;
 	if (row.type !== MENTIONED) return false;
 	const viaTeam = Boolean(mentionMetadata(row)?.teamId);

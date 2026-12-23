@@ -122,6 +122,7 @@ type fakeConversation struct {
 	sendCalls          int
 	turnSeq            int
 	sendErr            error
+	inputErr           error
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -363,6 +364,12 @@ func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.
 	defer f.mu.Unlock()
 	f.resolved[id] = d
 	return nil
+}
+
+func (f *fakeConversation) ResolveInput(context.Context, string, ports.ChatInputResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inputErr
 }
 
 func (f *fakeConversation) Close() error {
@@ -1452,6 +1459,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 		},
 	}
 
+	var resumed ports.ChatResumeConfig
 	var idMu sync.Mutex
 	nextID := 0
 	svc := chatsvc.New(chatsvc.Options{
@@ -1468,7 +1476,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 				Activities:   rows.Activities,
 			}, nil
 		}),
-		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID: func() string {
 			idMu.Lock()
@@ -1485,6 +1493,9 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Start resume: %v", err)
+	}
+	if !resumed.RequireHistory {
+		t.Fatal("a history-checked resume did not ask the provider for its full history")
 	}
 	snapshot, err := st.LoadConversationSnapshot(context.Background(), ctrl.ConversationID())
 	if err != nil {
@@ -3123,7 +3134,7 @@ func TestFreshProjectControllerRecordsNativeContextBoundary(t *testing.T) {
 	}
 }
 
-func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing.T) {
+func TestFreshProjectControllerStartFailureKeepsTheResetBoundary(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
@@ -3186,9 +3197,11 @@ func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
+	// The earlier orchestrator's history stays above the reset divider; its
+	// open turn is not the replacement's.
+	if len(page.Messages) != 1 || page.Messages[0].ID != "old-message" || len(page.Activities) != 1 || len(page.Turns) != 0 {
+		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v, want the history and the reset divider",
+			page.Messages, page.Activities, page.Turns)
 	}
 }
 
@@ -3251,7 +3264,7 @@ func newHarnessWithConversationAndStore(
 	conv ports.ChatConversation,
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 ) *harness {
-	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessCodex)
+	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessClaudeCode)
 }
 
 func newHarnessForHarness(t *testing.T, agentHarness domain.AgentHarness) *harness {
@@ -3298,6 +3311,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if sampler, ok := conv.(*samplingConversation); ok {
 		base = sampler.fakeConversation
+	} else if recorder, ok := conv.(*messageRollbackRecorder); ok {
+		base = recorder.fakeConversation
 	}
 	h := &harness{
 		st:       st,
@@ -4025,6 +4040,9 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve first: %v", err)
 	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the answer recorded as the user's", rec.Metadata.EngagedAt, err)
+	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 0 {
 		t.Fatalf("active resolution signals after first approval = %d, want 0 while another approval is pending", got)
 	}
@@ -4043,6 +4061,40 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
+	}
+}
+
+// A late answer for a stopped controller keeps its history write but must not
+// make the session read Active again after it was reported Exited.
+func TestUndeliveredAnswerAfterStopLeavesSessionExited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Which?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+
+	_ = h.conv.Close()
+	h.ctrl.Wait()
+
+	h.conv.mu.Lock()
+	h.conv.inputErr = ports.ErrChatReplyUnconfirmed
+	h.conv.mu.Unlock()
+	err := h.ctrl.ResolveInput(ctx, "q1", ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("ResolveInput after stop = %v", err)
+	}
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityActive && signal.Event == "chat.input.resolved" {
+			t.Fatalf("stopped session reported active again: %+v", signal)
+		}
 	}
 }
 
@@ -4829,7 +4881,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }
@@ -5229,6 +5282,47 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued work survives preflight" {
 		t.Fatalf("provider received %v after abort, want preserved queue to resume", got)
+	}
+}
+
+type lateCompletionConversation struct {
+	*fakeConversation
+	interruptErr error
+}
+
+func (c *lateCompletionConversation) Interrupt(context.Context, string) error { return c.interruptErr }
+
+func TestChatHandoffInterruptAbortSendsTheNextMessageWhenTheTurnEnds(t *testing.T) {
+	for name, interruptErr := range map[string]error{
+		"interrupt accepted":                  nil,
+		"interrupt sent, then switch aborted": context.Canceled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &lateCompletionConversation{newFakeConversation(), interruptErr}
+			h := newHarnessWithConversation(t, provider)
+			ctx := context.Background()
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "run the dev server"}); err != nil {
+				t.Fatalf("send running turn: %v", err)
+			}
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			if err := h.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt); !errors.Is(err, interruptErr) {
+				t.Fatalf("prepare handoff = %v, want %v", err, interruptErr)
+			}
+			h.svc.AbortChatHandoff(testSession)
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "carry on in chat"}); err != nil {
+				t.Fatalf("send after the cancelled switch: %v", err)
+			}
+			provider.emit(ports.ChatEvent{
+				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+				TurnState: domain.TurnStateInterrupted,
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["carry on in chat"] == domain.TurnStateRunning && len(provider.sentTexts()) == 2
+			})
+		})
 	}
 }
 
@@ -7486,10 +7580,11 @@ func (s *recordingCleanupStore) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	keepHeldQueue bool,
 	now time.Time,
 ) (bool, error) {
 	s.called <- struct{}{}
-	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, now)
+	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, keepHeldQueue, now)
 }
 
 func (s *failingProjectStore) ProjectProviderEvent(

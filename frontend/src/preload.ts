@@ -8,6 +8,8 @@ import { APP_MENU_ACTION_CHANNEL, SET_APP_MENU_AVAILABILITY_CHANNEL, type AppMen
 import { SCROLL_PHASE_CHANNEL, type ScrollPhase } from "./shared/scroll-phase";
 import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseRequest, type SideCloseState } from "./shared/side-close";
 import {
+	CHAT_DRAFT_FLUSH_REQUEST_CHANNEL,
+	CHAT_DRAFT_FLUSH_RESULT_CHANNEL,
 	SET_CHAT_DRAFT_RISK_CHANNEL,
 	type ChatDraftBoundaryKind,
 	type ChatDraftDialogCopy,
@@ -34,6 +36,7 @@ import {
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
+import type { DictationAuthorization } from "./shared/dictation";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
@@ -81,6 +84,7 @@ import {
 	type CloudShareGrants,
 	type CloudShareInvite,
 	type CloudShareInspection,
+	type CloudShareInspectOptions,
 	type CloudShareLink,
 	type CloudShareLinks,
 	type CloudShareProgress,
@@ -243,6 +247,20 @@ ipcRenderer.on(OPEN_SETTINGS_SHORTCUT_CHANNEL, (_event, section?: unknown) => {
 	}
 });
 
+let activeChatDraftFlushListener: ((requestId: number) => void) | null = null;
+ipcRenderer.on(CHAT_DRAFT_FLUSH_REQUEST_CHANNEL, (_event, requestId: unknown) => {
+	if (typeof requestId !== "number") return;
+	if (activeChatDraftFlushListener) {
+		try {
+			activeChatDraftFlushListener(requestId);
+		} catch {
+			ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, []);
+		}
+	} else {
+		ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, []);
+	}
+});
+
 let currentTelemetryPolicy: TelemetryPolicyView | null = null;
 const telemetryPolicyListeners = new Set<(view: TelemetryPolicyView) => void>();
 const rendererQueuePurgeListeners = new Set<() => void | Promise<void>>();
@@ -299,10 +317,15 @@ const api = {
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
-	dictation: dictationIpc(ipcRenderer),
+	dictation: {
+		...dictationIpc(ipcRenderer),
+		authorize: () => ipcRenderer.invoke("dictation:authorize") as Promise<DictationAuthorization>,
+	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
+		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
+		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
 		showPrivacyGuide: (request: PrivacyGuideRequest) => ipcRenderer.invoke("app:showPrivacyGuide", request) as Promise<void>,
@@ -423,6 +446,15 @@ const api = {
 		},
 		setChatDraftRisk: (risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => {
 			ipcRenderer.send(SET_CHAT_DRAFT_RISK_CHANNEL, risks, copy);
+		},
+		onChatDraftFlushRequest: (listener: (requestId: number) => void) => {
+			activeChatDraftFlushListener = listener;
+			return () => {
+				if (activeChatDraftFlushListener === listener) activeChatDraftFlushListener = null;
+			};
+		},
+		resolveChatDraftFlush: (requestId: number, risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => {
+			ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, risks, copy);
 		},
 		onOpenSettingsShortcut: (listener: (section?: string) => void) => {
 			activeOpenSettingsListener = listener;
@@ -563,6 +595,9 @@ const api = {
 				ipcRenderer.off("window:focused", wrapped);
 			};
 		},
+		dragStart: () => ipcRenderer.send("window:dragStart"),
+		dragMove: () => ipcRenderer.send("window:dragMove"),
+		dragEnd: () => ipcRenderer.send("window:dragEnd"),
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded
@@ -613,8 +648,7 @@ const api = {
 	// The main process reads and uploads the file; the renderer never sees
 	// the file or the token. See shared/cloud-share.ts.
 	cloudShare: {
-		// linkOnly reads the link alone, without looking up whether the page's files changed.
-		inspect: (file: CloudShareFile, options?: { linkOnly?: boolean }) =>
+		inspect: (file: CloudShareFile, options?: CloudShareInspectOptions) =>
 			ipcRenderer.invoke("cloudShare:inspect", file, options) as Promise<CloudShareInspection>,
 		available: (baseUrl: string) => ipcRenderer.invoke("cloudShare:available", { baseUrl }) as Promise<boolean | null>,
 		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
@@ -639,7 +673,8 @@ const api = {
 		},
 	},
 	cloudArtifact: {
-		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** Refuses a file over `maxBytes` (and over the 100 MiB the control plane allows) without reading the rest. */
+		fetch: (url: string, maxBytes?: number) => ipcRenderer.invoke("cloudArtifact:fetch", url, maxBytes) as Promise<Uint8Array>,
 		/** The file of a link shared with the signed-in person, read by the main process from the link's own view. */
 		fetchShared: (linkId: string) => ipcRenderer.invoke("cloudArtifact:fetchShared", linkId) as Promise<{ bytes: Uint8Array; name: string; contentType: string }>,
 		/**
@@ -805,9 +840,11 @@ const api = {
 			ipcRenderer.invoke("browser:selectTab", input) as Promise<BrowserTabsState>,
 		closeTab: (input: { viewId: string; tabId: string }) =>
 			ipcRenderer.invoke("browser:closeTab", input) as Promise<BrowserTabsState>,
+		detachAgentTabs: (viewId: string) =>
+			ipcRenderer.invoke("browser:detachAgentTabs", viewId) as Promise<BrowserTabsState>,
 		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
 			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
-		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
+		openTab: (input: { viewId: string; url?: string; preview?: boolean; show?: boolean; address?: string }) =>
 			ipcRenderer.invoke("browser:openTab", input) as Promise<BrowserTabsState>,
 		getProfile: (viewId: string) =>
 			ipcRenderer.invoke("browser:profile:get", viewId) as Promise<BrowserProfileViewState>,
@@ -838,6 +875,15 @@ const api = {
 			ipcRenderer.on("browser:findOpen", wrapped);
 			return () => {
 				ipcRenderer.off("browser:findOpen", wrapped);
+			};
+		},
+		setNewTabsInCloud: (viewId: string, enabled: boolean) =>
+			ipcRenderer.send("browser:newTabsInCloud", { viewId, enabled }),
+		onNewTab: (listener: (viewId: string) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
+			ipcRenderer.on("browser:newTab", wrapped);
+			return () => {
+				ipcRenderer.off("browser:newTab", wrapped);
 			};
 		},
 		onReopenClosedTab: (listener: (viewId: string) => void) => {
@@ -1168,6 +1214,7 @@ const api = {
 		hostUpdate: (url: string) => ipcRenderer.invoke("remotes:hostUpdate", url) as Promise<HostUpdateView | null>,
 		checkHostUpdate: (url: string) => ipcRenderer.invoke("remotes:checkHostUpdate", url) as Promise<string>,
 		startHostUpdate: (url: string, version?: string) => ipcRenderer.invoke("remotes:startHostUpdate", url, version) as Promise<HostUpdateView | null>,
+		logHarnessSync: (line: string) => ipcRenderer.invoke("remotes:logHarnessSync", line) as Promise<void>,
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
@@ -1182,6 +1229,9 @@ const api = {
 		},
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) =>
 			ipcRenderer.invoke("remotes:previewUrl", hostId, sessionId, sourceUrl) as Promise<string>,
+		// previewUrl for many addresses at once, answered in the same order.
+		previewUrls: (hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) =>
+			ipcRenderer.invoke("remotes:previewUrls", hostId, requests) as Promise<string[]>,
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) =>
 			ipcRenderer.invoke("remotes:resolvePreviewUrl", hostId, sessionId, viewedUrl) as Promise<string>,
 		// The host's agent browser for the session's agent tab ("" when none).
@@ -1194,8 +1244,12 @@ const api = {
 	},
 	cloud: {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
+		claimPaneSplit: (sessionId: string, requestId: string) =>
+			ipcRenderer.invoke("cloud:claimPaneSplit", sessionId, requestId) as Promise<boolean>,
+		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
+			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		signOut: (account?: string) => ipcRenderer.invoke("cloud:signOut", account) as Promise<boolean | undefined>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
@@ -1303,8 +1357,11 @@ const api = {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
 		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
+		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string, startBrowser?: boolean) =>
+			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId, startBrowser === true) as Promise<string>,
+		/** Loopback HTTP/WS endpoints for a cloud session's isolated virtual desktop. */
+		desktopEndpoint: (baseUrl: string, orgId: string, sessionId: string) =>
+			ipcRenderer.invoke("cloudCp:desktopEndpoint", baseUrl, orgId, sessionId) as Promise<{ httpUrl: string; wsUrl: string } | null>,
 		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
 			const channel = `cloudCp:stream:${streamId}`;
 			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);

@@ -2912,6 +2912,7 @@ type fakeCommander struct {
 	spawnCtx          context.Context
 	killsAtSpawn      int
 	restoreErr        error
+	restoredIDs       []domain.SessionID
 	restoreResult     sessionmanager.RestoreResult
 	restorePicks      sessionmanager.RestoreSettings
 	readyErr          error
@@ -2928,6 +2929,7 @@ type backgroundTaskCall struct {
 	id           domain.SessionID
 	systemPrompt string
 	prompt       string
+	attachments  []ports.SpawnAttachment
 }
 
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -2960,7 +2962,8 @@ func (*fakeCommander) PrepareTaskWorkspace(context.Context, domain.ProjectRecord
 func (*fakeCommander) CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error {
 	return nil
 }
-func (f *fakeCommander) RestoreWithSettings(_ context.Context, _ domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+func (f *fakeCommander) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+	f.restoredIDs = append(f.restoredIDs, id)
 	f.restorePicks = picks
 	if f.restoreErr != nil {
 		return sessionmanager.RestoreResult{}, f.restoreErr
@@ -3024,8 +3027,11 @@ func (f *fakeCommander) SendWithOptions(_ context.Context, id domain.SessionID, 
 	return f.Send(context.Background(), id, message, nil)
 }
 func (f *fakeCommander) RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	return f.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+func (f *fakeCommander) RunBackgroundTaskWithAttachments(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment) (string, error) {
 	call := backgroundTaskCall{
-		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt,
+		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt, attachments: attachments,
 	}
 	f.backgroundCalls = append(f.backgroundCalls, call)
 	if f.backgroundFunc != nil {
@@ -3341,6 +3347,62 @@ func TestSpawnOrchestratorUsesExplicitModeForNewProjectOrchestrator(t *testing.T
 	}
 	if fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("requested mode = %q, want chat", fc.spawnedCfg.RequestedMode)
+	}
+}
+
+// A start that does not ask for a new orchestrator brings back the ended one,
+// with its conversation, when it is what a new one would be.
+func TestSpawnOrchestratorRestoresTheEndedOrchestrator(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		saved       domain.AgentHarness
+		mode        domain.SessionMode
+		clean       bool
+		restoreErr  error
+		wantRestore bool
+	}{
+		{name: "the ended orchestrator comes back", wantRestore: true},
+		{name: "in the mode asked for", mode: domain.SessionModeChat, wantRestore: true},
+		{name: "not in another mode", mode: domain.SessionModeTUI},
+		{name: "not after the project moved to another agent", saved: domain.HarnessCodex},
+		{name: "not when a clean start asks for a new one", clean: true},
+		{name: "a new one starts when it cannot come back", restoreErr: sessionmanager.ErrNotRestorable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			project := domain.ProjectRecord{ID: "mer"}
+			project.Config.Orchestrator.Harness = tc.saved
+			st.projects["mer"] = project
+			ended := domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: time.Unix(100, 0).UTC(), UpdatedAt: time.Unix(100, 0).UTC(),
+			}
+			st.sessions["mer-1"] = ended
+			back := ended
+			back.IsTerminated = false
+			fc := &fakeCommander{restoreErr: tc.restoreErr, restoreResult: sessionmanager.RestoreResult{Session: back}}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: tc.saved, Mode: cfg.RequestedMode}
+			}
+			svc := &Service{manager: fc, store: st}
+
+			got, err := svc.SpawnOrchestrator(context.Background(), "mer", tc.clean, tc.mode, "")
+			if err != nil {
+				t.Fatalf("SpawnOrchestrator: %v", err)
+			}
+			if tc.wantRestore {
+				if fc.spawned || got.ID != "mer-1" {
+					t.Fatalf("got %s, spawned %v; want mer-1 restored and nothing spawned", got.ID, fc.spawned)
+				}
+				return
+			}
+			if !fc.spawned {
+				t.Fatalf("got %s with nothing spawned; want a new orchestrator", got.ID)
+			}
+			if tc.restoreErr == nil && len(fc.restoredIDs) != 0 {
+				t.Fatalf("restored %v; want no restore attempt", fc.restoredIDs)
+			}
+		})
 	}
 }
 
@@ -4102,6 +4164,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"chat driver unavailable", fmt.Errorf("spawn: %w", ports.ErrChatDriverUnavailable), apierr.KindConflict, "CHAT_DRIVER_UNAVAILABLE"},
 		{"chat driver incompatible", fmt.Errorf("spawn: %w", ports.ErrChatDriverIncompatible), apierr.KindConflict, "CHAT_DRIVER_INCOMPATIBLE"},
 		{"chat auth required", fmt.Errorf("spawn: %w", ports.ErrChatAuthRequired), apierr.KindConflict, "CHAT_AUTH_REQUIRED"},
+		{"chat agent too old", fmt.Errorf("spawn: %w: %w", ports.ErrChatDriverIncompatible,
+			&ports.ChatAgentVersionError{Harness: domain.HarnessCopilot, Product: "GitHub Copilot CLI", Installed: "1.0.80", Minimum: "1.0.93"}),
+			apierr.KindConflict, "CHAT_AGENT_UPDATE_REQUIRED"},
 		{"agent auth required", fmt.Errorf("spawn: %w", ports.ErrAgentAuthRequired), apierr.KindConflict, "AGENT_AUTH_REQUIRED"},
 		{"chat resume refused its login", &sessionmanager.RelaunchError{Step: "chat start", Err: fmt.Errorf(
 			"resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)},
@@ -4124,6 +4189,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 			}
 			if strings.Contains(e.Message, "secret output") {
 				t.Fatalf("mapped message leaked script output: %q", e.Message)
+			}
+			if tc.wantCode == ChatAgentUpdateRequiredCode && (e.Details["agent"] != "copilot" || e.Details["minimumVersion"] != "1.0.93" || e.Details["installedVersion"] != "1.0.80") {
+				t.Fatalf("details = %v, want the agent and its versions", e.Details)
 			}
 		})
 	}
@@ -4152,6 +4220,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 	if e.Details["path"] != "/work/ws" || e.Details["suggestedFix"] == "" {
 		t.Fatalf("details = %v, want path and suggestedFix", e.Details)
+	}
+}
+
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
 	}
 }
 
