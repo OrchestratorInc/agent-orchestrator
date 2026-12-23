@@ -2026,6 +2026,7 @@ function substitutionEnd(text: string, start: number) {
 		if (part[1] === "(") depth += 1;
 		else if (part[1] === ")" && --depth === 0) return SUBSTITUTION_PART.lastIndex;
 	}
+	return undefined;
 }
 
 function readHeredoc(text: string, start: number) {
@@ -2073,7 +2074,7 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 	let heredocs: Heredoc[] = [];
 	let nextHeredoc = 0;
 	for (const part of command.trim().split("\n")) {
-		const heredoc = heredocs[nextHeredoc];
+		const heredoc = quote ? undefined : heredocs[nextHeredoc];
 		if (heredoc) {
 			body += part;
 			if (!heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(body)) {
@@ -2091,8 +2092,8 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 			continue;
 		}
 		continuation = "";
+		heredocs = quote ? heredocs.concat(scanned.heredocs) : scanned.heredocs;
 		quote = scanned.quote;
-		heredocs = scanned.heredocs;
 		nextHeredoc = 0;
 		const text = scanned.text.trimEnd();
 		if (quote) line += `${scanned.text}${keepQuotedNewlines ? "\n" : " "}`;
