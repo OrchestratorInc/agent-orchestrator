@@ -2727,6 +2727,7 @@
 	"settings.harness.loginUnconfirmedHint": "The CLI couldn't confirm this login with its provider. If updates or sessions fail with an authentication error, log out and log in again.",
 	"settings.harness.perplexityNotConnected": "Not connected",
 	"settings.harness.perplexityNotConnectedHint": "You're signed in, but this computer isn't connected to Perplexity. Run perplexity connect in a terminal, then select Check again in the Health tab.",
+	"settings.harness.perplexityNotConnectedHintRemote": "You're signed in, but {{host}} isn't connected to Perplexity. Run perplexity connect in a terminal on {{host}}, then select Check again in the Health tab.",
 	"settings.harness.signedInAs": "Signed in as {{account}}",
 	"settings.harness.usingApiKey": "Using an API key",
 	"settings.harness.signedInWithAccount": "Signed in with an account",

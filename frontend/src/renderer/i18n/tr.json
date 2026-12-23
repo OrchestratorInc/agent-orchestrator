@@ -2641,6 +2641,7 @@
 	"settings.harness.loginUnconfirmedHint": "CLI, bu oturum açma işlemini sağlayıcısıyla doğrulayamadı. Güncellemeler veya oturumlar kimlik doğrulama hatası verirse oturumu kapatıp yeniden açın.",
 	"settings.harness.perplexityNotConnected": "Bağlı değil",
 	"settings.harness.perplexityNotConnectedHint": "Oturum açtınız, ancak bu bilgisayar Perplexity'ye bağlı değil. Bir terminalde perplexity connect komutunu çalıştırın, ardından Sağlık sekmesinde “Yeniden denetle”yi seçin.",
+	"settings.harness.perplexityNotConnectedHintRemote": "Oturum açtınız, ancak {{host}} Perplexity'ye bağlı değil. {{host}} üzerindeki bir terminalde perplexity connect komutunu çalıştırın, ardından Sağlık sekmesinde “Yeniden denetle”yi seçin.",
 	"settings.harness.signedInAs": "{{account}} olarak oturum açıldı",
 	"settings.harness.usingApiKey": "API anahtarı kullanılıyor",
 	"settings.harness.signedInWithAccount": "Bir hesapla oturum açıldı",

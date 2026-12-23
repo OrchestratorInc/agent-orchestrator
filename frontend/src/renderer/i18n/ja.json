@@ -3872,6 +3872,7 @@
 	"settings.harness.loginUnconfirmedHint": "CLI はこのログインをプロバイダーで確認できませんでした。更新やセッションが認証エラーで失敗する場合は、ログアウトしてから再度ログインしてください。",
 	"settings.harness.perplexityNotConnected": "未接続",
 	"settings.harness.perplexityNotConnectedHint": "ログイン済みですが、このコンピューターは Perplexity に接続されていません。ターミナルで perplexity connect を実行してから、「ヘルス」タブで「再確認」を選択してください。",
+	"settings.harness.perplexityNotConnectedHintRemote": "ログイン済みですが、{{host}} は Perplexity に接続されていません。{{host}} のターミナルで perplexity connect を実行してから、「ヘルス」タブで「再確認」を選択してください。",
 	"settings.harness.signedInAs": "{{account}} としてサインイン中",
 	"settings.harness.usingApiKey": "API キーを使用中",
 	"settings.harness.signedInWithAccount": "アカウントでサインイン中",
