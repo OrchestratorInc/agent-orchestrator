@@ -214,7 +214,7 @@ export function BotRepoAdder({
 				<DropdownMenuContent align="start" className={menuClassName}>
 					<DropdownMenuItem onSelect={adding.openFolder}>
 						<FolderOpen aria-hidden="true" />
-						{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
+						<span className="min-w-0 wrap-anywhere">{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}</span>
 					</DropdownMenuItem>
 					<DropdownMenuItem onSelect={adding.openClone}>
 						<GitBranch aria-hidden="true" />

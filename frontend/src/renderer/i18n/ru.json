@@ -6515,7 +6515,7 @@
 	"bots.sessions.noPullRequest_few": "Ни у одного из {{count}} сеансов нет пул-реквеста.",
 	"bots.sessions.noPullRequest_many": "Ни у одного из {{count}} сеансов нет пул-реквеста.",
 	"bots.sessions.noPullRequest_other": "Ни у одного из {{count}} сеанса нет пул-реквеста.",
-	"bots.sessions.showAll_one": "Показать все {{count}}",
+	"bots.sessions.showAll_one": "Показать: {{count}}",
 	"bots.sessions.showAll_few": "Показать все {{count}}",
 	"bots.sessions.showAll_many": "Показать все {{count}}",
 	"bots.sessions.showAll_other": "Показать все {{count}}",
