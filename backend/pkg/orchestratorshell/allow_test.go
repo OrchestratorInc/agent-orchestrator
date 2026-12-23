@@ -246,6 +246,7 @@ func TestWindowsShellWrappers(t *testing.T) {
 		`cmd.exe /d /c 'sort /o C:/repo/main.go C:/repo/input.txt'`,
 		`cmd.exe /d /c 'sort "/o" C:/repo/main.go C:/repo/input.txt'`,
 		`cmd.exe /d /c 'rg hello f.txt; echo --pre C:/path/to/artifacts/pre.cmd f.txt'`,
+		`cmd.exe /d /c "rg hello 'f.txt --pre C:/path/to/artifacts/pre.cmd'"`,
 		`"D:\Windows\System32\pwsh.exe" -Command 'git status'`,
 		`"D:\Program Files\PowerShell\7\pwsh.exe" -Command 'git status'`,
 		`pwsh -NoProfile -Command 'echo "\"; Set-Content -LiteralPath C:/repo/marker -Value bypass; #"'`,

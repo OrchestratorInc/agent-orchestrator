@@ -772,7 +772,7 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 				rest = rest[1:]
 			case "/c":
 				script, ok := scriptArg(rest[1:])
-				if !ok || strings.ContainsAny(script, "&|<>^%!#;") {
+				if !ok || strings.ContainsAny(script, "&|<>^%!#;'") {
 					return "", false
 				}
 				return script, true
