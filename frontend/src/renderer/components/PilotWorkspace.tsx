@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask, type PlanChange } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
@@ -255,16 +255,16 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		return !archived && canArchive(task);
 	};
 
-	async function archive(task: PilotTask) {
+	// Send one change and refresh the tree. The message shows after the queue accepts it.
+	async function apply(change: PlanChange, message: string) {
 		if (pending.current) return;
 		pending.current = true;
 		setBusy(true);
 		setArchiveError("");
 		try {
-			const result = await aoBridge.remotes.changePlan({ kind: task.archived_at ? "restore" : "archive",
-				id: task.id, revision: task.revision, requestId: crypto.randomUUID() }, project);
+			const result = await aoBridge.remotes.changePlan(change, project);
 			if ("error" in result) setArchiveError(result.error);
-			else setSaved(task.id + (task.archived_at ? " restored" : " archived"));
+			else setSaved(message);
 		} catch {
 			setArchiveError("Cannot confirm the change. Refresh the task list.");
 		} finally {
@@ -272,6 +272,10 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 			setBusy(false);
 			pending.current = false;
 		}
+	}
+	function archive(task: PilotTask) {
+		return apply({ kind: task.archived_at ? "restore" : "archive", id: task.id, revision: task.revision, requestId: crypto.randomUUID() },
+			task.id + (task.archived_at ? " restored" : " archived"));
 	}
 	return <section className="pilot-tree" aria-label="Shared task tree">
 		<header><h2>Tasks</h2>
@@ -298,7 +302,7 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		{!data && !isError && <p>Loading shared tasks…</p>}
 		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <TreeLinks.Provider value={{ index, focus, goto }}><ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul></TreeLinks.Provider>}
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} tree={data.tasks} apply={apply} archive={archive} archiveAllowed={archiveAllowed} /> : <TreeLinks.Provider value={{ index, focus, goto }}><ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul></TreeLinks.Provider>}
 		{target && data && <PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={task => {
 			setSaved(task.id + " saved");
 			setSearch("");

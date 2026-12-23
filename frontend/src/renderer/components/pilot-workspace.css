@@ -214,3 +214,11 @@
 .pilot-blocks { cursor: default; }
 .pilot-waiting .pilot-title, .pilot-waiting .pilot-row > svg { opacity: .65; }
 .pilot-focus { background: var(--pilot-tint); border-radius: 6px; transition: background .3s; }
+.pilot-node { position: absolute; }
+.pilot-tree .pilot-graph .pilot-node > .pilot-node-main { position: relative; width: 100%; height: 100%; }
+.pilot-node-main > span { padding-right: 24px; }
+.pilot-tree .pilot-graph .pilot-node > .pilot-node-menu {
+	position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; padding: 0; border: 0; box-shadow: none;
+	align-items: center; justify-content: center; background: transparent; color: var(--muted-foreground);
+}
+.pilot-tree .pilot-graph .pilot-node > .pilot-node-menu:hover { background: var(--muted); color: var(--foreground); }
