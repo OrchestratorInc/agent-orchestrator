@@ -4,11 +4,13 @@ import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -500,7 +502,7 @@ function queuedSteerRefusal(error: unknown): Error {
 		case "TURN_NOT_STEERABLE":
 			return new Error(couldNotSteer("the agent's running turn can't take guidance"));
 		case "STEER_CONTENT_UNSUPPORTED":
-			return new Error(couldNotSteer("a steer carries text alone, and this message has files"));
+			return new Error(appI18n.t("chat.steerFilesUnsupported"));
 		case "TURN_NOT_QUEUED":
 			return new Error("This message is no longer queued: the agent started on it, or it ended.");
 		case "STEER_IN_PROGRESS":
@@ -1745,17 +1747,18 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		if (event.type === "chat.activity") {
-			// What a V2 orchestrator told the user, and where the chat changed between V1 and V2: neither needs a turn.
-			const value = (eventPayload(event).activity ?? {}) as { id?: unknown; kind?: unknown; detail?: { event?: unknown; orchestratorMessage?: unknown } };
+			// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+			const value = (eventPayload(event).activity ?? {}) as { id?: unknown; kind?: unknown; summary?: unknown; detail?: { event?: unknown; orchestratorMessage?: unknown; action?: unknown; subagent?: unknown } };
+			const started = value.kind === "ao_action" && value.detail?.action === "session.spawned" && value.detail.subagent === true;
 			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
-			if ((told || switched) && typeof value.id === "string") {
+			if ((told || switched || started) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, ...(turnID ? { turnId: turnID } : {}), sequence: event.sequence, revision: 1,
-					activityKind: "system", status: "completed", summary: told?.text ?? "",
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : { event: switched }, createdAt: event.createdAt,
+					activityKind: started ? "ao_action" : "system", status: "completed", summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : started ? value.detail as ConversationActivity["detail"] : { event: switched }, createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
 				items.push(activity);
@@ -1920,7 +1923,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		}
 		const text = eventText(event);
 		// A message of only files has no text.
-		const attachments = event.type === "chat.user_message" ? eventAttachments(event) : [];
+		const attachments = event.type === "chat.user_message" || event.type === "chat.turn_steered" ? eventAttachments(event) : [];
 		if (!text && attachments.length === 0) continue;
 		if (event.type === "chat.user_message") {
 			const payload = eventPayload(event);
@@ -1959,7 +1962,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			if (!automation && turnID) humanMessages.set(turnID, message);
 			continue;
 		}
-		if (!text) continue;
+		if (!text && attachments.length === 0) continue;
 		// A queued message being steered stays in the queue, marked steering
 		// (cloudSteeringQueuedTurns); its failure is the row's reason.
 		if (event.type === "chat.turn_steer_requested" || event.type === "chat.turn_steer_failed") continue;
@@ -1967,12 +1970,14 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const payload = eventPayload(event);
 			const clientMessageID = payload.clientMessageId;
 			const steerMentions = mentionsOf(payload);
+			// A steer of only files names them in its text, for a client that shows text alone.
+			const steerText = attachments.length > 0 && payload.displayText === "" ? "" : text ?? "";
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId: turnID, sequence: event.sequence,
-				revision: 1, activityKind: "system", status: "completed", summary: `Steered: ${text}`,
+				revision: 1, activityKind: "system", status: "completed", summary: `Steered: ${text ?? ""}`,
 				detail: {
-					event: "steer", text, ...steerOrigin(payload), clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
+					event: "steer", text: steerText, ...(attachments.length > 0 ? { cloudAttachments: attachments } : {}), ...steerOrigin(payload), clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions, ...(steerAside ? { asideId: steerAside } : {}),
@@ -1981,7 +1986,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			});
 			continue;
 		}
-		if (event.type !== "chat.assistant_delta") continue;
+		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Cloud workers persisted this Codex CLI status as assistant text.
 		if (session.provider === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 		const itemID = eventPayload(event).itemId;
@@ -3604,6 +3609,8 @@ export function CloudSessionChatSurface({
 			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
 		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
 	);
+	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready), readOnly, toSnapshot);
+	useCloudSubagentStarts(session, snapshot.items);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
 	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
@@ -3918,6 +3925,7 @@ export function CloudSessionChatSurface({
 		{accountSwitch.dialog}
 		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
+		<SubagentSourceContext.Provider value={subagentSource}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -4113,7 +4121,15 @@ export function CloudSessionChatSurface({
 				});
 			} : undefined}
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
-				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
+				const files = splitCloudAttachmentReferences(text);
+				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
+					// Sent as a message, which carries its files, then steered in from the queue: a steer
+					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					return send.mutateAsync({
+						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId, mentions,
+					}).then((sent) => ({ status: "accepted" as const, queuedTurnId: eventTurnID(sent.event) }));
+				}
+				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });
 			} : undefined}
 			steerPending={steer.isPending}
@@ -4281,6 +4297,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>

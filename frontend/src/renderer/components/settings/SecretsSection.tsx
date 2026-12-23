@@ -1,9 +1,11 @@
 import { Pencil, Plus, Trash2 } from "@/components/app-icons";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { CloudCpSecret, CloudCpSecretInjection, CloudCpSecretMode, CloudCpSecretScope, CloudCpUpdateSecretRequest } from "../../lib/cloud-cp";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { describeCloudError } from "../../lib/cloud-error-copy";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -22,7 +24,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Textarea } from "../ui/textarea";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -56,30 +57,37 @@ const METHODS: readonly SecretMethod[] = ["GET", "HEAD", "POST", "PUT", "PATCH",
 const isMethod = (method: string): method is SecretMethod => (METHODS as readonly string[]).includes(method);
 const methodsOf = (text: string) => listOf(text).map((method) => method.toUpperCase());
 
-/** Whether host is one of hosts: exactly, or a subdomain of a *.domain entry (never the domain itself). */
-function hostAllowed(hosts: string[], host: string) {
-	return hosts.some((allowed) => allowed.startsWith("*.")
-		? host.endsWith(allowed.slice(1)) && host.length > allowed.length - 1
-		: host === allowed);
-}
+const hostSet = (hosts: string[]) => [...new Set(hosts.map((host) => host.toLowerCase()))].sort().join(" ");
 
 /**
- * Whether saving draft lets the stored value go somewhere it could not
- * before: into the machine, to a host the secret did not match, or into a
- * different header, query parameter or kind of injection. The control plane
- * refuses such a change without the value (SECRET_VALUE_REQUIRED).
+ * Whether saving draft changes where the stored value goes: its mode, its
+ * hosts or its injection, in either direction. The control plane refuses such
+ * a change without the value (SECRET_VALUE_REQUIRED).
  */
-export function draftWidensSecret(secret: CloudCpSecret, draft: Draft) {
-	if (draft.mode === "machine") return secret.mode !== "machine";
-	if (secret.mode !== "proxy") return false;
-	const hosts = listOf(draft.hosts).map((host) => host.toLowerCase());
-	if (hosts.some((host) => !hostAllowed(secret.hosts, host))) return true;
+export function draftMovesSecret(secret: CloudCpSecret, draft: Draft) {
+	if (draft.mode !== secret.mode) return true;
+	if (draft.mode !== "proxy") return false;
+	if (hostSet(listOf(draft.hosts)) !== hostSet(secret.hosts)) return true;
 	const before = secret.injection;
-	if (!before) return true;
-	if (before.kind !== draft.injection) return true;
-	if (draft.injection === "header") return (before.header ?? "").toLowerCase() !== draft.header.trim().toLowerCase();
-	if (draft.injection === "query") return (before.param ?? "") !== draft.param.trim();
-	return false;
+	const after = secretInput(draft).injection;
+	if (!before || !after) return before !== after;
+	return before.kind !== after.kind || (before.header ?? "").toLowerCase() !== (after.header ?? "").toLowerCase()
+		|| (before.template ?? "") !== (after.template ?? "") || (before.param ?? "") !== (after.param ?? "")
+		|| (before.username ?? "") !== (after.username ?? "");
+}
+
+const lineCount = (value: string) => value.split(/\r\n|\r|\n/).length;
+const headerUnsafe = (value: string) => [...value].some((character) => {
+	const code = character.charCodeAt(0);
+	return (code < 0x20 && code !== 0x09) || code === 0x7f;
+});
+
+/** What to say when a change or removal fails: the secret moved on, it is gone, or Cloud could not be reached. */
+function secretErrorMessage(caught: unknown, t: TFunction, fallback: string) {
+	if (caught instanceof CloudCpError && caught.status === 412) return t("settings.secrets.stale");
+	if (caught instanceof CloudCpError && caught.status === 404) return t("settings.secrets.gone");
+	if (!(caught instanceof CloudCpError)) return t("cloudError.unreachable");
+	return describeCloudError(caught, t, fallback).summary;
 }
 
 const rateLimitOf = (text: string) => /^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
@@ -115,7 +123,7 @@ export function secretInput(draft: Draft) {
 		methods: proxy ? methodsOf(draft.methods).filter(isMethod) : [],
 		...(injection ? { injection } : {}),
 		file: !proxy && draft.file,
-		rateLimitPerMinute: Number.isFinite(rateLimitOf(draft.rateLimit)) ? rateLimitOf(draft.rateLimit) : 60,
+		...(proxy && Number.isFinite(rateLimitOf(draft.rateLimit)) ? { rateLimitPerMinute: rateLimitOf(draft.rateLimit) } : {}),
 	};
 }
 
@@ -164,9 +172,13 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 			setRemoving((current) => current === removing ? null : current);
 			await refreshFor(removing.orgId, removing.scope);
 		} catch (caught) {
+			if (caught instanceof CloudCpError && caught.status === 404) {
+				setRemoving((current) => current === removing ? null : current);
+				await refreshFor(removing.orgId, removing.scope);
+				return;
+			}
 			if (caught instanceof CloudCpError && caught.status === 412) void refreshFor(removing.orgId, removing.scope);
-			setRemoveError(caught instanceof CloudCpError && caught.status === 412 ? t("settings.secrets.stale")
-				: caught instanceof Error ? caught.message : t("settings.secrets.removeFailed"));
+			setRemoveError(secretErrorMessage(caught, t, t("settings.secrets.removeFailed")));
 		} finally {
 			setRemoveBusy(false);
 		}
@@ -184,7 +196,11 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 				title={t("settings.secrets.title")}
 				sectionId="secrets"
 				titleHidden={titleHidden}
-				description={t(scope === "me" ? "settings.secrets.personalDescription" : "settings.secrets.projectDescription")}
+				toolbar={(
+					<p className="px-(--settings-row-inset) pb-3 text-pretty text-control leading-4 text-settings-muted">
+						{t(scope === "me" ? "settings.secrets.personalDescription" : "settings.secrets.projectDescription")}
+					</p>
+				)}
 				grouped
 				action={editable ? (
 					<Button onClick={() => setEditing(pending)} size="sm" type="button" variant="quiet">
@@ -197,7 +213,7 @@ export function SecretsSection({ orgId, scope, titleHidden }: { orgId: string; s
 					<div className="settings-row-bar text-sm text-muted-foreground">{t("settings.cloudProject.signIn")}</div>
 				) : secrets.isError ? (
 					<div className="settings-row-bar text-xs text-destructive" role="alert">
-						{secrets.error instanceof Error ? secrets.error.message : t("settings.secrets.loadFailed")}
+						{secrets.error instanceof CloudCpError ? describeCloudError(secrets.error, t, t("settings.secrets.loadFailed")).summary : t("cloudError.unreachable")}
 					</div>
 				) : secrets.isPending ? (
 					<div className="settings-row-bar text-sm text-muted-foreground">{t("common.loading")}</div>
@@ -258,6 +274,7 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 	const { t } = useTranslation();
 	const { client } = useCloudCp();
 	const formId = useId();
+	const fileRef = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState(() => draftFromSecret(secret));
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -269,13 +286,14 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 	const problem = (() => {
 		if (creating && !SECRET_NAME.test(draft.name)) return t("settings.secrets.nameInvalid");
 		if (creating && draft.value === "") return t("settings.secrets.valueRequired");
+		if (draft.mode === "proxy" && draft.injection === "header" && headerUnsafe(draft.value)) return t("settings.secrets.valueOneLine");
 		if (draft.mode === "proxy" && listOf(draft.hosts).length === 0) return t("settings.secrets.hostsRequired");
 		if (draft.mode === "proxy" && draft.injection === "header" && (draft.header.trim() === "" || draft.template.split("{value}").length !== 2)) return t("settings.secrets.templateInvalid");
 		if (draft.mode === "proxy" && draft.injection === "query" && draft.param.trim() === "") return t("settings.secrets.paramRequired");
 		if (draft.mode === "proxy" && !methodsOf(draft.methods).every(isMethod)) return t("settings.secrets.methodsInvalid", { methods: METHODS.join(", ") });
 		const rateLimit = rateLimitOf(draft.rateLimit);
 		if (draft.mode === "proxy" && !(rateLimit >= 1 && rateLimit <= MAX_RATE_LIMIT)) return t("settings.secrets.rateLimitInvalid", { max: MAX_RATE_LIMIT });
-		if (!creating && draft.value === "" && draftWidensSecret(secret, draft)) return t("settings.secrets.valueRequiredToWiden");
+		if (!creating && draft.value === "" && draftMovesSecret(secret, draft)) return t("settings.secrets.valueRequiredToWiden");
 		return "";
 	})();
 
@@ -293,9 +311,8 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 			onSaved();
 			onClose();
 		} catch (caught) {
-			if (caught instanceof CloudCpError && caught.status === 412) onSaved();
-			setError(caught instanceof CloudCpError && caught.status === 412 ? t("settings.secrets.stale")
-				: caught instanceof Error ? caught.message : t("settings.secrets.saveFailed"));
+			if (caught instanceof CloudCpError && (caught.status === 412 || caught.status === 404)) onSaved();
+			setError(secretErrorMessage(caught, t, t("settings.secrets.saveFailed")));
 		} finally {
 			setBusy(false);
 		}
@@ -322,12 +339,47 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 						</Field>
 					) : null}
 					<Field label={creating ? t("settings.secrets.value") : t("settings.secrets.newValue")} hint={creating ? undefined : t("settings.secrets.keepValue")}>
-						{(id) => draft.mode === "machine" ? (
-							<Textarea id={id} autoComplete="off" className="font-mono [-webkit-text-security:disc]" rows={3} spellCheck={false} value={draft.value} onChange={(event) => set("value", event.target.value)} />
+						{(id) => lineCount(draft.value) > 1 ? (
+							<div className="flex min-h-control-sm items-center justify-between gap-2" id={id}>
+								<span className="text-sm text-muted-foreground" role="status">{t("settings.secrets.multilineValue", { lines: lineCount(draft.value) })}</span>
+								<Button onClick={() => set("value", "")} size="sm" type="button" variant="quiet">{t("settings.secrets.clearValue")}</Button>
+							</div>
 						) : (
-							<Input id={id} autoComplete="new-password" className="font-mono" spellCheck={false} type="password" value={draft.value} onChange={(event) => set("value", event.target.value)} />
+							<Input
+								id={id}
+								autoComplete="new-password"
+								className="font-mono"
+								spellCheck={false}
+								type="password"
+								value={draft.value}
+								onChange={(event) => set("value", event.target.value)}
+								onPaste={(event) => {
+									const pasted = event.clipboardData.getData("text");
+									if (lineCount(pasted.replace(/[\r\n]+$/, "")) < 2) return;
+									event.preventDefault();
+									set("value", pasted);
+								}}
+							/>
 						)}
 					</Field>
+					{draft.mode === "machine" ? (
+						<div>
+							<Button onClick={() => fileRef.current?.click()} size="sm" type="button" variant="quiet">{t("settings.secrets.loadFromFile")}</Button>
+							<input
+								aria-hidden="true"
+								className="hidden"
+								data-testid="secret-value-file"
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file) void file.text().then((text) => set("value", text));
+								}}
+								ref={fileRef}
+								tabIndex={-1}
+								type="file"
+							/>
+						</div>
+					) : null}
 					<Field label={t("settings.secrets.mode")} hint={t(draft.mode === "machine" ? "settings.secrets.modeMachineHint" : "settings.secrets.modeProxyHint")}>
 						{() => (
 							<SettingsOptionMenu

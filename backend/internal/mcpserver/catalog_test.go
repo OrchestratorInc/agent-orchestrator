@@ -325,6 +325,8 @@ func TestActToolNeedsFullAccess(t *testing.T) {
 		// Codex runs its default with no approvals or sandbox and shows it as Full access.
 		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
 		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
+		{"Agy auto-approve is full access", `{"harness":"agy","settings":{"approvalMode":"auto"}}`, true},
+		{"Agy default mode is refused", `{"harness":"agy","settings":{"approvalMode":"default"}}`, false},
 		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, false},
 		{"unset mode is refused", `{"settings":{}}`, false},
 		{"full access runs", bypassConversation, true},

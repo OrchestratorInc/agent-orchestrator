@@ -8,7 +8,7 @@ import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
-import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
+import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
@@ -164,6 +164,10 @@ function knownProjects(queryClient: QueryClient, remoteHostId: string | undefine
 	};
 }
 
+function activeSettingsBody(): HTMLElement | null {
+	return [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null;
+}
+
 /**
  * Opens an in-app place link (app-links.ts) in this window: Settings and
  * project settings as their dialog, the rest as routes, then its section
@@ -190,28 +194,40 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 		if ("notice" in plan && plan.notice) notify(plan.notice);
 		const anchor = "anchor" in plan ? plan.anchor : undefined;
 		// Scroll to the section once its page is on screen, and only while it stays there
-		// and no newer link has replaced it. `destination` is a route's path; Settings has none.
-		const reveal = (destination?: string) => {
+		// and no newer link has replaced it. `destination` is a route's path; Settings tracks its section.
+		const reveal = (destination: string | { section: string }) => {
 			if (!anchor) return;
-			const stillThere = () => request === latest.current && (destination === undefined ? useUiStore.getState().settingsModal !== null : router.state.location.pathname === destination);
+			const initialSettingsNav = typeof destination === "string" ? 0 : currentSettingsNavigation();
+			const openedModal = typeof destination === "string" ? null : useUiStore.getState().settingsModal;
+			const stillThere = () => {
+				if (request !== latest.current) return false;
+				if (typeof destination === "string") return router.state.location.pathname === destination;
+				return currentSettingsNavigation() === initialSettingsNav && useUiStore.getState().settingsModal === openedModal && openedModal !== null;
+			};
 			if (!stillThere()) return;
+			const sectionMatches = () => {
+				if (typeof destination === "string") return true;
+				const section = activeSettingsBody()?.dataset.settingsSection;
+				return !section || section === destination.section;
+			};
 			// Settings (a dialog, or a page in the new interface) draws its open page in
 			// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
-			const root = () => !stillThere()
-				? null
-				: destination === undefined
-					? [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null
-					: document.querySelector("main");
-			void revealAnchor(anchor, root, localizedAnchorLabels(anchor)).then((found) => {
-				if (!found && stillThere()) notify(missingAnchorNotice(anchor));
+			const root = () => {
+				if (!stillThere()) return null;
+				if (typeof destination === "string") return document.querySelector("main");
+				const body = activeSettingsBody();
+				return body && (!body.dataset.settingsSection || body.dataset.settingsSection === destination.section) ? body : null;
+			};
+			void revealAnchor(anchor, root, localizedAnchorLabels(anchor), stillThere).then((found) => {
+				if (!found && stillThere() && sectionMatches()) notify(missingAnchorNotice(anchor));
 			});
 		};
 		if (plan.open === "settings") {
 			openGlobalSettings(plan.section);
-			reveal();
+			reveal({ section: plan.section ?? "general" });
 		} else if (plan.open === "projectSettings") {
 			openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
-			reveal();
+			reveal({ section: plan.section ?? "general" });
 		} else {
 			const to = plan.open === "project" ? projectNavigateTarget(plan.projectId, remoteHostId) : { to: plan.open };
 			// A page can hold the navigation for a confirmation (an attachment still

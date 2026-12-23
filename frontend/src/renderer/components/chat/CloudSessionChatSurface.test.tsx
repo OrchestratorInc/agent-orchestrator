@@ -17,12 +17,14 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { orchestratorTellText } from "../../types/conversation";
 import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
 import { recordCloudTerminalSelection, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
+import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -1027,6 +1029,16 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("keeps a subagent's start, in the agent's turn or a person's between turns, and no other action a worker names", () => {
+		const start = (id: string, action: string, turnId?: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence: Number(id), type: "chat.activity", createdAt: session.updatedAt,
+			payload: { ...(turnId ? { turnId } : {}), activity: { id, kind: "ao_action", status: "completed", summary: "Spawned an agent",
+				detail: { action, subagent: true, targetSessionId: `sub-${id}`, displayName: "Audit", harness: "codex" } } },
+		});
+		const items = toSnapshot(session, [start("1", "session.spawned", "t-1"), start("2", "session.spawned"), start("3", "session.terminated", "t-1")]).items;
+		expect(items.map((item) => [item.turnId, isSubagentSpawn(item) && launchedSession(item)])).toEqual([["t-1", "sub-1"], [undefined, "sub-2"]]);
+	});
+
 	describe("retry, edit and branches, and compaction", () => {
 		const at = session.updatedAt;
 		const turn = (sequence: number, turnId: string, end: "chat.turn_completed" | "chat.turn_aborted", payload: Record<string, unknown> = {}): CloudCpClientEvent[] => [
@@ -1734,6 +1746,42 @@ describe("CloudSessionChatSurface", () => {
 		expect(outcome).toBe("steered");
 	});
 
+	// A steer with files is sent as a message, which carries them, and steered in
+	// from the queue. A control plane that would drop them there keeps the old answer.
+	it("steers files only where the control plane carries them", async () => {
+		const { queued } = steerEvents();
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-files" } } });
+		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
+		const steer = async (features: string[]) => {
+			cloudSetup.features = features;
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSteer).toEqual(expect.any(Function)));
+			let outcome: unknown;
+			await act(async () => { outcome = await cloudMocks.chatProps.mock.lastCall?.[0].onSteer(text, undefined, "client-1"); });
+			view.unmount();
+			return outcome;
+		};
+		expect(await steer(["queued-steer"])).toMatchObject({ status: "not-accepted" });
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		expect(await steer(["queued-steer", "queued-steer-attachments"])).toEqual({ status: "accepted", queuedTurnId: "turn-files" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+			expect.objectContaining({ text: "look", attachmentIds: ["file-1"] }), { idempotencyKey: "client-1" });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+	});
+
+	it("shows the files a steer brought, and none of the text that names files sent alone", () => {
+		const { queued, steered } = steerEvents();
+		const attachments = [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3, sha256: "ab" }];
+		const events = [...queued, ...steered].map((event) => event.type === "chat.turn_steered"
+			? { ...event, payload: { ...event.payload, text: "shot.png", displayText: "", attachments } } : event);
+		expect(toSnapshot(session, events).items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []))
+			.toEqual([expect.objectContaining({ text: "", cloudAttachments: [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3 }] })]);
+	});
+
 	// A steer the agent never answered (the worker went silent before the
 	// control plane recorded the expiry) is not read as steering forever: past
 	// the time it could be answered in, the message is back in the queue with
@@ -1802,6 +1850,8 @@ describe("CloudSessionChatSurface", () => {
 		};
 		expect(await outcome(new TypeError("Failed to fetch")))
 			.toBe("Couldn't steer: Orchestrator Cloud could not be reached. It's back in the queue; select Steer to try again.");
+		expect(await outcome(new CloudCpError("Its files can't go in.", { status: 409, code: "STEER_CONTENT_UNSUPPORTED" })))
+			.toBe("Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued and runs next with its files.");
 		expect(await outcome(new CloudCpError("The agent is not running a turn it can take guidance in.", { status: 409, code: "TURN_NOT_STEERABLE" })))
 			.toBe("Couldn't steer: the agent's running turn can't take guidance. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The request could not be completed.", { status: 500, code: "internal_error" })))
@@ -2875,6 +2925,16 @@ describe("CloudSessionChatSurface", () => {
 		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
+	it("gives the chat both halves of a tell that was cut inside a link, to put back together", () => {
+		const cut = { kind: "tell", text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png)." };
+		const [item] = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "11111111-1111-4111-8111-111111111111", attempt: 1, activity: { id: "orchestrator-message:1", kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator_message", orchestratorMessage: cut } } },
+		}]).items;
+		const told = (item as { detail: { orchestratorMessage: { text: string; detail?: string } } }).detail.orchestratorMessage;
+		expect(orchestratorTellText(told.text, told.detail)).toBe("Nothing merged: [before and after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).");
 	});
 
 	it("shows a V2 orchestrator's summary, which belongs to no turn", () => {
