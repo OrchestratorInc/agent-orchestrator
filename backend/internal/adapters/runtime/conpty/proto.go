@@ -9,6 +9,7 @@ import (
 
 	"encoding/binary"
 	"math"
+	"slices"
 )
 
 const (
@@ -89,11 +90,9 @@ func EncodeMessage(msgType byte, payload []byte) ([]byte, error) {
 		return nil, errors.Errorf("conpty: payload too large (%d bytes, max %d)", n, math.MaxUint32)
 	}
 	payloadLen := uint32(n) // safe: n <= math.MaxUint32 checked above
-	frame := make([]byte, 5+n)
-	frame[0] = msgType
-	binary.BigEndian.PutUint32(frame[1:5], payloadLen)
-	copy(frame[5:], payload)
-	return frame, nil
+	header := [5]byte{msgType}
+	binary.BigEndian.PutUint32(header[1:], payloadLen)
+	return slices.Concat(header[:], payload), nil
 }
 
 // MessageParser is a streaming parser for the binary framing protocol.
