@@ -44,10 +44,6 @@ export const font = {
 	mono: "GeistMono_400Regular",
 } as const;
 
-export function fontForWeight(weight: TypeToken["fontWeight"]): string {
-	return weight === "600" ? font.semibold : weight === "500" ? font.medium : font.regular;
-}
-
 /** The tracking scale, in em. */
 export const tracking = { tightXl: -0.02, tightLg: -0.01, tight: 0 } as const;
 

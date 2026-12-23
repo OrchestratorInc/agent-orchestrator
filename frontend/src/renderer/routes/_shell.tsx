@@ -14,8 +14,7 @@ import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
-import { isRemoveTarget, useRemoveProject } from "../hooks/useRemoveProject";
-import { clearOptimisticProjectRemoval } from "../hooks/optimistic-project-removals";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
 import { CenterPanelShell } from "../components/CenterPanelShell";
 import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
@@ -55,7 +54,7 @@ import { Sidebar } from "../components/Sidebar";
 import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -427,14 +426,9 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
-	const onBrandHome = orchestratorV2 ? () => {
-		const goHome = () => void navigate({ to: "/" });
-		if (settingsPage) settingsPage.closeForHome(goHome);
-		else goHome();
-	} : undefined;
-	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
+	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
@@ -831,9 +825,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeCollapsed = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
+			includeCollapsed,
 			workspaces: workspacesRef.current,
 			remoteWorkspaces: remoteWorkspacesRef.current,
 			projectOrder,
@@ -853,7 +848,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -982,7 +977,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			// Ids come from the folder name: a folder removed and added again is the same id.
-			clearOptimisticProjectRemoval(workspace.id);
+			resetRemovalForAddedProject(workspace.id);
 			useSidebarOrderStore.getState().moveProjectToTop(workspace.id);
 			updateWorkspaces((current) => [workspace, ...current.filter((item) => item.id !== workspace.id)]);
 			setOrchestratorStartupError(workspace.id, null);
@@ -1183,7 +1178,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 		}
 		if (!projectId) throw Object.assign(apiErrorException(error, "Could not add project on this host."), { code: apiErrorCode(error) });
-		clearOptimisticProjectRemoval(projectId, hostId);
+		resetRemovalForAddedProject(projectId, hostId);
 		const showProject = (sessionId?: string) => {
 			void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
 			void navigate(sessionId ? sessionNavigateTarget(projectId, sessionId, hostId) : projectNavigateTarget(projectId, hostId));
@@ -1468,7 +1463,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
 		if (index === undefined) return;
-		if (orchestratorV2) {
+		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
@@ -1927,7 +1922,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
-					orchestratorV2={orchestratorV2}
+					orchestratorV2={sidebarV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
@@ -1957,7 +1952,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} onHome={onBrandHome} />
+				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -2018,7 +2013,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
-							onHome={onBrandHome}
+							sidebarV2={sidebarV2}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
 							isFullScreen={isFullScreen}

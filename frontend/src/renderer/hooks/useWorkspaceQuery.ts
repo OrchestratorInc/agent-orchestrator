@@ -178,6 +178,7 @@ export function toWorkspaceSession(
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.cloudOrigin ? { cloudOrigin: session.cloudOrigin } : {}),
 		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -312,6 +313,7 @@ export function toLocalWorkspaceSession(
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.cloudOrigin ? { cloudOrigin: session.cloudOrigin } : {}),
 		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -740,9 +742,10 @@ export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: s
 // product-ui mappers apply; fields with no cloud analogue take safe defaults.
 export function toCloudWorkspaceSession(
 	session: CloudCpSession,
-	project: Pick<CloudCpProject, "id" | "displayName">,
+	project: Pick<CloudCpProject, "id" | "displayName" | "orchestratorMode">,
 	orgId: string,
 ): WorkspaceSession {
+	const kind = session.kind === "orchestrator" ? "orchestrator" : "worker";
 	return {
 		id: session.id,
 		url: cloudSessionWebLink(session.projectId, session.id, orgId),
@@ -767,7 +770,7 @@ export function toCloudWorkspaceSession(
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
-		kind: session.kind === "orchestrator" ? "orchestrator" : "worker",
+		kind,
 		mode: session.interfaceMode ?? "tui",
 		branch: session.branch || undefined,
 		status: toSessionStatus(session.status, session.isTerminated),
@@ -801,6 +804,7 @@ export function toCloudWorkspaceSession(
 		// CP (ticket + sandbox WebSocket) instead of the local daemon mux.
 		cloud: {
 			orgId,
+			...(project.orchestratorMode === "v2" && kind === "orchestrator" ? { orchestratorV2: true as const } : {}),
 			permissionMode: session.mode === "read-only" || session.mode === "standard" || session.mode === "trusted" ? session.mode : undefined,
 			sandboxProvider: session.sandboxProvider,
 			desiredState: session.desiredState,
@@ -866,12 +870,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		path: "",
 		sessions: sessions
 			.filter((session) => session.projectId === project.id)
-			.map((session) => {
-				const row = toCloudWorkspaceSession(session, project, orgId);
-				return project.orchestratorMode === "v2" && row.cloud && row.kind === "orchestrator"
-					? { ...row, cloud: { ...row.cloud, orchestratorV2: true as const } }
-					: row;
-			}),
+			.map((session) => toCloudWorkspaceSession(session, project, orgId)),
 	};
 }
 

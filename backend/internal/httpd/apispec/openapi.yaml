@@ -1602,6 +1602,69 @@ paths:
         use
       tags:
       - agents
+  /api/v1/agents/{agent}/models/efforts:
+    get:
+      operationId: getAgentModelEfforts
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Model ID from the agent's catalog whose advertised reasoning
+          levels to probe.
+        in: query
+        name: model
+        required: true
+        schema:
+          description: Model ID from the agent's catalog whose advertised reasoning
+            levels to probe.
+          type: string
+      - description: 'Ignored: effort probes are device-local and never depend on
+          a project or cloud credential scope.'
+        in: query
+        name: projectId
+        schema:
+          description: 'Ignored: effort probes are device-local and never depend on
+            a project or cloud credential scope.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentModelEffortsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Probe the reasoning levels one advertised model offers, without rediscovering
+        the model list
+      tags:
+      - agents
   /api/v1/agents/{agent}/models/refresh:
     post:
       operationId: refreshAgentModels
@@ -4134,6 +4197,49 @@ paths:
       summary: Check whether the desktop browser runtime is connected for a session
       tags:
       - browser
+  /api/v1/cloud-spawns:
+    post:
+      operationId: cloudSpawnSession
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSpawnRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpawnSessionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Start a session a Cloud session asked for
+      tags:
+      - sessions
   /api/v1/computer-use/agent-tools:
     get:
       operationId: listComputerUseAgentTools
@@ -24786,6 +24892,17 @@ components:
       - authorizationUrl
       - needsAddress
       type: object
+    AgentModelEffortsResponse:
+      properties:
+        defaultEffort:
+          type: string
+        efforts:
+          items:
+            type: string
+          type: array
+      required:
+      - efforts
+      type: object
     AgentModelInfo:
       properties:
         contextWindow:
@@ -26679,6 +26796,65 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudSpawnOrigin:
+      properties:
+        name:
+          maxLength: 200
+          type: string
+        projectName:
+          maxLength: 200
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - sessionId
+      - name
+      - projectName
+      type: object
+    CloudSpawnRequest:
+      properties:
+        branch:
+          type: string
+        clientRequestId:
+          maxLength: 128
+          type: string
+        displayName:
+          maxLength: 100
+          type: string
+        effort:
+          maxLength: 32
+          type: string
+        harness:
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        model:
+          maxLength: 256
+          type: string
+        origin:
+          $ref: '#/components/schemas/CloudSpawnOrigin'
+        projectId:
+          type: string
+        prompt:
+          maxLength: 102400
+          type: string
+        walled:
+          type: boolean
+      required:
+      - projectId
+      - walled
+      - origin
       type: object
     CloudSuggestionConfig:
       properties:
@@ -29124,6 +29300,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string
@@ -31121,6 +31299,10 @@ components:
       properties:
         available:
           type: boolean
+        canCreate:
+          description: Set when opening with own can make a new simulator or emulator
+            of this platform.
+          type: boolean
         phones:
           description: 'Set when only connected phones can be used: adb is installed
             but the emulator tools are not.'
@@ -31182,6 +31364,10 @@ components:
         id:
           description: Simulator UDID, emulator serial (AVD name while stopped) or
             phone serial.
+          type: string
+        madeFor:
+          description: 'In the device list: the session Orchestrator made this simulator
+            or emulator for. Opening with own answers that session with it.'
           type: string
         name:
           type: string
@@ -31327,6 +31513,22 @@ components:
       required:
       - state
       - lastActivityAt
+      type: object
+    DomainCloudOrigin:
+      properties:
+        name:
+          type: string
+        projectName:
+          type: string
+        sessionId:
+          type: string
+        walled:
+          type: boolean
+      required:
+      - sessionId
+      - name
+      - projectName
+      - walled
       type: object
     DomainConversationBatchedDelivery:
       properties:
@@ -33647,6 +33849,14 @@ components:
         deviceId:
           description: Simulator UDID, emulator serial, or device name.
           type: string
+        model:
+          description: Like own, for one of this model, such as iPhone 17 Pro or Pixel
+            9.
+          type: string
+        own:
+          description: Open a simulator or emulator made for this session, making
+            it if there is none.
+          type: boolean
         platform:
           enum:
           - ios
@@ -34842,14 +35052,17 @@ components:
           description: Human-friendly device label.
           type: string
         hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
+          description: This phone's label for the host; shown in OS push notifications.
           type: string
         installId:
           description: 'Stable per-install device id, keying the registry so a rotated
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        onlyHost:
+          description: This phone is paired with no other host, so its push notifications
+            leave the host's name out.
+          type: boolean
         platform:
           description: Device platform.
           enum:
@@ -36037,6 +36250,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string

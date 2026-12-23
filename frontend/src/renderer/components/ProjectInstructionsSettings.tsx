@@ -110,11 +110,13 @@ export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestr
 }
 
 function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
-	return <div className="space-y-2">
-		<label className="block text-sm font-medium text-settings-label" htmlFor={htmlFor}>{label}</label>
-		{children}
-		{hint ? <div className="text-pretty text-xs leading-4 text-settings-muted">{hint}</div> : null}
-	</div>;
+	return <section className="flex flex-col gap-(--size-settings-section-inner-gap)">
+		<div className="flex flex-col gap-1 px-(--settings-row-inset)">
+			<label className="text-sm font-medium leading-5 text-foreground" htmlFor={htmlFor}>{label}</label>
+			{hint ? <div className="text-pretty text-control leading-4 text-settings-muted">{hint}</div> : null}
+		</div>
+		<div className="settings-grouped-rows"><div className="settings-content-row">{children}</div></div>
+	</section>;
 }
 
 function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, onSaveState, onSaved }: {
@@ -178,7 +180,7 @@ function InstructionsEditor({ initial, persist, refreshError, onRetryRefresh, on
 		mutation.mutate({ values: draft, baseline: saved });
 	};
 
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-(--size-settings-section-gap)" onSubmit={(event) => { event.preventDefault(); submit(); }}>
 		{refreshError ? (
 			<div className="flex items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-xs text-error" role="alert">
 				<span>{refreshError}</span>

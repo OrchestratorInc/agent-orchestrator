@@ -683,7 +683,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				sendMessage({ type: "control", action: "take" });
 			}
 			canvas?.focus();
-			canvas?.requestPointerLock?.();
+			void canvas?.requestPointerLock?.();
 		} else if (canvas && document.pointerLockElement === canvas) {
 			document.exitPointerLock?.();
 		}
@@ -723,7 +723,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		event.preventDefault();
 		canvasRef.current?.focus();
 		if (lockPointer && !isPointerLocked()) {
-			canvasRef.current?.requestPointerLock?.();
+			void canvasRef.current?.requestPointerLock?.();
 		} else {
 			event.currentTarget.setPointerCapture?.(event.pointerId);
 		}

@@ -5786,6 +5786,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSubagents
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         The session's subagents, newest 200, oldest first. A subagent is another
@@ -5794,6 +5795,8 @@ paths:
         chat with the subagent's id: the side-chat routes read its events, send
         it messages, answer its permission requests, stop its turn and end it.
         Every participant who can read the session sees them.
+        With a service key those routes find subagents only, never a person's
+        own side chats.
       responses:
         "200":
           description: The session's subagents.
@@ -5812,6 +5815,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createSubagent
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Starts a subagent on the brief, in the session's sandbox. It reports to
@@ -5844,6 +5848,7 @@ paths:
       - $ref: "#/components/parameters/SubagentId"
     get:
       operationId: getSubagent
+      x-ao-key-level: read
       tags: [Sessions]
       responses:
         "200":
@@ -5865,6 +5870,7 @@ paths:
       - $ref: "#/components/parameters/SubagentId"
     get:
       operationId: findSubagent
+      x-ao-key-level: read
       tags: [Sessions]
       description: A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it.
       responses:
@@ -5971,6 +5977,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: closeSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Closes a side chat: its running message is stopped, its queued ones
@@ -5988,6 +5995,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     get:
       operationId: listSideChatEvents
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         One side chat's events after a sequence, as JSON or, with Accept
@@ -6016,6 +6024,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: sendSideChatMessage
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Queues a message in a side chat. Files are uploaded to the session
@@ -6052,6 +6061,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: interruptSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -6071,6 +6081,7 @@ paths:
           format: uuid
     post:
       operationId: cancelSideChatTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -6090,6 +6101,7 @@ paths:
           format: uuid
     post:
       operationId: decideSideChatApproval
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat.
       requestBody:
@@ -6120,6 +6132,7 @@ paths:
           format: uuid
     post:
       operationId: resolveSideChatInput
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat.
       requestBody:
@@ -11001,9 +11014,13 @@ paths:
       operationId: setRemoteHostCloudSessions
       tags: [Remote Hosts]
       description: |
-        Turns on or off whether the account's own Cloud sessions may start
-        work on this machine with `ao spawn --host`. Off until turned on. Only
-        the account that lists the machine changes it; service keys cannot.
+        Sets what the account's own Cloud sessions may do on this machine
+        (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+        them start sessions that the machine keeps in a sandbox. `full` lets
+        them start normal sessions, with no sandbox. Send exactly one of
+        `level` and the older `on`, where true means `start` and false means
+        `off`. Only the account that lists the machine changes it; service
+        keys cannot.
       requestBody:
         required: true
         content:
@@ -11011,10 +11028,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: ["on"]
               properties:
+                level:
+                  $ref: "#/components/schemas/RemoteHostCloudAccess"
                 "on":
                   type: boolean
+                  description: The older switch; send `level` instead.
       responses:
         "204":
           description: Saved.
@@ -11023,6 +11042,9 @@ paths:
         "404":
           description: "`not_found`: the account does not list this machine."
           $ref: "#/components/responses/Error"
+        "422":
+          description: "`validation_error`: the body has neither or both of `level` and `on`, or an unknown level."
+          $ref: "#/components/responses/ValidationError"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
@@ -11795,7 +11817,16 @@ components:
           format: date-time
         cloudSessions:
           type: boolean
-          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
+          description: Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present.
+        cloudAccess:
+          $ref: "#/components/schemas/RemoteHostCloudAccess"
+    RemoteHostCloudAccess:
+      type: string
+      enum: ["off", start, full]
+      description: >-
+        What the account's own Cloud sessions may do on a machine
+        (`ao spawn --host`): `off` nothing, `start` start sessions that the
+        machine keeps in a sandbox, `full` start normal sessions.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -13503,7 +13534,11 @@ components:
             without it a client reads no details, offers none of those writes
             and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. cloud-desktop when the control plane serves Cloud
+            no Fork. orchestrator.objectives when createOrchestrator takes
+            objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
+            prWatch, prWatchLimit and morningBrief; without it a client sends
+            none of them.
+            cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
@@ -16050,6 +16085,17 @@ components:
           type: string
         objective:
           type: string
+        objectiveRules:
+          type: string
+          description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        prWatch:
+          type: boolean
+          description: Whether the orchestrator has the PR watch tool.
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many different PRs it may watch at once. Absent means the default, 5.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16066,7 +16112,9 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB;
+        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
+        objectiveRules, prWatch and prWatchLimit.
       properties:
         name:
           type: string
@@ -16079,6 +16127,18 @@ components:
         objective:
           type: string
           maxLength: 16384
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
+        objectiveRules:
+          type: string
+          maxLength: 8192
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16088,13 +16148,19 @@ components:
       description: >-
         name, color and objective are trimmed, then held to OrchestratorIdentity's
         limits (name must not be empty); a value that breaks them is refused
-        with 422 validation_error.
+        with 422 validation_error. objectiveTemplate, sent only with an
+        objective and only to a control plane whose offering lists
+        orchestrator.objectives, names the ready objective it was made from:
+        the orchestrator starts with that template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template is ignored.
       properties:
         name:
           type: string
         color:
           type: string
         objective:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           $ref: "#/components/schemas/OrchestratorId"
@@ -16152,6 +16218,27 @@ components:
         lastRunAt:
           type: string
           format: date-time
+        lastResult:
+          type: string
+          enum: [woke, skipped_unchanged, held_paused, failed]
+          description: >-
+            What the last due run did: it ran (woke), was skipped because
+            nothing in the project changed, waits while the orchestrator is
+            paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control
+            plane.
+        objectiveManaged:
+          type: boolean
+          description: >-
+            Set up by the control plane for the orchestrator's objective, such
+            as its morning brief, rather than asked for by the user. A client
+            lists only the others. Absent means false.
+        runAs:
+          type: string
+          enum: [worker, orchestrator]
+          description: >-
+            worker runs it in a hidden worker that reports back to the
+            orchestrator; orchestrator runs it in the orchestrator's own
+            conversation. Absent means orchestrator.
     ProjectRoutineList:
       type: object
       required: [routines]
@@ -16181,6 +16268,13 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
+        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        a control plane whose offering lists orchestrator.objectives. They
+        need an objective: objectiveRules that are not empty, prWatch true,
+        a prWatchLimit or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. prWatchLimit is
+        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        daily 9 am brief and false removes it.
       properties:
         name:
           type: [string, "null"]
@@ -16188,6 +16282,16 @@ components:
           type: [string, "null"]
         objective:
           type: [string, "null"]
+        objectiveRules:
+          type: [string, "null"]
+        prWatch:
+          type: [boolean, "null"]
+        prWatchLimit:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 50
+        morningBrief:
+          type: [boolean, "null"]
         setUp:
           type: [boolean, "null"]
     ProjectRepositoryEntry:
@@ -17665,7 +17769,8 @@ components:
             project for this project's repository. Refused with 403
             HOST_REFUSED, naming the rule, unless the session was started by
             its creator (not by an automation, a bot or a service key) in a
-            project shared with no one else, the machine's cloudSessions is on,
+            project shared with no one else, the machine's cloudAccess is `start`
+            or `full`,
             every service key that has messaged the session can itself start
             sessions on the machine, and the machine has exactly one project
             for the repository; 503
@@ -18024,6 +18129,24 @@ components:
             added for the session (sessionOnly). A Claude Code list without it
             does not become the user's catalog.
           type: boolean
+        newSessionDefault:
+          $ref: "#/components/schemas/NewSessionDefault"
+    NewSessionDefault:
+      description: >-
+        On listUserAgentModels, the model and effort the control plane starts
+        a new session on when the request, the project and the orchestrator
+        that spawned it name no model. The model is an id in models. Present
+        only while the control plane applies it; a client then shows it and
+        leaves model and reasoningEffort out of a session nobody chose them
+        for. An effort named without a model still applies to it.
+      type: object
+      additionalProperties: false
+      required: [model]
+      properties:
+        model:
+          type: string
+        reasoningEffort:
+          type: string
     SendMessageInput:
       type: object
       additionalProperties: false
@@ -22475,7 +22598,10 @@ components:
           enum: [working, needs_input, done, stopped, failed]
         result:
           type: string
-          description: Its final message when done, why it stopped or failed, or what it asks.
+          description: >-
+            Its final message when done, why it stopped or failed, or what it
+            asks. listSubagents leaves out a finished one's message; read it
+            with getSubagent.
         startedByAgent:
           type: boolean
           description: An agent started it, so its result is reported to that agent.

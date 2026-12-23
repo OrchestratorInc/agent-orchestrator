@@ -30,6 +30,7 @@ import {
 	setConversationTurnAutoResume,
 	stageConversationAttachments,
 	steerConversation,
+	steerOrSendConversation,
 	interruptConversation,
 	interruptReviewerConversation,
 	promoteQueuedConversationTurn,
@@ -113,6 +114,7 @@ export type PendingSend = {
 	typedDraft?: string;
 	text: string;
 	kind?: "send" | "steer";
+	orSend?: boolean;
 	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
 	state: "waiting" | "sending" | "failed";
 	error?: string;
@@ -207,7 +209,7 @@ export type MobileConversation = {
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string, id?: string, typed?: string): Promise<string>;
+	steer(text: string, id?: string, typed?: string, orSend?: boolean): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -851,7 +853,7 @@ export function useMobileConversation(
 				if (recovered) {
 					// The machine has it: nothing to send.
 				} else if (pending.kind === "steer") {
-					await steerConversation(route, sessionId, pending.text, pending.id);
+					await (pending.orSend ? steerOrSendConversation : steerConversation)(route, sessionId, pending.text, pending.id);
 				} else {
 					const message = {
 						text: pending.text,
@@ -1099,11 +1101,11 @@ export function useMobileConversation(
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string) => {
+	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string, orSend?: boolean) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
 		const stillHere = sameVisit();
-		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", state: "waiting" });
+		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}), state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
 			const delivered = await settleFailedSend(cfg, { kind: "steer", draftText: text, hasAttachments: false });
@@ -1112,7 +1114,7 @@ export function useMobileConversation(
 				return delivered;
 			}
 			stillHere();
-			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer" });
+			saved = await reservePendingSend(pendingKey, { id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}) });
 		} catch (cause) {
 			restore();
 			throw cause;

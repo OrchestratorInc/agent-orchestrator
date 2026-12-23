@@ -21,6 +21,14 @@ describe("sendShare", () => {
 		expect(api.send.mock.calls[1]?.[2]).toMatchObject({ clientMessageId: "m1" });
 	});
 
+	it("reports the staged paths before the message goes, so a retry can reuse them", async () => {
+		api.send.mockClear();
+		const onStaged = vi.fn(async () => { expect(api.send).not.toHaveBeenCalled(); });
+		await sendShare({} as never, { sessionId: "s1", text: "look", files: [{ name: "a.png", mimeType: "image/png", readData: async () => "AQID" }], takesImages: false, clientMessageId: "m3" }, {}, onStaged);
+		expect(onStaged).toHaveBeenCalledExactlyOnceWith(["/work/.ao/attachments/a.png"]);
+		expect(api.send).toHaveBeenCalledOnce();
+	});
+
 	it("types an image by its bytes, not the picker's label", async () => {
 		api.stage.mockClear();
 		const jpeg = "/9j/4AAQSkZJRgABAQ==";
