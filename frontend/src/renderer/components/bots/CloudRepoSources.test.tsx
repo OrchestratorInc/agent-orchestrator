@@ -199,6 +199,7 @@ describe("a connection whose GitHub authorization ended", () => {
 
 	it("uploads a folder to any account the app is installed on, starting with the bot's first repo's", async () => {
 		installations = [{ accountLogin: "personal" }, { accountLogin: "Acme" }];
+		chosen = ["/code/test"];
 		render(<Sources existing={["https://github.com/acme/api"]} />);
 		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
 		const owner = await screen.findByRole("combobox", { name: "Owner" });
