@@ -18,8 +18,8 @@ medium  ci.flaky
     "acme/web"
   ],
   "skipped": [],
-  "read": [
-    "acme/web: 24 pull request runs since 2026-03-01, 1 push run since 2026-02-13"
+  "notes": [
+    "Read acme/web: 24 pull request runs since 2026-03-01, 1 push run since 2026-02-13."
   ],
   "findings": [
     {

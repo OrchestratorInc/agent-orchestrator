@@ -1,0 +1,17 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  None signed in.
+
+Orchestrator Cloud
+  Plan: starter
+    5-hour  45m of 5h used, 4h 15m left       resets today 15:00 (in 3h)
+    Weekly  3h 20m of 25h used, 21h 40m left  resets Sun 00:00 (in 84h)
+    credits: 0m left, running past the plan's limits on them is off
+    read under a minute ago
+
+What used it since Tue 12:00
+  No session worked.
+
+Advice
+  No known limit is near.

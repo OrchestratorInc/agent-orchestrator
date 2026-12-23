@@ -11,14 +11,14 @@ import (
 )
 
 const (
-	// MaxOpen is how many findings of a project may be open at once.
+	// MaxOpen is how many findings of a project may be open at once. Critical ones open past it.
 	MaxOpen = 25
-	// MaxNewPerDay is how many findings a project proposes in one day.
+	// MaxNewPerDay is how many findings a project proposes in one day. Critical ones are proposed past it.
 	MaxNewPerDay = 10
 	// MaxKept is how many findings of a project are kept. Only done ones make room for more: a dismissed one that was
 	// forgotten would be proposed again.
 	MaxKept = 1000
-	// dismissalsToObserve is how many dismissals of one kind stop it from being proposed.
+	// dismissalsToObserve is how many dismissals of one kind stop it from being proposed, unless it is critical.
 	dismissalsToObserve = 2
 	// keepDone is how long a done finding is kept.
 	keepDone = 90 * 24 * time.Hour
@@ -427,6 +427,17 @@ func (b *Inbox) mode(kind string) Mode {
 	return Propose
 }
 
+// proposes reports whether the person wants to hear of f. Dismissals of its kind do not hold back a critical finding;
+// only the person's own wish to observe the kind, which has no dismissals, does.
+func (b *Inbox) proposes(f *Finding) bool {
+	return slices.ContainsFunc(f.Kinds, func(kind string) bool {
+		if b.mode(kind) == Propose {
+			return true
+		}
+		return f.Severity == Critical && slices.ContainsFunc(b.Kinds, func(k Kind) bool { return k.Kind == kind && k.Dismissals > 0 })
+	})
+}
+
 func (b *Inbox) kind(now time.Time, kind string) *Kind {
 	i := slices.IndexFunc(b.Kinds, func(k Kind) bool { return k.Kind == kind })
 	if i < 0 {
@@ -460,8 +471,8 @@ func proposedToday(now time.Time, f Finding) bool {
 	return !f.ProposedAt.IsZero() && !f.ProposedAt.Before(midnight)
 }
 
-// settle holds back what is only observed, opens held findings, the worst first, while the limits have room, and
-// forgets findings that have been done for long.
+// settle holds back what is only observed, opens held findings, the worst first, while the limits have room or they are
+// critical, and forgets findings that have been done for long.
 func (b *Inbox) settle(now time.Time) {
 	b.Findings = slices.DeleteFunc(b.Findings, func(f Finding) bool {
 		return f.Status == Done && f.ClosedAt.Before(now.Add(-keepDone))
@@ -474,7 +485,7 @@ func (b *Inbox) settle(now time.Time) {
 			continue
 		}
 		switch {
-		case !slices.ContainsFunc(f.Kinds, func(kind string) bool { return b.mode(kind) == Propose }):
+		case !b.proposes(f):
 			f.Status, f.HeldReason = Held, HeldObserved
 		case f.Status == Open:
 			open++
@@ -486,9 +497,9 @@ func (b *Inbox) settle(now time.Time) {
 	for _, f := range waiting {
 		isNew := !proposedToday(now, *f)
 		switch {
-		case open >= MaxOpen:
+		case open >= MaxOpen && f.Severity != Critical:
 			f.HeldReason = HeldOpen
-		case isNew && today >= MaxNewPerDay:
+		case isNew && today >= MaxNewPerDay && f.Severity != Critical:
 			f.HeldReason = HeldDaily
 		default:
 			f.Status, f.HeldReason = Open, ""

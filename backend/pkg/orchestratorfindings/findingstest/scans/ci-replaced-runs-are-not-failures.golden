@@ -16,8 +16,8 @@ low  ci.cancelled_runs
     "acme/web"
   ],
   "skipped": [],
-  "read": [
-    "acme/web: 9 pull request runs since 2026-03-01, 9 push runs since 2026-03-01"
+  "notes": [
+    "Read acme/web: 9 pull request runs since 2026-03-01, 9 push runs since 2026-03-01."
   ],
   "findings": [
     {

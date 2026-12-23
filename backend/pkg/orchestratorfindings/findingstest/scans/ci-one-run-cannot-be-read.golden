@@ -11,8 +11,8 @@ This list is NOT complete:
     "acme/web"
   ],
   "skipped": [],
-  "read": [
-    "acme/web: 2 of 3 push runs since 2026-03-02"
+  "notes": [
+    "Read acme/web: 2 of 3 push runs since 2026-03-02."
   ],
   "findings": [],
   "complete": false,

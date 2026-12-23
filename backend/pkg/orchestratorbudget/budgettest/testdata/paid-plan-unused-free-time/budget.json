@@ -1,0 +1,45 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [],
+  "cloud": {
+    "status": "known",
+    "source": "login",
+    "readAt": "2026-03-04T12:00:00Z",
+    "plan": "starter",
+    "entitled": true,
+    "limited": true,
+    "windows": [
+      {
+        "id": "window",
+        "label": "5-hour",
+        "durationMinutes": 300,
+        "state": "ok",
+        "usedPercent": 15,
+        "usedMinutes": 45,
+        "limitMinutes": 300,
+        "resetsAt": "2026-03-04T15:00:00Z"
+      },
+      {
+        "id": "week",
+        "label": "Weekly",
+        "durationMinutes": 10080,
+        "state": "ok",
+        "usedPercent": 13,
+        "usedMinutes": 200,
+        "limitMinutes": 1500,
+        "resetsAt": "2026-03-08T00:00:00Z"
+      }
+    ],
+    "creditMinutesLeft": 0,
+    "creditsPastLimit": false
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [],
+  "unknown": []
+}

@@ -28,7 +28,7 @@ graph TD
 
 | Package | Owns | Keep out |
 | --- | --- | --- |
-| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering | Anything that needs `internal/` |
+| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering, the Orchestrator V2 prompt and budget rules | Anything that needs `internal/` |
 | `internal/domain` | IDs, enums, durable fact records, status vocabulary | HTTP DTOs, CLI output, sqlc rows, provider payloads |
 | `internal/ports` | Interfaces that core code consumes and adapters implement, with their config structs | Resource read models, one-off internal interfaces |
 | `internal/service/*` | One package per product resource: use cases, validation, user-facing errors, read models, derived display status | Routing and status codes, process control, raw sqlc rows |

@@ -212,6 +212,7 @@ func Scans(t *testing.T, open func(t *testing.T, baseURL string) orchestratorfin
 			Scan    string
 			Now     time.Time
 			Login   string
+			App     string
 			Repos   []orchestratorfindings.Repo
 			Answers []answer
 		}
@@ -220,7 +221,7 @@ func Scans(t *testing.T, open func(t *testing.T, baseURL string) orchestratorfin
 		server := httptest.NewServer(github)
 		t.Cleanup(server.Close)
 		report, err := orchestratorfindings.RunScan(t.Context(), c.Scan, orchestratorfindings.Env{
-			Repos: c.Repos, GitHub: &ownedQueries{open(t, server.URL), github}, Login: c.Login, SignIn: "Sign in again.", Now: c.Now,
+			Repos: c.Repos, GitHub: &ownedQueries{open(t, server.URL), github}, Login: c.Login, App: c.App, SignIn: "Sign in again.", Now: c.Now,
 			Wait: func(context.Context, time.Duration) error { return nil },
 		})
 		for _, left := range github.answers {

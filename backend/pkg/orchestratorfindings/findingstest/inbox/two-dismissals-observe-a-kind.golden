@@ -4,7 +4,7 @@
 fnd_1 is dismissed: Waiting for the release
 == 2026-03-02 09:02 dismiss prs:acme/web#2
 fnd_2 is dismissed: Also waiting
-That was dismissal number 2 of pr.inactive: from now on such findings are recorded, not proposed. Tell the user. To undo: ao finding kinds --propose pr.inactive
+That was dismissal number 2 of pr.inactive: from now on such findings are recorded, not proposed, unless one is critical. Tell the user. To undo: ao finding kinds --propose pr.inactive
 == 2026-03-02 09:03 list open
 0 open findings. Open: 0 of at most 25. New today: 3 of at most 10.
 

@@ -62,7 +62,7 @@ describe("a bot's working row", () => {
 		view.rerender(live({ task: "Waiting 10s", step: step("w", "Waiting 10s", "sleep 10") }));
 		expect(row(view.container)).toBe(first);
 		expect(first).toHaveAttribute("data-working", "waiting");
-		expect(first).toHaveTextContent("Waiting for the session");
+		expect(first).toHaveTextContent("Waiting for the worker");
 		expect(face(view.container)).toBe("paused");
 	});
 

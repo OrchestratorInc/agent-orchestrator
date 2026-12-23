@@ -90,7 +90,7 @@ func TestCLIActorTypeKeepsConservativeFallback(t *testing.T) {
 
 func TestCLIActorTypeTreatsCloudAdviceAsAgentByDefault(t *testing.T) {
 	// Orchestrator agents run these (the orchestrator prompt), as they run ao report.
-	for _, commandPath := range []string{"ao cloud advise", "ao cloud suggest"} {
+	for _, commandPath := range []string{"ao cloud advise", "ao cloud suggest", "ao budget"} {
 		if got := CLIActorType("", commandPath); got != "agent" {
 			t.Errorf("CLIActorType(%q) = %q, want agent", commandPath, got)
 		}

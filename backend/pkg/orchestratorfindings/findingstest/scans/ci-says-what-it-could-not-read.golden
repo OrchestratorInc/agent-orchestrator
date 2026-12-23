@@ -17,8 +17,8 @@ This list is NOT complete:
     "acme/lib"
   ],
   "skipped": [],
-  "read": [
-    "acme/lib: 0 of 1 push run"
+  "notes": [
+    "Read acme/lib: 0 of 1 push run."
   ],
   "findings": [],
   "complete": false,

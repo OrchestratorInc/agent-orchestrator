@@ -30,6 +30,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorbudget"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorfindings"
 )
 
@@ -800,6 +801,18 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainUsageLimitLogin":                      "UsageLimitLogin",
 	"DomainUsageLimitSpan":                       "UsageLimitSpan",
 	"DomainUsageLimitPoint":                      "UsageLimitPoint",
+	"DomainCloudBilling":                         "BudgetCloudBilling",
+	"DomainCloudMachine":                         "BudgetCloudMachine",
+	"DomainBudgetRequest":                        "BudgetRequest",
+	"OrchestratorbudgetBudget":                   "Budget",
+	"OrchestratorbudgetLogin":                    "BudgetLogin",
+	"OrchestratorbudgetWindow":                   "BudgetWindow",
+	"OrchestratorbudgetCloud":                    "BudgetCloud",
+	"OrchestratorbudgetUsage":                    "BudgetUsage",
+	"OrchestratorbudgetSession":                  "BudgetSession",
+	"OrchestratorbudgetQuiet":                    "BudgetQuiet",
+	"OrchestratorbudgetAdvice":                   "BudgetAdvice",
+	"OrchestratorbudgetOption":                   "BudgetOption",
 	"ControllersUsageReportQuery":                "UsageReportQuery",
 	"ControllersUsageReportResponse":             "UsageReportResponse",
 	"ControllersUsageReportRowResponse":          "UsageReportRowResponse",
@@ -2098,7 +2111,7 @@ type terminalShellCheckQuery struct {
 }
 
 type dictationStreamQuery struct {
-	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection."`
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic."`
 }
 
 type renderSourceQuery struct {
@@ -2121,6 +2134,18 @@ type sessionConversationSnapshotQuery struct {
 
 func usageOperations() []operation {
 	return []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/budget", id: "getBudget", tag: "usage",
+			summary: "Read what is left of each agent login and the Cloud plan, which sessions use it, and what could be done; changes nothing",
+			reqBody: domain.BudgetRequest{},
+			resps: []respUnit{
+				{http.StatusOK, orchestratorbudget.Budget{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
 		{
 			method: http.MethodGet, path: "/api/v1/usage/report", id: "getUsageReport", tag: "usage",
 			summary:    "Read token and estimated cost usage over a window, by day or hour, for the usage page",

@@ -72,6 +72,7 @@ type APIDeps struct {
 	UsageLimitHistory  controllers.UsageLimitHistoryService
 	UsageLimitSetting  controllers.UsageLimitHistorySetting
 	UsagePrices        controllers.UsagePriceService
+	Budget             controllers.BudgetService
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
@@ -238,6 +239,7 @@ type API struct {
 	reviews       *controllers.ReviewsController
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
+	budget        *controllers.BudgetController
 	followUps     *controllers.FollowUpsController
 	findings      *controllers.FindingsController
 	routines      *controllers.RoutinesController
@@ -324,6 +326,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews, AutoReview: deps.AutoReview},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
+		budget:        &controllers.BudgetController{Svc: deps.Budget},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		findings:      &controllers.FindingsController{Svc: deps.Findings},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
@@ -586,6 +589,7 @@ func (a *API) Register(root chi.Router) {
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.reports.Register(r)
+			a.budget.Register(r)
 			a.followUps.Register(r)
 			a.findings.Register(r)
 			a.routines.Register(r)

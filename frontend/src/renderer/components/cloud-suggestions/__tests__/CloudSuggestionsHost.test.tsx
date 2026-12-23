@@ -12,6 +12,7 @@ const env = vi.hoisted(() => {
 		hostId: undefined as string | undefined,
 		memory: 90,
 		suggestionsEnabled: true,
+		billing: undefined as object | undefined,
 		/** A control plane that predates offering.cloudSuggestions. */
 		legacyOffering: false,
 		requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
@@ -35,9 +36,11 @@ vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, r
 vi.mock("../../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({
 		org: { id: "org-1", offering: env.legacyOffering ? { providers: ["freestyle"] } : { providers: ["freestyle"], cloudSuggestions: { workersMin: 3, enabled: env.suggestionsEnabled } } },
+		loaded: true,
+		selfServeBilling: true,
 	}),
 }));
-vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: undefined, dataUpdatedAt: 0 }) }));
+vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: env.billing, dataUpdatedAt: env.billing ? 1_000 : 0 }) }));
 vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
 vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => true }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<object>()), useParams: () => ({ hostId: env.hostId }) }));
@@ -66,7 +69,7 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [] });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [], billing: undefined });
 	systemLoad.read.mockReset();
 	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
@@ -82,7 +85,7 @@ beforeEach(() => {
 });
 
 function lastReport() {
-	const calls = api.PUT.mock.calls as unknown as [string, { body: { sessions: { sessionId: string; wouldShow: boolean; blockedBy?: string }[]; signals: Record<string, unknown>; config: Record<string, unknown> } }][];
+	const calls = api.PUT.mock.calls as unknown as [string, { body: { sessions: { sessionId: string; wouldShow: boolean; blockedBy?: string }[]; signals: Record<string, unknown>; config: Record<string, unknown>; cloudBilling?: unknown } }][];
 	return calls.at(-1)?.[1].body;
 }
 
@@ -99,6 +102,12 @@ describe("CloudSuggestionsHost", () => {
 		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual(expect.objectContaining({ wouldShow: true })));
 		expect(lastReport()?.signals).toMatchObject({ memoryUsedPct: 90, strained: true, strainMemory: true, runningLocalSessions: 3, signedIn: true });
 		expect(lastReport()?.config).toMatchObject({ workersMin: 3, userEnabled: true });
+	});
+
+	it("sends the Cloud plan the app last read along with it, for ao budget", async () => {
+		env.billing = { enabled: true, exempt: false, plan: "pro", entitled: true, plans: [{ plan: "pro" }] };
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator]);
+		await waitFor(() => expect(lastReport()?.cloudBilling).toEqual({ readAt: "1970-01-01T00:00:01.000Z", summary: { enabled: true, exempt: false, plan: "pro", entitled: true } }));
 	});
 
 	it("answers advise for an orchestrator before it starts any worker", async () => {

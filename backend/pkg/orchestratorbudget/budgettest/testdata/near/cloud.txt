@@ -40,7 +40,7 @@ Advice
   - Your plan hours (Weekly) are 88% used.
     free: finish or stop quiet workers (ao worker pause <id>); run work on the user's own computer; wait for the reset, Sun 00:00 (in 84h)
     costs money, ask first: run on credits; change the plan
-  - You have 4h of credits, and running past the plan's limits on them is off.
-    costs money, ask first: run on credits
   - 3 quiet workers can be stopped.
     free: finish or stop quiet workers (ao worker pause <id>)
+  - You have 4h of credits, and running past the plan's limits on them is off.
+    costs money, ask first: run on credits

@@ -4197,6 +4197,50 @@ paths:
       summary: Check whether the desktop browser runtime is connected for a session
       tags:
       - browser
+  /api/v1/budget:
+    post:
+      operationId: getBudget
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read what is left of each agent login and the Cloud plan, which sessions
+        use it, and what could be done; changes nothing
+      tags:
+      - usage
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -6383,12 +6427,14 @@ paths:
       operationId: streamDictation
       parameters:
       - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
-          Omit to follow the app language and the engine's own detection.
+          Omit to use the saved shared preference when the engine supports it; send
+          an empty value to leave detection automatic.
         in: query
         name: language
         schema:
           description: Force the recognizer's language, a BCP-47 tag such as de or
-            pt-BR. Omit to follow the app language and the engine's own detection.
+            pt-BR. Omit to use the saved shared preference when the engine supports
+            it; send an empty value to leave detection automatic.
           type:
           - "null"
           - string
@@ -26713,6 +26759,411 @@ components:
       - transport
       - target
       type: object
+    Budget:
+      properties:
+        advice:
+          description: Most pressing first. Advice that only spends money comes last.
+          items:
+            $ref: '#/components/schemas/BudgetAdvice'
+          type: array
+        at:
+          format: date-time
+          type: string
+        cloud:
+          $ref: '#/components/schemas/BudgetCloud'
+        logins:
+          items:
+            $ref: '#/components/schemas/BudgetLogin'
+          type: array
+        projectId:
+          type: string
+        quiet:
+          description: Workers idle for over two hours, or done, that still hold an
+            agent process or a Cloud machine.
+          items:
+            $ref: '#/components/schemas/BudgetQuiet'
+          type: array
+        unknown:
+          description: 'What is not shown, so its absence above means nothing: logins,
+            logins_private (other people can use this orchestrator), processes, cloud_machines.'
+          items:
+            type: string
+          type: array
+        usage:
+          $ref: '#/components/schemas/BudgetUsage'
+      required:
+      - at
+      - logins
+      - cloud
+      - usage
+      - quiet
+      - advice
+      - unknown
+      type: object
+    BudgetAdvice:
+      properties:
+        accountId:
+          type: string
+        code:
+          enum:
+          - agent_limit_reached
+          - cloud_limit_reached
+          - agent_limit_near
+          - cloud_limit_near
+          - credits_available_unused
+          - quiet_workers
+          type: string
+        options:
+          description: Free choices first; one that spends money comes last.
+          items:
+            $ref: '#/components/schemas/BudgetOption'
+          type: array
+        sessionIds:
+          items:
+            type: string
+          type: array
+        windowId:
+          type: string
+      required:
+      - code
+      - options
+      type: object
+    BudgetCloud:
+      properties:
+        creditMinutesLeft:
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        creditsPastLimit:
+          description: Work past the plan's limits runs on credits.
+          type:
+          - "null"
+          - boolean
+        entitled:
+          description: The plan runs Cloud sessions now.
+          type:
+          - "null"
+          - boolean
+        freeMinutesLeft:
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        limited:
+          description: The plan has hour limits.
+          type:
+          - "null"
+          - boolean
+        plan:
+          type: string
+        problem:
+          description: Why the CLI's own sign-in could not read the plan.
+          enum:
+          - sign_in_expired
+          - unreachable
+          type: string
+        readAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        source:
+          enum:
+          - app
+          - login
+          - cloud
+          type: string
+        stale:
+          description: The reading is over 15 minutes old.
+          type: boolean
+        status:
+          description: 'open_app: the desktop app has not reported since the daemon
+            started. not_reported: the app is signed in but has sent no plan. unread:
+            the plan could not be read now.'
+          enum:
+          - known
+          - not_signed_in
+          - open_app
+          - not_reported
+          - unread
+          type: string
+        windows:
+          items:
+            $ref: '#/components/schemas/BudgetWindow'
+          type: array
+      required:
+      - status
+      - windows
+      type: object
+    BudgetCloudBilling:
+      properties:
+        machines:
+          description: The person's own Cloud workers whose machine runs while their
+            agent is idle.
+          items:
+            $ref: '#/components/schemas/BudgetCloudMachine'
+          type: array
+        machinesRead:
+          description: The person's own Cloud sessions were read too, so machines
+            lists every idle one.
+          type: boolean
+        readAt:
+          description: When Orchestrator Cloud answered, not when it was reported.
+          format: date-time
+          type: string
+        summary:
+          description: The organization's billing summary, as Orchestrator Cloud sent
+            it.
+      required:
+      - readAt
+      - summary
+      type: object
+    BudgetCloudMachine:
+      properties:
+        harness:
+          type: string
+        idleSince:
+          format: date-time
+          type: string
+        sessionId:
+          type: string
+        title:
+          type: string
+      required:
+      - sessionId
+      - idleSince
+      type: object
+    BudgetLogin:
+      properties:
+        accountId:
+          type: string
+        default:
+          description: New sessions of this agent start on it.
+          type: boolean
+        incomplete:
+          description: The provider reported a limit it gave no value for.
+          type: boolean
+        label:
+          type: string
+        paidExtra:
+          description: Paid use past the plan is on, so work past a limit costs the
+            person money.
+          type: boolean
+        plan:
+          type: string
+        problem:
+          description: Why the last check failed.
+          enum:
+          - slow
+          - rate_limited
+          - unavailable
+          - cli_missing
+          - other_login
+          - other_org
+          type: string
+        provider:
+          description: claude, codex, agy, or another agent's name.
+          type: string
+        readAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        stale:
+          description: The reading is over 15 minutes old.
+          type: boolean
+        status:
+          description: 'per_token: billed for each token, so it has no limits.'
+          enum:
+          - known
+          - no_reading
+          - signed_out
+          - per_token
+          type: string
+        windows:
+          items:
+            $ref: '#/components/schemas/BudgetWindow'
+          type: array
+      required:
+      - accountId
+      - provider
+      - default
+      - status
+      - windows
+      type: object
+    BudgetOption:
+      properties:
+        accountId:
+          type: string
+        at:
+          format: date-time
+          type:
+          - "null"
+          - string
+        code:
+          enum:
+          - stop_quiet_workers
+          - use_other_login
+          - run_locally
+          - wait_for_reset
+          - use_credits
+          - change_plan
+          type: string
+        needsYes:
+          description: 'It spends money: ask the person first, every time.'
+          type: boolean
+      required:
+      - code
+      type: object
+    BudgetQuiet:
+      properties:
+        harness:
+          type: string
+        holds:
+          enum:
+          - process
+          - cloud_machine
+          type: string
+        idleSince:
+          format: date-time
+          type: string
+        sessionId:
+          type: string
+        title:
+          type: string
+        why:
+          description: 'done: its last report says it finished.'
+          enum:
+          - idle
+          - done
+          type: string
+      required:
+      - sessionId
+      - title
+      - holds
+      - why
+      - idleSince
+      type: object
+    BudgetRequest:
+      properties:
+        cloudBilling:
+          $ref: '#/components/schemas/BudgetCloudBilling'
+          description: What the caller read with its own sign-in. Used before the
+            desktop app's last report.
+        cloudBillingProblem:
+          description: Why the caller's own sign-in could not read it.
+          enum:
+          - sign_in_expired
+          - unreachable
+          type: string
+        projectId:
+          description: Only this project's sessions; every project when absent.
+          type: string
+      type: object
+    BudgetSession:
+      properties:
+        harness:
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          - subagent
+          type: string
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        title:
+          type: string
+        tokens:
+          description: Absent when none were measured, which is not the same as none
+            used.
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        workedMinutes:
+          description: Minutes a turn was running. Absent when no turn was recorded.
+          minimum: 0
+          type:
+          - "null"
+          - integer
+      required:
+      - sessionId
+      - title
+      type: object
+    BudgetUsage:
+      properties:
+        others:
+          description: Sessions that also worked but are not listed.
+          type: integer
+        sessions:
+          description: The heaviest ten, by tokens and then by working time.
+          items:
+            $ref: '#/components/schemas/BudgetSession'
+          type: array
+        since:
+          format: date-time
+          type: string
+      required:
+      - since
+      - sessions
+      - others
+      type: object
+    BudgetWindow:
+      properties:
+        durationMinutes:
+          minimum: 0
+          type: integer
+        id:
+          type: string
+        label:
+          type: string
+        limitMinutes:
+          minimum: 0
+          type: integer
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        runsOutAt:
+          description: When it runs out at the pace so far. Absent when it lasts until
+            the reset, or when there is too little to tell.
+          format: date-time
+          type:
+          - "null"
+          - string
+        scope:
+          description: The model this limit is for. Absent counts every model.
+          type: string
+        state:
+          description: 'near: 80 percent or more. unknown: no value, or it reset after
+            the last reading.'
+          enum:
+          - ok
+          - near
+          - reached
+          - unknown
+          type: string
+        usedMinutes:
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        usedPercent:
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - number
+      required:
+      - id
+      - label
+      - state
+      type: object
     CancelReviewResponse:
       properties:
         reviewerHandleId:
@@ -27652,6 +28103,10 @@ components:
       type: object
     CloudSuggestionStateRequest:
       properties:
+        cloudBilling:
+          $ref: '#/components/schemas/BudgetCloudBilling'
+          description: The Cloud plan as the app last read it. Absent while signed
+            out or not read yet.
         config:
           $ref: '#/components/schemas/CloudSuggestionConfig'
         sessions:
@@ -31632,6 +32087,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - fake
           type: string
         approvalMode:
@@ -32033,6 +32489,11 @@ components:
           - delete
           - cancel
           - unload
+          - language
+          type: string
+        ifUnset:
+          type: boolean
+        language:
           type: string
         model:
           type: string
@@ -32049,6 +32510,10 @@ components:
           type: string
         installing:
           type: string
+        language:
+          type: string
+        languageConfigured:
+          type: boolean
         loaded:
           type: boolean
         models:
@@ -32077,6 +32542,7 @@ components:
           type: boolean
       required:
       - selected
+      - language
       - models
       - installing
       - stage
@@ -33358,6 +33824,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - cloudflared
           - cua-driver
           type: string
@@ -37041,9 +37508,9 @@ components:
           items:
             $ref: '#/components/schemas/ScanGap'
           type: array
-        read:
-          description: How much was read of repositories that have too much to read
-            it all.
+        notes:
+          description: 'What the list is about: whose work, when it is not the user''s
+            own, or how much was read.'
           items:
             type: string
           type: array
@@ -39428,7 +39895,14 @@ components:
           description: For an HTML page, each file it used and its version then; empty
             for one that was missing.
           type: object
+        pageSha256:
+          description: For an HTML page, its own SHA-256 when published.
+          type: string
         shareId:
+          type: string
+        uploadedSha256:
+          description: For an HTML page, the SHA-256 of the copy its link was given,
+            which may be rewritten to load copied libraries.
           type: string
         url:
           description: The link's address while it is active.
@@ -40065,6 +40539,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           type: string
         isolation:
           enum:

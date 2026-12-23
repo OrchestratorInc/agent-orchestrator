@@ -466,7 +466,7 @@ func (s *ciRepo) describeRead() {
 		}
 		parts = append(parts, part)
 	}
-	s.result.Read = append(s.result.Read, s.name+": "+strings.Join(parts, ", "))
+	s.result.Notes = append(s.result.Notes, "Read "+s.name+": "+strings.Join(parts, ", ")+".")
 }
 
 func day(t time.Time) string {

@@ -1,0 +1,67 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "app": "ao-app",
+ "repos": [
+  {
+   "name": "s00",
+   "gitHub": "acme/s00"
+  },
+  {
+   "name": "s01",
+   "gitHub": "acme/s01"
+  },
+  {
+   "name": "s02",
+   "gitHub": "acme/s02"
+  },
+  {
+   "name": "s03",
+   "gitHub": "acme/s03"
+  },
+  {
+   "name": "s04",
+   "gitHub": "acme/s04"
+  },
+  {
+   "name": "s05",
+   "gitHub": "acme/s05"
+  },
+  {
+   "name": "s06",
+   "gitHub": "acme/s06"
+  },
+  {
+   "name": "s07",
+   "gitHub": "acme/s07"
+  },
+  {
+   "name": "s08",
+   "gitHub": "acme/s08"
+  },
+  {
+   "name": "s09",
+   "gitHub": "acme/s09"
+  },
+  {
+   "name": "s10",
+   "gitHub": "acme/s10"
+  },
+  {
+   "name": "s11",
+   "gitHub": "acme/s11"
+  }
+ ],
+ "answers": [
+  {"on": "ScanRepos", "owner": "acme", "body": {"data": {"r0": {"nameWithOwner": "acme/s00", "url": "https://github.com/acme/s00", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r1": {"nameWithOwner": "acme/s01", "url": "https://github.com/acme/s01", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r2": {"nameWithOwner": "acme/s02", "url": "https://github.com/acme/s02", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r3": {"nameWithOwner": "acme/s03", "url": "https://github.com/acme/s03", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r4": {"nameWithOwner": "acme/s04", "url": "https://github.com/acme/s04", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r5": {"nameWithOwner": "acme/s05", "url": "https://github.com/acme/s05", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r6": {"nameWithOwner": "acme/s06", "url": "https://github.com/acme/s06", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r7": {"nameWithOwner": "acme/s07", "url": "https://github.com/acme/s07", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r8": {"nameWithOwner": "acme/s08", "url": "https://github.com/acme/s08", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r9": {"nameWithOwner": "acme/s09", "url": "https://github.com/acme/s09", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r10": {"nameWithOwner": "acme/s10", "url": "https://github.com/acme/s10", "isArchived": false, "defaultBranchRef": {"name": "main"}}, "r11": {"nameWithOwner": "acme/s11", "url": "https://github.com/acme/s11", "isArchived": false, "defaultBranchRef": {"name": "main"}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s01\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s00"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s01"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s03\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s02"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s03"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s05\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s04"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s05"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s07\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s06"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s07"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s09\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s08"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s09"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanOpenPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s11\") { pullRequests(states: OPEN, first: 41, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s10"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [{"number": 1, "repository": {"nameWithOwner": "acme/s11"}, "author": {"__typename": "Bot", "login": "dependabot"}}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanMergedPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s03\") { pullRequests(states: MERGED, first: 25, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r2": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r3": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanMergedPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s07\") { pullRequests(states: MERGED, first: 25, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r2": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r3": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}},
+  {"on": "ScanMergedPRs", "owner": "acme", "with": "repository(owner: \"acme\", name: \"s11\") { pullRequests(states: MERGED, first: 25, after: null,", "body": {"data": {"r0": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r1": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r2": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}, "r3": {"pullRequests": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}}
+ ]
+}

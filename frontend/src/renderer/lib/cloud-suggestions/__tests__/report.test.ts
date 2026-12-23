@@ -30,6 +30,17 @@ describe("state report for ao cloud advise", () => {
 		expect(report.config).toMatchObject({ enabled: true, userEnabled: true, workersMin: 4, memoryUsedPct: 85, maxPerSession: 1 });
 	});
 
+	it("reports free minutes only when they can be used", () => {
+		const unused = { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 0, minutesLeft: 60, exhausted: false, idlePauseMinutes: 5 };
+		const minutes = (entitled: boolean, change = {}) =>
+			buildStateReport(signals({ entitlement: { entitled, freeCloud: { ...unused, ...change } } }), config(), NOW, []).signals.freeCloudMinutesLeft;
+		expect(minutes(false)).toBe(60);
+		expect(minutes(false, { eligible: false, exhausted: true, minutesLeft: 0 })).toBe(0);
+		expect(minutes(true, { eligible: false })).toBeUndefined();
+		expect(minutes(true, { eligible: false, exhausted: true, minutesLeft: 0 })).toBeUndefined();
+		expect(minutes(false, { eligible: false })).toBeUndefined();
+	});
+
 	it("says, per running local session, whether a suggestion would show, ignoring its own turn", () => {
 		const sessions = [
 			session({ id: "o1", kind: "orchestrator", turnInProgress: true }),
