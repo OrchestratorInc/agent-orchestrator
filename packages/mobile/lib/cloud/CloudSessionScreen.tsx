@@ -83,10 +83,10 @@ import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./mapping";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
-import { onlyGreetingNote } from "../chat/orchestratorChat";
+import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
-import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
@@ -128,8 +128,10 @@ const PLAN_OPTION_ID = "plan";
  * between Chat and Terminal UI, as a machine session's screens do. Opening it
  * wakes a paused sandbox and keeps it awake while read.
  */
-export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
+export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = false }: {
 	sessionId: string;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
 	/**
 	 * The session's organization, when a link or list named it: a session
 	 * someone in another organization shared with this person lives in theirs.
@@ -304,12 +306,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
 	const { scheme } = useThemeState();
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
+	// A new orchestrator, until its hello: its face, not a workspace's checklist.
+	const settingUp = useOrchestratorSetup(snapshot ?? undefined, { orchestrator: Boolean(orchestratorFace), starting: Boolean(startup), failed: terminated || Boolean(startup?.failed), justMade });
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: faceName !== undefined,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
-	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme]);
+		settingUp,
+	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
@@ -892,8 +897,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	});
 	// The setup checklist lives in the conversation, so only the chat shows it.
 	const checklist = current === "chat" && Boolean(startup);
-	// A new orchestrator, until its hello: its face, not a workspace's checklist.
-	const settingUp = Boolean(orchestratorFace) && !terminated && !startup?.failed && Boolean(startup) && (!snapshot || onlyGreetingNote(snapshot.items));
 	const timelineStartup: TimelineStartup | undefined = startup && !settingUp ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
 	const startingAgentName = timelineStartup?.visible && !startup?.failed ? startup?.agentName : undefined;
 	// One notice, in the order the desktop shows them (the shared model): Paused
@@ -1035,7 +1038,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}
 
 	if (orchestratorFace && settingUp && !snapshot) {
-		return <View style={[styles.screen, { paddingTop: headerOverlap }]}>{headerItems}<SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap}>{headerItems}</SettingUpPage>;
 	}
 
 	if (!snapshot) {
@@ -1152,7 +1155,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							// The strip above names the writer and the place in line:
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
-							: listedWriter}
+							: listedWriter ?? (orchestratorFace && settingUp ? `Message ${orchestratorFace.name}…` : undefined)}
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
 					presence={presence}
 					onDraftChange={lease.noteDraft}
@@ -1179,7 +1182,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
-					starting={agentOnItsWay}
+					starting={agentOnItsWay || settingUp}
 					queuePlaceholder={queuePlaceholder}
 					idlePlaceholder={orchestratorFace ? `Message ${orchestratorFace.name}…` : undefined}
 					fileUploads={attachmentLimit ? { maxBytes: attachmentLimit } : undefined}

@@ -14,6 +14,8 @@ export type OrchestratorChat = {
 	 * steps, and every message going straight in.
 	 */
 	face?: { name: string; look: string; character: BotCharacter };
+	/** It is still on its way to its hello (useOrchestratorSetup). */
+	settingUp?: boolean;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });

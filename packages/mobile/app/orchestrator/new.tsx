@@ -1,5 +1,5 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../lib/cloud/mapping";
@@ -19,6 +19,7 @@ export default function NewOrchestratorScreen() {
 	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
 	const { refreshHost } = useApp();
 	const { refreshProjects, refreshSessions } = useCloud();
+	const [making, setMaking] = useState<string>();
 	const { places, elsewhere } = useOrchestratorPlaces();
 	const newProject = (id: string) => router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
 
@@ -37,7 +38,7 @@ export default function NewOrchestratorScreen() {
 		// Read its place again first, so its chat opens under the new name and face.
 		const read = placeId === CLOUD_HOST_ID ? Promise.all([refreshProjects(), refreshSessions()]) : refreshHost(placeId);
 		await Promise.race([read.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
-		whenShown(() => router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: placeId } }));
+		whenShown(() => router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: placeId, made: "1" } }));
 	}, [refreshHost, refreshProjects, refreshSessions, router, whenShown]);
 	const onSetUpFailed = useCallback((placeId: string, projectId: string, message: string) => {
 		whenShown(() => {
@@ -47,13 +48,14 @@ export default function NewOrchestratorScreen() {
 	}, [router, whenShown]);
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
-			<Stack.Screen options={{ title: "New orchestrator" }} />
+			<Stack.Screen options={{ title: making ?? "New orchestrator" }} />
 			{places.length ? (
 				<NewOrchestratorFlow
 					places={places}
 					initialPlaceId={(places.find((item) => item.id === hostId) ?? places[0]).id}
 					elsewhere={elsewhere}
 					onElsewhere={newProject}
+					onMaking={setMaking}
 					onCreated={onCreated}
 					onSetUpFailed={onSetUpFailed}
 				/>

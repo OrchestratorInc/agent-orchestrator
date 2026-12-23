@@ -54,6 +54,7 @@ const fixtures = vi.hoisted(() => {
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
 		boardRows: [] as unknown[],
+		presentation: undefined as Record<string, unknown> | undefined,
 		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
@@ -129,7 +130,7 @@ vi.mock("../ThemeProvider", () => {
 });
 vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
-vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }), useShownOrchestratorModes: () => () => "v1" }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => "v1" }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -181,7 +182,7 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
-vi.mock("../orchestrator/SettingUpOrchestrator", () => ({ SettingUpOrchestrator: () => null }));
+vi.mock("../orchestrator/SettingUpPage", () => ({ SettingUpPage: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
@@ -224,6 +225,7 @@ beforeEach(() => {
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.boardRows = [];
+	fixtures.presentation = undefined;
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
@@ -672,6 +674,44 @@ describe("A send waiting for the machine's connection", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("A new V2 orchestrator's chat", () => {
+	const orchestrator = { id: "orch-1", projectId: "project-1", projectName: "QA", status: "working", mode: "chat" } as never;
+	const greeting = { id: "note", kind: "message", role: "user", origin: "automation", clientMessageId: "orchestrator-greeting:1", sequence: 1, turnId: "hello" };
+	const hello = { id: "hi", kind: "message", role: "assistant", text: "Hi, I'm QA.", sequence: 2, turnId: "hello" };
+	const show = async (state: string, turns: unknown[], items: unknown[]) => {
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...fixtures.conversation.snapshot, controller: { state }, turns, items } };
+		await act(async () => { renderer ? renderer.update(<ChatSessionScreen session={orchestrator} />) : (renderer = create(<ChatSessionScreen session={orchestrator} />)); });
+	};
+	const locked = () => [composer().props.lockedPlaceholder, composer().props.starting];
+	const LOCKED = ["Message QA…", true];
+	const OPEN = [undefined, false];
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		fixtures.presentation = { kind: "orchestrator", name: "QA", look: "blue.conductor", character: "conductor" };
+	});
+
+	it("takes no message until its hello, through the moment before the hello is asked for", async () => {
+		await show("connecting", [], []);
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [], []);
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [{ id: "hello", state: "running" }], [greeting]);
+		await act(async () => { vi.advanceTimersByTime(60_000); });
+		expect(locked()).toEqual(LOCKED);
+		await show("running", [{ id: "hello", state: "running" }], [greeting, hello]);
+		expect(locked()).toEqual(OPEN);
+	});
+
+	it("takes one when the hello never comes, or its agent stopped", async () => {
+		await show("connecting", [], []);
+		await show("running", [{ id: "hello", state: "failed" }], [greeting]);
+		expect(locked()).toEqual(LOCKED);
+		await act(async () => { vi.advanceTimersByTime(4_000); });
+		expect(locked()).toEqual(OPEN);
 	});
 });
 

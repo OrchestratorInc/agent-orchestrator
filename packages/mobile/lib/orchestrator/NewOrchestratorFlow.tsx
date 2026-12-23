@@ -5,6 +5,7 @@
 // says hello.
 import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
@@ -27,7 +28,7 @@ import { OrchestratorFace } from "./OrchestratorFace";
 import { PlaceChoice } from "./PlaceChoice";
 import { folderHints, type GitHubPick } from "./repoChoices";
 import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
-import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
+import { SettingUpPage } from "./SettingUpPage";
 import { useGitHubRepoSource } from "./useGitHubRepoSource";
 import { useRepoFolders } from "./useRepoFolders";
 
@@ -58,12 +59,14 @@ async function findCreated(backend: OrchestratorBackend, lost: LostCreate): Prom
 
 const isGone = (cause: unknown) => String((cause as { code?: unknown } | undefined)?.code ?? "").toUpperCase() === "PROJECT_NOT_FOUND";
 
-export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], onElsewhere, onCreated, onSetUpFailed }: {
+export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], onElsewhere, onMaking, onCreated, onSetUpFailed }: {
 	places: readonly OrchestratorPlace[];
 	initialPlaceId: string;
 	/** Machines without Orchestrator V2, which make a project instead. */
 	elsewhere?: readonly { id: string; label: string }[];
 	onElsewhere?(id: string): void;
+	/** The name of the one being made; undefined once that stopped. */
+	onMaking?(name: string | undefined): void;
 	/** Made, and its chat is up: open it. */
 	onCreated(placeId: string, projectId: string, sessionId: string): void | Promise<void>;
 	/** Made, but its chat didn't come up: open its project instead. */
@@ -111,7 +114,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const [fromGitHub, setFromGitHub] = useState(false);
 	const [folderQuery, setFolderQuery] = useState("");
 	const onRepos = step === "repos";
-	const gitHub = useGitHubRepoSource(onRepos && (cloud || fromGitHub));
+	const gitHub = useGitHubRepoSource(places.some((item) => item.backend.cloud) || (onRepos && fromGitHub));
 	const { folders, loading: foldersLoading, error: foldersError } = useRepoFolders(place.config, place.projects, onRepos && place.connected);
 	// A machine's folders and Cloud's repos are not each other's.
 	const choosePlace = (id: string) => {
@@ -169,11 +172,13 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const create = async () => {
 		setError(undefined);
 		setStep("creating");
+		onMaking?.(trimmedName);
 		const stop = (message: string) => {
 			haptics.error();
 			setStatus(undefined);
 			setError(message);
 			setStep("repos");
+			onMaking?.(undefined);
 		};
 		let projectId = madeId;
 		const failed: string[] = [];
@@ -217,7 +222,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	};
 
 	if (step === "creating") {
-		return <SettingUpOrchestrator name={trimmedName} look={look} status={status} />;
+		return <SettingUpPage name={trimmedName} look={look} status={status} />;
 	}
 
 	if (step === "objective") {
@@ -241,7 +246,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		const canContinue = Boolean(trimmedName) && !(nameTaken && places.length === 1) && !tooLong;
 		return (
 			<View style={styles.screen}>
-				<ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
+				<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
 					<View style={styles.meetFace}>
 						<LiveOrchestratorFace preview look={look} size={96} label={trimmedName} />
 					</View>
@@ -273,7 +278,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 						style={styles.objectiveInput}
 					/>
 					{tooLong ? <Text accessibilityRole="alert" style={styles.error}>This objective is too long. Shorten it to continue.</Text> : null}
-				</ScrollView>
+				</KeyboardAwareScrollView>
 				<View style={styles.actions}>
 					<Button title="Back" variant="secondary" onPress={() => setStep("objective")} style={styles.action} />
 					<Button title="Next" onPress={() => { setError(undefined); setStep("repos"); }} disabled={!canContinue} style={styles.action} />
@@ -295,7 +300,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const createLabel = madeId ? (picked ? "Try again" : `Open ${trimmedName}`) : picked ? `Create ${trimmedName}` : "Add repos later";
 	return (
 		<View style={styles.screen}>
-			<ScrollView contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
+			<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
 				<Text style={styles.heading}>Where should its agents work?</Text>
 				{places.length > 1
 					? <PlaceChoice places={places} selected={place.id} disabled={Boolean(madeId)} onSelect={choosePlace} />
@@ -316,7 +321,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 						{folderQuery.trim() && !shownFolders.length ? <Text style={styles.machine}>{`No repos match “${folderQuery.trim()}”`}</Text> : null}
 					</View>
 				)}
-			</ScrollView>
+			</KeyboardAwareScrollView>
 			{error ? <Text accessibilityRole="alert" style={[styles.error, styles.stepError]}>{error}</Text> : null}
 			<View style={styles.actions}>
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />

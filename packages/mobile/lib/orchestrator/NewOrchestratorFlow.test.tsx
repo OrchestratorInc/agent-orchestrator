@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const cloneOntoMachine = vi.hoisted(() => vi.fn());
 const gitHub = vi.hoisted(() => ({
-	signedIn: true, loading: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined,
+	signedIn: true, loading: false, pending: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined,
 	repos: ["acme/api", "acme/web", "globex/api", "globex/docs"].map((fullName) => ({ githubRepositoryId: `gh_${fullName}`, fullName, name: fullName.split("/")[1], htmlUrl: `https://github.com/${fullName}` })),
 }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
@@ -15,6 +15,8 @@ vi.mock("../localProject/useGitHubRepositories", () => ({ cloneUrlFor: (repo: { 
 vi.mock("../localProject/recentFolders", () => ({ loadProjectPlaces: async () => ({ recent: [] }), parentFolder: (path: string) => path }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("../chat/SettingUpComposer", () => ({ SettingUpComposer: () => null }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: "KeyboardAwareScrollView" }));
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View", TextInput: "TextInput", ScrollView: "ScrollView", StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 }, Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios } }));
 vi.mock("./LiveOrchestratorFace", () => ({ LiveOrchestratorFace: "LiveOrchestratorFace" }));
 vi.mock("./OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));

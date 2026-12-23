@@ -69,8 +69,9 @@ import { useForeground } from "../useForeground";
 import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
-import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { onlyGreetingNote } from "./orchestratorChat";
+import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
@@ -155,7 +156,11 @@ async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<voi
 	});
 }
 
-export function ChatSessionScreen({ session: boardSession }: { session: MobileChatSession }) {
+export function ChatSessionScreen({ session: boardSession, justMade = false }: {
+	session: MobileChatSession;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
+}) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const navigation = useNavigation();
@@ -198,12 +203,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const { scheme } = useThemeState();
 	const ownerOf = useWorkerOwners(currentHostId);
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
-	const orchestratorChat = useMemo(() => ({
-		on: orchestratorOn,
-		v2: Boolean(orchestratorLink) && orchestratorV2,
-		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
-		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
@@ -860,6 +859,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[conversation.snapshot, session],
 	);
 	const startupShown = startupVisible(startupView, conversation.snapshot);
+	const settingUp = useOrchestratorSetup(conversation.snapshot, { orchestrator: Boolean(orchestratorFace), starting: startupShown, failed: terminated || Boolean(failedStart || startupView?.failed), justMade });
+	const orchestratorChat = useMemo(() => ({
+		on: orchestratorOn,
+		v2: Boolean(orchestratorLink) && orchestratorV2,
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+		settingUp,
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
@@ -1254,8 +1261,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// end. One already in memory renders the page at once and its timeline a
 	// frame later (see useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
-	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || !orchestratorLink?.latestMessage)) {
-		return <View style={[styles.center, { paddingTop: headerOverlap }]}><SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || justMade || !orchestratorLink?.latestMessage)) {
+		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap} />;
 	}
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
@@ -1566,6 +1573,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					openingTurnId={startupView?.openingTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}
 					idlePlaceholder={idlePlaceholder}
+					lockedPlaceholder={settingUp ? idlePlaceholder : undefined}
+					starting={settingUp}
 				/>
 			</View>
 			</>}

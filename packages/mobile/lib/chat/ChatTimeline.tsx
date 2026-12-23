@@ -46,7 +46,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -611,7 +611,6 @@ function Timeline({
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
-	const settingUp = useLinger(Boolean(startup?.visible) || isSettingUp(snapshot.controller.state, snapshot.turns), GREETING_GAP_MS);
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId);
 		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
@@ -1014,8 +1013,9 @@ function Timeline({
 		}));
 	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
-	if (plan.kind === "empty") openedAt.current = undefined;
-	if (plan.kind === "empty" && orchestrator.face && !startup?.view.failed && settingUp) {
+	const settingUp = Boolean(orchestrator.face && orchestrator.settingUp);
+	if (plan.kind === "empty" || settingUp) openedAt.current = undefined;
+	if (orchestrator.face && settingUp) {
 		return (
 			<View style={styles.timelineWrap}>
 				<View style={[styles.emptySurface, { paddingTop: underHeader + topInset }]}>
@@ -2673,21 +2673,6 @@ function ErrorActivity({ activity }: { activity: ConversationActivity }) {
 	// turn printed one failure twice inside this card. Same rule as the renderer.
 	const { headline, detail } = providerErrorCopy(activity);
 	return <View style={[styles.errorCard, { borderColor: t.tintRed }]}><Feather name="alert-triangle" size={iconSize.sm} color={t.red} /><View style={{ flex: 1 }}><Text style={styles.errorTitle}>{headline}</Text>{detail ? <Text selectable style={styles.errorCopy}>{detail}</Text> : null}</View></View>;
-}
-
-/** A new orchestrator's agent is ready a moment before its hello starts. */
-const GREETING_GAP_MS = 4_000;
-
-/** `on`, and for `ms` after it stops. */
-function useLinger(on: boolean, ms: number): boolean {
-	const [held, setHeld] = useState(on);
-	if (on && !held) setHeld(true);
-	useEffect(() => {
-		if (on || !held) return;
-		const timer = setTimeout(() => setHeld(false), ms);
-		return () => clearTimeout(timer);
-	}, [on, held, ms]);
-	return on || held;
 }
 
 function EmptyConversation({ controller, heading }: { controller: string; heading?: string }) {

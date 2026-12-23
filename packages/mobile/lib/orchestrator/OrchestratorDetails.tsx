@@ -2,7 +2,8 @@
 // look, its name, its objective, its routines, the workers it started and the
 // repos they work in. Each change saves to the machine at once.
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import type { DashboardSession, ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
@@ -91,7 +92,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	const tooLong = objectiveTooLong(objective);
 
 	return (
-		<ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
+		<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
 			<View style={styles.header}>
 				<Pressable
 					testID="details-face"
@@ -154,7 +155,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			})}
 
 			<OrchestratorRepos backend={backend} config={config} projectId={projectId} projects={projects} readOnly={readOnly} />
-		</ScrollView>
+		</KeyboardAwareScrollView>
 	);
 }
 
