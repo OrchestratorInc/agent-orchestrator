@@ -202,10 +202,9 @@ func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testi
 
 	v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, V2: true, Project: promptProject{ID: "mer", Name: "Mercury"}})
 	for _, want := range []string{
-		"run `ao cloud advise --json --workers <N>` and go by that answer, never an earlier one. Start the work either way.",
-		"If `offload.canOffload` is true, read commands/cloud.md: you may run up to `workersLeft` workers in Orchestrator Cloud yourself.",
-		"Otherwise run the work here; only if `reason` is `not_enabled` and it returns `\"recommend\": true`, also run `ao cloud suggest`.",
-		"Never ask again after a dismissal or change the cloud setting.",
+		"run `ao cloud advise --json --workers <N>`. Offload only if `offload.canOffload` is true;",
+		"otherwise start here, with `ao cloud suggest` if `recommend` is true (read commands/cloud.md).",
+		"Never ask again after a dismissal.",
 	} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)

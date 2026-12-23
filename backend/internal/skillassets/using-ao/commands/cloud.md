@@ -15,8 +15,8 @@ ao cloud suggest --reason "6 parallel workers on a Mac short of memory" --worker
 `advise` prints:
 
 - `recommend`: true when moving would help (memory high, little disk
-  space left, on battery, many sessions or a low battery) and a suggestion would show. Only then run
-  `ao cloud suggest`.
+  space left, on battery, many sessions or a low battery) and a suggestion would show. Only then, and
+  only when `offload.reason` is `not_enabled`, run `ao cloud suggest`.
 - `reasons`: `memory_high`, `disk_low`, `on_battery`, `many_sessions`,
   `battery_low`.
 - `wouldShow` and `blockedBy`: whether a suggestion would show now, and if not
