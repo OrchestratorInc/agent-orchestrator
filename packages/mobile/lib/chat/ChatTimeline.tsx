@@ -1225,6 +1225,7 @@ function Timeline({
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
 								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
+								waitsOnAgents={Boolean(orchestrator.waitsOnAgents) && group === groups[groups.length - 1]}
 								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
 								roomItem={group.key === roomKey ? roomItem : undefined}
@@ -1259,7 +1260,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1282,6 +1283,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onToggleWorked(key: string): void;
 	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
 	bubbles: boolean;
+	/** The chat ends here while agents the orchestrator started are at work. */
+	waitsOnAgents: boolean;
 	startup?: TimelineStartup;
 	/** The room a just-sent message's turn holds open below it (see `sentTurnRoom`). */
 	room?: number;
@@ -1369,10 +1372,11 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			{roomEnd(roomStyle)}
 		</View>;
 	}
+	const waiting = waitsOnAgents && bubbles ? <OrchestratorWorkingRow text="Waiting for its agents" /> : null;
 	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
 	if (orchestratorOn && isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);
-		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn);
 	if (bubbles) {
@@ -1389,6 +1393,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && reply ? <TurnActions turn={group.turn} reply={reply} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+				{waiting}
 				{roomEnd(roomStyle)}
 			</View>
 		</OrchestratorTurnContext.Provider>;

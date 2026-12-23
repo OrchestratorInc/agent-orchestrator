@@ -33,6 +33,7 @@ import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { questionInChat } from "./orchestratorQuestion";
+import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
@@ -870,13 +871,15 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		marked.current = session.id;
 		ensureOrchestratorChat(config, markable).catch(() => { marked.current = ""; });
 	}, [config, markable, session.id]);
+	const waitsOnAgents = useWaitsOnAgents(orchestratorFace && orchestratorLink, conversation.snapshot);
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: Boolean(orchestratorLink) && orchestratorV2,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp]);
+		waitsOnAgents,
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);

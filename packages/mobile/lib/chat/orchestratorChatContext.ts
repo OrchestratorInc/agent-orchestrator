@@ -16,6 +16,8 @@ export type OrchestratorChat = {
 	face?: { name: string; look: string; character: BotCharacter };
 	/** It is still on its way to its hello (useOrchestratorSetup). */
 	settingUp?: boolean;
+	/** Its turn is over, but agents it started are still at work (useWaitsOnAgents). */
+	waitsOnAgents?: boolean;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });
