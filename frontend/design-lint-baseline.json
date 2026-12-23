@@ -273,7 +273,6 @@
 		"src/renderer/components/SidebarUpdate.tsx": 1,
 		"src/renderer/components/SidebarV2.tsx": 4,
 		"src/renderer/components/SplitView.tsx": 8,
-		"src/renderer/components/StatusPill.tsx": 4,
 		"src/renderer/components/SvgFileView.tsx": 1,
 		"src/renderer/components/SwipeNavigation.tsx": 1,
 		"src/renderer/components/SystemRequirementsChecklist.tsx": 1,
@@ -337,7 +336,6 @@
 		"src/renderer/routes/_shell.tsx": 4
 	},
 	"no-restyle": {
-		"src/renderer/components/AgentModelPicker.tsx": 4,
 		"src/renderer/components/ArtifactActionsMenu.tsx": 14,
 		"src/renderer/components/ArtifactGalleryCard.tsx": 9,
 		"src/renderer/components/ArtifactHistory.tsx": 4,
