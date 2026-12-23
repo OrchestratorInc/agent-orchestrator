@@ -27,10 +27,13 @@ type routineListResult struct {
 	Routines []routineListEntry `json:"routines"`
 }
 
+const routineRunsHelp = "at most once every 15 minutes. It runs even when nothing changed, unless --only-if-changed is set.\n" +
+	"Runs missed while Orchestrator is off are combined into one late run."
+
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
 		"A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
-			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed.")
+			routineRunsHelp)
 }
 
 // newRoutineCommandFor builds `routine add|list|remove` for `ao routine` and
