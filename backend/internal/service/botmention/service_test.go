@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 )
 
 type fakeChat struct {
+	mu        sync.Mutex
+	inFlight  sync.WaitGroup
+	together  bool
 	t         *testing.T
 	store     *sqlitestore.Store
 	now       time.Time
@@ -41,9 +45,15 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	if c.together {
+		c.inFlight.Done()
+		c.inFlight.Wait()
+	}
 	if c.refuse != nil {
 		return c.refuse
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	conversation, err := c.store.ConversationForSession(ctx, id)
 	if err != nil {
 		return err
@@ -58,6 +68,8 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 }
 
 func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, key string, reply domain.BotReply) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if reply.Status == domain.BotReplyWorking {
 		c.working = append(c.working, key)
 		return nil
@@ -98,34 +110,33 @@ func must(t *testing.T, err error) {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	ctx := context.Background()
 	store, err := sqlite.Open(t.TempDir())
 	must(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	f := &fixture{store: store, now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
-	for id, name := range map[string]string{"app": "Ada", "web": "Bo"} {
-		must(t, store.UpsertProject(ctx, domain.ProjectRecord{
-			ID: id, Path: "/repo/" + id, RegisteredAt: f.now,
-			Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: name, Color: "blue"}},
-		}))
-		session, err := store.CreateSession(ctx, domain.SessionRecord{
-			ProjectID: domain.ProjectID(id), Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
-			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: f.now}, CreatedAt: f.now, UpdatedAt: f.now,
-		})
-		must(t, err)
-		_, err = store.CreateConversation(ctx, uuid.NewString(), domain.ConversationScopeProject, domain.ProjectID(id), session.ID, f.now)
-		must(t, err)
-		err = store.ClaimChatControllerGeneration(ctx, session.ID, "gen")
-		must(t, err)
-		if id == "app" {
-			f.origin = session.ID
-		} else {
-			f.target = session.ID
-		}
-	}
+	f.origin = addOrchestrator(t, store, f.now, "app", "Ada")
+	f.target = addOrchestrator(t, store, f.now, "web", "Bo")
 	f.chat = &fakeChat{t: t, store: store, now: f.now, delivered: map[domain.SessionID]string{}, turns: map[domain.SessionID]string{}}
 	f.service = f.newService(0)
 	return f
+}
+
+func addOrchestrator(t *testing.T, store *sqlitestore.Store, now time.Time, id, name string) domain.SessionID {
+	t.Helper()
+	ctx := context.Background()
+	must(t, store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: id, Path: "/repo/" + id, RegisteredAt: now,
+		Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: name, Color: "blue"}},
+	}))
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: domain.ProjectID(id), Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
+	})
+	must(t, err)
+	_, err = store.CreateConversation(ctx, uuid.NewString(), domain.ConversationScopeProject, domain.ProjectID(id), session.ID, now)
+	must(t, err)
+	must(t, store.ClaimChatControllerGeneration(ctx, session.ID, "gen"))
+	return session.ID
 }
 
 func (f *fixture) newService(deliveryTimeout time.Duration) *botmention.Service {
@@ -284,6 +295,30 @@ func TestDeliveryDeadlineCoversAHeldSendLock(t *testing.T) {
 	}
 	if len(f.chat.replies) != 1 || !strings.Contains(f.chat.replies[0].Text, "did not confirm") {
 		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}
+
+func TestMentionedBotsAreDeliveredAtTheSameTime(t *testing.T) {
+	f := newFixture(t)
+	other := addOrchestrator(t, f.store, f.now, "docs", "Dee")
+	f.chat.together = true
+	f.chat.inFlight.Add(2)
+	f.service = f.newService(time.Hour)
+	plan, err := f.service.Prepare(context.Background(), f.origin, "m1",
+		[]botmention.Mention{{ProjectID: "web", Name: "Bo"}, {ProjectID: "docs", Name: "Dee"}})
+	must(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.service.Deliver(context.Background(), plan, "@Bo @Dee what broke?")
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("each bot waited for the one before it")
+	}
+	if f.chat.delivered[f.target] == "" || f.chat.delivered[other] == "" || len(f.chat.working) != 2 {
+		t.Fatalf("delivered = %q, working = %q", f.chat.delivered, f.chat.working)
 	}
 }
 

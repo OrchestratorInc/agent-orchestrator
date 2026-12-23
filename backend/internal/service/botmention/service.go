@@ -194,17 +194,17 @@ func (s *Service) orchestrator(ctx context.Context, project domain.ProjectID) (d
 	return newest, found, nil
 }
 
-// Deliver sends an accepted message to each mentioned orchestrator once. A
-// delivery that fails is reported in the chat that mentioned it.
+// Deliver sends an accepted message to each mentioned orchestrator once, all at
+// the same time. A delivery that fails is reported in the chat that mentioned it.
 func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
+	var relays sync.WaitGroup
 	for _, mention := range plan.mentions {
 		mention.CreatedAt = s.now().UTC()
-		failure := "Your message did not reach " + mention.TargetName + ". Send it again."
 		recorded, err := s.store.InsertBotMention(ctx, mention)
 		if err != nil {
 			s.log.Warn("bot mention not recorded", "session", mention.TargetSessionID, "error", err)
 			// There is no pending row to settle, so report it directly.
-			if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: failure}); err != nil {
+			if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: notDelivered(mention)}); err != nil {
 				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
 			}
 			continue
@@ -212,29 +212,38 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		if !recorded {
 			continue
 		}
-		relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
-		err = s.relay(relay, mention, sharedText(mention, plan.mentions, text))
-		reason := domain.BotReplyNotDelivered
-		if errors.Is(relay.Err(), context.DeadlineExceeded) {
-			reason = domain.BotReplyUnconfirmed
-			failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
-		}
-		cancel()
-		if err != nil {
-			s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
-			if err := s.settle(ctx, mention, domain.BotMentionFailed, domain.BotReply{Status: domain.BotReplyFailed, Reason: reason, Text: failure}); err != nil {
-				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
-			}
-			continue
-		}
-		if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyWorking, Text: working(mention)}); err != nil {
-			s.log.Warn("bot mention progress not shown", "session", mention.OriginSessionID, "error", err)
-		}
+		relays.Go(func() { s.deliver(ctx, mention, sharedText(mention, plan.mentions, text)) })
 	}
+	relays.Wait()
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Service) deliver(ctx context.Context, mention domain.BotMention, text string) {
+	relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
+	defer cancel()
+	err := s.relay(relay, mention, text)
+	if err == nil {
+		if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyWorking, Text: working(mention)}); err != nil {
+			s.log.Warn("bot mention progress not shown", "session", mention.OriginSessionID, "error", err)
+		}
+		return
+	}
+	s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
+	reply := domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: notDelivered(mention)}
+	if errors.Is(relay.Err(), context.DeadlineExceeded) {
+		reply.Reason = domain.BotReplyUnconfirmed
+		reply.Text = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
+	}
+	if err := s.settle(ctx, mention, domain.BotMentionFailed, reply); err != nil {
+		s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
+	}
+}
+
+func notDelivered(m domain.BotMention) string {
+	return "Your message did not reach " + m.TargetName + ". Send it again."
 }
 
 func working(m domain.BotMention) string {
