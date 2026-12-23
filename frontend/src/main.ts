@@ -1099,7 +1099,7 @@ function showWindow(window: BaseWindow): void {
 
 function focusMainWindow(): void {
 	if (!mainWindow) {
-		createWindow();
+		void createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
@@ -5333,8 +5333,8 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
@@ -5647,7 +5647,7 @@ async function writeAppStateOnLaunch(): Promise<void> {
 	});
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
 	applyUserAgentFallback(app);
 	launchTiming.mark("appReady");
 	// Memory and CPU for ao.usage.ui_performance. getAppMetrics is cheap; the

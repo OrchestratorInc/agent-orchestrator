@@ -387,6 +387,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onProfileSwitchConfirm: unsubscribe,
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+					setNewTabsInCloud: () => undefined,
+					onNewTab: unsubscribe,
 				},
 				vault: {
 					list: async () => ({ available: false, items: [] }),
@@ -1471,6 +1473,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onProfileSwitchConfirm: unsubscribe,
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+					setNewTabsInCloud: () => undefined,
+					onNewTab: unsubscribe,
 				},
 				vault: {
 					list: async () => ({ available: false, items: [] }),
