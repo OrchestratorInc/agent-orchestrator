@@ -270,6 +270,13 @@ var checkedCommands = map[string]commandCheck{
 		if bundledShortFlag(args, 'o') {
 			return "-o is not allowed"
 		}
+		// Windows sort.exe reads /O as its output file, and the other slash
+		// switches change which files it reads.
+		for _, a := range args {
+			if strings.HasPrefix(a.text, "/") {
+				return a.text + " is not allowed"
+			}
+		}
 		return refuseFlags(args, "--output", "--compress-program")
 	}},
 	"find": {fn: func(_ *checker, args []arg) string {
@@ -745,7 +752,7 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 				rest = rest[1:]
 			case "/c":
 				script, ok := scriptArg(rest[1:])
-				if !ok || strings.ContainsAny(script, "&|<>^%!") {
+				if !ok || strings.ContainsAny(script, "&|<>^%!#") {
 					return "", false
 				}
 				return script, true
@@ -772,11 +779,8 @@ func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
 			}
 			rest = rest[2:]
 		case "-command", "-c":
-			// The bash-based checker cannot see through PowerShell script
-			// blocks, array/here-string literals, backtick escapes, or
-			// backslash-escaped quotes.
 			script, ok := scriptArg(rest[1:])
-			if !ok || strings.ContainsAny(script, "`@{}\"\\") {
+			if !ok || !powerShellScript(script) {
 				return "", false
 			}
 			return script, true
@@ -843,6 +847,43 @@ func scriptArg(words []*syntax.Word) (string, bool) {
 		return "", false
 	}
 	return wordText(words[0])
+}
+
+// powerShellScript reports whether the bash-based checker can trust its reading
+// of script. PowerShell quotes, escapes and aliases differ from bash: script
+// blocks, array/here-string literals, backticks, double quotes and backslashes
+// are refused, only ASCII with tabs and newlines is read, and cp and mkdir are
+// refused because PowerShell rebinds them to other commands.
+func powerShellScript(script string) bool {
+	if strings.ContainsAny(script, "`@{}\"\\") {
+		return false
+	}
+	for _, r := range script {
+		if r != '\t' && r != '\n' && (r < 0x20 || r > 0x7e) {
+			return false
+		}
+	}
+	return !powerShellAlias(script)
+}
+
+// powerShellAlias reports a cp or mkdir command, whose PowerShell aliases bind
+// arguments differently from the POSIX commands the checker knows.
+func powerShellAlias(script string) bool {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	if err != nil {
+		return true
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return !found
+		}
+		name, literal := wordText(call.Args[0])
+		found = literal && (name == "cp" || name == "mkdir")
+		return !found
+	})
+	return found
 }
 
 // protectedVariable names variables that change which program runs or which

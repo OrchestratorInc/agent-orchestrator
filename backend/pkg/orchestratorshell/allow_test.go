@@ -241,7 +241,15 @@ func TestWindowsShellWrappers(t *testing.T) {
 		`"C:\repo\windows\system32\pwsh.exe" -Command 'git status'`,
 		`"..\windows\system32\pwsh.exe" -Command 'git status'`,
 		`cmd.exe /d /c "echo 'safe & echo bypass > C:/repo/marker & rem '"`,
+		`cmd.exe /d /c 'rg hello f.txt # --pre C:/path/to/artifacts/pre.cmd'`,
+		`cmd.exe /d /c 'sort /o C:/repo/main.go C:/repo/input.txt'`,
+		`cmd.exe /d /c 'sort "/o" C:/repo/main.go C:/repo/input.txt'`,
 		`pwsh -NoProfile -Command 'echo "\"; Set-Content -LiteralPath C:/repo/marker -Value bypass; #"'`,
+		"pwsh -Command 'echo hi #x\rSet-Content C:/repo/marker bypass'",
+		"pwsh -Command 'rg x\u00a0--pre\u00a0C:/path/to/artifacts/pre.cmd'",
+		"pwsh -Command 'echo \u2018a\u2019; Set-Content C:/repo/marker bypass; #\u2019'",
+		`pwsh -Command 'cp C:/repo/main.go -L C:/path/to/artifacts/payload'`,
+		`pwsh -Command 'mkdir C:/path/to/artifacts/a,C:/repo/new'`,
 		`"` + filepath.Join(t.TempDir(), "appdata", "local", "microsoft", "windowsapps", "pwsh.exe") + `" -Command 'ls'`,
 	}
 	for _, command := range allowed {
