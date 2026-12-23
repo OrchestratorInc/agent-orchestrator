@@ -4,6 +4,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "./components/artifact-document.css";
+@import "./components/onboarding/onboarding-showcase.css";
 @import "./components/ui/button.css";
 @import "./components/ui/switch.css";
 @source "../../../packages/product-ui/src";
