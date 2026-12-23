@@ -347,7 +347,13 @@ func TestDeviceRevocationEnrollmentPolicy(t *testing.T) {
 			if after.Password == "" || after.Password == st.Password || !mobilebridge.PasswordMatches(lan.PasswordHash(), after.Password) {
 				t.Error("expected a fresh password in storage and on the listener")
 			}
-			st.Password, st.RetiredPasswordHash = after.Password, oldHash
+			if after.RetiredPasswordHash == oldHash {
+				t.Error("stored retired password reused the in-memory credential digest")
+			}
+			if !mobilebridge.RetiredPasswordMatches(after.RetiredPasswordHash, st.Password) {
+				t.Error("stored digest did not recognize the retired password")
+			}
+			st.Password, st.RetiredPasswordHash = after.Password, after.RetiredPasswordHash
 			if after != st || lan.AccountTokenHash() != st.AccountTokenHash {
 				t.Error("expected only the previous password to be retired")
 			}

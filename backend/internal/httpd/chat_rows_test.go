@@ -1052,7 +1052,7 @@ func TestChatRowsReachAViewOnlyDevice(t *testing.T) {
 	router := chi.NewRouter()
 	(&EventsController{Source: feed, Live: feed, ChatPages: pages}).Register(router)
 	state := &authState{}
-	state.setAccountHash(mobilebridge.HashPassword("account-token"))
+	state.setAccountHash(mobilebridge.HashToken("account-token"))
 	state.viewOnly.Store(true)
 	authed := authMiddleware(state, newLockout(time.Now), nil)(router)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1077,7 +1077,7 @@ func TestChatRowsReachAViewOnlyDevice(t *testing.T) {
 		t.Fatalf("frame %q after a change, want its rows", frame.event)
 	}
 
-	state.setAccountHash(mobilebridge.HashPassword("replacement"))
+	state.setAccountHash(mobilebridge.HashToken("replacement"))
 	feed.publish(chatRowsTestSession, true)
 	select {
 	case frame, ok := <-frames:

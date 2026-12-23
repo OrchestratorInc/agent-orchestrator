@@ -43,7 +43,7 @@ func reqFrom(remoteAddr, auth string) *http.Request {
 func TestAccountTokenAuthenticatesWithoutReplacingPairingPassword(t *testing.T) {
 	state := &authState{}
 	state.setHash(mobilebridge.HashPassword("password"))
-	state.setAccountHash(mobilebridge.HashPassword("scoped-token"))
+	state.setAccountHash(mobilebridge.HashToken("scoped-token"))
 	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	for _, token := range []string{"password", "scoped-token"} {
 		w := httptest.NewRecorder()
@@ -52,7 +52,7 @@ func TestAccountTokenAuthenticatesWithoutReplacingPairingPassword(t *testing.T) 
 			t.Fatalf("%s rejected: %d", token, w.Code)
 		}
 	}
-	state.setAccountHash(mobilebridge.HashPassword("replacement"))
+	state.setAccountHash(mobilebridge.HashToken("replacement"))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req("Bearer scoped-token"))
 	if w.Code != http.StatusUnauthorized {
@@ -568,7 +568,7 @@ func TestRetiredHashesAreCapped(t *testing.T) {
 func TestCredentialCheckFollowsRetirement(t *testing.T) {
 	state := &authState{}
 	state.setHash(mobilebridge.HashPassword("password"))
-	state.setAccountHash(mobilebridge.HashPassword("scoped-token"))
+	state.setAccountHash(mobilebridge.HashToken("scoped-token"))
 	checks := map[string]func() bool{}
 	var last string
 	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -584,7 +584,7 @@ func TestCredentialCheckFollowsRetirement(t *testing.T) {
 			t.Fatalf("%s: code %d, accepted %v", token, w.Code, checks[token]())
 		}
 	}
-	state.setAccountHash(mobilebridge.HashPassword("replacement"))
+	state.setAccountHash(mobilebridge.HashToken("replacement"))
 	if checks["scoped-token"]() {
 		t.Fatal("a stream opened with a retired account token is still accepted")
 	}
@@ -609,7 +609,7 @@ func TestViewOnlyLetsDevicesReadButNotChange(t *testing.T) {
 	}
 	state := &authState{agents: registry}
 	state.setHash(mobilebridge.HashPassword("password"))
-	state.setAccountHash(mobilebridge.HashPassword("account-token"))
+	state.setAccountHash(mobilebridge.HashToken("account-token"))
 	var viewOnly bool
 	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		viewOnly = requestscope.CredentialFrom(r.Context()).ViewOnly
@@ -661,5 +661,21 @@ func TestViewOnlyLetsDevicesReadButNotChange(t *testing.T) {
 	state.viewOnly.Store(false)
 	if w := call(http.MethodPost, "/api/v1/sessions", "account-token", ""); w.Code != http.StatusOK || viewOnly {
 		t.Fatalf("full access refused a change: %d viewOnly=%v", w.Code, viewOnly)
+	}
+}
+
+func TestRestoredPasswordIsStaleOnly(t *testing.T) {
+	const legacy = "26fcc6e82d01d39be39d7aef1eaf74cae4bfe88c6aed2b27c49632bc38e0e8b5"
+	current, err := mobilebridge.HashRetiredPassword("old-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stored := range []string{legacy, current} {
+		var state authState
+		state.setHash(stored)
+		state.setHash(mobilebridge.HashPassword("new-test"))
+		if !state.retiredPasswordMatches("old-test") || mobilebridge.PasswordMatches(stored, "old-test") {
+			t.Error("retired credential must be recognized only for lockout accounting")
+		}
 	}
 }

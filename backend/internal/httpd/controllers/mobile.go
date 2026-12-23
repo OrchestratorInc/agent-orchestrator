@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -1003,6 +1004,15 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		prevSt = prevSt.WithOnlyTailscale()
 	}
 
+	retired := prevSt.RetiredPasswordHash
+	rotating := prevSt.Password != "" && prevSt.Password != pw
+	if rotating {
+		var err error
+		retired, err = mobilebridge.HashRetiredPassword(prevSt.Password)
+		if err != nil {
+			return MobileStatusResponse{}, err
+		}
+	}
 	b.applyPasswordLogin(prevSt)
 
 	// A fresh listener must be armed before binding. For an already-running
@@ -1025,14 +1035,10 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	}
 	// Preserve the persisted SecurePairing and KeepAwake flags while selecting
 	// whether this enable is allowed to start a managed public tunnel.
-	retired := prevSt.RetiredPasswordHash
 	accountTokenHash := prevSt.AccountTokenHash
 	accountToken := prevSt.AccountToken
 	accountTokenOwner := prevSt.AccountTokenOwner
-	if prevSt.Password != "" && prevSt.Password != pw {
-		// ponytail: retain only one revoked password across daemon restarts;
-		// keep more history only if multi-rotation stale clients are observed.
-		retired = mobilebridge.HashPassword(prevSt.Password)
+	if rotating {
 		// Password rotation is the user's credential-revocation action. A
 		// previously synced account token must not bypass it.
 		accountTokenHash = ""
@@ -1196,7 +1202,8 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	}
 	// A current account token is already the desired credential. Returning it
 	// makes retries safe even when the cloud registration request was lost.
-	if state.AccountToken != "" && mobilebridge.PasswordMatches(state.AccountTokenHash, password) {
+	validAccount := state.AccountToken != "" && mobilebridge.TokenMatches(state.AccountTokenHash, state.AccountToken)
+	if validAccount && subtle.ConstantTimeCompare([]byte(state.AccountToken), []byte(password)) == 1 {
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
 	if !device && !mobilebridge.PasswordMatches(mobilebridge.HashPassword(state.Password), password) {
@@ -1208,8 +1215,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	}
 	// A pairing-password retry from the same signed-in account reuses the
 	// durable token. A different account intentionally rotates it.
-	if accountID != "" && accountID == state.AccountTokenOwner && state.AccountToken != "" &&
-		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
+	if accountID != "" && accountID == state.AccountTokenOwner && validAccount {
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
 	setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) })
@@ -1221,7 +1227,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	token := hex.EncodeToString(secret)
-	state.AccountTokenHash = mobilebridge.HashPassword(token)
+	state.AccountTokenHash = mobilebridge.HashToken(token)
 	state.AccountToken = token
 	state.AccountTokenOwner = accountID
 	if err := mobilebridge.Save(b.ConfigPath, state); err != nil {
@@ -1369,7 +1375,7 @@ func (b *BridgeService) AccessDevices() []mobilebridge.AccessDevice {
 	return b.Devices.List()
 }
 
-// ConnectedCredentials returns the SHA-256 of each credential with an open connection.
+// ConnectedCredentials returns the digest of each credential with an open connection.
 func (b *BridgeService) ConnectedCredentials() map[string]bool {
 	if lan, ok := b.LAN.(interface{ ConnectedCredentials() map[string]bool }); ok {
 		return lan.ConnectedCredentials()
@@ -1402,7 +1408,10 @@ func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, e
 		if err != nil {
 			return "", true, err
 		}
-		st.RetiredPasswordHash = mobilebridge.HashPassword(st.Password)
+		st.RetiredPasswordHash, err = mobilebridge.HashRetiredPassword(st.Password)
+		if err != nil {
+			return "", true, err
+		}
 		st.Password = pw
 		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 			return "", true, err
