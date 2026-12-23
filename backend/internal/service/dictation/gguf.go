@@ -31,7 +31,7 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 	needRuntime := !fileExists(marker) || !fileExists(s.ggufPython())
 	needVAD := !fileExists(s.vadPath())
 	weights := make([]int64, 0, 4)
-	if !fileExists(s.uvPath()) {
+	if needRuntime && !fileExists(s.uvPath()) {
 		weights = append(weights, 4)
 	}
 	if needRuntime {
@@ -45,20 +45,20 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 		weights = append(weights, 68)
 	}
 	step := s.planInstall(weights...)
-	if !fileExists(s.uvPath()) {
-		step("Downloading installer")
-	}
-	uv, err := s.ensureUV(ctx)
-	if err != nil {
-		return err
-	}
 	if needRuntime {
+		if !fileExists(s.uvPath()) {
+			step("Downloading installer")
+		}
+		uv, err := s.ensureUV(ctx)
+		if err != nil {
+			return err
+		}
 		if err := os.RemoveAll(root); err != nil {
 			return err
 		}
 		step("Preparing local speech runtime")
 		stopEasing := s.easeStep(25 * time.Second)
-		err := s.run(ctx, uv, "venv", "--python", "3.12.16", root)
+		err = s.run(ctx, uv, "venv", "--python", "3.12.16", root)
 		if err == nil {
 			err = s.installPackages(ctx, uv, s.ggufPython(), ggufLock, false)
 		}

@@ -103,7 +103,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	// Only the work still to do counts toward the bar, so a second model starts from zero
 	// and finishes at the end instead of skipping ahead.
 	weights := make([]int64, 0, 4)
-	if !fileExists(s.uvPath()) {
+	if needRuntime && !fileExists(s.uvPath()) {
 		weights = append(weights, 4)
 	}
 	if needRuntime {
@@ -114,21 +114,21 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 		weights = append(weights, 50)
 	}
 	step := s.planInstall(weights...)
-	if !fileExists(s.uvPath()) {
-		step("Downloading installer")
-	}
-	uv, err := s.ensureUV(ctx)
-	if err != nil {
-		return err
-	}
 	if needRuntime {
+		if !fileExists(s.uvPath()) {
+			step("Downloading installer")
+		}
+		uv, err := s.ensureUV(ctx)
+		if err != nil {
+			return err
+		}
 		// Interrupted dependency installs are rebuilt; no half-installed runtime is used.
 		if err := os.RemoveAll(runtimePath); err != nil {
 			return err
 		}
 		step("Installing Python runtime")
 		stopEasing := s.easeStep(10 * time.Second)
-		err := s.run(ctx, uv, "venv", "--python", "3.12.16", runtimePath)
+		err = s.run(ctx, uv, "venv", "--python", "3.12.16", runtimePath)
 		stopEasing()
 		if err != nil {
 			return err
@@ -150,7 +150,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	step("Downloading and verifying " + m.name)
 	// Fermion 0.2.15 pins each model's SHA-256 and verifies unpacked members.
 	stopWatching := s.watchBlobs(s.hubCache(m), m.bytes)
-	err = s.run(ctx, s.python(), "-c", "from fermion.cli import main; main()", "transcribe", m.id, "--download-only")
+	err := s.run(ctx, s.python(), "-c", "from fermion.cli import main; main()", "transcribe", m.id, "--download-only")
 	stopWatching()
 	if err != nil {
 		return err
