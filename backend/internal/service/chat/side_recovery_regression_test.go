@@ -185,3 +185,56 @@ func TestSideQuestionInterruptedAtHandoverIsNotSentTwice(t *testing.T) {
 		})
 	}
 }
+
+func TestSideQuestionBehindFailedAnswerWaitsAfterRestart(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	h.source(t)
+	ctx := t.Context()
+	side := h.startedSide(t, "held")
+	first := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].ProviderTurnID != "" }).Turns[0]
+	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "queued question", ClientMessageID: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	h.provider(0).emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID, TurnState: domain.TurnStateFailed})
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].State == "failed" })
+	side = h.stopDaemon(t, side.ID)
+
+	conv := newFakeConversation()
+	conv.providerConversationID = side.ProviderForkID
+	driver := &connectedSideForkDriver{}
+	driver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) { return newFakeConversation(), nil }
+	driver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		if cfg.SessionID == testSession {
+			return newFakeConversation(), nil
+		}
+		return conv, nil
+	}
+	drivers := reconnectingSideDriver{connectedSideForkDriver: driver, reconnect: func() (ports.ChatConversation, error) {
+		return liveSideConversation{conv}, nil
+	}}
+	stopped := make(chan domain.SessionID, 1)
+	h.svc = chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: drivers}, NewID: uuid.NewString,
+		StopProviderHost: func(_ context.Context, host domain.SessionID) error { stopped <- host; return nil }})
+	t.Cleanup(func() { h.svc.StopAll(context.Background()) })
+	h.svc.InitializeSideChats()
+	startMain(t, h, h.svc)
+	if err := h.svc.ResumeSideChats(ctx, []string{side.ProviderHostID}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the idle provider kept running")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if sent := conv.sentTexts(); len(sent) != 0 {
+		t.Fatalf("sent without a retry: %v", sent)
+	}
+	if err := h.svc.RetrySideQuestion(ctx, testSession, side.ID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(domain.SideSnapshot) bool { return conv.sendCallCount() == 1 })
+	if sent := conv.sentTexts(); !strings.Contains(sent[0], "first question") {
+		t.Fatalf("retry sent %v", sent)
+	}
+}

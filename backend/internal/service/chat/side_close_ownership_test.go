@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,6 +105,76 @@ func TestSideCloseThatCannotBeSavedHasNoEffects(t *testing.T) {
 	svc.sides.store.archive = archive
 	if _, err := svc.sides.store.SideConversation(t.Context(), side.ID); err != nil || len(conv.deleted) != 0 {
 		t.Fatalf("write failure changed chat: %v deleted=%v", err, conv.deleted)
+	}
+}
+
+type recoveringSideArchive struct {
+	SideArchive
+	failures atomic.Int32
+}
+
+func (a *recoveringSideArchive) SaveSideChatItems(ctx context.Context, id string, items []domain.SideChatItem) error {
+	if a.failures.Add(-1) >= 0 {
+		return errors.New("disk is full")
+	}
+	return a.SideArchive.SaveSideChatItems(ctx, id, items)
+}
+
+func TestSideWritesAreRetriedAfterAFailure(t *testing.T) {
+	svc, side, _ := closeOwnershipFixture(t)
+	store := svc.sides.store
+	now := time.Now()
+	if err := store.SetSideReady(t.Context(), side.ID, side.Generation, "child", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ReserveSideTurn(t.Context(), domain.SideTurn{ID: "turn", SideID: side.ID, ClientMessageID: "turn", Text: "Question", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.ClaimNextSideTurn(t.Context(), map[string]bool{side.ID: true}, now); err != nil {
+		t.Fatal(err)
+	}
+	archive := &recoveringSideArchive{SideArchive: store.archive}
+	store.archive = archive
+
+	archive.failures.Store(1)
+	if err := store.UpsertSideMessage(t.Context(), domain.SideMessage{ID: "answer", SideID: side.ID, TurnID: "turn", Role: "assistant", Text: "Streamed", CreatedAt: now}, side.Generation); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		items, err := archive.ListSideChatItems(t.Context(), side.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(items, func(item domain.SideChatItem) bool { return item.ID == "answer" }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("streamed text was not saved after the storage recovered")
+		}
+	}
+
+	archive.failures.Store(1)
+	if err := svc.sides.settleTurn(side, "turn", "completed", "provider-turn", ""); err != nil {
+		t.Fatal(err)
+	}
+	if turn, err := store.SideTurn(t.Context(), side.ID, "turn"); err != nil || turn.State != "completed" {
+		t.Fatalf("answer after the storage recovered: %+v %v", turn, err)
+	}
+}
+
+func TestSideReleaseStopsTheProviderWhenItCannotBeSaved(t *testing.T) {
+	svc, side, _ := closeOwnershipFixture(t)
+	conv := &sideCleanupTestConversation{}
+	ctx, cancel := context.WithCancel(t.Context())
+	svc.sides.runtimes[side.ID] = &sideRuntime{side: side, conv: conv, ctx: ctx, cancel: cancel}
+	var stopped []domain.SessionID
+	svc.stopProviderHost = func(_ context.Context, host domain.SessionID) error { stopped = append(stopped, host); return nil }
+	svc.sides.store.archive = failingSideArchive{svc.sides.store.archive}
+	if err := svc.sides.release(t.Context(), side); err == nil {
+		t.Fatal("hid the failed write")
+	}
+	if ctx.Err() == nil || len(stopped) != 1 {
+		t.Fatalf("provider kept running: cancelled=%v stopped=%v", ctx.Err(), stopped)
 	}
 }
 

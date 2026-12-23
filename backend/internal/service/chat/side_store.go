@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
@@ -32,6 +33,9 @@ const (
 
 // sideFlushInterval groups the writes of a streaming answer.
 const sideFlushInterval = 250 * time.Millisecond
+
+// sideSaveRetry is the wait after a failed write.
+const sideSaveRetry = time.Second
 
 // sideStore holds the side chats in use and writes each change to the archive
 // before showing it. Transcripts are read from the archive on first use.
@@ -326,13 +330,25 @@ func (m *sideStore) markUnsaved(id string, kind domain.SideChatItemKind, itemID 
 		m.unsaved[id] = map[sideItemKey]bool{}
 	}
 	m.unsaved[id][sideItemKey{kind, itemID}] = true
-	if m.flushTimer == nil {
-		m.flushTimer = time.AfterFunc(sideFlushInterval, func() { _ = m.flush(context.Background()) })
-	}
+	m.scheduleFlush(sideFlushInterval)
 }
 
-// flush writes the streamed parts that are not saved yet. What fails stays
-// unsaved and goes out with the next change.
+// scheduleFlush saves in the background until it succeeds. Caller holds m.mu.
+func (m *sideStore) scheduleFlush(after time.Duration) {
+	if m.flushTimer != nil {
+		return
+	}
+	m.flushTimer = time.AfterFunc(after, func() {
+		if err := m.flush(context.Background()); err != nil {
+			slog.Default().Warn("streamed side chat text could not be saved", "error", err)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.scheduleFlush(sideSaveRetry)
+		}
+	})
+}
+
+// flush writes the streamed parts that are not saved yet. What fails stays unsaved.
 func (m *sideStore) flush(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -814,6 +830,21 @@ func (m *sideStore) turn(ctx context.Context, sideID, turnID, generation string)
 		return domain.SideTurn{}, ErrSideClosed
 	}
 	return m.turns[sideID][i], nil
+}
+
+// failureHoldsQueue reports whether the next question waits behind a failed
+// answer. One the user stopped or retried does not hold the queue.
+func (m *sideStore) failureHoldsQueue(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held := false
+	for _, turn := range m.turns[id] {
+		if turn.State == "queued" {
+			return held && turn.DispatchAttempt == 0
+		}
+		held = turn.State == "failed" && turn.ErrorMessage != sideAnswerStopped && turn.ErrorMessage != ErrExcerptStale.Error()
+	}
+	return held
 }
 
 // RunningSideTurn returns the question whose answer the provider is writing.

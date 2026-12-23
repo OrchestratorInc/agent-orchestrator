@@ -228,7 +228,7 @@ func (m *sideManager) releaseIdle(side domain.SideConversation) {
 	if err := m.stopRuntime(ctx, side, runtime); err != nil {
 		m.service.log.Warn("idle side provider could not be stopped", "side", side.ID, "error", err)
 	}
-	if m.hasQueuedTurn(side.ID) {
+	if m.hasQueuedTurn(side.ID) && !m.store.failureHoldsQueue(side.ID) {
 		_ = m.startRestore(side, false)
 	}
 }
@@ -930,7 +930,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation,
 	}
 	attachment := sideAttachment{}
 	if reconnected, ok := conv.(ports.ChatLiveReconnector); !ok || !reconnected.ReconnectedLive() {
-		attachment.held = m.disconnected(ctx, side)
+		m.disconnected(ctx, side)
 	} else if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 		// The host sends the whole running answer again.
 		attachment.replayed = true
@@ -953,20 +953,16 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation,
 	}
 }
 
-// disconnected ends the answer of a side whose provider process is gone and
-// reports whether there was one.
-func (m *sideManager) disconnected(ctx context.Context, side domain.SideConversation) bool {
-	_, running := m.store.RunningSideTurn(ctx, side.ID)
+// disconnected ends the answer of a side whose provider process is gone.
+func (m *sideManager) disconnected(ctx context.Context, side domain.SideConversation) {
 	if err := m.store.DisconnectSide(ctx, side.ID, sideAnswerInterrupted, m.service.now()); err != nil {
 		m.service.log.Warn("interrupted side answer could not be recorded", "side", side.ID, "error", err)
 	}
 	m.announce(side.ID)
-	return running
 }
 
 type sideAttachment struct {
 	replayed    bool
-	held        bool
 	skipRefresh bool
 }
 
@@ -976,7 +972,7 @@ func (m *sideManager) attach(connecting context.Context, side domain.SideConvers
 	ctx, cancel := context.WithCancel(m.ctx)
 	runtime := &sideRuntime{side: side, conv: conv, cancel: cancel, ctx: ctx,
 		completed: make(chan ports.ChatEvent, 8), messageText: make(map[string]string),
-		messageIDs: make(map[string]string), activityIDs: make(map[string]string), activityText: make(map[string]string), dispatchBlocked: how.held}
+		messageIDs: make(map[string]string), activityIDs: make(map[string]string), activityText: make(map[string]string)}
 	m.mu.Lock()
 	if connecting.Err() != nil {
 		m.mu.Unlock()
@@ -990,6 +986,7 @@ func (m *sideManager) attach(connecting context.Context, side domain.SideConvers
 		_ = conv.Close()
 		return false
 	}
+	runtime.dispatchBlocked = m.store.failureHoldsQueue(side.ID)
 	active, running := m.store.RunningSideTurn(ctx, side.ID)
 	if running {
 		runtime.activeTurnID, runtime.providerTurnID = active.ID, active.ProviderTurnID
@@ -1318,17 +1315,13 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 		if _, err := m.service.validateSideReferences(ctx, side.SessionID, side, refs); err != nil {
 			reason := err.Error()
 			if errors.Is(err, ErrExcerptStale) || errors.Is(err, ErrExcerptInvalid) {
-				reason = "chat excerpt is stale"
+				reason = ErrExcerptStale.Error()
 			} else {
 				runtime.mu.Lock()
 				runtime.dispatchBlocked = true
 				runtime.mu.Unlock()
 			}
-			if settleErr := m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, "failed", "", reason, m.service.now()); settleErr != nil {
-				runtime.mu.Lock()
-				runtime.dispatchBlocked = true
-				runtime.mu.Unlock()
-			}
+			_ = m.settleTurn(side, turn.ID, "failed", "", reason)
 			m.service.log.Warn("queued side excerpt validation failed", "session", side.SessionID, "side", side.ID, "turn", turn.ID, "error", err)
 			m.announce(side.ID)
 			return
@@ -1348,7 +1341,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	}
 	firstDelivery, err := m.store.PrepareSideBoundary(ctx, side.ID, turn.ID, side.Generation)
 	if err != nil {
-		_ = m.store.SettleSideTurn(ctx, side.ID, turn.ID, side.Generation, "failed", "", err.Error(), m.service.now())
+		_ = m.settleTurn(side, turn.ID, "failed", "", err.Error())
 		m.failOpen(side, err)
 		return
 	}
@@ -1378,8 +1371,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 		if firstDelivery {
 			m.failOpen(side, ErrSidePolicyRecreate)
 		}
-		_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-			"failed", "", err.Error(), m.service.now())
+		_ = m.settleTurn(side, turn.ID, "failed", "", err.Error())
 		m.announce(side.ID)
 		runtime.mu.Lock()
 		runtime.dispatchBlocked = true
@@ -1396,8 +1388,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 		if firstDelivery {
 			m.failOpen(side, ErrSidePolicyRecreate)
 		}
-		_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-			"failed", ref.ProviderTurnID, err.Error(), m.service.now())
+		_ = m.settleTurn(side, turn.ID, "failed", ref.ProviderTurnID, err.Error())
 		runtime.mu.Lock()
 		runtime.dispatchBlocked = true
 		runtime.activeTurnID = ""
@@ -1411,8 +1402,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	if deferred, ok := runtime.conv.(ports.ChatDeferredTurnStarter); ok {
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
-			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-				"failed", ref.ProviderTurnID, err.Error(), m.service.now())
+			_ = m.settleTurn(side, turn.ID, "failed", ref.ProviderTurnID, err.Error())
 			m.announce(side.ID)
 			runtime.mu.Lock()
 			runtime.activeTurnID = ""
@@ -1425,13 +1415,28 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	m.awaitSideTurn(ctx, runtime, side, turn, ref.ProviderTurnID)
 }
 
+// settleTurn tries until the outcome is saved: a turn left running blocks its queue.
+func (m *sideManager) settleTurn(side domain.SideConversation, turnID, state, providerID, message string) error {
+	for {
+		err := m.store.SettleSideTurn(context.Background(), side.ID, turnID, side.Generation, state, providerID, message, m.service.now())
+		if err == nil || errors.Is(err, ErrSideClosed) {
+			return err
+		}
+		m.service.log.Warn("side turn settlement failed", "side", side.ID, "turn", turnID, "error", err)
+		select {
+		case <-m.ctx.Done():
+			return err
+		case <-time.After(sideSaveRetry):
+		}
+	}
+}
+
 func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, side domain.SideConversation, turn domain.SideTurn, providerTurnID string) {
 	for {
 		select {
 		case <-ctx.Done():
 			if m.ctx.Err() == nil {
-				_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-					"failed", providerTurnID, "Side provider connection ended.", m.service.now())
+				_ = m.settleTurn(side, turn.ID, "failed", providerTurnID, "Side provider connection ended.")
 				m.announce(side.ID)
 			}
 			return
@@ -1453,15 +1458,13 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 				}
 				runtime.mu.Unlock()
 				state = "failed"
-				if event.Err != nil {
+				if stopped {
+					message = sideAnswerStopped
+				} else if event.Err != nil {
 					message = event.Err.Error()
-				} else if stopped {
-					message = "Stopped."
 				}
 			}
-			if err := m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
-				state, providerTurnID, message, m.service.now()); err != nil {
-				m.service.log.Warn("side turn settlement failed", "side", side.ID, "turn", turn.ID, "error", err)
+			if err := m.settleTurn(side, turn.ID, state, providerTurnID, message); err != nil {
 				return
 			}
 			if event.ProviderEventID != "" {
@@ -1836,14 +1839,12 @@ func (m *sideManager) terminateAll(ctx context.Context) error {
 // ends where it is and can be retried.
 func (m *sideManager) release(ctx context.Context, side domain.SideConversation) error {
 	runtime := m.detach(side.ID)
-	if err := m.store.DisconnectSide(ctx, side.ID, sideAnswerStopped, m.service.now()); err != nil {
-		return err
-	}
+	err := m.store.DisconnectSide(ctx, side.ID, sideAnswerStopped, m.service.now())
 	m.announce(side.ID)
 	if side.State == "draft" {
-		return nil
+		return err
 	}
-	return m.stopRuntime(ctx, side, runtime)
+	return errors.Join(err, m.stopRuntime(ctx, side, runtime))
 }
 
 func (m *sideManager) stopRuntime(ctx context.Context, side domain.SideConversation, runtime *sideRuntime) error {
