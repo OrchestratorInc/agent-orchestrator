@@ -6992,6 +6992,7 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            allowDefaultBranchPush?: components["schemas"]["ProjectAllowDefaultBranchPush"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
             doneReports?: components["schemas"]["ProjectDoneReports"];
@@ -7188,6 +7189,7 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            allowDefaultBranchPush?: components["schemas"]["ProjectAllowDefaultBranchPush"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
             doneReports?: components["schemas"]["ProjectDoneReports"];
@@ -7226,6 +7228,8 @@ export interface components {
         ProjectSilentWorkers: "log" | "wake" | "off";
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;
+        /** @description Lets the project's agents push straight to a repository's default branch. Defaults to off: such a push is refused and the agent is told to open a pull request. Organization owners and admins only. */
+        ProjectAllowDefaultBranchPush: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */

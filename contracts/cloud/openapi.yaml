@@ -14528,6 +14528,8 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        allowDefaultBranchPush:
+          $ref: "#/components/schemas/ProjectAllowDefaultBranchPush"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -14993,6 +14995,8 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        allowDefaultBranchPush:
+          $ref: "#/components/schemas/ProjectAllowDefaultBranchPush"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -15081,6 +15085,12 @@ components:
         Commits a session's agent makes carry a Co-authored-by trailer naming
         the AO GitHub App's bot account, so GitHub shows the App as a
         co-author beside the person the commit is authored as. Defaults to on.
+    ProjectAllowDefaultBranchPush:
+      type: boolean
+      description: >-
+        Lets the project's agents push straight to a repository's default
+        branch. Defaults to off: such a push is refused and the agent is told
+        to open a pull request. Organization owners and admins only.
     ProjectSandboxDocker:
       type: boolean
       description: >-
