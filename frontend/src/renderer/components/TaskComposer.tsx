@@ -1736,19 +1736,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 		if (!watchedUpdate) return;
 		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
 		// An earlier run of the same target is not this update's outcome.
-		if (!job || (Date.parse(job.startedAt ?? "") || 0) < watchedUpdate.startedAt) return;
-		// Stamped with the fetch's own time, so cached data after a failed poll is never a fresh sighting.
-		if (isActiveInstallJob(job)) watchedUpdateSeenAt.current = Math.max(watchedUpdateSeenAt.current, watchedJobs.dataUpdatedAt);
-		else endWatchedUpdate(watchedUpdate, job);
-	}, [watchedJobs.dataUpdatedAt, watchedJobs.data, watchedUpdate]);
-	useEffect(() => {
-		if (!watchedUpdate) return;
+		if (job && (Date.parse(job.startedAt ?? "") || 0) >= watchedUpdate.startedAt) {
+			if (!isActiveInstallJob(job)) {
+				endWatchedUpdate(watchedUpdate, job);
+				return;
+			}
+			// Stamped with the fetch's own time, so cached data after a failed poll is never a fresh sighting.
+			watchedUpdateSeenAt.current = Math.max(watchedUpdateSeenAt.current, watchedJobs.dataUpdatedAt);
+		}
 		// A run the daemon lost (a restart), or a daemon that stopped answering, never ends on its own.
-		const timer = setInterval(() => {
-			if (Date.now() - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
-		}, 1_000);
-		return () => clearInterval(timer);
-	}, [watchedUpdate]);
+		// Judged only at a poll, so a hidden window, where polling pauses, never reads as a lost run.
+		if (Math.max(watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt) - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
+	}, [watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt, watchedJobs.data, watchedUpdate]);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
 		const generation = composerGeneration.current;
