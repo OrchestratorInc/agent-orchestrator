@@ -702,7 +702,7 @@ function NotificationsContent() {
 /** An orchestrator notification's face, the size the Projects list draws it. */
 const NOTIFICATION_FACE = 40;
 
-const notificationKeyExtractor =(item: FeedItem) => notificationIdentity(item.hostId, item.id);
+const notificationKeyExtractor = (item: FeedItem) => notificationIdentity(item.hostId, item.id);
 
 const renderNotificationSectionHeader = ({ section }: { section: { title?: string; data: readonly FeedItem[] } }) => (
 	section.title
