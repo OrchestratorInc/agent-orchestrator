@@ -30,7 +30,7 @@ func TestNativeSessionConfigDirHonorsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != "/custom/pi" {
+	if dir != filepath.Clean("/custom/pi") {
 		t.Fatalf("config dir = %q", dir)
 	}
 	home, err := p.NativeSessionConfigDir(context.Background(), map[string]string{"HOME": "/home/u"})
