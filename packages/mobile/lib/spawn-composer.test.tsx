@@ -16,7 +16,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
-	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
+	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss, addListener: () => ({ remove: () => {} }) }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: fixtures.fontScale }),
 }));
@@ -226,6 +226,14 @@ describe("SpawnComposer", () => {
 		expect(button.props.accessibilityLabel).toBe("Start task");
 		await act(async () => button.props.onPress());
 		expect(props.onSpawn).toHaveBeenCalledOnce();
+	});
+
+	it("names its button for an orchestrator and leaves out the run settings", async () => {
+		const root = await render(baseProps({ sendLabel: "Send", hideSettings: true }));
+		expect(primary(root).props.accessibilityLabel).toBe("Send");
+		expect(root.findAll((node) => node.children.includes("Settings"))).toHaveLength(0);
+		const plain = await render(baseProps());
+		expect(plain.findAll((node) => node.children.includes("Settings")).length).toBeGreaterThan(0);
 	});
 
 	it("starts with what was typed, not the iOS inline prediction the field drops as it blurs", async () => {

@@ -604,6 +604,12 @@ type OrchestratorFollowUp struct {
 	Outcome            string
 }
 
+type OrchestratorPromptLaunch struct {
+	SessionID            string
+	ControllerGeneration string
+	PromptKey            string
+}
+
 type OrchestratorRoutineRun struct {
 	RoutineID       string
 	ProjectID       string

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpSideChatEventsOptions } from "./cloud-cp/client";
 import type { CloudCpSideChat, CloudCpSideChatEvent } from "./cloud-cp/types";
-import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
+import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient, type CloudSideChatsHeld } from "./cloud-side-chats";
 
 const sideChat: CloudCpSideChat = {
 	id: "side-1", sessionId: "session-1", label: "Side chat 1", manualLabel: false, state: "ready", contextMode: "reconstructed",
@@ -151,6 +151,43 @@ describe("cloudSideChatBackend", () => {
 		expect(listSideChatEvents.mock.calls.map((call) => call[3])).toEqual([{ after: 0, limit: 500 }, { after: 1, limit: 500 }]);
 		expect(data?.snapshot.turns[0].state).toBe("running");
 		expect(data?.snapshot.side.label).toBe("Side chat 1");
+	});
+
+	it("keeps a session's side chats for the next backend, which reads only newer events, and drops closed ones", async () => {
+		sequence = 0;
+		const first = event("side_chat.user_message", { sideTurnId: "t1", text: "Hi", clientMessageId: "c1" });
+		const second = { ...sideChat, id: "side-2" };
+		const cp = client({
+			listSideChats: vi.fn(async () => ({ sideChats: [sideChat, second] })),
+			listSideChatEvents: vi.fn(async (_org, _session, sideId) => sideId === "side-1"
+				? { events: [first], hasMore: false, nextAfter: 1 } : Promise.reject(new Error("offline"))),
+		});
+		const sessions = new Map<string, CloudSideChatsHeld>();
+		const held = (id: string) => sessions.get(id) ?? sessions.set(id, { sides: [], events: new Map(), closed: new Set() }).get(id)!;
+		const open = () => cloudSideChatBackend({ client: cp, orgId: "org-1", toMessage: () => ({ text: "" }), held });
+		const backend = open();
+		expect(backend.kept!("session-1")).toBeUndefined();
+		const { data } = await backend.list("session-1");
+		await backend.snapshot("session-1", "side-1");
+		await backend.snapshot("session-1", "side-2");
+		backend.keep!("session-1", data!.sides, "side-1");
+
+		const next = open();
+		const kept = next.kept!("session-1")!;
+		expect(kept.sides.map((side) => side.id)).toEqual(["side-1", "side-2"]);
+		expect(kept.activeId).toBe("side-1");
+		expect(kept.snapshots.map((snapshot) => [snapshot.side.id, snapshot.messages.map((message) => message.text)])).toEqual([["side-1", ["Hi"]]]);
+		expect(next.kept!("session-2")).toBeUndefined();
+		await next.snapshot("session-1", "side-1");
+		expect(cp.listSideChatEvents).toHaveBeenLastCalledWith("org-1", "session-1", "side-1", { after: 1, limit: 500 });
+
+		await next.requestClose({ sessionId: "session-1", sideId: "side-1", requestId: "r1", epoch: "e", expectedVersion: 0 });
+		next.keep!("session-1", kept.sides, "side-1");
+		expect(open().kept!("session-1")!.sides.map((side) => side.id)).toEqual(["side-2"]);
+		// Another view that restored it before the close was confirmed still lists it.
+		backend.keep!("session-1", kept.sides, "side-1");
+		expect(open().kept!("session-1")!.sides.map((side) => side.id)).toEqual(["side-2"]);
+		expect(held("session-1").events.has("side-1")).toBe(false);
 	});
 
 	it("reports a close the control plane confirmed, or one already gone, as closed", async () => {

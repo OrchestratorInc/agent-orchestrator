@@ -39,7 +39,7 @@ func (s *fakeStore) SetPRWatchSeen(_ context.Context, id, seen string) error {
 	return nil
 }
 
-func (s *fakeStore) MatchPRWatch(_ context.Context, id, outcome string, at time.Time) (bool, error) {
+func (s *fakeStore) MatchPRWatch(_ context.Context, id, outcome, _ string, at time.Time) (bool, error) {
 	f := s.find(id)
 	f.DueAt, f.Outcome = at, outcome
 	return true, nil

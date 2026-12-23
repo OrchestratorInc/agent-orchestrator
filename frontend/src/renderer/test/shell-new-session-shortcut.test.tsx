@@ -638,6 +638,7 @@ beforeEach(() => {
 	shellMocks.queryClient.refetchQueries.mockReset().mockResolvedValue(undefined);
 	shellMocks.queryClient.getQueriesData.mockReset().mockReturnValue([]);
 	useUiStore.setState({
+		legacySidebar: false,
 		projectCreationPending: false,
 		provisioningProjectIds: new Set(),
 		createProjectNonce: 0,
@@ -1620,7 +1621,9 @@ describe("shell application shortcut subscriptions", () => {
 		});
 	});
 
-	it("jumps to the Nth session in sidebar order and ignores a digit past the end", async () => {
+	it.each(["v1", "v2"] as const)("jumps to sessions in legacy sidebar order in %s and ignores digits past the end", async (mode) => {
+		shellMocks.state.orchestratorMode = mode;
+		useUiStore.setState({ legacySidebar: mode === "v2" });
 		await renderShell();
 
 		emitAppShortcut({ id: "jump-to-session", index: 1 });
@@ -1664,7 +1667,7 @@ describe("shell application shortcut subscriptions", () => {
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
-	it("numbers only listed V2 bots by bot name and opens the right host for duplicate project IDs", async () => {
+	it("numbers V2 bots with sessions even when omitted from the saved list and opens the right host for duplicate project IDs", async () => {
 		shellMocks.state.orchestratorMode = "v2";
 		const bot = (name: string) => ({ name, color: "blue", setUp: true, nameSet: true });
 		setWorkspaces([{ ...workspaces[0], identity: bot("Atlas") }, { ...workspaces[1], identity: bot("Beta") }]);
@@ -1675,6 +1678,10 @@ describe("shell application shortcut subscriptions", () => {
 		});
 		await renderShell();
 		emitAppShortcut({ id: "jump-to-session", index: 1 });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
+			to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-2" }, search: {},
+		});
+		emitAppShortcut({ id: "jump-to-session", index: 2 });
 		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
 			to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: { host: "box" },
 		});
@@ -1984,11 +1991,11 @@ function emitSessionDeepLink(rawUrl: string) {
 describe("shell session deep links", () => {
 	// The startup gate needs the confirmed startup fetch: a ready daemon plus
 	// its resolved re-fetch marks the first workspace page trustworthy.
-	function useReadyDaemon() {
+	function setReadyDaemon() {
 		shellMocks.state.daemonStatus = { state: "ready", port: 4266, pid: 1234 };
 	}
 	async function renderShellWithReadyDaemon() {
-		useReadyDaemon();
+		setReadyDaemon();
 		const view = await renderShell();
 		await act(async () => {
 			await Promise.resolve();
@@ -2038,7 +2045,7 @@ describe("shell session deep links", () => {
 		// The daemon becomes ready and the confirmed startup fetch lands.
 		shellMocks.state.workspaces = workspaces;
 		shellMocks.state.workspaceQuery = { data: workspaces, dataUpdatedAt: 0, isError: false, isSuccess: true };
-		useReadyDaemon();
+		setReadyDaemon();
 		await act(async () => {
 			view.rerender(
 				<Suspense fallback={null}>
@@ -2069,7 +2076,7 @@ describe("shell session deep links", () => {
 		// The confirmed startup fetch lands with real data.
 		shellMocks.state.workspaces = workspaces;
 		shellMocks.state.workspaceQuery = { data: workspaces, dataUpdatedAt: 0, isError: false, isSuccess: true };
-		useReadyDaemon();
+		setReadyDaemon();
 		await act(async () => {
 			view.rerender(
 				<Suspense fallback={null}>
