@@ -4997,6 +4997,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	place-items: center;
 	width: 30px;
 	height: 30px;
+	border: 1px solid var(--color-border);
 	border-radius: 50%;
 	background: var(--color-raised);
 	font-size: var(--text-sm);
