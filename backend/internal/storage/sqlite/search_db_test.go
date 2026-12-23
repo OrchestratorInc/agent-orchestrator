@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,9 @@ func TestOpenWorksWhenTheSearchIndexCannotOpen(t *testing.T) {
 // daemon runs fails search alone. Each read below runs concurrently, so the
 // pool has to open new connections after search.db is gone.
 func TestAppReadsSurviveASearchIndexThatBreaksAfterOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot delete search.db while the store holds it open, so the index cannot break this way")
+	}
 	dir := t.TempDir()
 	ctx := context.Background()
 	st, err := Open(dir)
