@@ -4714,6 +4714,14 @@ paths:
       description: >-
         What move/export would push now: the branch, the uncommitted paths it
         would commit and the conversation it would carry. Changes nothing.
+      parameters:
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            As move/export takes it: true previews every repository of a
+            session with several, each path led by its repository's folder.
+          schema: { type: boolean }
       responses:
         "200":
           description: The move as it stands.
@@ -4737,6 +4745,13 @@ paths:
                           description: >-
                             An added file git did not track in the sandbox, which
                             the user may not expect the move to commit and push.
+                  looseFiles:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      Files and folders beside the session's repositories, in
+                      none of them. A move does not carry them, so they are
+                      deleted with the session.
                   transcript:
                     type: object
                     description: >-
@@ -4806,6 +4821,16 @@ paths:
             (SessionMoveExport.artifacts). Without it the answer has no
             artifacts, as before they could move, and the files stay with the
             session.
+          schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller moves every repository in manifest.repos.
+            Without it a session with several repositories is refused with
+            MOVE_MULTI_REPOSITORY, since a caller that reads one would lose
+            the others' work with the session. Send it only when
+            offering.features lists session.moveRepositories.
           schema: { type: boolean }
       responses:
         "200":
@@ -4899,6 +4924,16 @@ paths:
             (SessionMoveExport.artifacts). Without it the answer has no
             artifacts, as before they could move, and the files stay with the
             session.
+          schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller moves every repository in manifest.repos.
+            Without it a session with several repositories is refused with
+            MOVE_MULTI_REPOSITORY, since a caller that reads one would lose
+            the others' work with the session. Send it only when
+            offering.features lists session.moveRepositories.
           schema: { type: boolean }
       responses:
         "200":
@@ -11702,6 +11737,29 @@ components:
             wip:
               type: boolean
               description: The tip is the commit of the uncommitted work.
+            repos:
+              type: array
+              description: >-
+                Every repository of a session with several, asked with
+                repositories=true. repoKey, branch, tip and wip then describe
+                the first one pushed. Absent for a session with one.
+              items:
+                type: object
+                required: [name, repoKey, branch, tip, wip, pushed]
+                properties:
+                  name: { type: string, description: The repository's folder. }
+                  repoKey:
+                    type: string
+                    description: Lower-case github.com/<owner>/<name>.
+                  branch: { type: string }
+                  tip: { type: string }
+                  wip: { type: boolean }
+                  defaultBranch: { type: string }
+                  pushed:
+                    type: boolean
+                    description: >-
+                      False for a repository the session did not change, whose
+                      commit is already on its default branch.
             harness: { type: string }
             model: { type: string }
             displayName: { type: string }

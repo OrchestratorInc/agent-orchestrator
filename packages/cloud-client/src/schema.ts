@@ -5627,6 +5627,19 @@ export interface components {
                 tip: string;
                 /** @description The tip is the commit of the uncommitted work. */
                 wip: boolean;
+                /** @description Every repository of a session with several, asked with repositories=true. repoKey, branch, tip and wip then describe the first one pushed. Absent for a session with one. */
+                repos?: {
+                    /** @description The repository's folder. */
+                    name: string;
+                    /** @description Lower-case github.com/<owner>/<name>. */
+                    repoKey: string;
+                    branch: string;
+                    tip: string;
+                    wip: boolean;
+                    defaultBranch?: string;
+                    /** @description False for a repository the session did not change, whose commit is already on its default branch. */
+                    pushed: boolean;
+                }[];
                 harness: string;
                 model?: string;
                 displayName?: string;
@@ -16914,7 +16927,10 @@ export interface operations {
     };
     previewSessionMove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description As move/export takes it: true previews every repository of a session with several, each path led by its repository's folder. */
+                repositories?: boolean;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -16939,6 +16955,8 @@ export interface operations {
                             /** @description An added file git did not track in the sandbox, which the user may not expect the move to commit and push. */
                             untracked?: boolean;
                         }[];
+                        /** @description Files and folders beside the session's repositories, in none of them. A move does not carry them, so they are deleted with the session. */
+                        looseFiles?: string[];
                         /** @description The agent's conversation the move would carry: a Claude Code, Codex, OpenCode or Cursor conversation. Absent for another agent or when there is none. */
                         transcript?: {
                             /**
@@ -16976,6 +16994,8 @@ export interface operations {
                 moveId?: string;
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
+                /** @description true when the caller moves every repository in manifest.repos. Without it a session with several repositories is refused with MOVE_MULTI_REPOSITORY, since a caller that reads one would lose the others' work with the session. Send it only when offering.features lists session.moveRepositories. */
+                repositories?: boolean;
             };
             header?: never;
             path: {
@@ -17043,6 +17063,8 @@ export interface operations {
             query?: {
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
+                /** @description true when the caller moves every repository in manifest.repos. Without it a session with several repositories is refused with MOVE_MULTI_REPOSITORY, since a caller that reads one would lose the others' work with the session. Send it only when offering.features lists session.moveRepositories. */
+                repositories?: boolean;
             };
             header?: never;
             path: {
