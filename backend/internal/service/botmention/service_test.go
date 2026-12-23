@@ -222,6 +222,11 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 		if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
 			t.Fatalf("replies = %+v", f.chat.replies)
 		}
+		origin, _, err := f.store.GetSession(context.Background(), f.origin)
+		must(t, err)
+		if note, _ := f.service.UserMessage(context.Background(), origin); !strings.Contains(note, "Bo (did not answer): Your message did not reach Bo.") {
+			t.Fatalf("origin orchestrator not told: %q", note)
+		}
 	})
 }
 

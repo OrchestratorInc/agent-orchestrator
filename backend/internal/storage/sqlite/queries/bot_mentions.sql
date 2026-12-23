@@ -9,7 +9,7 @@ SELECT * FROM bot_mentions WHERE state = 'pending' ORDER BY created_at;
 
 -- name: ListUnsharedBotReplies :many
 SELECT * FROM bot_mentions
-WHERE origin_project_id = ? AND state = 'replied' AND reply_shared = 0
+WHERE origin_project_id = ? AND state IN ('replied', 'failed') AND reply_shared = 0
 ORDER BY created_at;
 
 -- name: SettleBotMention :exec

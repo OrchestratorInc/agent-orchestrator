@@ -23,6 +23,7 @@ type BotMention struct {
 	TargetProjectID ProjectID
 	TargetSessionID SessionID
 	TargetName      string
+	State           BotMentionState
 	NeedsInputTold  bool
 	Reply           string
 	CreatedAt       time.Time

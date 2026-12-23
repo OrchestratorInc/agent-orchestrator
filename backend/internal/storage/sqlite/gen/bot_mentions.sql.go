@@ -89,7 +89,7 @@ func (q *Queries) ListPendingBotMentions(ctx context.Context) ([]BotMention, err
 
 const listUnsharedBotReplies = `-- name: ListUnsharedBotReplies :many
 SELECT origin_session_id, origin_project_id, client_message_id, origin_name, target_project_id, target_session_id, target_name, state, needs_input_told, reply, reply_shared, created_at FROM bot_mentions
-WHERE origin_project_id = ? AND state = 'replied' AND reply_shared = 0
+WHERE origin_project_id = ? AND state IN ('replied', 'failed') AND reply_shared = 0
 ORDER BY created_at
 `
 

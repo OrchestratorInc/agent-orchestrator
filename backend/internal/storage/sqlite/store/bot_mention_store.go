@@ -33,7 +33,7 @@ func (s *Store) PendingBotMentions(ctx context.Context) ([]domain.BotMention, er
 	return botMentionsFromGen(rows), nil
 }
 
-// UnsharedBotReplies lists a project's replies its orchestrator has not been told of.
+// UnsharedBotReplies lists a project's replies and failures its orchestrator has not been told of.
 func (s *Store) UnsharedBotReplies(ctx context.Context, project domain.ProjectID) ([]domain.BotMention, error) {
 	rows, err := s.qr.ListUnsharedBotReplies(ctx, project)
 	if err != nil {
@@ -101,7 +101,7 @@ func botMentionsFromGen(rows []gen.BotMention) []domain.BotMention {
 		out[i] = domain.BotMention{
 			OriginSessionID: row.OriginSessionID, OriginProjectID: row.OriginProjectID, ClientMessageID: row.ClientMessageID,
 			OriginName: row.OriginName, TargetProjectID: row.TargetProjectID, TargetSessionID: row.TargetSessionID,
-			TargetName: row.TargetName, NeedsInputTold: row.NeedsInputTold != 0, Reply: row.Reply, CreatedAt: row.CreatedAt,
+			TargetName: row.TargetName, State: row.State, NeedsInputTold: row.NeedsInputTold != 0, Reply: row.Reply, CreatedAt: row.CreatedAt,
 		}
 	}
 	return out

@@ -153,8 +153,9 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 			TargetSessionID: target.ID, TargetName: name,
 		})
 	}
-	plan.OriginNote = "The user mentioned " + strings.Join(names, ", ") + " (their other orchestrators), so this message was also sent there. " +
-		"Their replies will appear in this chat. Do not do the same work unless the user also asked you to; if the message was only for them, just say you passed it on."
+	plan.OriginNote = "The user mentioned " + strings.Join(names, ", ") + " (their other orchestrators), so AO is also sending this message there. " +
+		"Their replies, or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. " +
+		"Do not do the same work unless the user also asked you to; if the message was only for them, just say you are passing it on."
 	return plan, nil
 }
 
@@ -444,7 +445,11 @@ func (s *Service) UserMessage(ctx context.Context, orchestrator domain.SessionRe
 	}
 	note := "Replies from orchestrators the user mentioned, which this chat has shown since your last message:"
 	for _, reply := range replies {
-		note += "\n\n" + reply.TargetName + ": " + clip(reply.Reply, maxReplyInPrompt)
+		name := reply.TargetName
+		if reply.State == domain.BotMentionFailed {
+			name += " (did not answer)"
+		}
+		note += "\n\n" + name + ": " + clip(reply.Reply, maxReplyInPrompt)
 	}
 	return note, func(noteSent bool) {
 		if !noteSent {
