@@ -159,7 +159,12 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (_ Capture, err e
 		}()
 	}
 	env := append(c.objectsEnv(), "GIT_INDEX_FILE="+index)
-	addArgs := []string{"-c", "core.splitIndex=false", "add", "-A"}
+	addArgs := []string{"-c", "core.splitIndex=false"}
+	if opts.Temporary {
+		// Compressing objects nobody keeps only takes time.
+		addArgs = append(addArgs, "-c", "core.looseCompression=0")
+	}
+	addArgs = append(addArgs, "add", "-A")
 	if len(opts.Exclude) > 0 {
 		addArgs = append(addArgs, "--")
 		for _, p := range opts.Exclude {
