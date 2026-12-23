@@ -936,6 +936,16 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 			return err
 		}
 	}
+	if action == "dialog" && result["handled"] == nil {
+		// Chrome mode reports open; the Browser panel's runtime reports hasDialog.
+		open, known := result["open"].(bool)
+		if !known {
+			open, known = result["hasDialog"].(bool)
+		}
+		if known {
+			return writeBrowserDialogStatus(cmd, open, result)
+		}
+	}
 	if strings.HasPrefix(action, "network-") {
 		return writeBrowserNetworkResult(cmd, action, result)
 	}
@@ -944,6 +954,17 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 		return err
 	}
 	_, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser "+action+" completed.")
+	return err
+}
+
+func writeBrowserDialogStatus(cmd *cobra.Command, open bool, result map[string]any) error {
+	if !open {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No browser dialog is open.")
+		return err
+	}
+	dialogType, _ := result["type"].(string)
+	message, _ := result["message"].(string)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Browser dialog open: %s\n%s\n", dialogType, browserUntrustedText(message))
 	return err
 }
 
