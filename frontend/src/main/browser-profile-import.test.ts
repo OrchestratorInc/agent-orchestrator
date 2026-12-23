@@ -713,7 +713,7 @@ describe("BrowserProfileImportService", () => {
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
 		const backup = vi.spyOn(Database.prototype, "backup");
-		backup.mockImplementationOnce(async () => undefined);
+		backup.mockImplementationOnce(async () => 0);
 		const service = new BrowserProfileImportService({
 			stateDir,
 			profileStore,
@@ -778,7 +778,7 @@ describe("BrowserProfileImportService", () => {
 		const stateDir = path.join(root, "ao-state");
 		const profileStore = new BrowserProfileStore({ stateDir });
 		await profileStore.load();
-		vi.spyOn(Database.prototype, "backup").mockResolvedValue(undefined);
+		vi.spyOn(Database.prototype, "backup").mockResolvedValue(0);
 		const service = new BrowserProfileImportService({
 			stateDir,
 			profileStore,
