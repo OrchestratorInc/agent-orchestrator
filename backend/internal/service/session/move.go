@@ -392,7 +392,10 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if !fullCommitSHA.MatchString(m.Tip) {
 		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "tip must be a full commit id", nil)
 	}
-	for _, repo := range m.Repos {
+	for i, repo := range m.Repos {
+		if slices.ContainsFunc(m.Repos[:i], func(other MoveRepo) bool { return other.RepoKey == repo.RepoKey }) {
+			return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "the manifest names "+repo.RepoKey+" more than once", nil)
+		}
 		if repo.RepoKey == "" || !fullCommitSHA.MatchString(repo.Tip) || (repo.Pushed && repo.Branch != m.Branch) {
 			return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "every repository needs a repoKey, a full commit id and the session's branch", nil)
 		}

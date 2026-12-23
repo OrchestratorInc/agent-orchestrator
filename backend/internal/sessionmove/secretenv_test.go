@@ -99,7 +99,7 @@ func TestCaptureWithholdsSecretEnvFiles(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(f.src, ".env")); err != nil || !strings.Contains(string(data), secret) {
 		t.Fatalf(".env after release = %q, %v", data, err)
 	}
-	if err := PlaceBranch(t.Context(), f.src, "feat/x", c.Commit); err != nil {
+	if _, err := PlaceBranch(t.Context(), f.src, "feat/x", c.Commit); err != nil {
 		t.Fatalf("PlaceBranch after release: %v", err)
 	}
 }

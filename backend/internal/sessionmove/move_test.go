@@ -90,7 +90,7 @@ func TestMoveToCloudAndBack(t *testing.T) {
 	// and the import fetches and places it.
 	dst := filepath.Join(f.tmp, "dst")
 	g(t, f.tmp, "clone", "-q", "--single-branch", "--branch", "main", "file://"+f.origin, dst)
-	if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+	if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
 		t.Fatal(err)
 	}
 	checkout := filepath.Join(f.tmp, "dst-session")
@@ -137,7 +137,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("fast-forwards an older copy", func(t *testing.T) {
 		dst := clone("ff")
 		g(t, dst, "branch", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
 			t.Fatal(err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != c.Commit {
@@ -151,7 +151,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		g(t, dst, "commit", "-q", "-am", "theirs")
 		theirs := g(t, dst, "rev-parse", "HEAD")
 		g(t, dst, "switch", "-q", "main")
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrDiverged) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrDiverged) {
 			t.Fatalf("err = %v, want ErrDiverged", err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != theirs {
@@ -161,7 +161,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("refuses a checked-out branch", func(t *testing.T) {
 		dst := clone("checked-out")
 		g(t, dst, "switch", "-q", "-c", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrBranchCheckedOut) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrBranchCheckedOut) {
 			t.Fatalf("err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
@@ -170,7 +170,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		writeFile(t, filepath.Join(f.src, "local.txt"), "never pushed\n", 0o644)
 		g(t, f.src, "add", "local.txt")
 		g(t, f.src, "commit", "-q", "-m", "local only")
-		if err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD")); !errors.Is(err, ErrMissingCommit) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD")); !errors.Is(err, ErrMissingCommit) {
 			t.Fatalf("err = %v, want ErrMissingCommit", err)
 		}
 	})

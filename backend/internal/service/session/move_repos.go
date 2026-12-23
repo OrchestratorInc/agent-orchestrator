@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -41,7 +42,10 @@ type movingRepo struct {
 	push          bool
 }
 
-const maxParallelMoveRepos = 4
+const (
+	maxParallelMoveRepos   = 4
+	restoreBranchesTimeout = 30 * time.Second
+)
 
 // movingRepos lists the checkouts a session's move carries, without reading them.
 func (s *Service) movingRepos(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]movingRepo, error) {
@@ -109,6 +113,10 @@ func (s *Service) movingRepos(ctx context.Context, rec domain.SessionRecord, pro
 		key := domain.RepositoryKey(repo.RepoOriginURL)
 		if key == "" {
 			return nil, noOrigin(repo.Name)
+		}
+		if i := slices.IndexFunc(repos, func(other movingRepo) bool { return other.repoKey == key }); i >= 0 {
+			return nil, apierr.Conflict("MOVE_DUPLICATE_REPOSITORY",
+				fmt.Sprintf("%s and %s are the same repository. Orchestrator Cloud keeps one checkout of each, so the session cannot move.", repos[i].name, repo.Name), nil)
 		}
 		repos = append(repos, movingRepo{
 			name: repo.Name, repoKey: key, worktree: row.WorktreePath,
@@ -298,7 +306,7 @@ func (s *Service) movedRepos(ctx context.Context, m MoveManifest) []repoMatch {
 type projectRepo struct{ name, path, origin string }
 
 // matchProjectRepos finds project's repository for each wanted one, and lists the keys of those it lacks.
-// others are the repositories a new session also checks out: a workspace project may have more than the session.
+// others are what a new session also checks out: the project's folder, and the repositories the moved session does not have.
 func (s *Service) matchProjectRepos(ctx context.Context, project domain.ProjectRecord, wanted []repoMatch) (matched, others []projectRepo, missing []string, err error) {
 	var sources []projectRepo
 	switch project.Kind.WithDefault() {
@@ -314,9 +322,12 @@ func (s *Service) matchProjectRepos(ctx context.Context, project domain.ProjectR
 				sources = append(sources, projectRepo{repo.Name, repo.SourcePathUnder(project.Path), repo.RepoOriginURL})
 			}
 		}
+		others = append(others, projectRepo{name: filepath.Base(project.Path), path: project.Path})
 	}
 	for _, want := range wanted {
-		i := slices.IndexFunc(sources, func(repo projectRepo) bool { return want.matches(repo.origin) })
+		i := slices.IndexFunc(sources, func(repo projectRepo) bool {
+			return want.matches(repo.origin) && !slices.Contains(matched, repo)
+		})
 		if i < 0 {
 			missing = append(missing, want.want.RepoKey)
 			continue
@@ -374,10 +385,25 @@ func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRec
 			}
 		}
 	}
+	var before []string
 	for i, repo := range matched {
-		if err := sessionmove.ImportBranch(ctx, repo.path, m.Branch, wanted[i].want.Tip); err != nil {
+		commit, err := sessionmove.ImportBranch(ctx, repo.path, m.Branch, wanted[i].want.Tip)
+		if err != nil {
+			s.restoreBranches(ctx, matched, wanted, before, m.Branch)
 			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
 		}
+		before = append(before, commit)
 	}
 	return nil
+}
+
+// restoreBranches undoes the placements of a move that failed partway. before holds one commit for each one made.
+func (s *Service) restoreBranches(ctx context.Context, matched []projectRepo, wanted []repoMatch, before []string, branch string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreBranchesTimeout)
+	defer cancel()
+	for i, commit := range before {
+		if err := sessionmove.RestoreBranch(ctx, matched[i].path, branch, wanted[i].want.Tip, commit); err != nil {
+			s.moveLog().WarnContext(ctx, "move: put a branch back after a failed move", "repo", matched[i].path, "branch", branch, "err", err)
+		}
+	}
 }

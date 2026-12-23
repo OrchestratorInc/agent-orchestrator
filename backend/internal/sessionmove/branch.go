@@ -26,10 +26,11 @@ func FetchOrigin(ctx context.Context, repo string) error {
 }
 
 // ImportBranch fetches origin and makes branch in repo point at tip, which
-// AO Cloud pushed. It only creates or fast-forwards the branch.
-func ImportBranch(ctx context.Context, repo, branch, tip string) error {
+// AO Cloud pushed. It only creates or fast-forwards the branch, and returns
+// the commit the branch was at for RestoreBranch.
+func ImportBranch(ctx context.Context, repo, branch, tip string) (string, error) {
 	if err := CheckImportTip(ctx, repo, branch, tip); err != nil {
-		return err
+		return "", err
 	}
 	return PlaceBranch(ctx, repo, branch, tip)
 }
@@ -107,13 +108,27 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 
 // PlaceBranch creates branch at tip, or fast-forwards it. It refuses a branch
 // with commits tip lacks, and one checked out in a worktree, whose files would
-// no longer match it.
-func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
+// no longer match it. It returns the commit the branch was at, "" when new.
+func PlaceBranch(ctx context.Context, repo, branch, tip string) (string, error) {
 	cur, err := checkPlace(ctx, repo, branch, tip)
 	if err != nil || cur == tip {
-		return err
+		return cur, err
 	}
 	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, cur)
+	return cur, err
+}
+
+// RestoreBranch puts branch back at before, where ImportBranch found it,
+// unless it has left tip since.
+func RestoreBranch(ctx context.Context, repo, branch, tip, before string) error {
+	if before == tip {
+		return nil
+	}
+	args := []string{"update-ref", "refs/heads/" + branch, before, tip}
+	if before == "" {
+		args = []string{"update-ref", "-d", "refs/heads/" + branch, tip}
+	}
+	_, err := runGit(ctx, repo, nil, nil, args...)
 	return err
 }
 

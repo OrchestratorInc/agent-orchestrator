@@ -1320,6 +1320,8 @@ func newWorkspaceMove(t *testing.T) workspaceMove {
 		SessionID: "ws-1", RepoName: domain.RootWorkspaceRepoName, Branch: "feat/move",
 		BaseSHA: git("session", "rev-parse", "HEAD"), WorktreePath: root + "/session",
 	}}}
+	git("", "init", "-q", "-b", "main", "local")
+	git("local", "commit", "-q", "--allow-empty", "-m", "root")
 	store := workspaceMoveStore{moveStore: moveStore{fakeStore: st}}
 	for _, name := range []string{"api", "web", "docs"} {
 		git("", "init", "-q", "--bare", "-b", "main", name+".git")
@@ -1497,8 +1499,61 @@ func TestImportMoveChecksTheProjectsOtherRepositories(t *testing.T) {
 	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_BRANCH_CHECKED_OUT" || refusal.Details["repo"] != "docs" {
 		t.Fatalf("ImportMove err = %v, want MOVE_BRANCH_CHECKED_OUT in docs", err)
 	}
+	w.git("local/docs", "switch", "-q", "main")
+	w.git("local", "switch", "-q", "-c", "feat/move")
+	targets, err = w.svc.MoveTargets(context.Background(), keys, "feat/move")
+	if err != nil || len(targets) != 1 || targets[0].Refusal == nil || targets[0].Refusal.Code != "MOVE_BRANCH_CHECKED_OUT" {
+		t.Fatalf("MoveTargets = %+v, %v; want a refusal for the project's own folder", targets, err)
+	}
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_BRANCH_CHECKED_OUT" || refusal.Details["repo"] != "local" {
+		t.Fatalf("ImportMove err = %v, want MOVE_BRANCH_CHECKED_OUT in the project's own folder", err)
+	}
 	if got := w.git("local/api", "branch", "--list", "feat/move"); got != "" {
 		t.Fatalf("a refused import placed api's branch: %q", got)
+	}
+}
+
+// A repository whose branch cannot be written after the checks passed puts the ones before it back.
+func TestImportMoveRestoresBranchesWhenOneFails(t *testing.T) {
+	w := newWorkspaceMove(t)
+	for _, name := range []string{"api", "web", "docs"} {
+		w.git("session/"+name, "commit", "-q", "--allow-empty", "-m", "work")
+	}
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	w.git("local/web", "branch", "feat/move", "main")
+	before := w.git("local/web", "rev-parse", "feat/move")
+	w.git("local/docs", "branch", "feat/move", "main")
+	w.write(t, "local/docs/.git/refs/heads/feat/move.lock")
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); err == nil {
+		t.Fatal("ImportMove placed a branch it could not write")
+	}
+	if got := w.git("local/api", "branch", "--list", "feat/move"); got != "" {
+		t.Fatalf("api kept the branch: %q", got)
+	}
+	if got := w.git("local/web", "rev-parse", "feat/move"); got != before {
+		t.Fatalf("web is at %s, want it back at %s", got, before)
+	}
+}
+
+// Two checkouts of one repository would push the same branch, and land on one checkout here.
+func TestMoveRefusesTheSameRepositoryTwice(t *testing.T) {
+	w := newWorkspaceMove(t)
+	w.git("session/api", "commit", "-q", "--allow-empty", "-m", "work")
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	out.Manifest.Repos[1].RepoKey = out.Manifest.Repos[0].RepoKey
+	var refusal *apierr.Error
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_MANIFEST_INVALID" {
+		t.Fatalf("ImportMove err = %v, want MOVE_MANIFEST_INVALID", err)
+	}
+	w.store.repos[1].RepoOriginURL = w.store.repos[0].RepoOriginURL
+	if _, err := w.svc.PreviewMove(context.Background(), "ws-1"); !errors.As(err, &refusal) || refusal.Code != "MOVE_DUPLICATE_REPOSITORY" {
+		t.Fatalf("PreviewMove err = %v, want MOVE_DUPLICATE_REPOSITORY", err)
 	}
 }
 
