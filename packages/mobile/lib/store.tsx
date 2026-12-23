@@ -66,6 +66,7 @@ import {
 import { IncompatibleHostVersionError } from "./race";
 import { lastAnsweredRequestAt, onRequestAnswered } from "./answeredRequests";
 import { primeInstallId } from "./installId";
+import { syncSharedDictationLanguage } from "./voice/dictationSettings";
 import { collectPRs } from "./prView";
 import { rememberLastProject } from "./lastProject";
 import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine, resolveActiveProject, retainProjects, sessionRowsForMachine, type KnownProjects } from "./projectFilter";
@@ -89,6 +90,11 @@ import type { ApprovalMode } from "./spawnApproval";
 import { viewMachine } from "./viewMachine";
 
 const ACTIVE_PROJECT_KEY = "ao.activeProject";
+
+// The dictation preference is shared, so a change made on the desktop must
+// reach a phone that is already connected. Refreshing it on every poll would
+// be wasteful; this keeps normal use within a minute without a settings visit.
+const DICTATION_SYNC_MS = 60_000;
 
 // Board-level connection state is derived from the REST poll. The session screen
 // tracks its own terminal mux connection separately.
@@ -689,6 +695,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		void primeInstallId();
 	}, []);
+
+	const lastDictationSyncRef = useRef(0);
+	useEffect(() => {
+		lastDictationSyncRef.current = Date.now();
+		void syncSharedDictationLanguage(config, selectedHostId ?? undefined);
+	}, [config, selectedHostId]);
 
 	// Load persisted active project once.
 	useEffect(() => {
@@ -1467,6 +1479,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// the candidates again and pick up the tunnel.
 			if (lastTickOkRef.current) {
 				failStreak.current = 0;
+				if (Date.now() - lastDictationSyncRef.current >= DICTATION_SYNC_MS) {
+					lastDictationSyncRef.current = Date.now();
+					void syncSharedDictationLanguage(config, selectedHostIdRef.current ?? undefined);
+				}
 			} else {
 				failStreak.current += 1;
 				const now = Date.now();

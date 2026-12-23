@@ -10816,7 +10816,9 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel" | "unload";
+            action: "install" | "select" | "delete" | "cancel" | "unload" | "language";
+            ifUnset?: boolean;
+            language?: string;
             model?: string;
         };
         DictationStatus: {
@@ -10824,6 +10826,8 @@ export interface components {
             compute: string;
             error: string;
             installing: string;
+            language: string;
+            languageConfigured?: boolean;
             loaded: boolean;
             models: components["schemas"]["DictationModel"][];
             platform: string;
@@ -23042,7 +23046,7 @@ export interface operations {
     streamDictation: {
         parameters: {
             query?: {
-                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic. */
                 language?: null | string;
             };
             header?: never;
