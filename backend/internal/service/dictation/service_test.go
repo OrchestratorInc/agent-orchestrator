@@ -78,7 +78,7 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 	if err := s.Install(context.Background(), "phonon-2.5"); err == nil {
 		t.Fatal("installed during recording")
 	}
-	if _, err := s.Open(context.Background()); err == nil {
+	if _, err := s.Open(context.Background(), ""); err == nil {
 		t.Fatal("opened second recording")
 	}
 }
@@ -173,6 +173,140 @@ func TestCancelAndCloseStopOwnedProcesses(t *testing.T) {
 	}
 	if err := s.Install(context.Background(), "phonon-2.5"); err == nil {
 		t.Fatal("installed after shutdown")
+	}
+}
+
+func TestPlatformSupportExplainsLimits(t *testing.T) {
+	cases := []struct {
+		name      string
+		env       hostEnv
+		supported bool
+		reason    string
+	}{
+		{"macos14-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}, true, ""},
+		{"macos11-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 11}, true, ""},
+		{"macos10-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 10}, false, "Needs macOS 11 or later"},
+		{"linux-glibc-2.35", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 35}, true, ""},
+		{"linux-glibc-2.27", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}, true, ""},
+		{"linux-glibc-2.26", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 26}, false, "Needs glibc 2.27 or later"},
+		{"linux-musl", hostEnv{goos: "linux", goarch: "amd64", musl: true}, false, "Needs glibc Linux (musl is not supported)"},
+		{"unsupported-arch", hostEnv{goos: "freebsd", goarch: "amd64"}, false, "Local speech models are not supported on this platform"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			supported, reason := platformSupport(tc.env)
+			if supported != tc.supported || reason != tc.reason {
+				t.Fatalf("got (%v, %q), want (%v, %q)", supported, reason, tc.supported, tc.reason)
+			}
+		})
+	}
+	if got := computeFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}); got != "mlx" {
+		t.Fatalf("apple silicon compute = %q, want mlx", got)
+	}
+	if got := computeFor(hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 13}); got != "cpu" {
+		t.Fatalf("macOS 13 compute = %q, want cpu", got)
+	}
+	if got := computeFor(hostEnv{goos: "linux", goarch: "amd64"}); got != "cpu" {
+		t.Fatalf("linux compute = %q, want cpu", got)
+	}
+}
+
+func TestStatusReportsPlatformAndUnload(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	s.host = hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 26}
+	status := statusForTest(t, s)
+	if status.Platform != "linux" || status.Arch != "amd64" || status.Supported ||
+		status.PlatformReason != "Needs glibc 2.27 or later" || status.Compute != "cpu" || status.Loaded {
+		t.Fatalf("unexpected platform status: %+v", status)
+	}
+	cancelled := false
+	s.worker = &worker{cancel: func() { cancelled = true }}
+	if !statusForTest(t, s).Loaded {
+		t.Fatal("a loaded worker is not reported")
+	}
+	if err := s.Unload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.worker != nil || !cancelled || statusForTest(t, s).Loaded {
+		t.Fatal("unload did not release the worker")
+	}
+	s.recording = true
+	if err := s.Unload(context.Background()); err == nil {
+		t.Fatal("unloaded during a recording")
+	}
+}
+
+func TestLanguageIsValidatedPerEngine(t *testing.T) {
+	phonon, _ := findModel("phonon-2.5")
+	english, _ := findModel("phonon-2.5-en")
+	whisper, ok := findModel("handy-computer/whisper-small-gguf")
+	if !ok {
+		t.Fatal("missing whisper fixture")
+	}
+	qwen, ok := findModel("handy-computer/Qwen3-ASR-0.6B-gguf")
+	if !ok {
+		t.Fatal("missing Qwen3 fixture")
+	}
+	cases := []struct {
+		name     string
+		model    modelSpec
+		language string
+		want     string
+	}{
+		{"automatic", phonon, "", ""},
+		{"phonon cannot force a language", phonon, "de-DE", "cannot be forced"},
+		{"english phonon cannot force one either", english, "de", "cannot be forced"},
+		{"whisper takes a language", whisper, "de-DE", ""},
+		{"whisper refuses an unknown one", whisper, "xx", "does not support"},
+		{"Qwen3 takes Hindi", qwen, "hi-IN", ""},
+		{"Qwen3 does not cover Bengali", qwen, "bn", "does not support"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := languageSupported(tc.model, normalizeLanguage(tc.language))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStartCommandCarriesTheLanguage(t *testing.T) {
+	if got := startCommand(""); got != "{\"type\":\"start\"}\n" {
+		t.Fatalf("automatic start = %q", got)
+	}
+	if got := startCommand("de"); got != "{\"type\":\"start\",\"language\":\"de\"}\n" {
+		t.Fatalf("forced start = %q", got)
+	}
+}
+
+func TestOpenRefusesAForcedLanguagePhononCannotHonor(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	installedModel(t, s, "phonon-2.5")
+	if _, err := s.Open(context.Background(), "de"); err == nil || !strings.Contains(err.Error(), "cannot be forced") {
+		t.Fatalf("got %v", err)
+	}
+	if s.worker != nil {
+		t.Fatal("started a worker for a refused language")
+	}
+}
+
+func TestStatusReportsLanguageControlPerModel(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	for _, m := range statusForTest(t, s).Models {
+		wants := m.ID == "native-macos" || strings.Contains(m.ID, "/")
+		if m.LanguageControl != wants {
+			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
+		}
 	}
 }
 
@@ -310,7 +444,7 @@ done
 	}
 	var prepared *worker
 	for attempt := range 4 {
-		session, err := s.Open(context.Background())
+		session, err := s.Open(context.Background(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +473,7 @@ func TestOpenCanCancelWhileWorkerResets(t *testing.T) {
 	s.worker = &worker{resetting: make(chan struct{}), cancel: func() {}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := s.Open(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Open(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Open returned %v", err)
 	}
 }

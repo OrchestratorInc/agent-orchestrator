@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -511,5 +512,175 @@ func TestOpeningAssistantBurstFlushesWithoutBatchDelay(t *testing.T) {
 	}
 	if got := counter.deltaCommits.Load(); got != 4 {
 		t.Fatalf("total delta commits = %d, want 4 (3 opening + 1 batched tail)", got)
+	}
+}
+
+func TestSubscribeChatDeltasEmitsCommittedRevisionsInOrder(t *testing.T) {
+	restore := chatsvc.SetDeltaFlushInterval(0)
+	defer restore()
+	h := newHarness(t)
+	urgent := make(chan struct{}, 4)
+	h.svc.SetUrgentWriteNotifier(func() {
+		select {
+		case urgent <- struct{}{}:
+		default:
+		}
+	})
+	deltas, unsubscribe := h.svc.SubscribeChatDeltas()
+	defer unsubscribe()
+
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "pt-1"},
+		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-1", ProviderItemID: "msg-1", Delta: "Hel"},
+		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-1", ProviderItemID: "msg-1", Delta: "lo"},
+	)
+
+	var got []domain.ChatDeltaEvent
+	deadline := time.After(3 * time.Second)
+	for len(got) < 2 {
+		select {
+		case d := <-deltas:
+			got = append(got, d)
+		case <-deadline:
+			t.Fatalf("got %d live deltas (%+v), want 2", len(got), got)
+		}
+	}
+	if got[0].SessionID != testSession || got[0].ConversationID != h.ctrl.ConversationID() || got[0].BranchID == "" {
+		t.Fatalf("delta[0] routing = (%s, %s, %s), want (%s, %s, non-empty branch)", got[0].SessionID, got[0].ConversationID, got[0].BranchID, testSession, h.ctrl.ConversationID())
+	}
+	if got[0].Revision != 0 || got[0].Delta != "Hel" || !got[0].Streaming {
+		t.Fatalf("delta[0] = %+v, want rev 0 streaming 'Hel'", got[0])
+	}
+	if got[1].BranchID != got[0].BranchID || got[1].MessageID != got[0].MessageID || got[1].Sequence != got[0].Sequence || got[1].Revision != 1 || got[1].Delta != "lo" {
+		t.Fatalf("delta[1] = %+v, want same branch/message/seq at rev 1 'lo'", got[1])
+	}
+	select {
+	case <-urgent:
+	case <-time.After(time.Second):
+		t.Fatal("urgent write notifier did not fire on first assistant delta")
+	}
+}
+
+type flakyDeltaObserverStore struct {
+	*sqlite.Store
+	failures atomic.Int32
+}
+
+func (s *flakyDeltaObserverStore) ProjectProviderEvent(
+	ctx context.Context, conversationID string, session domain.SessionID,
+	generation, providerEventID, method, payloadJSON string, now time.Time,
+	project func(context.Context) error,
+) (bool, error) {
+	return s.Store.ProjectProviderEvent(ctx, conversationID, session, generation,
+		providerEventID, method, payloadJSON, now, func(txCtx context.Context) error {
+			if err := project(txCtx); err != nil {
+				return err
+			}
+			if method == string(ports.ChatEventMessageDelta) && s.failures.Add(-1) >= 0 {
+				return errors.New("injected rollback after AppendAssistantDeltaResult")
+			}
+			return nil
+		})
+}
+
+func TestSubscribeChatDeltasSkipsRollbackAndEmitsBeforeProviderAck(t *testing.T) {
+	restore := chatsvc.SetDeltaFlushInterval(0)
+	defer restore()
+	var sawDeltaBeforeAck atomic.Bool
+	var deltas <-chan domain.ChatDeltaEvent
+	acked := make(chan string, 2)
+	conv := &receiptConversation{
+		terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()},
+		ack: func(id string) error {
+			if id == "ev-delta" && len(deltas) > 0 {
+				sawDeltaBeforeAck.Store(true)
+			}
+			acked <- id
+			return nil
+		},
+	}
+	h := newHarnessWithConversationAndStore(t, conv, func(st *sqlite.Store) chatsvc.Store {
+		flaky := &flakyDeltaObserverStore{Store: st}
+		flaky.failures.Store(1)
+		return flaky
+	})
+	var unsubscribe func()
+	deltas, unsubscribe = h.svc.SubscribeChatDeltas()
+	defer unsubscribe()
+
+	turn, err := h.ctrl.Send(context.Background(), ports.ChatUserMessage{Text: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turn.ProviderTurnID, ProviderItemID: "msg-1", ProviderEventID: "ev-delta", Delta: "committed"},
+	)
+
+	select {
+	case id := <-acked:
+		if id != "ev-delta" {
+			t.Fatalf("acked = %q, want ev-delta", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for provider ack")
+	}
+	if !sawDeltaBeforeAck.Load() {
+		t.Fatal("live chat_delta did not emit before AcknowledgeProviderEvent")
+	}
+	if got := len(deltas); got != 1 {
+		t.Fatalf("buffered live deltas = %d, want exactly 1 (rolled-back attempt must not emit)", got)
+	}
+	d := <-deltas
+	if d.Revision != 0 || d.Delta != "committed" {
+		t.Fatalf("delta = %+v, want rev 0 'committed'", d)
+	}
+}
+
+func TestSubscribeChatDeltasClosesSlowSubscriberOnOverflow(t *testing.T) {
+	restore := chatsvc.SetDeltaFlushInterval(0)
+	defer restore()
+	h := newHarness(t)
+	slow, unsubSlow := h.svc.SubscribeChatDeltas()
+	defer unsubSlow()
+	fast, unsubFast := h.svc.SubscribeChatDeltas()
+	defer unsubFast()
+
+	const total = 260
+	go func() {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "pt-overflow"})
+		for i := 0; i < total; i++ {
+			itemID := "msg-a"
+			if i%2 == 1 {
+				itemID = "msg-b"
+			}
+			h.conv.emit(ports.ChatEvent{
+				Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-overflow",
+				ProviderItemID: itemID, Delta: "x",
+			})
+		}
+	}()
+
+	deadline := time.After(10 * time.Second)
+	for seen := 0; seen < total; seen++ {
+		select {
+		case _, ok := <-fast:
+			if !ok {
+				t.Fatalf("healthy subscriber closed after %d/%d deltas", seen, total)
+			}
+		case <-deadline:
+			t.Fatalf("healthy subscriber received %d/%d deltas", seen, total)
+		}
+	}
+
+	for {
+		select {
+		case _, ok := <-slow:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("slow chat delta subscriber channel was not closed after buffer overflow")
+		}
 	}
 }

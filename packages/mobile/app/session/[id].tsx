@@ -22,7 +22,7 @@ import {
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
-import { useSessionSurface } from "../../lib/telemetry/useSessionSurface";
+import { useSessionLoading, useSessionSurface } from "../../lib/telemetry/useSessionSurface";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
 import { Button, EmptyState } from "../../lib/ui";
@@ -42,7 +42,11 @@ export default function MobileSessionRoute() {
 	const sessionId = String(id ?? "");
 	useState(() => noteSessionPageOpening(sessionId));
 	useEffect(() => () => forgetSessionPageOpening(sessionId), [sessionId]);
-	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`);
+	// Unknown until Cloud's list has the session, as after a push that starts the app.
+	const cloudKind = useAppSelector((state) => !isCloudHost(hostId) ? undefined
+		: state.cloud?.orchestrators.some((item) => item.id === id) ? "orchestrator" as const
+			: state.cloud?.sessions.some((item) => item.id === id) ? "worker" as const : undefined);
+	useSessionSurface(isCloudHost(hostId) ? "cloud" : null, `${hostId ?? ""}|${id ?? ""}`, cloudKind);
 	// Orchestrator Cloud sessions open the same route with the cloud host: their chat and
 	// terminal come from the control plane rather than a paired daemon.
 	// A session shared from another organization names it (`orgId`).
@@ -170,7 +174,12 @@ function SessionRouteContent() {
 	const projectListed = useAppSelector((state) => Boolean(shownProjectId && state.projects.some((project) => project.id === shownProjectId)));
 	const rememberedProjectId = projectListed ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
-	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
+	// A listed orchestrator is a link, which has no `kind` and names its project.
+	const orchestrator = view.kind === "screen" && ("projectName" in view.session || view.session.kind === "orchestrator");
+	const surfaceHostId = routeHostId ?? currentHostId;
+	const surfaceKey = `${surfaceHostId ?? ""}|${id}`;
+	useSessionSurface(view.kind === "screen" ? view.session.mode : null, surfaceKey, orchestrator ? "orchestrator" : "worker");
+	useSessionLoading(view.kind !== "screen" && surfaceHostId ? surfaceKey : null);
 
 	switch (view.kind) {
 		case "screen":

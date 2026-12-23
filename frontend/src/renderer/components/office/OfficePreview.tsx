@@ -30,14 +30,14 @@ type State =
 
 /** A fault while drawing an untrusted file ends in the file card, never in the app's own error page. */
 class ViewBoundary extends Component<{ children: ReactNode; onError: (error: unknown) => void }, { failed: boolean }> {
-	state = { failed: false };
+	override state = { failed: false };
 	static getDerivedStateFromError() {
 		return { failed: true };
 	}
-	componentDidCatch(error: unknown) {
+	override componentDidCatch(error: unknown) {
 		this.props.onError(error);
 	}
-	render() {
+	override render() {
 		return this.state.failed ? null : this.props.children;
 	}
 }

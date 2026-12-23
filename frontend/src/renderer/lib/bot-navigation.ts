@@ -27,7 +27,7 @@ export function withinSwitchLimit(work: Promise<unknown>, limitMs = SESSION_HOLD
  * Reads a local chat's history once, unless it is already read; an opened chat then draws its messages at once.
  * A session already in hand (one just read by its id) decides that itself, since the workspace list may not hold it.
  */
-function readChatAhead(queryClient: QueryClient, sessionId: string, session?: WorkspaceSession): Promise<unknown> {
+export function readChatAhead(queryClient: QueryClient, sessionId: string, session?: WorkspaceSession): Promise<unknown> {
 	if (!(session ? readsSessionChatHistory(session) : readsChatHistory(queryClient, sessionId))) return Promise.resolve();
 	if (queryClient.getQueryData(conversationQueryKey(sessionId)) !== undefined) return Promise.resolve();
 	return queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));

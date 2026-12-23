@@ -5,7 +5,8 @@ import { aoBridge } from "../../lib/bridge";
 import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 
 export type SideChatSide = components["schemas"]["SideConversation"];
-export type SideChatSnapshot = components["schemas"]["SideSnapshot"];
+/** `waitingTurnId` is a queued turn waiting for another side chat of the session to finish. */
+export type SideChatSnapshot = components["schemas"]["SideSnapshot"] & { waitingTurnId?: string };
 export type SideChatTurn = components["schemas"]["SideTurn"];
 export type SideChatSendRequest = components["schemas"]["SendSideQuestionRequest"];
 export type SideChatCreateRequest = components["schemas"]["CreateConversationSideChatRequest"];
@@ -15,6 +16,8 @@ export type SideChatResult<T> = { data?: T; error?: unknown; response?: { status
 
 /** A live change feed for one side chat; absent when the backend only polls. */
 export interface SideChatWatch {
+	/** False while the feed is down; absent when it reconnects by itself. */
+	readonly live?: boolean;
 	close(): void;
 }
 

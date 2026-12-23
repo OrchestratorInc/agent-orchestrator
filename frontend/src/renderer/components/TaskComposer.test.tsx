@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
 	post: vi.fn(),
+	put: vi.fn(),
 	remoteGet: vi.fn(),
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
@@ -102,6 +103,7 @@ vi.mock("../lib/api-client", () => ({
 		DELETE: h.delete,
 		GET: h.get,
 		POST: h.post,
+		PUT: h.put,
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
@@ -128,6 +130,10 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	seedCreatedFreestyleSession: vi.fn(),
 	seedCreatedStandaloneAgent: h.seedCreatedStandaloneAgent,
 	useCachedProjectListed: (projectId?: string) => Boolean(projectId) && h.listedProjects.includes(projectId ?? ""),
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	toWorkspaceSession: (session: { id: string }) => session,
+	toLocalWorkspaceSession: (session: { id: string }) => session,
+	standaloneWorkspace: (sessions: unknown[]) => ({ id: "__standalone__", name: "Scratchpad", sessions }),
 }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
@@ -416,6 +422,95 @@ describe("TaskComposer", () => {
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(h.post).toHaveBeenCalledTimes(1);
 	});
+	it("does not send OpenCode effort on a terminal-default launch", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "catalog", models: [{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go", isDefault: true, efforts: ["low", "high", "max"] }], allowCustom: false } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: ["opencode"] } };
+			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
+		});
+		h.post.mockResolvedValue({ data: { workerId: "tui-task" } });
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Fix it" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
+		const body = h.post.mock.calls.find(([path]) => path === "/api/v1/orchestrators/delegate")?.[1].body;
+		expect(body.agent).toBe("opencode");
+		expect(body.effort).toBeUndefined();
+	});
+	it("exposes advertised reasoning levels when selecting a non-default OpenCode model", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: { agent?: string }; query?: { model?: string } } }) => {
+			if (path === "/api/v1/agents/{agent}/models/efforts") {
+				if (init?.params?.query?.model !== "opencode-go/deepseek-v4.1-flash") {
+					return { data: { efforts: [] } };
+				}
+				return { data: { efforts: ["low", "high", "max"], defaultEffort: "high" } };
+			}
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "opencode-v2",
+						selectionMode: "catalog",
+						models: [
+							{ id: "opencode-go/muse-ember-1.1", label: "Muse Ember 1.1", provider: "opencode-go", isDefault: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+							{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go" },
+						],
+						allowCustom: false,
+					},
+				};
+			}
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+
+		const model = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(model).toHaveTextContent("Muse Ember 1.1"));
+		await userEvent.click(model);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "DeepSeek V4.1 Flash" }));
+
+		expect(await screen.findByRole("button", { name: "Effort" })).toHaveTextContent("High");
+		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+		expect(await screen.findByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("menuitemradio", { name: "Max" })).toBeInTheDocument();
+	});
+
+	it("keeps the discovered OpenCode models when the selected model effort probe fails", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/{agent}/models/efforts") return { error: { code: "MODEL_EFFORT_PROBE_FAILED", message: "timeout" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "opencode-v2",
+						selectionMode: "catalog",
+						models: [
+							{ id: "opencode-go/muse-ember-1.1", label: "Muse Ember 1.1", provider: "opencode-go", isDefault: true, efforts: ["low", "high"] },
+							{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go" },
+						],
+						allowCustom: false,
+					},
+				};
+			}
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+
+		const model = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(model).toHaveTextContent("Muse Ember 1.1"));
+		await userEvent.click(model);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "DeepSeek V4.1 Flash" }));
+		await waitFor(() => expect(h.get).toHaveBeenCalledWith("/api/v1/agents/{agent}/models/efforts", expect.anything()));
+
+		expect(model).toHaveTextContent("DeepSeek V4.1 Flash");
+		await userEvent.click(model);
+		expect(screen.getByRole("menuitem", { name: "Muse Ember 1.1" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "DeepSeek V4.1 Flash" })).toBeInTheDocument();
+	});
+
 	it("explains how to resolve a missing base branch", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { error: { code: "DEFAULT_BRANCH_UNRESOLVED", message: "unresolved" } }
@@ -1053,6 +1148,9 @@ describe("TaskComposer", () => {
 				},
 			};
 		});
+		h.agentCatalog = {
+			agents: [agentReadiness("claude-code", "Claude Code", { freshness: "stale" })],
+		};
 		const unauthorized = agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" });
 		h.ensureTargetedReadiness.mockResolvedValueOnce({ agents: [unauthorized] });
 		h.post.mockResolvedValueOnce({ data: { workerId: "worker-1" } });
@@ -3111,6 +3209,100 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(localModelReads()).toEqual([]);
 	});
 
+	describe("with a default Cloud applies itself", () => {
+		const listed = [
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true, efforts: ["low", "medium", "high"] },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Complex work", default: false, efforts: ["low", "medium", "high"] },
+		];
+
+		async function open(agentConfig: Record<string, string> = {}, applied = true, projectId = "cloud-1") {
+			const queryClient = cloudFixture("claude-code", agentConfig);
+			h.cloudListUserAgentModels.mockResolvedValue({ ...releaseCatalog(listed), ...(applied ? { newSessionDefault: { model: "opus", reasoningEffort: "high" } } : {}) });
+			render(<Wrap queryClient={queryClient}><TaskComposer projectId={projectId} onCreated={vi.fn()} /></Wrap>);
+			return screen.findByRole("button", { name: "Model" });
+		}
+
+		async function sent() {
+			fireEvent.change(task(), { target: { value: "A cloud task" } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const { model, reasoningEffort } = h.cloudCreateSession.mock.calls[0][1];
+			return { model, reasoningEffort };
+		}
+
+		it("shows it and leaves it to Cloud when nobody chose", async () => {
+			const model = await open();
+			await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
+			expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
+			expect(await sent()).toEqual({ model: undefined, reasoningEffort: undefined });
+		});
+
+		it("shows and sends what it did before to a control plane that applies none", async () => {
+			const model = await open({}, false);
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(await sent()).toEqual({ model: "sonnet", reasoningEffort: "medium" });
+		});
+
+		it.each([["Sonnet 5.6", "sonnet", "Medium"], ["Opus 5.6", "opus", "High"]])("sends a picked %s at the effort shown", async (name, id, effort) => {
+			const model = await open();
+			await userEvent.click(model);
+			await userEvent.click(await screen.findByRole("menuitem", { name }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent(effort));
+			expect(await sent()).toEqual({ model: id, reasoningEffort: effort.toLowerCase() });
+		});
+
+		it.each(["Low", "Medium", "High"])("sends %s picked alone", async (level) => {
+			const model = await open();
+			await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
+			await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+			await userEvent.click(screen.getByRole("menuitemradio", { name: level }));
+			expect(await sent()).toEqual({ model: undefined, reasoningEffort: level.toLowerCase() });
+		});
+
+		it.each(["Medium", "High"])("sends %s picked for it, and opens on that model and effort again", async (level) => {
+			const model = await open();
+			await userEvent.click(model);
+			await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
+			await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+			await userEvent.click(screen.getByRole("menuitemradio", { name: level }));
+			expect(await sent()).toEqual({ model: "opus", reasoningEffort: level.toLowerCase() });
+			cleanup();
+			h.cloudCreateSession.mockClear();
+			await open();
+			await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent(level));
+			expect(await sent()).toEqual({ model: "opus", reasoningEffort: level.toLowerCase() });
+		});
+
+		it("gives way to the project's model", async () => {
+			const model = await open({ model: "sonnet", effort: "low" });
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(await sent()).toEqual({ model: "sonnet", reasoningEffort: "low" });
+		});
+
+		it.each(["proj-1", "__standalone__"])("leaves a local task's request in %s as it was", async (projectId) => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			h.get.mockImplementation(async (path: string) => path.includes("/models")
+				? { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: false, models: [
+					{ id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+					{ id: "claude-opus-5-6", label: "Claude Opus 5.6", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+				] } }
+				: { data: { status: "ok", project: { agent: "claude-code", config: {} } } });
+			h.post.mockResolvedValue({ data: { workerId: "worker-1", session: { id: "session-1" } } });
+			const model = await open({}, true, projectId);
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium");
+			fireEvent.change(task(), { target: { value: "A local task" } });
+			await waitForTaskReady();
+			h.post.mockClear();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.post).toHaveBeenCalled());
+			const request = { clientRequestId: expect.any(String), model: "claude-sonnet-5-6" };
+			expect(h.post.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([projectId === "proj-1"
+				? ["/api/v1/orchestrators/delegate", { ...request, projectId, brief: "A local task", agent: "claude-code" }]
+				: ["/api/v1/sessions", { ...request, kind: "worker", harness: "claude-code", prompt: "A local task", displayName: "A local task", effort: "medium" }]]);
+		});
+	});
+
 	it("names Claude's aliases by the models Cloud's catalog describes, as the Cloud chat does", async () => {
 		const queryClient = cloudFixture("claude-code");
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
@@ -4930,6 +5122,181 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
+	function mockSettingsDefaults(settings: Record<string, unknown>, project: Record<string, unknown> = {}) {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "claude-code"], ...settings } };
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-c", label: "GPT C", efforts: ["low", "high"], defaultEffort: "low" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: project } } };
+		});
+	}
+
+	function launcher(projectId: string) {
+		const ref: { task?: ReturnType<typeof useTaskLaunch> } = {};
+		function Launcher() { ref.task = useTaskLaunch({ projectId }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		return ref;
+	}
+
+	it("starts a task without a project on the Settings default agent and model before the last pick", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "claude-code", agents: {} },
+		}));
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+	});
+
+	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+	});
+
+	it("keeps the project's worker model over the agent's Settings default", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex", agentConfig: { model: "gpt-c" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-c"));
+	});
+
+	it("leaves an untouched Settings default for the daemon, so a refused one falls back, but sends a pick", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: undefined, effort: undefined });
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, model: "gpt-c" }));
+		await waitFor(() => expect(ref.task?.launchSnapshot().model).toBe("gpt-c"));
+	});
+
+	it("never treats a switched-off, unavailable Settings model as a custom ID", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"],
+					harnessDefaults: { codex: { defaultModel: "gpt-b", disabledModels: ["gpt-b"] } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B", unavailableReason: "Needs a newer Codex" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const shown: string[] = [];
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			shown.push(task.turnSettings.model ?? "");
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(task.turnSettings.model).toBe("gpt-a");
+		expect(shown).not.toContain("gpt-b");
+	});
+
+	it("falls back to the agent's default when a custom-ID catalog does not list the Settings model", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], harnessDefaults: { codex: { defaultModel: "gpt-retired" } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(ref.task?.turnSettings.model).toBe("gpt-a");
+	});
+
+	it("sends the shown Settings model and effort when the daemon would give this agent the project's base model", async () => {
+		// The daemon applies a project's base model and effort to every agent, so
+		// a Settings default left to it would lose to them on another agent.
+		mockSettingsDefaults(
+			{ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } },
+			{ worker: { agent: "claude-code" }, agentConfig: { model: "opus", effort: "low" } },
+		);
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
+		act(() => ref.task?.agent.onChange("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: "gpt-b", effort: "high" });
+	});
+
+	it("keeps the project's effort over the Settings effort", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+	});
+
+	it("applies a Settings effort saved without a model", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		// The model is sent, so the daemon would not add the saved effort: it is sent with it.
+		const snapshot = ref.task?.launchSnapshot();
+		expect(snapshot?.effort).toBe("high");
+	});
+
+	it("sends a picked effort at the catalog default while leaving the Settings model to the daemon", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, reasoningEffort: "low" }));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ model: undefined, effort: "low" });
+	});
+
+	it("starts a mode-list agent on its Settings default mode", async () => {
+		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], standaloneDefault: { agent: "amp", model: "low" } } };
+			if (path.includes("/models")) {
+				return { data: { agent: "amp", selectionMode: "mode", allowCustom: false, refreshRecommended: false,
+					models: [{ id: "high", label: "High", isDefault: true }, { id: "low", label: "Low" }] } };
+			}
+			return { data: { status: "ok", project: { config: {} } } };
+		});
+		h.post.mockResolvedValueOnce({ data: { session: { id: "standalone-1" } } });
+		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Low"));
+		fireEvent.click(screen.getByText("Start task"));
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.anything()));
+		const body = h.post.mock.calls.find(([route]) => route === "/api/v1/sessions")?.[1]?.body as { model?: string; harness?: string };
+		expect(body.harness).toBe("amp");
+		expect(body.model).toBeUndefined();
+	});
+
+	it("puts the agent's Settings default ahead of the model last picked in a project that names none", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: "codex", agents: { codex: { model: "gpt-c", mode: "" } } },
+		}));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+	});
+
 	it("gives the new chat page a project-pinned model the catalog lacks, noted, and never as its default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -4975,9 +5342,6 @@ describe("useTaskLaunch on the new chat page", () => {
 			if (path === "/api/v1/orchestrators/delegate") return new Promise((done) => { created = done; });
 			return { data: {} };
 		});
-		// The readiness check before the create is the window in which the page can go away.
-		let checked!: () => void;
-		h.ensureTargetedReadiness.mockReturnValue(new Promise((done) => { checked = () => done({ agents: [] }); }));
 		let task!: ReturnType<typeof useTaskLaunch>;
 		function Launcher() {
 			task = useTaskLaunch({ projectId: "proj-1" });
@@ -4990,16 +5354,136 @@ describe("useTaskLaunch on the new chat page", () => {
 		unmount();
 		expect(h.delete).not.toHaveBeenCalled();
 
-		await act(async () => { checked(); });
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
 			body: expect.objectContaining({ taskPreparation: "proj-1-7" }),
 		})));
+		expect(h.ensureTargetedReadiness).not.toHaveBeenCalled();
 		await act(async () => {
 			created({ data: { workerId: "proj-1-7" } });
 			await launched;
 		});
-		// Answered, the send releases it as any send does.
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
+	});
+
+	it("publishes delegate session inline without fetching it and only cancels an unclaimed preparation", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } };
+			return { data: {} };
+		});
+		h.delete.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "proj-1-7" } };
+			if (path === "/api/v1/orchestrators/delegate") {
+				return {
+					data: {
+						ok: true,
+						workerId: "proj-1-9",
+						session: {
+							id: "proj-1-9",
+							projectId: "proj-1",
+							status: "spawning",
+							activity: "active",
+							mode: "chat",
+							createdAt: "2026-04-01T00:00:00Z",
+							lastActivityAt: "2026-04-01T00:00:00Z",
+						},
+					},
+				};
+			}
+			return { data: {} };
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(["workspaces"], [{ id: "proj-1", name: "Proj 1", path: "/repo", sessions: [] }]);
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await act(async () => {
+			await task.launch("Fix it");
+		});
+		expect(h.get).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", expect.anything());
+		const workspaces = queryClient.getQueryData<Array<{ id: string; sessions: Array<{ id: string }> }>>(["workspaces"]);
+		expect(workspaces?.[0]?.sessions.map((s) => s.id)).toContain("proj-1-9");
 		expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
+	});
+
+	it("starts the selected agent in the prepared worktree and stops it when the page goes away", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const { unmount } = render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		const agentRoute = ["/api/v1/task-preparations/{token}/agent", expect.objectContaining({ params: { path: { token: "proj-1-7" } } })];
+		await waitFor(() => expect(h.put).toHaveBeenCalledWith(agentRoute[0], expect.objectContaining({
+			params: { path: { token: "proj-1-7" } },
+			body: expect.objectContaining({ agent: "claude-code" }),
+		})));
+		expect(h.put).toHaveBeenCalledTimes(1);
+		unmount();
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentRoute));
+	});
+
+	it("stops the early agent only after a start still in flight has answered", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		let answer!: (value: unknown) => void;
+		h.put.mockReturnValue(new Promise((done) => { answer = done; }));
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const { unmount } = render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+		unmount();
+		await new Promise((done) => setTimeout(done, 20));
+		const agentStop = ["/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }];
+		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
+		await act(async () => { answer({}); });
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
+	});
+
+	it("stops the early agent when the user picks a branch of their own", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.ensureTargetedReadiness.mockResolvedValue({ agents: [] });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "proj-1-7" } };
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "BRANCH_ALREADY_EXISTS", message: "Branch exists" } };
+			return { data: {} };
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalled());
+		await act(async () => { await task.launch("Fix it").catch(() => undefined); });
+		const agentStop = ["/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }];
+		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
+		act(() => { task.errorAction?.input?.onChange("my-branch"); });
+		act(() => { task.errorAction?.onClick(); });
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
 	});
 
 	it("prepares a listed project's worktree before the project read answers", async () => {
@@ -5030,13 +5514,13 @@ describe("useTaskLaunch on the new chat page", () => {
 		const first = render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		first.unmount();
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 
 		render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 		expect(prepares).toHaveLength(1);
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 	});
 
 	it("keeps the newer left worktree when an older request answers late", async () => {
@@ -5108,7 +5592,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			await screen.findByText("proj-1-7");
 			const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 			expect(prepares).toHaveLength(1);
-			expect(h.delete).not.toHaveBeenCalled();
+			expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 		} finally {
 			now.mockRestore();
 		}
@@ -5438,5 +5922,249 @@ describe("useTaskLaunch compute refusals", () => {
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
 		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
 		expect(task.errorAction?.label).toBe("Top up");
+	});
+});
+
+describe("useTaskLaunch untouched effort defaults across model and project switches", () => {
+	it("does not shadow a project's default effort after visiting a model without effort support", async () => {
+		h.post.mockResolvedValue({ data: {} });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-with-effort", label: "Model With Effort", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-no-effort", label: "Model Without Effort", efforts: [] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-no-effort") {
+				return { data: { status: "ok", project: { id: "proj-no-effort", config: { worker: { agent: "codex", agentConfig: { model: "model-no-effort" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-high", config: { worker: { agent: "codex", agentConfig: { model: "model-with-effort", effort: "high" } } } } } };
+		});
+
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			task = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.effort.value).toBe("high"));
+
+		view.rerender(<Wrap><Launcher projectId="proj-no-effort" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-no-effort"));
+		expect(task.effort.value).toBe("");
+
+		view.rerender(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+
+		act(() => task.model.onModelChange("model-no-effort"));
+		expect(task.effort.value).toBe("");
+		expect(task.showEffort).toBe(false);
+
+		act(() => task.model.onModelChange("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+		expect(task.showEffort).toBe(true);
+	});
+
+	it("reflects the entered Cloud project's default immediately after moving from a local project with an untouched remembered model", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-local": { lastAgent: "codex", agents: { codex: { model: "gpt-local-saved", mode: "" } } },
+		}));
+		const queryClient = cloudFixture("codex", { model: "c1-model" });
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
+			{ id: "c1-model", displayName: "C1 Model", default: false },
+			{ id: "gpt-local-saved", displayName: "GPT Local Saved", default: false },
+		], "0.165.0"));
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		localProjects({}, {
+			codex: [
+				{ id: "gpt-default", label: "GPT Default", isDefault: true },
+				{ id: "gpt-local-saved", label: "GPT Local Saved" },
+			],
+		});
+		const { rerender } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("C1 Model"));
+
+		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="proj-local" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT Local Saved"));
+
+		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("C1 Model");
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Send Cloud default" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-1", model: "c1-model" });
+	});
+
+	it("validates remembered effort against a switched project's model even when modelTouched is false", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-a": { lastAgent: "codex", agents: { codex: { model: "", mode: "", effort: "high" } } },
+		}));
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-with-effort", label: "Model With Effort", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-no-effort", label: "Model Without Effort", efforts: [] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-b") {
+				return { data: { status: "ok", project: { id: "proj-b", config: { worker: { agent: "codex", agentConfig: { model: "model-no-effort" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-a", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			launched = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.effort.value).toBe("high"));
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-no-effort"));
+		expect(launched.effort.value).toBe("");
+		expect(launched.showEffort).toBe(false);
+
+		view.rerender(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-with-effort"));
+		expect(launched.effort.value).toBe("high");
+		await act(async () => { await launched.launch("Run on project A"); });
+		expect(delegated()[0]).toMatchObject({ projectId: "proj-a", effort: "high" });
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-no-effort"));
+		expect(launched.effort.value).toBe("");
+		expect(launched.showEffort).toBe(false);
+		await act(async () => { await launched.launch("Run on project B"); });
+		expect(delegated()[1]).toMatchObject({ projectId: "proj-b", agent: "codex" });
+		expect(delegated()[1]).not.toHaveProperty("effort");
+	});
+
+	it("validates untouched project effort against a switched project's model and restores it on a compatible model", async () => {
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-high", label: "Model High", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-low", label: "Model Low", efforts: ["low"] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-b") {
+				return { data: { status: "ok", project: { id: "proj-b", config: { worker: { agent: "codex", agentConfig: { model: "model-low", effort: "high" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-a", config: { worker: { agent: "codex", agentConfig: { model: "model-high", effort: "high" } } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			launched = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.effort.value).toBe("high"));
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		expect(launched.launchSnapshot().effort).toBe("low");
+
+		view.rerender(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-high"));
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+
+		act(() => launched.model.onModelChange("model-high"));
+		expect(launched.model.value).toBe("model-high");
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		act(() => launched.model.onModelChange("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		await act(async () => { await launched.launch("Run on low-effort model"); });
+		expect(delegated()[0]).toMatchObject({ projectId: "proj-b", effort: "low" });
+	});
+
+	it("seeds the conversation cache only when the created session commits in Chat mode", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		let nextReply: { workerId: string; session?: { id: string; projectId: string; mode: "tui" | "chat"; harness?: string } } = {
+			workerId: "worker-missing",
+		};
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: nextReply }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, models: [{ id: "gpt-6", label: "GPT-6", isDefault: true }] } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launched = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(launched.effectiveInterface).toBe("chat"));
+
+		await act(async () => { await launched.launch("No session returned"); });
+		expect(queryClient.getQueryData(["conversation", "worker-missing"])).toBeUndefined();
+
+		nextReply = { workerId: "worker-tui", session: { id: "worker-tui", projectId: "proj-1", mode: "tui" } };
+		await act(async () => { await launched.launch("Fell back to TUI"); });
+		expect(queryClient.getQueryData(["conversation", "worker-tui"])).toBeUndefined();
+
+		nextReply = { workerId: "worker-chat", session: { id: "worker-chat", projectId: "proj-1", mode: "chat", harness: "codex" } };
+		await act(async () => { await launched.launch("Started in Chat"); });
+		expect(queryClient.getQueryState(["conversation", "worker-chat"])).toMatchObject({
+			dataUpdatedAt: 0,
+			isInvalidated: true,
+			data: {
+				pages: [expect.objectContaining({
+					sessionId: "worker-chat",
+					harness: "codex",
+					mode: "chat",
+					items: [expect.objectContaining({ kind: "message", role: "user", text: "Started in Chat" })],
+				})],
+			},
+		});
 	});
 });
