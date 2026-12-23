@@ -82,25 +82,17 @@ func TestSanitizeCommand(t *testing.T) {
 
 func TestSanitizeDescriptionStrict(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
+		{`API_KEY=abc deploy --token def up`, `API_KEY=[redacted] deploy --token [redacted] up`},
+		{`echo "it's ok" && npm run dev`, `echo "it's ok" && npm run dev`},
 		{`PASSWORD="abc\"def ghi" npm run dev`, `PASSWORD=[redacted]`},
-		{`deploy --api-key "abc\"def ghi" up`, `deploy --api-key [redacted]`},
+		{`deploy --api-key 'a b'c up`, `deploy --api-key [redacted]`},
 		{`curl -u "user:pa\"ss word" host`, `curl -u [redacted]`},
-		{`bash -c "TOKEN=\"abc def\" deploy --api-key \"x y\" up"`, `bash -c "TOKEN=[redacted]`},
-		{`PASSWORD="C:\dir\" npm run dev`, `PASSWORD=[redacted]`},
-		{`PASSWORD="C:\dir\" TOKEN="abc def" run`, `PASSWORD=[redacted]`},
-		{`PASSWORD="C:\dir\" TOKEN=" abc def" run`, `PASSWORD=[redacted]`},
-		{`--message="C:\dir\" TOKEN=" abc def" run`, `--message="C:\dir\" TOKEN=[redacted] run`},
-		{`PASSWORD="a\\" echo "ok"`, `PASSWORD=[redacted] echo "ok"`},
-		{`set "PASSWORD=abc\"def ghi"`, `set "PASSWORD=[redacted]`},
-		{`set "API_KEY=abc"suffix npm run dev`, `set "API_KEY=[redacted]`},
-		{`set "PASSWORD=C:\dir\" && npm run dev`, `set "PASSWORD=[redacted]" && npm run dev`},
 		{`TOKEN="a b""c d" run`, `TOKEN=[redacted]`},
-		{`TOKEN=ab"c d" run`, `TOKEN=[redacted]`},
-		{`curl -H "API_KEY=abc" https://host`, `curl -H "API_KEY=[redacted]" https://host`},
-		{`PASSWORD="a\"b TOKEN="c" d`, `PASSWORD=[redacted]`},
-		{`TOKEN="abc def"suffix npm run dev`, `TOKEN=[redacted] npm run dev`},
-		{`deploy --api-key 'a b'c -u "u:p w"x; ls`, `deploy --api-key [redacted] -u [redacted]; ls`},
-		{`KEY="a b",API_KEY="c d" run`, `KEY=[redacted] run`},
+		{`TOKEN=ab\ cd run`, `TOKEN=[redacted]`},
+		{`TOKEN=$(echo ab cd) run`, `TOKEN=[redacted]`},
+		{`env "TOKEN=abc def" run`, `env "TOKEN=[redacted]`},
+		{`printf '"' ; TOKEN="abc"" def" run`, `printf '"' ; TOKEN=[redacted]`},
+		{`set "PASSWORD=abc" def ghi"`, `set "PASSWORD=[redacted]`},
 	} {
 		if got := SanitizeDescriptionStrict(tc.input); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
