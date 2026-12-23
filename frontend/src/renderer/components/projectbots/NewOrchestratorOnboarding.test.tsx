@@ -13,6 +13,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		offeringLoading: false,
 		session: "authenticated" as string,
 		agents: ["codex"] as string[],
+		agentsLoaded: true,
 		signIn: vi.fn(),
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
 		connected: true,
@@ -54,7 +55,7 @@ vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "or
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
 vi.mock("../../hooks/useProviderConnections", () => ({
 	providerConnectionsQueryKey: ["cloud-provider-connections"],
-	useProviderConnections: () => ({ isSuccess: true, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
+	useProviderConnections: () => ({ isSuccess: state.agentsLoaded, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
 }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
 vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
@@ -99,8 +100,9 @@ const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboardin
 const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
 /** Opens it and picks PR Reviewer, which brings the violet Listener. */
 const start = async () => {
-	renderOnboarding();
+	const view = renderOnboarding();
 	await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+	return view;
 };
 
 describe("NewOrchestratorOnboarding", () => {
@@ -114,6 +116,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.offeringLoading = false;
 		state.session = "authenticated";
 		state.agents = ["codex"];
+		state.agentsLoaded = true;
 		state.granted = [];
 		state.connected = true;
 		state.authorizationRequired = false;
@@ -304,7 +307,7 @@ describe("NewOrchestratorOnboarding", () => {
 	it("asks for a coding agent before Cloud can make one that has none to run on", async () => {
 		state.features = ["orchestrators"];
 		state.agents = [];
-		await start();
+		const view = await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
@@ -313,8 +316,11 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "cloud" });
 		expect(screen.queryByRole("dialog")).toBeNull();
+		state.agentsLoaded = false;
+		view.rerender(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
 		act(() => useUiStore.getState().closeSettings());
 		expect(await screen.findByRole("radio", { name: "Cloud" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
 		expect(createCloud).not.toHaveBeenCalled();
 	});
 

@@ -363,7 +363,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
 	// One with no agent to run on is made and then can't start; a list that failed to load is not a missing agent.
-	const agentMissing = !made && connections.isSuccess && !selectCloudOrchestratorHarness(connections.data);
+	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
