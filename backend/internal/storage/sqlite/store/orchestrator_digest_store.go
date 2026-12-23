@@ -43,7 +43,7 @@ func (s *Store) ListPendingOrchestratorDigestItems(ctx context.Context) ([]domai
 	for i, r := range rows {
 		out[i] = domain.OrchestratorDigestItem{
 			ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), WakeKey: r.WakeKey, ReportID: r.ReportID,
-			FollowUpID: r.FollowUpID, Text: r.Text, CreatedAt: r.CreatedAt, DeliveredAt: timeFromNull(r.DeliveredAt), DeliveredIn: r.DeliveredIn,
+			FollowUpID: r.FollowUpID, Text: r.Text, Detail: r.Detail, CreatedAt: r.CreatedAt, DeliveredAt: timeFromNull(r.DeliveredAt), DeliveredIn: r.DeliveredIn,
 		}
 	}
 	return out, nil
@@ -122,20 +122,43 @@ func (s *Store) DeleteDeliveredReports(ctx context.Context, ids []string) (int, 
 func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDigestItemParams {
 	return gen.CreateOrchestratorDigestItemParams{
 		ID: item.ID, ProjectID: string(item.ProjectID), WakeKey: item.WakeKey, ReportID: item.ReportID,
-		FollowUpID: item.FollowUpID, Text: item.Text, CreatedAt: item.CreatedAt.UTC(),
+		FollowUpID: item.FollowUpID, Text: item.Text, Detail: item.Detail, CreatedAt: item.CreatedAt.UTC(),
 	}
 }
 
-// LatestAssistantText returns the newest non-blank assistant message of a turn, or "".
-func (s *Store) LatestAssistantText(ctx context.Context, turnID string) (string, error) {
-	texts, err := s.qr.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
-	if err != nil {
-		return "", errors.Errorf("read replies of turn %s: %w", turnID, err)
+// WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
+// by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
+// or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it
+// never got to finish.
+func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error) {
+	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
 	}
+	if err != nil {
+		return "", "", errors.Errorf("read turn %s: %w", turnID, err)
+	}
+	if !turn.State.Terminal() {
+		return "", "", nil
+	}
+	// A wake steered into a running turn ends with no reply of its own: the turn that absorbed it answers
+	// for both, in the chat when it is the user's turn or as its own wake's tell. Reading that reply here
+	// would send it a second time.
+	if turn.PromotedToTurnID.Valid && turn.PromotedToTurnID.String != "" {
+		return domain.TurnStateCompleted, "", nil
+	}
+	if turn.State != domain.TurnStateCompleted {
+		return turn.State, "", nil
+	}
+	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	if err != nil {
+		return "", "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
+	}
+	var parts []string
 	for _, text := range texts {
 		if text = strings.TrimSpace(text); text != "" {
-			return text, nil
+			parts = append(parts, text)
 		}
 	}
-	return "", nil
+	return turn.State, strings.Join(parts, "\n\n"), nil
 }

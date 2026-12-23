@@ -43,6 +43,7 @@ import { symbols } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import type { PRDetailsRead } from "./usePRDetails";
 import { Dot, ListSectionHeader } from "./ui";
 
 /** What the page's reply dock answers. */
@@ -61,6 +62,8 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	sessionId,
 	sentScope,
 	runs,
+	details,
+	onRetryDetails,
 	onChanged,
 	onReply,
 	onViewInFile,
@@ -78,6 +81,9 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	sentScope: string;
 	/** The session's review runs, for Cloud's stored-review delivery. */
 	runs: readonly ReviewRun[];
+	/** The page's read of the PR's threads, when its summary came without them. */
+	details: PRDetailsRead;
+	onRetryDetails: () => void;
 	/** Reload the PR and its reviews after a change on the provider. */
 	onChanged: () => Promise<void>;
 	onReply?: (target: ReviewReplyTarget) => void;
@@ -127,36 +133,6 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 		if (!liveBackend.current) throw new AoError("REVIEW_BACKEND_RECONNECTING", RECONNECTING_ACTION_COPY);
 		return liveBackend.current;
 	};
-
-	// The SCM observer reads a PR's threads only for the open PRs it follows; ask once for the rest.
-	const [details, setDetails] = useState<"idle" | "loading" | "failed">("idle");
-	const [detailsAttempt, retryDetails] = useReducer((count: number) => count + 1, 0);
-	const askedDetails = useRef(new Set<string>());
-	const loadDetails = backend?.loadDetails;
-	// Keyed on the PR, not its summary object: every quiet reload (the page polls
-	// while a review runs) hands over a new object for the same PR, and a re-run
-	// for that must not throw away the read already out.
-	const detailsUrl = block.provider?.url;
-	const detailsNumber = block.provider?.number;
-	const detailsRead = Boolean(block.provider?.detailsObservedAt);
-	// The PR on screen, and whether the section still is: the only reasons to drop a read's answer.
-	const shownDetailsUrl = useRef(detailsUrl);
-	shownDetailsUrl.current = detailsUrl;
-	const mounted = useRef(true);
-	useEffect(() => {
-		mounted.current = true;
-		return () => { mounted.current = false; };
-	}, []);
-	useEffect(() => {
-		if (!detailsUrl || detailsNumber === undefined || detailsRead || !loadDetails || askedDetails.current.has(detailsUrl)) return;
-		askedDetails.current.add(detailsUrl);
-		const stillShown = () => mounted.current && shownDetailsUrl.current === detailsUrl;
-		setDetails("loading");
-		void loadDetails({ number: detailsNumber, url: detailsUrl }).then(
-			async () => { if (stillShown()) { setDetails("idle"); await onChanged(); } },
-			() => { if (stillShown()) setDetails("failed"); },
-		);
-	}, [detailsAttempt, detailsNumber, detailsRead, detailsUrl, loadDetails, onChanged]);
 
 	// Back on the machine: a "still reconnecting" note is no longer true. Other failures stay.
 	const connected = Boolean(backend);
@@ -290,7 +266,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 	const detailsRow = details === "failed" ? (
 		<View accessibilityRole="alert" style={styles.inlineNote}>
 			<Text style={[styles.noteText, styles.flex]}>Could not load this pull request's threads.</Text>
-			<ReviewActionButton label="Retry" icon={symbols.refresh} tone="outlined" onPress={() => { askedDetails.current.clear(); setDetails("idle"); retryDetails(); }} />
+			<ReviewActionButton label="Retry" icon={symbols.refresh} tone="outlined" onPress={onRetryDetails} />
 		</View>
 	) : null;
 

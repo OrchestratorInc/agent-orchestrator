@@ -1,4 +1,4 @@
-import { Button, Divider, HStack, Image, Label, Menu, RNHostView, Section, Spacer, Text, VStack } from "@expo/ui/swift-ui";
+import { Button, Divider, HStack, Image, Menu, RNHostView, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityIdentifier,
 	accessibilityLabel,
@@ -19,7 +19,6 @@ import { logoKey } from "./harnessLogo";
 import { hasMenuIcon } from "./harnessMenuIcons";
 import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
-import { useExperiment } from "./experiments/store";
 import { haptics } from "./haptics";
 import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
 import { ModelWheelHost } from "./model-wheel";
@@ -27,7 +26,6 @@ import { PermissionPickerButton, PermissionPickerHost } from "./permission-picke
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { useSpawnPickers } from "./spawnPickers";
-import { defaultModelChoice, listedModels } from "./spawnModel";
 import type { IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
@@ -83,7 +81,6 @@ export function SpawnComposerControls({
 	const { scheme } = useThemeState();
 	// The chat's own effort slider and permission picker, over the keyboard;
 	// typing puts them away.
-	const modelPickerOn = useExperiment("model-picker");
 	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
@@ -94,32 +91,8 @@ export function SpawnComposerControls({
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
-	const capsuleModifiers = useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy });
-	// An agent's models as menu choices: the default first, named when the
-	// catalog says which it is; then the newest of each family, older versions
-	// one level down as in chat; then the whole catalog.
-	const modelChoice = (agentId: string) => (model: { id: string; label: string; unavailableReason?: string }) => (
-		<Choice
-			key={model.id}
-			label={model.label} unavailableReason={model.unavailableReason}
-			selected={agentId === harness && model.id === modelSelection}
-			onChoose={() => onSelectAgentModel(agentId, model.id)}
-		/>
-	);
-	const modelChoices = (agentId: string) => (
-		<>
-			{[{ id: "__auto__", label: defaultModelChoice(agentModels[agentId]?.defaultLabel) }, ...(agentModels[agentId]?.models ?? [])].map(modelChoice(agentId))}
-			{agentModels[agentId]?.older?.length ? (
-				<Menu label="Older models" systemImage="clock.arrow.circlepath">
-					{agentModels[agentId]!.older!.map(modelChoice(agentId))}
-				</Menu>
-			) : null}
-			{(agentModels[agentId]?.total ?? 0) > listedModels(agentModels[agentId]) ? (
-				<Button label={`All models (${agentModels[agentId]!.total.toLocaleString()})`} systemImage="magnifyingglass" onPress={() => onBrowseModels(agentId)} />
-			) : null}
-		</>
-	);
-
+	// With no agent to list, the wheels show nothing: the capsule waits until one arrives.
+	const capsuleModifiers = useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy || !pickers.model.agents.length });
 	return (
 		<View style={styles.stack}>
 			{/* Where the task runs as plain rows above the composer, one line
@@ -140,7 +113,7 @@ export function SpawnComposerControls({
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityLabel(`Run on ${hostLabel}`), accessibilityIdentifier("spawn-host")]}
 						>
 							{/* Each machine with its glyph, as each project has its folder: a computer, or Cloud's cloud. */}
-							{hosts.map((host) => <Choice key={host.id} label={host.label} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
+							{hosts.map((host) => <Choice key={host.id} label={host.label} detail={host.detail} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
 						</Menu>
 						<Spacer minLength={0} />
 					</HStack>
@@ -164,7 +137,7 @@ export function SpawnComposerControls({
 			{/* The chat's pickers, over the keyboard in a window of their own. */}
 			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
 			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
-			{modelPickerOn ? <ModelWheelHost {...pickers.model} busy={busy} /> : null}
+			<ModelWheelHost {...pickers.model} busy={busy} />
 
 			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
@@ -189,44 +162,18 @@ export function SpawnComposerControls({
 						<InlineHost colorScheme={scheme} style={styles.settingsHost}>
 							<HStack spacing={space.none} modifiers={[controlsRowTypeSize()]}>
 								{/* The harness's mark and the model it runs (the harness's
-								    name only when the catalog names no default). Each agent in
-								    its menu opens one level down onto its models, so this is
-								    also where the task's agent is switched. */}
-								{modelPickerOn ? (
-									<Button
-										onPress={() => {
-											haptics.tap();
-											pickers.closeAllBut("model");
-											pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
-										}}
-										modifiers={capsuleModifiers}
-									>
-										<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />
-									</Button>
-								) : <Menu
-									label={<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />}
+								    name only when the catalog names no default). A tap opens the
+								    model wheel, where the task's agent and model are both picked. */}
+								<Button
+									onPress={() => {
+										haptics.tap();
+										pickers.closeAllBut("model");
+										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
+									}}
 									modifiers={capsuleModifiers}
 								>
-									{/* The task's own agent's models at the top, the current one
-									    checked, so changing just the model is one tap; the other
-									    agents below, each opening one level down. */}
-									<Section title={harnessLabel}>
-										{modelChoices(harness)}
-									</Section>
-									{agents.some((agent) => agent.id !== harness) ? (
-										<Section title="Other agents">
-											{agents.filter((agent) => agent.id !== harness).map((agent) => (
-												<Menu
-													key={agent.id}
-													label={<Label title={agent.label} icon={<HarnessImage harness={agent.id} />} />}
-													modifiers={[accessibilityIdentifier(`spawn-model-${agent.id}`)]}
-												>
-													{modelChoices(agent.id)}
-												</Menu>
-											))}
-										</Section>
-									) : null}
-								</Menu>}
+									<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />
+								</Button>
 								{/* The effort as a speedometer lit to the chosen level; a tap
 								    opens the effort slider over the keyboard. A model with no
 								    levels still has it while the slider carries a switch. */}

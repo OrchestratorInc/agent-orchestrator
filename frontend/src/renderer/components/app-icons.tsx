@@ -100,6 +100,7 @@ import {
 } from "@mynaui/icons-react";
 import {
 	ArrowDownUp as LucideArrowDownUp,
+	AudioLines as LucideAudioLines,
 	FileText as LucideFileText,
 	Globe as LucideGlobe,
 	Search as LucideSearch,
@@ -134,6 +135,7 @@ import {
 	Quote as LucideQuote,
 	Regex as LucideRegex,
 	RotateCcw as LucideRotateCcw,
+	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
 	Split as LucideSplit,
@@ -237,6 +239,7 @@ export const ArrowUp = fromEditorial(editorialIcons.ArrowUp, "arrow-up");
 export const ArrowUpFromLine = fromMyna(MynaUpload, "arrow-up-from-line");
 export const ArrowUpRight = fromEditorial(editorialIcons.ArrowUpRight, "arrow-up-right");
 export const AtSign = fromMyna(MynaAt, "at-sign");
+export const AudioLines = fromLucide(LucideAudioLines, "audio-lines");
 export const BadgeCheck = fromMyna(MynaCheckWaves, "badge-check", "full");
 export const Ban = fromEditorial(editorialIcons.Ban, "ban");
 export const Bell = fromEditorial(editorialIcons.Bell, "bell");
@@ -424,6 +427,7 @@ export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
+export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
 export const ScrollText = fromEditorial(editorialIcons.ScrollText, "scroll-text");
 export const Search = fromEditorial(editorialIcons.Search, "search");
 export const SelectMultiple = fromMyna(MynaSelectMultiple, "select-multiple");

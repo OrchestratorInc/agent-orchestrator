@@ -10,7 +10,7 @@ describe("projectsWithRepo", () => {
 	const remote = [project("web", "github.com/o/web", "h-b"), project("web-2", "github.com/o/web", "h-b"), project("web", "github.com/o/web", "h-c")];
 
 	it("lists every project for the repository, this computer first", () => {
-		expect(projectsWithRepo(local, remote, "github.com/o/web").map((p) => `${p.hostId}:${p.projectId}`)).toEqual([
+		expect(projectsWithRepo(local, remote, local[0]).map((p) => `${p.hostId}:${p.projectId}`)).toEqual([
 			`${LOCAL_HOST}:web`,
 			"h-b:web",
 			"h-b:web-2",
@@ -19,10 +19,17 @@ describe("projectsWithRepo", () => {
 	});
 
 	it("hostsWithRepo keeps the first project per computer", () => {
-		expect(hostsWithRepo(local, remote, "github.com/o/web").map((p) => `${p.hostId}:${p.projectId}`)).toEqual([`${LOCAL_HOST}:web`, "h-b:web", "h-c:web"]);
+		expect(hostsWithRepo(local, remote, local[0]).map((p) => `${p.hostId}:${p.projectId}`)).toEqual([`${LOCAL_HOST}:web`, "h-b:web", "h-c:web"]);
 	});
 
 	it("finds nothing without a repository key", () => {
 		expect(projectsWithRepo(local, remote, undefined)).toEqual([]);
+	});
+
+	it("matches a renamed repository under its old or its current name", () => {
+		const old = { ...project("site", "github.com/o/old-web"), currentRepoKey: "github.com/o/web" };
+		const unaware = project("site", "github.com/o/old-web", "h-d");
+		expect(projectsWithRepo([old], [...remote, unaware], old).map((p) => `${p.hostId}:${p.projectId}`)).toEqual([`${LOCAL_HOST}:site`, "h-b:web", "h-b:web-2", "h-c:web", "h-d:site"]);
+		expect(projectsWithRepo([old], remote, remote[0]).map((p) => `${p.hostId}:${p.projectId}`)).toEqual([`${LOCAL_HOST}:site`, "h-b:web", "h-b:web-2", "h-c:web"]);
 	});
 });

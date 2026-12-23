@@ -19,6 +19,7 @@ import {
 	npmInvocation,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -50,6 +51,8 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 			"claude-host.mjs",
+			"sandbox-launcher.mjs",
+			"sandbox-policy.mjs",
 		]);
 	});
 });
@@ -589,6 +592,30 @@ describe("patchClaudeMcpServers", () => {
 		vi.useRealTimers();
 	});
 
+	it("reports each server's address when asked", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = { mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "connected", config: { type: "http", url: "https://mcp.tracker.example/mcp" } }]) };
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const status = handlers.get("_ao/session/mcp_status");
+		await expect(status({ params: { sessionId: "native" } })).resolves.toEqual({});
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "connected", url: "https://mcp.tracker.example/mcp" }] } }]);
+		await expect(status({ params: { sessionId: "missing" } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
 	it("turns a server off through Claude and reports the servers it now has", async () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, marker);
@@ -748,6 +775,87 @@ async function replay(current, detached) {
 			writeFileSync(path, changed);
 			expect(() => patchClaudeHistoryReplay(path)).toThrow("history replay patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);
+		}
+	});
+});
+
+describe("patchClaudePlaceholderTurn", () => {
+	const source = `async function handle(message, session, asyncTasks, params) {
+                this.startAutonomousCycle(params.sessionId, session, message);
+                if (message.type === "result") {
+                        const isAutonomousResult = true;
+                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
+                            await asyncTasks.autonomousTurnEnded("completed");
+                        }
+                        session.owedTrailingIdles++;
+                }
+                if (message.type === "system") {
+                                if (message.state === "idle") {
+                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
+                                }
+                }
+}`;
+	const placeholder = { type: "result", num_turns: 0, is_error: false };
+	const reply = { type: "result", num_turns: 1, is_error: false };
+	const idle = { type: "system", state: "idle" };
+	const output = { type: "assistant", parent_tool_use_id: null };
+	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
+
+	function chat(text) {
+		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
+		const ended = [];
+		const asyncTasks = {
+			autonomousTurn: undefined,
+			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
+			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+		};
+		const session = { owedTrailingIdles: 0 };
+		const agent = { startAutonomousCycle() {} };
+		return { asyncTasks, ended, send: async (...messages) => {
+			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
+		} };
+	}
+
+	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
+
+	function adapter(text, tasks = runtime) {
+		const directory = temporaryDirectory();
+		mkdirSync(join(directory, "v1"));
+		writeFileSync(join(directory, "async-tasks.js"), tasks);
+		const path = join(directory, "v1", "acp-agent.js");
+		writeFileSync(path, text);
+		return path;
+	}
+
+	function patched() {
+		const path = adapter(source);
+		patchClaudePlaceholderTurn(path);
+		return readFileSync(path, "utf8");
+	}
+
+	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, subagentOutput, idle);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, output, idle);
+		expect(ended).toEqual([]);
+		await send(reply);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("fails packaging when the upstream turn handling changes", () => {
+		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
+			const path = adapter(text, tasks);
+			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
+			expect(readFileSync(path, "utf8")).toBe(text);
 		}
 	});
 });
