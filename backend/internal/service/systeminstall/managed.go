@@ -336,9 +336,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
-	switchCtx, cancelSwitch := context.WithTimeout(context.WithoutCancel(ctx), s.cleanupStepTimeout())
-	defer cancelSwitch()
-	if err := s.switchManagedCurrent(switchCtx, targetDir, name); err != nil {
+	if err := s.switchManagedCurrent(context.WithoutCancel(ctx), targetDir, name); err != nil {
 		if s.currentManagedRelease(targetDir) == previous {
 			settle()
 		} else {
@@ -518,14 +516,19 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 	if s.goos == "windows" {
 		// Symlinks need a privilege on Windows; a junction does not. Replacing
 		// it is not atomic, which the harness lock makes harmless.
+		link := func(ctx context.Context, release string) error {
+			ctx, cancel := context.WithTimeout(ctx, s.cleanupStepTimeout())
+			defer cancel()
+			return s.commands.Run(ctx, []string{"cmd", "/c", "mklink", "/J", current, release}, io.Discard, io.Discard)
+		}
 		previous, _ := os.Readlink(current)
 		_ = os.Remove(current)
-		err := s.commands.Run(ctx, []string{"cmd", "/c", "mklink", "/J", current, filepath.Join(targetDir, "versions", name)}, io.Discard, io.Discard)
+		err := link(ctx, filepath.Join(targetDir, "versions", name))
 		if err != nil && previous != "" {
 			// A failed or cancelled switch must not leave the launcher
 			// pointing through a missing current: put the old junction back.
 			_ = os.Remove(current)
-			if restoreErr := s.commands.Run(context.WithoutCancel(ctx), []string{"cmd", "/c", "mklink", "/J", current, previous}, io.Discard, io.Discard); restoreErr != nil {
+			if restoreErr := link(context.WithoutCancel(ctx), previous); restoreErr != nil {
 				err = errors.Join(err, errors.Errorf("restore the previous release: %w", restoreErr))
 			}
 		}
