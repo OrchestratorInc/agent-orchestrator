@@ -47,7 +47,8 @@ test('buildGoGraph discovers repo packages and reverse prod/test edges', () => {
   for (const rel of DEDICATED_STORAGE_PACKAGES) {
     assert.ok(repoGraph.packages.has(`${GO_MODULE}/${rel.slice(2)}`), `missing ${rel}`);
   }
-  assert.ok(repoGraph.revProd.get(`${GO_MODULE}/internal/cli`)?.has(`${GO_MODULE}/cmd/ao`));
+  assert.ok(repoGraph.revProd.get(`${GO_MODULE}/internal/cli`)?.has(`${GO_MODULE}/pkg/aocli`));
+  assert.ok(repoGraph.revProd.get(`${GO_MODULE}/pkg/aocli`)?.has(`${GO_MODULE}/cmd/ao`));
   assert.ok(repoGraph.revProd.get(`${GO_MODULE}/internal/domain`)?.has(`${GO_MODULE}/internal/httpd/controllers`));
 });
 

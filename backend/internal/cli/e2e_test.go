@@ -18,6 +18,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -418,4 +420,91 @@ func postShutdown(t *testing.T, port int, mutate func(*http.Request)) int {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode
+}
+
+func TestE2E_ExternalCommand(t *testing.T) {
+	e := newEnv(t)
+	bin := t.TempDir()
+	ext := filepath.Join(bin, "ao-hello")
+	if runtime.GOOS == "windows" {
+		ext += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", ext, "./testdata/aoext")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build external command: %v\n%s", err, out)
+	}
+	environ := append(e.environ(""), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "AOEXT_MARK=passed")
+
+	type result struct {
+		Argv0 string   `json:"argv0"`
+		Args  []string `json:"args"`
+		Pid   int      `json:"pid"`
+		Stdin string   `json:"stdin"`
+		Env   string   `json:"env"`
+	}
+	run := func(stdin string, extra []string, args ...string) (result, string, int) {
+		t.Helper()
+		cmd := exec.Command(aoBin, args...)
+		cmd.Env = append(append([]string{}, environ...), extra...)
+		cmd.Stdin = strings.NewReader(stdin)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		code := 0
+		var ee *exec.ExitError
+		if asExit(err, &ee) {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatalf("run %v: %v", args, err)
+		}
+		var got result
+		if err := json.Unmarshal([]byte(stdout.String()), &got); err != nil {
+			t.Fatalf("ao %v stdout %q: %v (stderr %q)", args, stdout.String(), err, stderr.String())
+		}
+		return got, stderr.String(), code
+	}
+
+	got, stderr, code := run("piped input", []string{"AOEXT_READ_STDIN=1", "AOEXT_EXIT=7"}, "--json", "hello", "a", "b c", "--help")
+	if code != 7 || stderr != "aoext stderr\n" || got.Stdin != "piped input" || got.Env != "passed" {
+		t.Fatalf("exit %d stderr %q result %+v", code, stderr, got)
+	}
+	if !strings.HasPrefix(got.Argv0, "ao-hello") || strings.Join(got.Args, "|") != "--json|a|b c|--help" {
+		t.Fatalf("argv0 %q args %q", got.Argv0, got.Args)
+	}
+
+	out, code := e.runEnv(t, environ, "nosuch")
+	if code != 1 || !strings.Contains(out, `unknown command "nosuch" for "ao"`) {
+		t.Fatalf("unknown command: exit %d\n%s", code, out)
+	}
+	out, code = e.runEnv(t, environ, "version")
+	if code != 0 || strings.Contains(out, "aoext") {
+		t.Fatalf("built-in command lost to an external one: exit %d\n%s", code, out)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	cmd := exec.Command(aoBin, "hello")
+	cmd.Env = append(append([]string{}, environ...), "AOEXT_WAIT_TERM=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var started result
+	if err := json.NewDecoder(stdout).Decode(&started); err != nil {
+		t.Fatal(err)
+	}
+	if started.Pid != cmd.Process.Pid {
+		t.Errorf("external command pid %d, want ao's pid %d", started.Pid, cmd.Process.Pid)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var ee *exec.ExitError
+	if err := cmd.Wait(); !asExit(err, &ee) || ee.ExitCode() != 42 {
+		t.Fatalf("after SIGTERM: %v, want exit 42", err)
+	}
 }

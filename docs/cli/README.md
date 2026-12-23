@@ -985,6 +985,15 @@ every level through the real router, and `TestRealRouterGatesTokensAndServesWhoa
 fails for an action whose route is not in the API spec. A new exit code needs a
 new meaning in the [exit code table](#exit-codes-and---json).
 
+### Commands from other programs
+
+`ao <name>` runs a program called `ao-<name>` when `<name>` is not an `ao`
+command, the way `git <name>` runs `git-<name>`. It gets every other argument,
+flags before the name included, and its exit code is the result. Built-in
+commands always win, and without such a program the unknown-command error and
+exit code are unchanged. Only directories on `PATH` are searched, never the
+current directory: names with `/`, `\` or `:` are refused.
+
 ### Claiming workspace PRs
 
 Workspace projects can claim a PR/MR on their root origin or any registered

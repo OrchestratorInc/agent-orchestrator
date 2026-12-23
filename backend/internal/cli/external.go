@@ -1,0 +1,62 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+)
+
+// externalCommand finds `ao-<name>` on PATH for a command ao does not have,
+// and returns it with the arguments it gets: every argument except the name.
+func externalCommand(root *cobra.Command, args []string) (string, []string, bool) {
+	root.InitDefaultHelpCmd()
+	if cmd, _, err := root.Find(args); err == nil || cmd.HasParent() {
+		return "", nil, false
+	}
+	root = NewRootCommand(Deps{})
+	root.FParseErrWhitelist.UnknownFlags = true
+	for i := range args {
+		if root.ParseFlags(args[:i+1]) != nil || root.Flags().NArg() != 1 {
+			continue
+		}
+		name := args[i]
+		if name == "" || strings.ContainsAny(name, `/\:`) {
+			return "", nil, false
+		}
+		path, err := exec.LookPath("ao-" + name)
+		if err != nil {
+			return "", nil, false
+		}
+		return path, append(append([]string{}, args[:i]...), args[i+1:]...), true
+	}
+	return "", nil, false
+}
+
+func runExternalCommand(path string, args []string) error {
+	if runtime.GOOS != "windows" {
+		if err := syscall.Exec(path, append([]string{filepath.Base(path)}, args...), os.Environ()); err != nil {
+			return fmt.Errorf("run %s: %w", path, err)
+		}
+		return nil
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	signal.Ignore(os.Interrupt)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("run %s: %w", path, err)
+	}
+	_ = cmd.Wait()
+	code := cmd.ProcessState.ExitCode()
+	if code < 0 {
+		code = 1
+	}
+	os.Exit(code)
+	return nil
+}

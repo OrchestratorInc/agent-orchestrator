@@ -3,6 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -78,5 +81,70 @@ func TestOnlyDaemonHintsFollowTheHost(t *testing.T) {
 	}
 	if hint, fromDaemon := findHint(errNotSignedIn); fromDaemon || hint != "run `ao login`" {
 		t.Fatalf("local hint = %q (fromDaemon %v)", hint, fromDaemon)
+	}
+}
+
+func writeExternal(t *testing.T, dir, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestExternalCommand(t *testing.T) {
+	bin, cwd := t.TempDir(), t.TempDir()
+	hello := writeExternal(t, bin, "ao-hello")
+	writeExternal(t, bin, "ao-session")
+	writeExternal(t, bin, "ao-version")
+	writeExternal(t, bin, "ao-nosub")
+	writeExternal(t, bin, "ao-help")
+	writeExternal(t, cwd, "ao-cwdonly")
+	writeExternal(t, cwd, filepath.Join("ao-sub", "hello"))
+	t.Chdir(cwd)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+"."+string(os.PathListSeparator))
+
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"hello"}, []string{}},
+		{[]string{"hello", "a", "b c", "--flag"}, []string{"a", "b c", "--flag"}},
+		{[]string{"hello", "--help"}, []string{"--help"}},
+		{[]string{"--json", "hello", "x"}, []string{"--json", "x"}},
+		{[]string{"--host", "hello", "hello", "x"}, []string{"--host", "hello", "x"}},
+	} {
+		path, rest, ok := externalCommand(NewRootCommand(Deps{}), tc.args)
+		if !ok || path != hello || !slices.Equal(rest, tc.want) {
+			t.Errorf("externalCommand(%q) = %q, %q, %v; want %q, %q", tc.args, path, rest, ok, hello, tc.want)
+		}
+	}
+
+	for _, args := range [][]string{
+		{},
+		{"--help"},
+		{"--json"},
+		{"session"},
+		{"session", "ls"},
+		{"session", "nosub"},
+		{"version"},
+		{"help"},
+		{"help", "hello"},
+		{"nosuch"},
+		{"cwdonly"},
+		{"sub/hello"},
+		{"./ao-cwdonly"},
+		{"--", "hello"},
+	} {
+		if path, _, ok := externalCommand(NewRootCommand(Deps{}), args); ok {
+			t.Errorf("externalCommand(%q) ran %q, want no external command", args, path)
+		}
 	}
 }

@@ -1,14 +1,7 @@
 package main
 
-import (
-	"os"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/cli"
-)
+import "github.com/aoagents/agent-orchestrator/backend/pkg/aocli"
 
 func main() {
-	if err := cli.Execute(); err != nil {
-		cli.PrintError(os.Stderr, err)
-		os.Exit(cli.ExitCode(err))
-	}
+	aocli.Main()
 }
