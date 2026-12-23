@@ -119,3 +119,10 @@ export function orchestratorAgents(ranked: RankedAgent[], modes: ReadonlyMap<str
 		return !runs || runs.includes(defaults[agent.id] || "auto");
 	});
 }
+
+/** Why no agent is offered to run an orchestrator; undefined when one is. */
+export function noOrchestratorAgentReason(chat: readonly RankedAgent[], offered: readonly RankedAgent[]): string | undefined {
+	if (offered.length) return undefined;
+	if (!chat.length) return "No agent on this machine can chat. Set one up in Settings, Agents.";
+	return "No agent here can run an orchestrator in its permission mode. Change it in Settings, Agents.";
+}

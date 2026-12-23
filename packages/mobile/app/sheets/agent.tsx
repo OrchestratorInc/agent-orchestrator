@@ -60,7 +60,7 @@ export default function AgentSheetRoute() {
 	}
 
 	const title = mode === "chat" ? "Chat agent" : "Agent";
-	const allowedSet = useMemo(() => allowed ? new Set(allowed.split("|").filter(Boolean)) : undefined, [allowed]);
+	const allowedSet = useMemo(() => allowed === undefined ? undefined : new Set(allowed.split("|").filter(Boolean)), [allowed]);
 	const agents = useMemo(() => rankAgents(catalog).filter((agent) => !allowedSet || allowedSet.has(agent.id)), [catalog, allowedSet]);
 
 	return (

@@ -8,8 +8,8 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import { agentErrorCopy } from "../agentError";
 import { AgentLogo } from "../AgentLogo";
-import { chatAgents, defaultAgentChoice, orchestratorAgents, rankAgents, type AgentDefault, type RankedAgent } from "../agentPicker";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getProjects, getSettings, setOrchestratorIdentity, type AgentModelCatalog } from "../api";
+import { chatAgents, defaultAgentChoice, noOrchestratorAgentReason, orchestratorAgents, rankAgents, type AgentDefault, type RankedAgent } from "../agentPicker";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getAgentModels, getAgents, getChatPermissionModes, getProjects, getSettings, setOrchestratorAgent, setOrchestratorIdentity, type AgentModelCatalog, type NewOrchestratorInput } from "../api";
 import { EffortSliderGauge, EffortSliderHost } from "../effort-slider-host";
 import { effortLabel, spawnEffortChoices, spawnEffortToSend } from "../modelEffort";
 import { agentSheetRoute, modelSheetRoute } from "../sheetResult";
@@ -36,7 +36,7 @@ import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 type Step = "objective" | "meet" | "repos" | "creating";
 type Made = { name: string; look: string; objective: string };
 /** A Create whose answer never came: the machine may have made it all the same. */
-type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string };
+type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string; agent?: NewOrchestratorInput["agent"] };
 
 /** The orchestrator a lost Create made; undefined when it made none. */
 async function findCreated(config: ServerConfig, lost: LostCreate): Promise<string | undefined> {
@@ -82,6 +82,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 	const router = useRouter();
 	const [agents, setAgents] = useState<RankedAgent[]>();
 	const [agentsError, setAgentsError] = useState<string>();
+	const [noOrchestratorAgent, setNoOrchestratorAgent] = useState<string>();
 	const [run, setRun] = useState<AgentDefault | null>();
 	useEffect(() => {
 		if (agents || !connected) return;
@@ -95,6 +96,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 				if (cancelled) return;
 				const offered = orchestratorAgents(chat, modes, settings.harnessPermissions);
 				setAgents(offered);
+				setNoOrchestratorAgent(noOrchestratorAgentReason(chat, offered));
 				setRun((current) => current === undefined ? defaultAgentChoice(offered, settings.standaloneDefault) : current);
 			})
 			.catch((cause) => { if (!cancelled) setAgentsError(agentErrorCopy(cause)); });
@@ -181,13 +183,17 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 						setLost({ ...lost, projectId });
 						await setOrchestratorIdentity(config, projectId, { name: wanted.name, color: wanted.look, objective: wanted.objective });
 					}
+					if (projectId && JSON.stringify(lost.agent) !== JSON.stringify(orchestratorAgent)) {
+						setLost({ ...lost, projectId, agent: orchestratorAgent });
+						await setOrchestratorAgent(config, projectId, orchestratorAgent);
+					}
 				}
 				if (!projectId) {
 					try {
 						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}), ...(orchestratorAgent ? { agent: orchestratorAgent } : {}) });
 					} catch (cause) {
 						const refused = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
-						setLost(refused ? undefined : { ...wanted, known: new Set(projects.map((project) => project.id)) });
+						setLost(refused ? undefined : { ...wanted, known: new Set(projects.map((project) => project.id)), agent: orchestratorAgent });
 						throw cause;
 					}
 				}
@@ -229,7 +235,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 					<Text style={styles.heading}>What should it work toward?</Text>
 					{places ?? <Text style={styles.machine}>{`On ${machineName}`}</Text>}
 					<View style={styles.list}>
-						<SettingRow title="Agent" value={agents === undefined && !agentsError ? "Loading…" : agentLabel ?? "Choose an agent"} mark={runAgent ? <AgentLogo harness={runAgent} size={iconSize.lg} /> : undefined} onPress={chooseAgent} disabled={!agents} styles={styles} testID="orchestrator-agent" />
+						<SettingRow title="Agent" value={agents === undefined && !agentsError ? "Loading…" : agents?.length === 0 ? "None available" : agentLabel ?? "Choose an agent"} mark={runAgent ? <AgentLogo harness={runAgent} size={iconSize.lg} /> : undefined} onPress={chooseAgent} disabled={!agents?.length} styles={styles} testID="orchestrator-agent" />
 						{runAgent ? <SettingRow title={catalog?.selectionMode === "mode" ? "Mode" : "Model"} value={modelLabel} onPress={chooseModel} disabled={!connected} styles={styles} testID="orchestrator-model" /> : null}
 						{runAgent && effortChoices.length ? (
 							<View style={styles.row}>
@@ -238,6 +244,7 @@ export function NewOrchestratorFlow({ config, hostId, connected, machineName, pl
 								<EffortSliderGauge slider={effortSlider} choices={effortChoices} disabled={!connected} testID="orchestrator-effort" />
 							</View>
 						) : null}
+						{noOrchestratorAgent && !agentsError ? <Text style={styles.error} testID="orchestrator-no-agent">{noOrchestratorAgent}</Text> : null}
 						{agentsError ? <Text accessibilityRole="alert" style={styles.error}>{agentsError}</Text> : null}
 					</View>
 					<View style={styles.list}>

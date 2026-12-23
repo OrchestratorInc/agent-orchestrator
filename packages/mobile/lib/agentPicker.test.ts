@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { availabilityOf, chatAgents, defaultAgent, defaultAgentChoice, isSelectable, orchestratorAgents, rankAgents, statusLabel } from "./agentPicker";
+import { availabilityOf, chatAgents, defaultAgent, defaultAgentChoice, isSelectable, noOrchestratorAgentReason, orchestratorAgents, rankAgents, statusLabel } from "./agentPicker";
 import type { AgentCatalog, AgentInfo } from "./api";
 
 const agent = (id: string, label = id): AgentInfo => ({ id, label });
@@ -167,6 +167,14 @@ describe("defaultAgentChoice", () => {
 		expect(orchestratorAgents(chat, modes).map((item) => item.id)).toEqual(["claude-code"]);
 		expect(orchestratorAgents(chat, modes, { codex: "bypass-permissions" }).map((item) => item.id)).toEqual(["codex", "claude-code"]);
 		expect(orchestratorAgents(chat, new Map()).map((item) => item.id)).toEqual(["codex", "claude-code"]);
+	});
+
+	it("offers no agent and says why when none can run an orchestrator", () => {
+		const offered = orchestratorAgents(chat, new Map([["codex", ["bypass-permissions"]], ["claude-code", ["bypass-permissions"]]]));
+		expect(offered).toEqual([]);
+		expect(noOrchestratorAgentReason(chat, offered)).toMatch(/permission mode/);
+		expect(noOrchestratorAgentReason([], [])).toMatch(/can chat/);
+		expect(noOrchestratorAgentReason(chat, chat)).toBeUndefined();
 	});
 
 	it("chooses nothing when no agent is ready", () => {

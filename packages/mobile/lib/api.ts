@@ -2293,8 +2293,7 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
 	const name = input.name.trim();
 	const objective = input.objective?.trim();
-	const agent = input.agent;
-	const orchestrator = agent ? { agent: agent.id, agentConfig: { ...(agent.model ? { model: agent.model } : {}), ...(agent.mode ? { mode: agent.mode } : {}), ...(agent.effort ? { effort: agent.effort } : {}) } } : undefined;
+	const orchestrator = input.agent ? orchestratorRole(input.agent) : undefined;
 	const res = await setupReq(cfg, `${API}/projects`, {
 		method: "POST",
 		body: JSON.stringify({
@@ -2307,6 +2306,21 @@ export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrc
 	const data = (await res.json()) as { project?: { id?: unknown } };
 	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");
 	return data.project.id;
+}
+
+function orchestratorRole(agent: NonNullable<NewOrchestratorInput["agent"]>) {
+	return { agent: agent.id, agentConfig: { ...(agent.model ? { model: agent.model } : {}), ...(agent.mode ? { mode: agent.mode } : {}), ...(agent.effort ? { effort: agent.effort } : {}) } };
+}
+
+/** Sets the agent an orchestrator runs, or its machine's default when none. */
+export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}`;
+	const { project } = (await (await req(cfg, path)).json()) as { project?: { config?: Record<string, unknown>; configRevision?: string } };
+	const { orchestrator: _previous, ...config } = project?.config ?? {};
+	await req(cfg, `${path}/config`, {
+		method: "PUT",
+		body: JSON.stringify({ config: agent ? { ...config, orchestrator: orchestratorRole(agent) } : config, ...(project?.configRevision ? { baseRevision: project.configRevision } : {}) }),
+	});
 }
 
 /** Changes any of an orchestrator's name, look and objective. */

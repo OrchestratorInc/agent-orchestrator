@@ -5,7 +5,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
+import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, setOrchestratorAgent, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
 import * as chatApi from "./chat/api";
 import { UNREACHABLE_ACTION_COPY, UnreachableError, userFacingError } from "./connectionError";
 import type { ServerConfig } from "./config";
@@ -172,6 +172,21 @@ describe("mobile Chat API boundaries", () => {
 		await createOrchestratorProject(cfg, { name: "Amp", color: "blue.conductor", agent: { id: "amp", mode: "smart", model: "", effort: "" } });
 		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)).config.orchestrator);
 		expect(bodies).toEqual([{ agent: "codex", agentConfig: { model: "gpt-5.5", effort: "high" } }, { agent: "amp", agentConfig: { mode: "smart" } }]);
+	});
+
+	it("sets a recovered orchestrator's agent over its stored config, refusing a newer change", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ project: { id: "p-9", configRevision: "r1", config: { identity: { color: "blue.conductor" }, orchestrator: { agent: "codex" } } } }))
+			.mockResolvedValueOnce(response({ project: { id: "p-9" } }))
+			.mockResolvedValueOnce(response({ project: { id: "p-9", configRevision: "r2", config: { identity: { color: "blue.conductor" }, orchestrator: { agent: "claude-code" } } } }))
+			.mockResolvedValueOnce(response({ project: { id: "p-9" } }));
+		await setOrchestratorAgent(cfg, "p-9", { id: "claude-code", model: "opus", effort: "high" });
+		await setOrchestratorAgent(cfg, "p-9", undefined);
+		const calls = vi.mocked(fetch).mock.calls;
+		expect(String(calls[1][0])).toMatch(/\/api\/v1\/projects\/p-9\/config$/);
+		expect(calls[1][1]?.method).toBe("PUT");
+		expect(JSON.parse(String(calls[1][1]?.body))).toEqual({ config: { identity: { color: "blue.conductor" }, orchestrator: { agent: "claude-code", agentConfig: { model: "opus", effort: "high" } } }, baseRevision: "r1" });
+		expect(JSON.parse(String(calls[3][1]?.body))).toEqual({ config: { identity: { color: "blue.conductor" } }, baseRevision: "r2" });
 	});
 
 	it("treats a repo already in the project as added", async () => {
