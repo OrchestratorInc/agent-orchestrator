@@ -99,7 +99,7 @@ export function orchestratorEras(items: readonly ConversationItem[], tailV2: boo
 }
 
 /** The turn failed on the user's account (a usage limit, a sign-in): the user has to see it. */
-function accountFailure(turn: ConversationTurn | undefined): boolean {
+export function accountFailure(turn: ConversationTurn | undefined): boolean {
 	return turn?.state === "failed" && Boolean(turn.usageLimit || turn.failureCode === "auth_required");
 }
 
@@ -135,9 +135,11 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const repeatsReply = (item: ConversationItem) => {
-		const told = orchestratorMessageOf(item)?.text;
-		const said = item.turnId ? replies.get(item.turnId) : undefined;
-		return Boolean(told && said?.some((reply) => reply.includes(squash(told))));
+		const told = orchestratorMessageOf(item);
+		const said = (item.turnId ? replies.get(item.turnId) : undefined) ?? [];
+		if (!told) return false;
+		// Routine results it passes on are in no reply, so they keep it.
+		return [told.text, told.detail, ...told.items].every((part) => !part || said.some((reply) => reply.includes(squash(part))));
 	};
 	return items.filter((item, index) => {
 		// The context reset the move made is folded into its line (it sits just before it).

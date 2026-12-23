@@ -28,41 +28,50 @@ export default function OrchestratorNotificationsScreen() {
 	const toast = useToast();
 	const { configForHost } = useApp();
 	const cfg = hostId ? configForHost(hostId) : null;
+	const connected = Boolean(cfg);
 	const [value, setValue] = useState<OrchestratorNotifications | null | undefined>(undefined);
-	// Taps can overlap: only the latest may set the switches from its answer.
+	// Taps can overlap: saves go one at a time, and the switches follow the machine's answer after the last.
 	const latest = useRef(0);
+	const saved = useRef<OrchestratorNotifications | null>(null);
+	const saves = useRef(Promise.resolve());
 
 	useEffect(() => {
-		if (!cfg) { setValue(null); return; }
+		if (!cfg) return;
 		let live = true;
+		const run = latest.current;
+		setValue((current) => current ?? undefined);
 		getSettings(cfg)
-			.then((settings) => { if (live) setValue(settings.orchestratorNotifications ?? null); })
-			.catch(() => { if (live) setValue(null); });
+			.then((settings) => {
+				if (!live || run !== latest.current) return;
+				saved.current = settings.orchestratorNotifications ?? null;
+				setValue(saved.current);
+			})
+			.catch(() => { if (live) setValue((current) => current ?? null); });
 		return () => { live = false; };
-	// eslint-disable-next-line react-hooks/exhaustive-deps -- read once per machine
-	}, [hostId]);
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- read each time the machine connects
+	}, [hostId, connected]);
 
-	async function toggle(key: Key, next: boolean) {
+	function toggle(key: Key, next: boolean) {
 		if (!cfg || !value) return;
 		haptics.select();
-		const before = value;
 		const run = ++latest.current;
 		setValue({ ...value, [key]: next });
-		try {
-			const saved = await setOrchestratorNotifications(cfg, { [key]: next });
-			if (run === latest.current) setValue(saved);
-		} catch {
-			haptics.error();
-			if (run === latest.current) setValue(before);
-			toast.show("Couldn't save. Try again.");
-		}
+		saves.current = saves.current.then(async () => {
+			try {
+				saved.current = await setOrchestratorNotifications(cfg, { [key]: next });
+			} catch {
+				haptics.error();
+				toast.show("Couldn't save. Try again.");
+			}
+			if (run === latest.current) setValue(saved.current);
+		});
 	}
 
 	const title = <Stack.Screen options={{ title: "Orchestrator notifications" }} />;
-	if (value === undefined) {
+	if (value === undefined && connected) {
 		return <View style={[styles.screen, styles.center, { backgroundColor: t.bgBase }]}>{title}<Spinner size="large" accessibilityLabel="Loading" /></View>;
 	}
-	if (value === null) {
+	if (!value) {
 		return (
 			<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 				{title}
@@ -79,14 +88,14 @@ export default function OrchestratorNotificationsScreen() {
 						icon="notifications"
 						label="When it needs you"
 						value={value.needsYou}
-						onValueChange={(next) => void toggle("needsYou", next)}
+						onValueChange={(next) => toggle("needsYou", next)}
 						testID="orchestrator-notify-needs-you"
 					/>
 					<SettingsToggleRow
 						icon="notifications"
 						label="When a routine finishes"
 						value={value.routines}
-						onValueChange={(next) => void toggle("routines", next)}
+						onValueChange={(next) => toggle("routines", next)}
 						testID="orchestrator-notify-routines"
 					/>
 				</SettingsSection>

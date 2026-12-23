@@ -24,6 +24,7 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 	const [repos, setRepos] = useState<ProjectRepo[]>();
 	const [adding, setAdding] = useState(false);
 	const [homeFolders, setHomeFolders] = useState<DirectoryEntry[]>();
+	const [foldersError, setFoldersError] = useState<string>();
 	const [saving, setSaving] = useState<string>();
 	const [error, setError] = useState<string>();
 	const read = useCallback(() => listProjectRepos(config, projectId).then(setRepos), [config, projectId]);
@@ -31,9 +32,10 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 	useEffect(() => {
 		if (!adding || homeFolders) return;
 		let cancelled = false;
+		setFoldersError(undefined);
 		listDirectories(config)
 			.then((listing) => { if (!cancelled) setHomeFolders(listing.entries); })
-			.catch((cause) => { if (!cancelled) { setHomeFolders([]); setError(userFacingError(cause)); } });
+			.catch((cause) => { if (!cancelled) setFoldersError(userFacingError(cause)); });
 		return () => { cancelled = true; };
 	}, [adding, config, homeFolders]);
 
@@ -56,7 +58,8 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 		{ text: "Remove", style: "destructive", onPress: () => void change(repo.name, () => removeProjectRepo(config, projectId, repo.name)) },
 	]);
 	const taken = new Set((repos ?? []).map((repo) => repo.path?.replace(/\/+$/, "")));
-	const folders = homeFolders ? repoCandidates(projects, homeFolders).filter((folder) => !taken.has(folder.path.replace(/\/+$/, ""))) : undefined;
+	// A failed read still offers the projects' folders; opening the picker again reads the rest.
+	const folders = homeFolders || foldersError ? repoCandidates(projects, homeFolders ?? []).filter((folder) => !taken.has(folder.path.replace(/\/+$/, ""))) : undefined;
 	return (
 		<>
 			<Text style={styles.section}>Repos</Text>
@@ -80,7 +83,7 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 				</Pressable>
 			) : null}
 			{adding && !folders ? <View style={styles.loading}><Spinner accessibilityLabel="Loading folders" /></View> : null}
-			{adding && folders?.length === 0 ? <Text style={styles.empty}>No other repos found on this machine</Text> : null}
+			{adding && homeFolders && folders?.length === 0 ? <Text style={styles.empty}>No other repos found on this machine</Text> : null}
 			{adding ? folders?.map((folder) => (
 				<Pressable key={folder.path} testID={`details-repo-pick-${folder.name}`} accessibilityRole="button" accessibilityLabel={`Add ${folder.name}`} disabled={Boolean(saving)} onPress={() => void change(folder.path, () => addProjectRepo(config, projectId, folder.path))} style={({ pressed }) => [styles.row, styles.option, pressed && styles.pressed]}>
 					<View style={styles.text}>
@@ -90,6 +93,7 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 					{saving === folder.path ? <Spinner accessibilityLabel={`Adding ${folder.name}`} /> : null}
 				</Pressable>
 			)) : null}
+			{adding && foldersError ? <Text accessibilityRole="alert" style={styles.error}>{foldersError}</Text> : null}
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 		</>
 	);

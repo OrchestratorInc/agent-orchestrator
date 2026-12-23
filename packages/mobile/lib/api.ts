@@ -2293,13 +2293,28 @@ export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: stri
 	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
-/** Adds a folder on the machine to a project; one already in it is not an error. */
+const MAX_REPO_NAME_ATTEMPTS = 50;
+/** The daemon's limit on a repo's name. */
+const MAX_REPO_NAME_LENGTH = 64;
+
+/**
+ * Adds a folder on the machine to a project; one already in it is not an error.
+ * A taken name is tried again as name-2, as the desktop does: the daemon checks
+ * names first, so only a free one shows that the folder itself is already there.
+ */
 export async function addProjectRepo(cfg: ServerConfig, projectId: string, path: string): Promise<void> {
-	try {
-		await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`, { method: "POST", body: JSON.stringify({ path }) });
-	} catch (cause) {
-		if (cause instanceof ApiError && cause.code === "PROJECT_REPO_ALREADY_ADDED") return;
-		throw cause;
+	const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+	for (let attempt = 1; ; attempt += 1) {
+		const suffix = `-${attempt}`;
+		const body = attempt === 1 ? { path } : { path, name: `${base.slice(0, MAX_REPO_NAME_LENGTH - suffix.length)}${suffix}` };
+		try {
+			await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`, { method: "POST", body: JSON.stringify(body) });
+			return;
+		} catch (cause) {
+			const code = cause instanceof ApiError ? cause.code : undefined;
+			if (code === "PROJECT_REPO_ALREADY_ADDED") return;
+			if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_REPO_NAME_ATTEMPTS) throw cause;
+		}
 	}
 }
 
@@ -2319,11 +2334,12 @@ export async function removeProjectRepo(cfg: ServerConfig, projectId: string, na
 /** Work an orchestrator does on a schedule. */
 export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; paused: boolean; lastResult?: string };
 
-/** A machine too old for routines lists none. */
+/** The routines a user gave it, without those Orchestrator runs for its objective. A machine too old for routines lists none. */
 export async function listProjectRoutines(cfg: ServerConfig, projectId: string): Promise<OrchestratorRoutine[]> {
 	try {
 		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines`);
-		return ((await res.json()) as { routines?: OrchestratorRoutine[] }).routines ?? [];
+		const { routines = [] } = (await res.json()) as { routines?: (OrchestratorRoutine & { objectiveManaged?: boolean })[] };
+		return routines.filter((routine) => !routine.objectiveManaged);
 	} catch (cause) {
 		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) return [];
 		throw cause;

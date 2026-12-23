@@ -95,6 +95,9 @@ describe("orchestratorV2Items", () => {
 		const question2 = activity("user_input", { question: "Which repo?" }, "t2");
 		const reply2 = message("assistant", "provider", "I've dropped the task.", "t2");
 		expect(ids(orchestratorV2Items([wake2, question2, reply2, reworded], [turn("t2")]))).toEqual(ids([question2, reply2, reworded]));
+		// Routine results travel only in the tell's detail.
+		const withResults = tell("t1", "I've dropped the task.", "The repo only has a README.\n\nMorning brief: 3 new issues.");
+		expect(ids(orchestratorV2Items([wake, question, reply, withResults], [turn("t1")]))).toEqual(ids([question, reply, withResults]));
 	});
 	it("drops prompts AO delivered on the user's side but keeps the user's own automation", () => {
 		const report = message("user", "automation", "<ao-worker-reports>…</ao-worker-reports>", "t1");

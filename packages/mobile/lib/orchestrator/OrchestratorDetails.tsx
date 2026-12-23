@@ -43,6 +43,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const [look, setLook] = useState<{ color: BotColor; character: BotCharacter }>({ color: parsed.color as BotColor, character: presentation.character });
 	const [picking, setPicking] = useState(false);
 	const [name, setName] = useState(presentation.name);
+	const [savedName, setSavedName] = useState(presentation.name);
 	const [objective, setObjective] = useState(presentation.objective ?? "");
 	const [savedObjective, setSavedObjective] = useState(presentation.objective ?? "");
 	const [error, setError] = useState<string>();
@@ -69,13 +70,13 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		setLook(next);
 		void save({ color: botLookToken(next.color, next.character) }, () => setLook(before));
 	};
-	const commitName = () => {
+	const commitName = async () => {
 		const trimmed = name.trim();
-		if (!trimmed || trimmed === presentation.name) {
-			setName(presentation.name);
+		if (!trimmed || trimmed === savedName) {
+			setName(savedName);
 			return;
 		}
-		void save({ name: trimmed }, () => setName(presentation.name));
+		if (await save({ name: trimmed }, () => setName(savedName))) setSavedName(trimmed);
 	};
 	const saveObjective = async () => {
 		if (await save({ objective: objective.trim() }, () => {})) setSavedObjective(objective.trim());
@@ -101,8 +102,8 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 					accessibilityLabel="Name"
 					value={name}
 					onChangeText={setName}
-					onSubmitEditing={commitName}
-					onBlur={commitName}
+					onSubmitEditing={() => void commitName()}
+					onBlur={() => void commitName()}
 					returnKeyType="done"
 					maxLength={64}
 					editable={!saving}

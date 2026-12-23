@@ -1,5 +1,5 @@
 import { Switch } from "@expo/ui";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { listProjectRoutines, setRoutinePaused, type OrchestratorRoutine } from "../api";
 import { switchModifiers } from "../chat/elicitation-native-controls";
@@ -10,6 +10,7 @@ import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
+import { Button } from "../ui";
 
 /** What went wrong with a routine's last run, in the desktop's words; a run that went well says nothing. */
 const WENT_WRONG: Record<string, string> = {
@@ -24,12 +25,25 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 	const [routines, setRoutines] = useState<OrchestratorRoutine[]>([]);
 	const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
 	const [error, setError] = useState<string>();
-	useEffect(() => {
+	const [readError, setReadError] = useState<string>();
+	const read = useCallback(() => {
 		let cancelled = false;
-		listProjectRoutines(config, projectId).then((next) => { if (!cancelled) setRoutines(next); }).catch(() => {});
+		setReadError(undefined);
+		listProjectRoutines(config, projectId)
+			.then((next) => { if (!cancelled) setRoutines(next); })
+			.catch((cause) => { if (!cancelled) setReadError(userFacingError(cause)); });
 		return () => { cancelled = true; };
 	}, [config, projectId]);
-	if (routines.length === 0) return null;
+	useEffect(() => read(), [read]);
+	if (routines.length === 0) {
+		return readError ? (
+			<>
+				<Text style={styles.section}>Routines</Text>
+				<Text accessibilityRole="alert" style={styles.error}>{readError}</Text>
+				<Button title="Retry" variant="secondary" onPress={() => { read(); }} />
+			</>
+		) : null;
+	}
 
 	const show = (id: string, paused: boolean) => setRoutines((current) => current.map((routine) => (routine.id === id ? { ...routine, paused } : routine)));
 	const setPaused = async ({ id }: OrchestratorRoutine, paused: boolean) => {

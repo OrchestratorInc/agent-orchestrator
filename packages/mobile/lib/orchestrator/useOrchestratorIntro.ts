@@ -30,8 +30,8 @@ export function useOrchestratorIntro(): void {
 		const timer = setTimeout(() => {
 			// Claimed only once the sheet is about to open, so leaving first keeps it for later.
 			if (!live) return;
-			void claimOrchestratorIntro().then((first) => {
-				if (first) router.push("/sheets/orchestrator-intro");
+			void claimOrchestratorIntro(() => live).then((first) => {
+				if (first && live) router.push("/sheets/orchestrator-intro");
 			});
 		}, INTRO_DELAY_MS);
 		return () => {

@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { ensureOrchestratorChat, type DashboardSession } from "../../lib/api";
@@ -18,6 +18,7 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 export default function OrchestratorDetailsScreen() {
 	const t = useTheme();
 	const router = useRouter();
+	const navigation = useNavigation();
 	const { projectId, hostId } = useLocalSearchParams<{ projectId: string; hostId?: string }>();
 	const { hostStates, refreshHost } = useApp();
 	const modeOf = useOrchestratorModes();
@@ -39,13 +40,14 @@ export default function OrchestratorDetailsScreen() {
 		try {
 			const config = host.config;
 			const chat = await waitForOrchestratorChat(() => ensureOrchestratorChat(config, projectId));
-			if (chat.kind === "open") router.push({ pathname: "/session/[id]", params: { id: chat.sessionId, projectId, hostId: host.hostId } });
+			// Left while it opened: whatever is showing now stays.
+			if (chat.kind === "open" && navigation.isFocused()) router.push({ pathname: "/session/[id]", params: { id: chat.sessionId, projectId, hostId: host.hostId } });
 		} catch (cause) {
-			Alert.alert("Couldn't open the orchestrator", cause instanceof Error ? cause.message : String(cause));
+			if (navigation.isFocused()) Alert.alert("Couldn't open the orchestrator", cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			setOpening(false);
 		}
-	}, [host, link, opening, projectId, router]);
+	}, [host, link, navigation, opening, projectId, router]);
 	const openWorker = useCallback((session: DashboardSession) => {
 		if (!host) return;
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });

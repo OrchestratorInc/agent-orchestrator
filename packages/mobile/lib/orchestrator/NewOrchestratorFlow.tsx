@@ -2,7 +2,7 @@
 // what it works toward, then meeting it (name, look, objective), then where its
 // agents work. Nothing is made until Create. Then the phone waits for its chat
 // and opens it, where it says hello.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import { addProjectRepo, createOrchestratorProject, ensureOrchestratorChat } from "../api";
@@ -26,9 +26,13 @@ import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 
 type Step = "objective" | "meet" | "repos" | "creating";
 
-export function NewOrchestratorFlow({ config, machineName, projects, onCreated, onSetUpFailed }: {
+export function NewOrchestratorFlow({ config, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
 	config: ServerConfig;
+	/** The machine answers now. What was entered waits for it otherwise. */
+	connected: boolean;
 	machineName: string;
+	/** Where else it can be made; shown on the first step in place of the machine's name. */
+	places?: ReactNode;
 	/** The machine's projects: their names and looks are taken. */
 	projects: readonly ProjectInfo[];
 	/** Made, and its chat is up: open it. */
@@ -68,13 +72,14 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 	const [foldersError, setFoldersError] = useState<string>();
 	const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
 	useEffect(() => {
-		if (step !== "repos" || homeFolders) return;
+		if (step !== "repos" || homeFolders || !connected) return;
 		let cancelled = false;
+		setFoldersError(undefined);
 		listDirectories(config)
 			.then((listing) => { if (!cancelled) setHomeFolders(listing.entries); })
-			.catch((cause) => { if (!cancelled) { setHomeFolders([]); setFoldersError(userFacingError(cause)); } });
+			.catch((cause) => { if (!cancelled) setFoldersError(userFacingError(cause)); });
 		return () => { cancelled = true; };
-	}, [config, homeFolders, step]);
+	}, [config, connected, homeFolders, step]);
 	const folders = homeFolders === undefined && !projects.some((project) => project.path) ? undefined : repoCandidates(projects, homeFolders ?? []);
 
 	// Made by an earlier Create whose repos then failed: Create only adds them again.
@@ -113,7 +118,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 		return (
 			<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
 				<Text style={styles.heading}>What should it work toward?</Text>
-				<Text style={styles.machine}>{`On ${machineName}`}</Text>
+				{places ?? <Text style={styles.machine}>{`On ${machineName}`}</Text>}
 				<View style={styles.list}>
 					<ObjectiveRow title="Start from scratch" subtitle="Write your own objective" onPress={() => pickObjective(undefined)} styles={styles} testID="objective-scratch" />
 					{ORCHESTRATOR_OBJECTIVES.map((item) => (
@@ -201,7 +206,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 			</ScrollView>
 			<View style={styles.actions}>
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(made.current)} style={styles.action} />
-				<Button title={picked.size ? `Create ${trimmedName}` : "Add repos later"} onPress={() => void create()} style={styles.action} />
+				<Button title={picked.size ? `Create ${trimmedName}` : "Add repos later"} onPress={() => void create()} disabled={!connected} style={styles.action} />
 			</View>
 		</View>
 	);

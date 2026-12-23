@@ -46,7 +46,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, isSettingUp, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -1360,10 +1360,10 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			{roomEnd(roomStyle)}
 		</View>;
 	}
-	// An orchestrator's wake shows only what it told the user: no status row, no actions.
+	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
 	if (isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);
-		return <View style={roomStyle}>{renderRows(items)}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn);
 	if (bubbles) {

@@ -169,6 +169,14 @@ describe("mobile Chat API boundaries", () => {
 		await expect(addProjectRepo(cfg, "p-9", "/repos/app")).resolves.toBeUndefined();
 	});
 
+	it("tries a taken repo name again under the next one, so a retried create gets past a repo it already added", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_NAME_TAKEN", message: "name taken" }, 409))
+			.mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
+		await expect(addProjectRepo(cfg, "p-9", "/repos/app/")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ path: "/repos/app/" }, { path: "/repos/app/", name: "app-2" }]);
+	});
+
 	it("switches one orchestrator notification and answers the machine's saved choice", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(response({ defaultSessionMode: "chat", orchestratorNotifications: { needsYou: true, routines: true } }));
 		await expect(setOrchestratorNotifications(cfg, { routines: true })).resolves.toEqual({ needsYou: true, routines: true });

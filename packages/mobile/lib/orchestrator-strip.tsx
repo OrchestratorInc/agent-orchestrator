@@ -18,7 +18,7 @@ import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 import { orchestratorListState } from "./orchestrator/orchestratorList";
-import { useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
@@ -165,14 +165,15 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const rowsByKey = useMemo(() => new Map(rows.map((row) => [hostedProjectKey(row.project), row])), [rows]);
 	// Projects shown more than once under one name (the same repo on two
 	// machines): those squares also name their machine.
+	const nameOf = useOrchestratorNames();
 	const twinNames = useMemo(() => {
 		const counts = new Map<string, number>();
 		for (const row of rows) {
-			const name = `${isCloudHost(row.project.hostId)}\n${row.project.name}`;
+			const name = `${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`;
 			counts.set(name, (counts.get(name) ?? 0) + 1);
 		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [rows]);
+	}, [nameOf, rows]);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -303,7 +304,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
-					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${row.project.name}`) ? row.project.hostName : undefined}
+					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}

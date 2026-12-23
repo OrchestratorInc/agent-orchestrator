@@ -1,6 +1,8 @@
 import { useIsFocused } from "expo-router";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { FreshnessDot } from "../FreshnessDot";
+import { freshnessAccessibilityLabel, freshnessTone, type MachineFreshness } from "../machineFreshness";
 import { relativeTime } from "../notificationView";
 import { spokenAge } from "../workerRowPullRequest";
 import type { Theme } from "../theme";
@@ -15,9 +17,11 @@ const FACE = 40;
  * One orchestrator in the Projects tab, as a messaging app lists a contact:
  * its face, its name, the last thing said, and when.
  */
-export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, onOpen, onLongPress }: {
+export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, freshness, onOpen, onLongPress }: {
 	entry: Entry;
 	showMachine: boolean;
+	/** Its machine's freshness, for the dot beside the machine's name. */
+	freshness?: MachineFreshness;
 	onOpen(entry: Entry): void;
 	onLongPress?(entry: Entry): void;
 }) {
@@ -27,7 +31,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const time = entry.at ? relativeTime(entry.at) : "";
 	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const label = [entry.name, machine && `on ${machine}`, entry.unread ? "Unread" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}
@@ -46,7 +50,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			<View style={styles.body}>
 				<View style={styles.line}>
 					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
-					{machine ? <Text style={styles.machine} numberOfLines={1}>{machine}</Text> : null}
+					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
 					<View style={styles.trailing}>
 						{entry.unread ? <View testID="orchestrator-row-unread" style={styles.unreadDot} /> : null}
 						{time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
@@ -69,7 +73,8 @@ const makeStyles = (t: Theme) =>
 		line: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
 		name: { fontFamily: "DMSans_500Medium", flexShrink: 1, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		strong: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
-		machine: { fontFamily: "DMSans_400Regular", flexShrink: 2, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		machineLine: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 2, minWidth: 0 },
+		machine: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		trailing: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
 		time: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },

@@ -190,7 +190,7 @@ export default function ProjectsScreen() {
 	}, [router]);
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
 		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
-		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} onOpen={openEntry} onLongPress={openDetails} />;
+		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} onOpen={openEntry} onLongPress={openDetails} />;
 		return (
 			<ProjectCard
 				row={item.row}
