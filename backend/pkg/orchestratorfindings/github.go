@@ -72,9 +72,10 @@ type limitedGitHub struct {
 }
 
 func (g *limitedGitHub) spend() error {
-	if g.left--; g.left < 0 {
+	if g.left == 0 {
 		return ErrRequestLimit
 	}
+	g.left--
 	return nil
 }
 

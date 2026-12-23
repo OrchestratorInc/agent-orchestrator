@@ -46,10 +46,16 @@ type Look struct {
 }
 
 // Gap is something a look could not read: findings whose key starts with KeyPrefix may still be there, so not seeing
-// them proves nothing. An empty KeyPrefix covers the whole look.
+// them proves nothing. An empty KeyPrefix covers the whole look, and "acme/web#1" does not cover "acme/web#12".
 type Gap struct {
 	KeyPrefix string `json:"keyPrefix,omitempty" description:"Start of the keys it covers. Empty for the whole scan."`
 	Why       string `json:"why" description:"What was not read, in one sentence."`
+}
+
+func (g Gap) covers(key string) bool {
+	rest, ok := strings.CutPrefix(key, g.KeyPrefix)
+	digit := func(b byte) bool { return b >= '0' && b <= '9' }
+	return ok && (g.KeyPrefix == "" || rest == "" || !digit(g.KeyPrefix[len(g.KeyPrefix)-1]) || !digit(rest[0]))
 }
 
 // Recorded is what a look changed in the inbox.
@@ -81,7 +87,7 @@ func (b *Inbox) Record(now time.Time, look Look) Recorded {
 	for i := range b.Findings {
 		f := &b.Findings[i]
 		live := f.Status == Open || f.Status == Held || f.Status == Accepted
-		unread := slices.ContainsFunc(look.Gaps, func(g Gap) bool { return strings.HasPrefix(f.Key, g.KeyPrefix) })
+		unread := slices.ContainsFunc(look.Gaps, func(g Gap) bool { return g.covers(f.Key) })
 		if f.Source == look.Source && live && !unread && f.LastSeenAt.Before(at) {
 			f.close(now, Done, "ao scan "+look.Source, "No longer found")
 			out.Closed++
@@ -193,7 +199,7 @@ func (b *Inbox) Add(now time.Time, req AddRequest) (Finding, error) {
 	if req.URL != "" && r.URL == "" {
 		return Finding{}, invalid("The evidence must be an http or https link")
 	}
-	id := ""
+	var id string
 	if f := b.known(SourceOrchestrator, r); f != nil {
 		id = f.ID
 		f.see(r, stamp(now))
@@ -339,7 +345,8 @@ func (b *Inbox) List(now time.Time, status string) (List, error) {
 			if f.HeldReason != reason {
 				continue
 			}
-			if group.Count++; group.Worst == "" || f.Severity.Rank() < group.Worst.Rank() {
+			group.Count++
+			if group.Worst == "" || f.Severity.Rank() < group.Worst.Rank() {
 				group.Worst = f.Severity
 			}
 		}

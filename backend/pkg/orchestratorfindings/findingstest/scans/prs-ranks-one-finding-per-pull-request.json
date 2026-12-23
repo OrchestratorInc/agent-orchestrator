@@ -357,7 +357,7 @@
      "p2": {
       "pullRequest": {
        "state": "OPEN",
-       "title": "Old experiment",
+       "title": "Old experiment with a title that is much longer than the sixty characters it gets",
        "url": "https://github.com/acme/web/pull/3",
        "isDraft": false,
        "updatedAt": "2026-01-20T09:00:00Z",

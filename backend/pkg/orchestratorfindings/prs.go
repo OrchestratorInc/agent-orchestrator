@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var prsScan = Scan{
@@ -43,6 +44,8 @@ type prScan struct {
 	owner, person string
 	// repos are the owner's readable repositories by RepoKey.
 	repos map[string]prRepo
+	// unchecked are the pull requests that were read without their checks.
+	unchecked []openPR
 }
 
 type prRepo struct {
@@ -124,11 +127,11 @@ func (s *prScan) readRepos(ctx context.Context, names []string) error {
 			return err
 		}
 		for i, name := range chunk {
-			repo, part := data["r"+strconv.Itoa(i)], missing.of("r"+strconv.Itoa(i))
+			repo, parts := data["r"+strconv.Itoa(i)], missing.of("r"+strconv.Itoa(i))
 			switch {
-			case part != nil && part.Denied:
+			case len(parts) > 0 && parts[0].Denied:
 				s.unreadable(name)
-			case part != nil || repo == nil:
+			case len(parts) > 0 || repo == nil:
 				s.gap("", "GitHub did not answer for "+name+".")
 			case repo.IsArchived:
 				s.result.Skipped = append(s.result.Skipped, repo.NameWithOwner+" (archived)")
@@ -142,14 +145,14 @@ func (s *prScan) readRepos(ctx context.Context, names []string) error {
 
 type missingParts []MissingPart
 
-// of returns the first missing part of the answer called alias.
-func (m missingParts) of(alias string) *MissingPart {
-	for i, part := range m {
-		if part.Path == alias || strings.HasPrefix(part.Path, alias+".") {
-			return &m[i]
-		}
-	}
-	return nil
+// of returns the missing parts of the answer called alias.
+func (m missingParts) of(alias string) missingParts {
+	return slices.DeleteFunc(slices.Clone(m), func(part MissingPart) bool { return !strings.HasPrefix(part.Path+".", alias+".") })
+}
+
+// only reports whether something is missing, and nothing outside the field.
+func (m missingParts) only(field string) bool {
+	return len(m) > 0 && !slices.ContainsFunc(m, func(part MissingPart) bool { return !strings.Contains(part.Path+".", "."+field+".") })
 }
 
 func (s *prScan) query(ctx context.Context, query string, variables map[string]any, out any) (missingParts, error) {
@@ -273,7 +276,23 @@ func (s *prScan) scanOpen(ctx context.Context) error {
 		}
 		open = undecided
 	}
+	s.reportUnchecked()
 	return nil
+}
+
+// reportUnchecked adds a gap for each pull request without its checks, with one sentence for a whole repository.
+func (s *prScan) reportUnchecked() {
+	in := map[string]int{}
+	for _, pr := range s.unchecked {
+		in[RepoKey(pr.Repository.NameWithOwner)]++
+	}
+	for _, pr := range s.unchecked {
+		which := pr.name()
+		if n := in[RepoKey(pr.Repository.NameWithOwner)]; n > 1 {
+			which = count(n, "pull request") + " in " + pr.Repository.NameWithOwner
+		}
+		s.gap(pr.key(), "The checks of "+which+" could not be read.")
+	}
 }
 
 const prCheckFields = `contexts(first: 100, after: %s) { nodes { __typename
@@ -369,7 +388,10 @@ func (s *prScan) readPRs(ctx context.Context, prs []openPR, last bool) ([]openPR
 	var again []openPR
 	for i, pr := range prs {
 		alias := "p" + strconv.Itoa(i)
-		if missing.of(alias) != nil || data[alias] == nil || data[alias].PullRequest == nil {
+		// Some GitHub App installations may read a pull request but not its checks.
+		parts := missing.of(alias)
+		unchecked := parts.only("statusCheckRollup")
+		if (len(parts) > 0 && !unchecked) || data[alias] == nil || data[alias].PullRequest == nil {
 			s.gap(pr.key(), pr.name()+" could not be read.")
 			continue
 		}
@@ -384,8 +406,10 @@ func (s *prScan) readPRs(ctx context.Context, prs []openPR, last bool) ([]openPR
 			}
 			s.gap(pr.key(), "GitHub has not worked out yet whether "+pr.name()+" can be merged.")
 		}
-		checks, err := s.checks(ctx, pr, details.Commits.rollup())
-		if err != nil {
+		var checks prChecks
+		if unchecked {
+			s.unchecked = append(s.unchecked, pr)
+		} else if checks, err = s.checks(ctx, pr, details.Commits.rollup()); err != nil {
 			return nil, err
 		}
 		if n := details.ReviewThreads.TotalCount; n > len(details.ReviewThreads.Nodes) {
@@ -398,16 +422,19 @@ func (s *prScan) readPRs(ctx context.Context, prs []openPR, last bool) ([]openPR
 	return again, nil
 }
 
+// prChecks is what the checks say. The zero value is for checks that were not read.
 type prChecks struct {
 	failing []string
-	// green is false while a check runs, failed, was cancelled or never finished.
+	// green is false while a check runs, failed or never finished.
 	green bool
+	// none is set when the commit has no checks at all, which counts as green.
+	none bool
 }
 
 // checks sorts out the checks of a pull request's latest commit.
 func (s *prScan) checks(ctx context.Context, pr openPR, rollup *prRollup) (prChecks, error) {
 	if rollup == nil || rollup.State == "SUCCESS" {
-		return prChecks{green: true}, nil
+		return prChecks{green: true, none: rollup == nil}, nil
 	}
 	nodes := rollup.Contexts.Nodes
 	for info := rollup.Contexts.PageInfo; info.HasNextPage; {
@@ -435,7 +462,7 @@ func (s *prScan) checks(ctx context.Context, pr openPR, rollup *prRollup) (prChe
 		}
 		switch result {
 		case "SUCCESS", "NEUTRAL", "SKIPPED":
-		case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED":
+		case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED":
 			out.green = false
 			if name = CleanText(name, 60); !slices.Contains(out.failing, name) {
 				out.failing = append(out.failing, name)
@@ -493,7 +520,11 @@ func (s *prScan) report(pr openPR, d prDetails, checks prChecks) (Report, bool) 
 	conflict := d.Mergeable == "CONFLICTING" || d.MergeStateStatus == "DIRTY"
 	mergeable := slices.Contains([]string{"CLEAN", "HAS_HOOKS", "BEHIND"}, d.MergeStateStatus)
 	if d.approved() && checks.green && mergeable && !conflict && !d.IsDraft {
-		because("pr.ready_to_merge", High, "approved and green, not merged", "Ask the user whether to merge it.")
+		reason := "approved and green, not merged"
+		if checks.none {
+			reason = "approved, has no checks, not merged"
+		}
+		because("pr.ready_to_merge", High, reason, "Ask the user whether to merge it.")
 	}
 	if waiting, from, people := d.unanswered(s.person); waiting > 0 {
 		severity := Medium
@@ -517,7 +548,10 @@ func (s *prScan) report(pr openPR, d prDetails, checks prChecks) (Report, bool) 
 	if d.IsDraft {
 		draft = "draft, "
 	}
-	out.Title = pr.name() + ` "` + CleanText(strings.ReplaceAll(d.Title, `"`, "'"), 60) + `": ` + draft + strings.Join(reasons, ", ")
+	why := draft + strings.Join(reasons, ", ")
+	// The reasons matter more than the end of a long title.
+	room := min(60, max(10, MaxTitle-utf8.RuneCountInString(pr.name()+` "": `+why)))
+	out.Title = pr.name() + ` "` + CleanText(strings.ReplaceAll(d.Title, `"`, "'"), room) + `": ` + why
 	out.Detail = strings.Join(details, " ")
 	return out, len(reasons) > 0
 }
@@ -605,7 +639,7 @@ func (s *prScan) scanMergedBranches(ctx context.Context) error {
 		for i, b := range chunk {
 			// A branch that other pull requests go into is still needed, and one not known to be free may be.
 			alias := "b" + strconv.Itoa(i)
-			if base := data[alias]; base != nil && missing.of(alias) == nil && base.PullRequests.TotalCount == 0 {
+			if base := data[alias]; base != nil && len(missing.of(alias)) == 0 && base.PullRequests.TotalCount == 0 {
 				branches[b.repo] = append(branches[b.repo], b.branch)
 			}
 		}

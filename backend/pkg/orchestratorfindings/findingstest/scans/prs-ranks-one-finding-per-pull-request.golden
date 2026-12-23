@@ -25,7 +25,7 @@ medium  pr.comments_unanswered
   Next: Have the worker on this pull request answer the comments, or start one on it.
 
 low  pr.inactive
-  acme/web#3 "Old experiment": no activity for 41 days
+  acme/web#3 "Old experiment with a title that is much longer than the si…": no activity for 41 days
   https://github.com/acme/web/pull/3
   Next: Ask the user whether to finish or close it.
 
@@ -94,7 +94,7 @@ low  pr.conflict
       "kinds": [
         "pr.inactive"
       ],
-      "title": "acme/web#3 \"Old experiment\": no activity for 41 days",
+      "title": "acme/web#3 \"Old experiment with a title that is much longer than the si…\": no activity for 41 days",
       "severity": "low",
       "url": "https://github.com/acme/web/pull/3",
       "action": "Ask the user whether to finish or close it."

@@ -21,9 +21,7 @@ func newFindingCommand(ctx *commandContext) *cobra.Command {
 			"only when it got worse, and after two dismissals of a kind that kind is only observed.",
 	}
 	var project string
-	flags := cmd.PersistentFlags()
-	flags.StringVarP(&project, "project", "p", "", "Orchestrator the findings belong to (default: this session's, or the current folder's)")
-	aliasOrchestratorFlag(flags)
+	cmd.PersistentFlags().StringVarP(&project, "project", "p", "", "Orchestrator the findings belong to (default: this session's, or the current folder's)")
 
 	path := func(cmd *cobra.Command, suffix string) (string, error) {
 		p, err := ctx.resolveSpawnProject(cmd.Context(), project)
@@ -219,6 +217,9 @@ func newFindingCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(kinds, &kindsJSON)
 
 	cmd.AddCommand(addCmd, list, show, accept, dismiss, done, kinds)
+	for _, sub := range cmd.Commands() {
+		aliasOrchestratorFlag(sub.Flags())
+	}
 	return cmd
 }
 
@@ -233,9 +234,7 @@ func newScanCommand(ctx *commandContext) *cobra.Command {
 			"With --record, what it found goes to the project's findings inbox (ao finding), and recorded findings it no longer sees are closed.",
 	}
 	var project string
-	flags := cmd.PersistentFlags()
-	flags.StringVarP(&project, "project", "p", "", "Orchestrator to scan for (default: this session's, or the current folder's)")
-	aliasOrchestratorFlag(flags)
+	cmd.PersistentFlags().StringVarP(&project, "project", "p", "", "Orchestrator to scan for (default: this session's, or the current folder's)")
 	for _, info := range orchestratorfindings.Scans {
 		var record, asJSON bool
 		scan := &cobra.Command{
@@ -261,6 +260,7 @@ func newScanCommand(ctx *commandContext) *cobra.Command {
 		}
 		scan.Flags().BoolVar(&record, "record", false, "Put what it finds in the findings inbox")
 		ctx.bindJSON(scan, &asJSON)
+		aliasOrchestratorFlag(scan.Flags())
 		cmd.AddCommand(scan)
 	}
 	return cmd

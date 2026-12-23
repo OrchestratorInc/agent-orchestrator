@@ -3,6 +3,7 @@ package orchestratorfindings
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -103,8 +104,12 @@ func (r ScanReport) WriteText(w io.Writer) error {
 	}
 	if !r.Complete {
 		b.WriteString("This list is NOT complete:\n")
+		var said []string
 		for _, gap := range r.Gaps {
-			b.WriteString("  - " + gap.Why + "\n")
+			if !slices.Contains(said, gap.Why) {
+				said = append(said, gap.Why)
+				b.WriteString("  - " + gap.Why + "\n")
+			}
 		}
 	}
 	entries := make([]entry, len(r.Findings))

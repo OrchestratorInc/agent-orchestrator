@@ -17,7 +17,8 @@ longer sees are closed. Without it nothing is kept.
 
 - `This list is NOT complete` comes with what was not read, such as a repository
   the account cannot see. Say that to the user; never call such a result all
-  clear.
+  clear. A pull request whose checks could not be read is never called ready to
+  merge.
 - An error means nothing was scanned. Signed out of GitHub: ask the user to run
   `gh auth login`. Over GitHub's limit: the error says when it works again.
 - `Left out` names repositories a scan is not for: archived, or not on GitHub.

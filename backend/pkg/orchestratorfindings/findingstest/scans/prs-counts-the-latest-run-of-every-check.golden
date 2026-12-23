@@ -13,8 +13,8 @@ medium  pr.checks_failing
   Next: Have the worker on this pull request fix the checks, or start one on it.
 
 medium  pr.checks_failing
-  acme/web#3 "Runs that cannot be matched": 1 failing check
-  Failing: unit tests.
+  acme/web#3 "Runs that cannot be matched": 2 failing checks
+  Failing: preview, unit tests.
   https://github.com/acme/web/pull/3
   Next: Have the worker on this pull request fix the checks, or start one on it.
 
@@ -53,8 +53,8 @@ medium  pr.checks_failing
       "kinds": [
         "pr.checks_failing"
       ],
-      "title": "acme/web#3 \"Runs that cannot be matched\": 1 failing check",
-      "detail": "Failing: unit tests.",
+      "title": "acme/web#3 \"Runs that cannot be matched\": 2 failing checks",
+      "detail": "Failing: preview, unit tests.",
       "severity": "medium",
       "url": "https://github.com/acme/web/pull/3",
       "action": "Have the worker on this pull request fix the checks, or start one on it."

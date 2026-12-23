@@ -2890,6 +2890,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/finding-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the kinds of findings a project has seen (V2) */
+        get: operations["listFindingKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/finding-kinds/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose a kind of finding, or only observe it (V2) */
+        post: operations["setFindingKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the findings of a project's inbox (V2) */
+        get: operations["listFindings"];
+        put?: never;
+        /** Record a finding (V2) */
+        post: operations["addFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/findings/{findingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a finding (V2) */
+        get: operations["getFinding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/findings/{findingId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that a worker started on a finding (V2) */
+        post: operations["acceptFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/findings/{findingId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that the user turned a finding down (V2) */
+        post: operations["dismissFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/findings/{findingId}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a finding that was fixed (V2) */
+        post: operations["finishFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/identity": {
         parameters: {
             query?: never;
@@ -3041,6 +3161,23 @@ export interface paths {
         put?: never;
         /** Pause or resume one of a project's orchestrator routines (V2) */
         post: operations["setProjectRoutinePaused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/scans/{scan}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look for work the project needs, without changing anything outside the inbox (V2) */
+        post: operations["runScan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7748,6 +7885,9 @@ export interface components {
             reporting_owner?: "http";
             requestId?: string;
         };
+        AcceptFindingRequest: {
+            workerId: string;
+        };
         AccessActionDetailResponse: {
             /** @description Whether the caller's grant reaches the action's level. Project limits are checked on the call. */
             allowed: boolean;
@@ -7870,6 +8010,18 @@ export interface components {
         AddCanvasCommentResponse: {
             canvas: components["schemas"]["CanvasResponse"];
             comment: components["schemas"]["CanvasComment"];
+        };
+        AddFindingRequest: {
+            action?: string;
+            detail?: string;
+            /** @description Stable name of the problem, by default its kind with its link or title. The same key is the same finding. */
+            key?: string;
+            /** @description Kind of problem, such as docs.outdated. */
+            kind: string;
+            /** @description critical, high, medium or low. */
+            severity: string;
+            title: string;
+            url?: string;
         };
         AddPRToStackRequest: {
             prUrl: string;
@@ -8928,6 +9080,9 @@ export interface components {
             name?: null | string;
             projectId?: null | string;
             remoteUrl: string;
+        };
+        CloseFindingRequest: {
+            reason?: string;
         };
         CloseSessionDeviceRequest: {
             /**
@@ -11005,6 +11160,113 @@ export interface components {
             /** @description Absolute path of the directory on the daemon host. */
             path: string;
         };
+        Finding: {
+            /** @description What to do about it. */
+            action?: string;
+            /**
+             * Format: date-time
+             * @description The last time it was dismissed or done, also after it came back.
+             */
+            closedAt?: string;
+            closedBy?: string;
+            closedReason?: string;
+            detail?: string;
+            /** @description Names of the evidence. A dismissed finding comes back when a new one appears. */
+            facts?: string[];
+            /** Format: date-time */
+            firstSeenAt: string;
+            /** @description daily_limit, open_limit or observed. */
+            heldReason?: string;
+            id: string;
+            /** @description Names the problem. Source and key together are the finding's fingerprint. */
+            key: string;
+            /** @description Kinds of problem, such as pr.conflict, the most important first. */
+            kinds: string[];
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            proposedAt?: string;
+            /** @description critical, high, medium or low. */
+            severity: string;
+            /** @description Name of the scan that found it, or orchestrator. */
+            source: string;
+            /** @description open, held, accepted, dismissed or done. */
+            status: string;
+            timesSeen: number;
+            title: string;
+            /** @description Link to the evidence. */
+            url?: string;
+            /** @description Session that works on it. */
+            workerId?: string;
+        };
+        FindingDismissal: {
+            /** @description What to do about it. */
+            action?: string;
+            /**
+             * Format: date-time
+             * @description The last time it was dismissed or done, also after it came back.
+             */
+            closedAt?: string;
+            closedBy?: string;
+            closedReason?: string;
+            detail?: string;
+            /** @description Names of the evidence. A dismissed finding comes back when a new one appears. */
+            facts?: string[];
+            /** Format: date-time */
+            firstSeenAt: string;
+            /** @description daily_limit, open_limit or observed. */
+            heldReason?: string;
+            id: string;
+            /** @description Names the problem. Source and key together are the finding's fingerprint. */
+            key: string;
+            /** @description Kinds of problem, such as pr.conflict, the most important first. */
+            kinds: string[];
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** @description Kind that this dismissal stopped from being proposed. */
+            nowObserved?: string;
+            /** Format: date-time */
+            proposedAt?: string;
+            /** @description critical, high, medium or low. */
+            severity: string;
+            /** @description Name of the scan that found it, or orchestrator. */
+            source: string;
+            /** @description open, held, accepted, dismissed or done. */
+            status: string;
+            timesSeen: number;
+            title: string;
+            /** @description Link to the evidence. */
+            url?: string;
+            /** @description Session that works on it. */
+            workerId?: string;
+        };
+        FindingKind: {
+            /** Format: date-time */
+            changedAt?: string;
+            /** @description Findings by status. */
+            counts: {
+                [key: string]: number;
+            } | null;
+            /** @description Since it was last set to be proposed. */
+            dismissals: number;
+            kind: string;
+            /** @description propose or observe. */
+            mode: string;
+        };
+        FindingKindList: {
+            kinds: components["schemas"]["FindingKind"][];
+        };
+        FindingList: {
+            /** @description Findings by status. */
+            counts: {
+                [key: string]: number;
+            } | null;
+            findings: components["schemas"]["Finding"][];
+            held: components["schemas"]["HeldFindings"][];
+            maxNewPerDay: number;
+            maxOpen: number;
+            newToday: number;
+        };
         FinishAgentMCPSignInRequest: {
             address: string;
         };
@@ -11109,6 +11371,13 @@ export interface components {
             disabledModels?: string[];
             /** @enum {string} */
             permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+        };
+        HeldFindings: {
+            count: number;
+            /** @description daily_limit, open_limit or observed. */
+            reason: string;
+            /** @description Highest severity among them. */
+            worst: string;
         };
         HostMoveResponse: {
             move: components["schemas"]["HostMoveStatus"];
@@ -12658,6 +12927,59 @@ export interface components {
             /** @description The file, relative to the session's artifact directory. */
             path: string;
         };
+        ScanFinding: {
+            /** @description What to do about it. */
+            action?: string;
+            detail?: string;
+            /** @description Names of the evidence. A dismissed finding comes back when a new one appears. */
+            facts?: string[];
+            heldReason?: string;
+            id?: string;
+            /** @description Names the problem. Source and key together are the finding's fingerprint. */
+            key: string;
+            /** @description Kinds of problem, such as pr.conflict, the most important first. */
+            kinds: string[];
+            /** @description critical, high, medium or low. */
+            severity: string;
+            status?: string;
+            title: string;
+            /** @description Link to the evidence. */
+            url?: string;
+        };
+        ScanGap: {
+            /** @description Start of the keys it covers. Empty for the whole scan. */
+            keyPrefix?: string;
+            /** @description What was not read, in one sentence. */
+            why: string;
+        };
+        ScanRecorded: {
+            /** @description Findings the scan no longer sees. */
+            closed: number;
+            new: number;
+            /** @description Done or dismissed findings that are back. */
+            returned: number;
+        };
+        ScanReport: {
+            /**
+             * Format: date-time
+             * @description When the scan started.
+             */
+            at: string;
+            /** @description False when something could not be read; gaps say what. */
+            complete: boolean;
+            /** @description The worst first. */
+            findings: components["schemas"]["ScanFinding"][];
+            gaps: components["schemas"]["ScanGap"][];
+            recorded?: components["schemas"]["ScanRecorded"];
+            repos: string[];
+            scan: string;
+            /** @description Repositories the scan is not for, and why. */
+            skipped: string[];
+        };
+        ScanRequest: {
+            /** @description Put what it finds in the project's inbox. */
+            record?: boolean;
+        };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
@@ -13385,6 +13707,10 @@ export interface components {
         };
         SetConversationTitleResponse: {
             title: string;
+        };
+        SetFindingKindRequest: {
+            /** @description propose or observe. */
+            mode: string;
         };
         SetOrchestratorIdentityInput: {
             color?: null | string;
@@ -25227,6 +25553,574 @@ export interface operations {
             };
         };
     };
+    listFindingKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingKindList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setFindingKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Kind of finding, such as pr.conflict. */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetFindingKindRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingKind"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listFindings: {
+        parameters: {
+            query?: {
+                /** @description open (default), held, accepted, dismissed, done or all. */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingList"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    addFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddFindingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Finding"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Finding identifier. */
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Finding"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    acceptFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Finding identifier. */
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptFindingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Finding"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Finding identifier. */
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseFindingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingDismissal"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    finishFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Finding identifier. */
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseFindingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Finding"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setOrchestratorIdentity: {
         parameters: {
             query?: never;
@@ -25947,6 +26841,89 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    runScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Name of the scan, such as prs. */
+                scan: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanReport"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

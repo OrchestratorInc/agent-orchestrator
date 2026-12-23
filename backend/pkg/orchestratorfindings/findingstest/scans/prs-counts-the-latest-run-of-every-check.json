@@ -253,6 +253,24 @@
                "checkSuite": {
                 "workflowRun": null
                }
+              },
+              {
+               "__typename": "CheckRun",
+               "name": "preview",
+               "status": "COMPLETED",
+               "conclusion": "CANCELLED",
+               "checkSuite": {
+                "workflowRun": null
+               }
+              },
+              {
+               "__typename": "CheckRun",
+               "name": "nightly",
+               "status": "COMPLETED",
+               "conclusion": "STALE",
+               "checkSuite": {
+                "workflowRun": null
+               }
               }
              ],
              "pageInfo": {

@@ -1,0 +1,57 @@
+{
+ "zone": "UTC",
+ "steps": [
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.checks_failing"
+      ],
+      "title": "acme/web#1: 1 failing check",
+      "severity": "medium"
+     },
+     {
+      "key": "acme/web#12",
+      "kinds": [
+       "pr.checks_failing"
+      ],
+      "title": "acme/web#12: 1 failing check",
+      "severity": "medium"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-03T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [],
+    "gaps": [
+     {
+      "keyPrefix": "acme/web#1",
+      "why": "The checks of acme/web#1 could not be read."
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-03T09:01:00Z",
+   "list": "all"
+  },
+  {
+   "at": "2026-03-04T09:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": []
+   }
+  },
+  {
+   "at": "2026-03-04T09:01:00Z",
+   "list": "all"
+  }
+ ]
+}

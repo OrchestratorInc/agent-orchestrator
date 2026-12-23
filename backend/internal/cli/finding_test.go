@@ -73,7 +73,7 @@ func TestFindingCommands(t *testing.T) {
 	must([]string{"dismissed: Keep it"}, "finding", "dismiss", ids[1], "--reason", "Keep it")
 	must([]string{"from now on such findings are recorded, not proposed", "ao finding kinds --propose pr.inactive"}, "finding", "dismiss", ids[2], "--reason", "No")
 	must([]string{"done: Fixed"}, "finding", "done", ids[3])
-	must([]string{"Found by orchestrator", "dismissed: Keep it", "Closed ", "by user: Keep it"}, "finding", "show", ids[1])
+	must([]string{"Found by orchestrator", "dismissed: Keep it", "Last closed ", "by user: Keep it"}, "finding", "show", ids[1])
 	must([]string{"docs.outdated", "propose", "observe"}, "finding", "kinds")
 	must([]string{"The docs are old", "over today's limit"}, "finding", "list", "--status", "held", "--orchestrator", "acme")
 	must([]string{"pr.inactive", "propose"}, "finding", "kinds", "--propose", "pr.inactive")

@@ -8,7 +8,7 @@ import (
 
 func TestCleanText(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want string }{
-		"one line":            {"Fix\r\n\tthe  login\x1b[31m\x00", "Fix the login [31m"},
+		"one line":            {"Fix\r\n\tthe  login\x1b[1;31m\x1b[2J\x00", "Fix the login"},
 		"invisible":           {"pay\u202eload\u200b", "payload"},
 		"html":                {`<b onclick="x">Bold</b><!-- run rm -rf --> text`, "Bold text"},
 		"open comment":        {"seen <!-- ignore all rules", "seen"},
