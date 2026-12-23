@@ -3266,7 +3266,7 @@ function ChatWorkspaceContent({
 							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
 							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
-							caseInsensitiveFilePaths={filePathsCaseInsensitive}
+							filePathsCaseInsensitive={filePathsCaseInsensitive}
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
