@@ -173,13 +173,14 @@ func findWrites(s *scan, args []value) {
 			depth = n
 		}
 	}
-	kind, _ := flagValue(args, "-type")
-	filesOnly := kind.text == "f" && !long(args, "-o", "-or", "-not", "!", ",")
-	reach := depth
-	if !filesOnly {
-		reach++ // a folder found at the last level may be a repo
-	}
 	for i, a := range args {
+		// Only the tests before an action decide what it is given.
+		kind, _ := flagValue(args[:i], "-type")
+		filesOnly := kind.text == "f" && !long(args[:i], "-o", "-or", "-not", "!", ",")
+		reach := depth
+		if !filesOnly {
+			reach++ // a folder found at the last level may be a repo
+		}
 		switch a.text {
 		case "-delete":
 			s.tree(roots, depth, false)

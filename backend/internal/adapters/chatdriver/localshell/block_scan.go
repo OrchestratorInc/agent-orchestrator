@@ -142,6 +142,18 @@ func (s *scan) child(read func(*scan)) {
 	s.reason = c.reason
 }
 
+// program runs read as another program: it can't end this shell's functions or
+// loops, and knows this shell's functions only when they were exported.
+func (s *scan) program(read func(*scan)) {
+	s.child(func(c *scan) {
+		c.frame, c.loops = nil, nil
+		for name, bodies := range c.at.funcs {
+			c.at.funcs[name] = either(bodies, nil)
+		}
+		read(c)
+	})
+}
+
 func (s *scan) subshell(stmts []*syntax.Stmt) {
 	s.child(func(c *scan) { c.list(stmts) })
 }
@@ -149,6 +161,7 @@ func (s *scan) subshell(stmts []*syntax.Stmt) {
 // finish reads what the shell may still run once its commands are read: its
 // traps, then the functions nothing called.
 func (s *scan) finish() {
+	s.frame, s.loops = nil, nil
 	s.settle(s.exits, false)
 	s.at.dead = false
 	if traps := s.traps; len(traps) > 0 {
@@ -289,12 +302,37 @@ func (s *scan) stmt(n *syntax.Stmt) (failed state, sure bool) {
 
 // redirected reads a statement. The shell opens its files before it runs it.
 func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
+	before, opens := s.at.clone(), true
 	for _, r := range n.Redirs {
 		s.substitutions(r)
 		s.redirect(r)
+		opens = opens && s.opens(r)
 	}
 	s.shellInput(n)
-	return s.command(n.Cmd)
+	failed, sure = s.command(n.Cmd)
+	if !opens { // then the command does not run
+		return join(failed, before), false
+	}
+	return failed, sure
+}
+
+// opens reports a redirection that is sure to work.
+func (s *scan) opens(r *syntax.Redirect) bool {
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.DplIn, syntax.DplOut:
+		return true
+	}
+	target := s.word(r.Word)
+	paths := s.paths(target.text)
+	if !target.known || len(paths) == 0 || len(paths) < len(s.at.dirs) && !filepath.IsAbs(target.text) {
+		return false
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil && (r.Op == syntax.RdrIn || !s.exists(filepath.Dir(path))) {
+			return false
+		}
+	}
+	return true
 }
 
 // substitutions reads the $(...) and <(...) inside node.

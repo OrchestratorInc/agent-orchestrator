@@ -230,7 +230,7 @@ func (s *scan) shellInput(stmt *syntax.Stmt) {
 					script.WriteString("_")
 				}
 			}
-			s.child(func(c *scan) { c.source(script.String()) })
+			s.program(func(c *scan) { c.source(script.String()) })
 		}
 	}
 }
@@ -419,7 +419,14 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 		if name == "xargs" && len(inner) > 0 {
 			inner = append(slices.Clone(inner), value{}) // read from its input
 		}
-		return s.call(inner)
+		if name == "command" && (short(rest, "v") || short(rest, "V")) {
+			return s.at.clone(), false // only looks the command up
+		}
+		if name == "command" || name == "builtin" {
+			return s.call(inner)
+		}
+		s.program(func(c *scan) { c.call(inner) })
+		return s.at.clone(), false
 	case slices.Contains(shells, name):
 		s.shell(rest)
 		return s.at.clone(), false
@@ -495,7 +502,7 @@ func (s *scan) shell(args []value) {
 				s.block("can't read the command the shell runs; write it out")
 				return
 			}
-			s.child(func(c *scan) { c.source(args[i+1].text) })
+			s.program(func(c *scan) { c.source(args[i+1].text) })
 			return
 		}
 	}
