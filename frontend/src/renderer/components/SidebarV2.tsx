@@ -1882,7 +1882,7 @@ function useProjectRowMenu({
 					icon: <Plus aria-hidden="true" />,
 					label: t("shell.newTask"),
 					disabled: isProjectRestarting,
-					onSelect: () => requestNewTask(workspace.id, workspace.hostId),
+					onSelect: () => requestNewTask(workspace.id, workspace.hostId, { cloudProject: isCloudProject }),
 					accelerator: "n",
 				}]
 				: []),

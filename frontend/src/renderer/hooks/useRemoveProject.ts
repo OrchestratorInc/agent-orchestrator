@@ -178,13 +178,21 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
 		};
 		const toastKey = removalToastKey(projectId, hostId, isCloud);
-		const showFailure = (message: string) => showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
-			tone: "error",
-			dismissible: true,
-			durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
-			dedupeKey: toastKey,
-			action: { label: t("shell.removeProjectRetry"), run: () => remove(projectId, hostId, isCloud) },
-		});
+		const cachedProject = () => queryClient.getQueryData<WorkspaceSummary[]>(target.cacheKey)?.find((row) => row.id === projectId);
+		const showFailure = (message: string) => {
+			const restored = isCloud ? undefined : cachedProject();
+			const retry = () => {
+				if (!isCloud && (!restored || cachedProject() !== restored || restored.path !== workspace.path)) return;
+				remove(projectId, hostId, isCloud);
+			};
+			showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
+				tone: "error",
+				dismissible: true,
+				durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
+				dedupeKey: toastKey,
+				action: { label: t("shell.removeProjectRetry"), run: retry },
+			});
+		};
 		if (!hostId) {
 			void addRendererExceptionStep("Project removal requested", telemetryContext(projectId));
 		}

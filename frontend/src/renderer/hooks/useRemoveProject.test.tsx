@@ -184,6 +184,10 @@ describe("useRemoveProject", () => {
 		await waitFor(() => expect(toasts()[0]).toMatchObject({ title: "Could not remove doomed", tone: "error" }));
 		expect(localIds(queryClient)).toEqual(["proj-1", "proj-2", "proj-3"]);
 
+		queryClient.setQueryData(workspaceQueryKey, [first, last]);
+		queryClient.setQueryData(workspaceQueryKey, serverLocal.map((row) => ({ ...row })));
+		act(() => toasts()[0]?.action?.run());
+		expect(deleteMock).toHaveBeenCalledTimes(1);
 		act(() => resetRemovalForAddedProject("proj-2", "box-a"));
 		expect(toasts()[0]?.action?.label).toBe("Retry");
 		act(() => resetRemovalForAddedProject("proj-2"));
