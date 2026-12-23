@@ -8299,7 +8299,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "Мобильное приложение",
-	"dictation.mobileEngineDescription": "?????????? ??? ????? ????????? ????? ? ????????? ????????????? ???? ?? ????????.",
+	"dictation.mobileEngineDescription": "Использует эту общую настройку языка и системное распознавание речи на телефоне.",
 	"dictation.mobileEngineValue": "Распознавание телефона",
 	"settings.harness.autoUpdate": "Обновлять агентов автоматически",
 	"settings.harness.autoUpdateShort": "Автообновление",

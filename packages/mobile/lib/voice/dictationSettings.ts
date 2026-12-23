@@ -21,6 +21,7 @@ export type RemoteDictationModel = {
 export type RemoteDictationStatus = {
 	selected: string;
 	language?: string;
+	languageConfigured?: boolean;
 	models: RemoteDictationModel[];
 	platform?: string;
 	compute?: string;
@@ -65,6 +66,7 @@ export async function fetchDictationStatus(cfg: ServerConfig | null): Promise<Re
 				return {
 					selected: data.selected,
 					...(typeof data.language === "string" ? { language: data.language } : {}),
+					...(typeof data.languageConfigured === "boolean" ? { languageConfigured: data.languageConfigured } : {}),
 					models: data.models,
 					...(typeof data.platform === "string" ? { platform: data.platform } : {}),
 					...(typeof data.compute === "string" ? { compute: data.compute } : {}),
@@ -134,9 +136,11 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null): Pro
 	if (version !== syncVersion) return { language: getSharedDictationLanguage(), status };
 	if (status && typeof status.language === "string") {
 		const remote = normalizePreference(status.language);
-		setSharedDictationLanguage(remote);
-		await saveCachedDictationLanguage(remote);
-		return { language: getSharedDictationLanguage(), status };
+		if (remote !== null || status.languageConfigured) {
+			setSharedDictationLanguage(remote);
+			await saveCachedDictationLanguage(remote);
+			return { language: getSharedDictationLanguage(), status };
+		}
 	}
 	setSharedDictationLanguage(cached);
 	return { language: cached, status };

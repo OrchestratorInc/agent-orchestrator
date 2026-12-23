@@ -7793,7 +7793,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "モバイル",
-	"dictation.mobileEngineDescription": "??????????????????????????????????",
+	"dictation.mobileEngineDescription": "この言語設定を共有し、スマートフォンのシステム音声認識を使用します。",
 	"dictation.mobileEngineValue": "端末の認識エンジン",
 	"settings.harness.autoUpdate": "エージェントを自動で更新",
 	"settings.harness.autoUpdateShort": "自動更新",

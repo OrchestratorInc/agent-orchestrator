@@ -127,7 +127,7 @@ func lanControlBlock(next http.Handler) http.Handler {
 
 func isLANControlBlockedRequest(method, path string) bool {
 	trimmed := strings.TrimSuffix(path, "/")
-	if strings.HasPrefix(trimmed, "/api/v1/dictation/") && trimmed != "/api/v1/dictation/stream" {
+	if strings.HasPrefix(trimmed, "/api/v1/dictation/") {
 		return true
 	}
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {

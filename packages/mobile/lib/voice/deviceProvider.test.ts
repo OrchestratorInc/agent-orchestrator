@@ -591,6 +591,7 @@ describe("resolveRecognitionLocale", () => {
 		const locales = ["en-US", "en-GB", "de-DE", "it-IT"];
 		expect(resolveRecognitionLocale("it-IT", locales, "en-US")).toEqual({ locale: "it-IT", source: "shared" });
 		expect(resolveRecognitionLocale("de-AT", locales, "en-US")).toEqual({ locale: "de-DE", source: "shared-region" });
+		expect(resolveRecognitionLocale("en", ["en-AE", "en-GB", "en-US"], "en-GB")).toEqual({ locale: "en-GB", source: "shared-region" });
 		expect(resolveRecognitionLocale("ja-JP", locales, "en-GB")).toEqual({ locale: "en-GB", source: "device" });
 		expect(resolveRecognitionLocale("ja-JP", locales, "en-IN")).toEqual({ locale: "en-US", source: "device-region" });
 		expect(resolveRecognitionLocale("ja-JP", ["fr-FR"], "ko-KR")).toEqual({ locale: "en-US", source: "fallback" });

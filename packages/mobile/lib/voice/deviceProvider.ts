@@ -92,12 +92,16 @@ export function resolveRecognitionLocale(
 	supportedLocales: readonly string[],
 	deviceLocale: string,
 ): LocaleResolution {
+	const device = matchLocale(deviceLocale, supportedLocales);
 	if (preferred) {
 		const matched = matchLocale(preferred, supportedLocales);
 		if (matched.exact) return { locale: matched.exact, source: "shared" };
+		const target = normalizeLocale(preferred);
+		if (matched.sameLanguage && device.exact && normalizeLocale(device.exact).split("-")[0] === target) {
+			return { locale: device.exact, source: "shared-region" };
+		}
 		if (matched.sameLanguage) return { locale: matched.sameLanguage, source: "shared-region" };
 	}
-	const device = matchLocale(deviceLocale, supportedLocales);
 	if (device.exact) return { locale: device.exact, source: "device" };
 	if (device.sameLanguage) return { locale: device.sameLanguage, source: "device-region" };
 	return { locale: "en-US", source: "fallback" };
