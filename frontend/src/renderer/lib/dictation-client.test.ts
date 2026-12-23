@@ -135,6 +135,7 @@ it("migrates legacy localStorage language to the daemon once and honors language
 		selected: "handy-computer/whisper-small-gguf",
 		stage: "",
 		supported: true,
+		tinyasrRunnerInstalled: false,
 	};
 	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
 	mocks.get.mockResolvedValue({ data: unconfigured });
