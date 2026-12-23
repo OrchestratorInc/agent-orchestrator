@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type forkConfigPlugin struct{ dir string }
@@ -264,6 +265,7 @@ func TestClaudeForkRealSDKAtOlderMessage(t *testing.T) {
 // A fork's session copy is removed even when its workspace is already gone
 // and was reached through a symlink, so its folder can't be derived again.
 func TestDeleteWorkspaceForkFindsTheCopyWithoutItsWorkspace(t *testing.T) {
+	testenv.RequireSymlink(t)
 	config, resolved := realDir(t), realDir(t)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(resolved, link); err != nil {

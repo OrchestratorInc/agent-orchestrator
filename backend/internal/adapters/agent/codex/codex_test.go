@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestResolveCodexBinaryFindsLocalAppDataNPMShimOnWindows(t *testing.T) {
@@ -1208,6 +1209,7 @@ func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 // An account home links its sessions folder to the computer's own, so the
 // rollout of a conversation started on another account is visible through it.
 func TestNativeConversationExistsFollowsALinkedSessionsFolder(t *testing.T) {
+	testenv.RequireSymlink(t)
 	p := &Plugin{}
 	id := "019fc430-1234-7abc-8def-0123456789ab"
 	shared := t.TempDir()

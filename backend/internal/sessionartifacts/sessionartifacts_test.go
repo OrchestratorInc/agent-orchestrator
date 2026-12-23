@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestDir_JoinsDataDirArtifactsAndID(t *testing.T) {
@@ -246,6 +247,7 @@ func writeArtifact(t *testing.T, dir, rel string) {
 }
 
 func TestRegistrable(t *testing.T) {
+	testenv.RequireSymlink(t)
 	dir := t.TempDir()
 	writeArtifact(t, dir, "brand.html")
 	writeArtifact(t, dir, "icons/app.icon/icon.json")

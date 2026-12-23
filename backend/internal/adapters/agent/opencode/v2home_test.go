@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestPrepareV2DataHomeSnapshotsLiveSQLiteDatabase(t *testing.T) {
@@ -107,6 +109,7 @@ func TestPrepareV2DataHomeDoesNotCopyOrphanedRollbackJournal(t *testing.T) {
 // is all symlinks. The migration leaves that cache behind rather than failing
 // on it, or OpenCode 2 never starts for anyone who has used an LSP.
 func TestPrepareV2DataHomeSkipsToolCache(t *testing.T) {
+	testenv.RequireSymlink(t)
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
 	legacy := filepath.Join(parent, "opencode")

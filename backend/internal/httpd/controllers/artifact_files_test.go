@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestArtifactFileRemoteCompressionPreservesRangesAndValidators(t *testing.T) {
@@ -231,6 +232,7 @@ func TestArtifactFileRouteServesTheFilesNextToAPage(t *testing.T) {
 }
 
 func TestArtifactFileRouteServesOnlyRegularFilesInsideTheDirectory(t *testing.T) {
+	testenv.RequireSymlink(t)
 	outside := filepath.Join(t.TempDir(), "secret.html")
 	if err := os.WriteFile(outside, []byte("<p>secret</p>"), 0o600); err != nil {
 		t.Fatal(err)

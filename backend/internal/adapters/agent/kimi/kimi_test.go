@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestManifest(t *testing.T) {
@@ -1109,6 +1110,7 @@ func TestPrepareACPInstructionsWritesWhereKimiCodeReads(t *testing.T) {
 }
 
 func TestPrepareACPInstructionsDoesNotWriteThroughALinkedFolder(t *testing.T) {
+	testenv.RequireSymlink(t)
 	workspace, elsewhere := t.TempDir(), t.TempDir()
 	if err := os.Symlink(elsewhere, filepath.Join(workspace, ".kimi-code")); err != nil {
 		t.Fatal(err)

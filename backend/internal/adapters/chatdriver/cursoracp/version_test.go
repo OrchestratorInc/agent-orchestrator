@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestParseCursorVersion(t *testing.T) {
@@ -50,6 +52,7 @@ func TestParseCursorVersionRejectsUnknownOutput(t *testing.T) {
 }
 
 func TestVersionProbeUsesStandardInstallerSymlinkWithoutLaunchingCLI(t *testing.T) {
+	testenv.RequireSymlink(t)
 	root := t.TempDir()
 	versionDir := filepath.Join(root, "versions", "2026.08.11-e8db854")
 	if err := os.MkdirAll(versionDir, 0o700); err != nil {

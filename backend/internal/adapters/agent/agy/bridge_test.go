@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestBridgeConversationToCLIAndACP(t *testing.T) {
@@ -247,6 +249,7 @@ func TestBridgeSyncsBrainDeletionsAndAbsentFolder(t *testing.T) {
 }
 
 func TestBridgeBrainHandlesExistingSymlinksSafely(t *testing.T) {
+	testenv.RequireSymlink(t)
 	home := t.TempDir()
 	const id = "conv-symlink-safe"
 

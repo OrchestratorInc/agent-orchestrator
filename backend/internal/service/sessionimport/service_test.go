@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func chatSupported(domain.AgentHarness) bool { return true }
@@ -89,6 +90,7 @@ func TestImportModeUsesInjectedChatCapability(t *testing.T) {
 }
 
 func TestPreviewAndSelectedImport(t *testing.T) {
+	testenv.RequireSymlink(t)
 	ctx := context.Background()
 	root := t.TempDir()
 	project := t.TempDir()
