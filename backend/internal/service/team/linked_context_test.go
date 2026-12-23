@@ -266,7 +266,7 @@ func TestQueueContractMatchesEmbeddedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile(`(?m)^CONTRACT = (\d+)$`).FindSubmatch(source)
+	match := regexp.MustCompile(`(?m)^CONTRACT = (\d+)\r?$`).FindSubmatch(source)
 	if match == nil || string(match[1]) != strconv.Itoa(QueueContract) {
 		t.Fatalf("queue.py CONTRACT %q, Go QueueContract %d", match, QueueContract)
 	}
