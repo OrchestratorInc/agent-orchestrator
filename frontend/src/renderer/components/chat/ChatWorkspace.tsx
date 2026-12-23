@@ -1222,11 +1222,17 @@ function ChatWorkspaceContent({
 	welcomeHeadingSeed: number;
 }) {
 	const bot = Boolean(useContext(ChatBotIdentity));
-	const { snapshot, localEchos, reactionEntries } = useMemo(() => bot
-		? botTranscript(sourceSnapshot, sourceEchos, item => sessionRole === "orchestrator" && piggybackedUpdates(item).length > 0)
-		: { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] },
-		[bot, sourceSnapshot, sourceEchos, sessionRole],
-	);
+	const { snapshot, localEchos, reactionEntries } = useMemo(() => {
+		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] };
+		let batched: BatchedReports | undefined;
+		return botTranscript(sourceSnapshot, sourceEchos, item => {
+			if (sessionRole !== "orchestrator") return false;
+			if (piggybackedUpdates(item).length) return true;
+			if (!sourceSnapshot.batchedDeliveries?.length) return false;
+			batched ??= placeBatchedReports(sourceSnapshot.batchedDeliveries, sourceSnapshot.items);
+			return batched.under.has(item.id);
+		});
+	}, [bot, sourceSnapshot, sourceEchos, sessionRole]);
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
 	// The session's own chat is here for as long as it is mounted, so its artifacts bring no chat box of their own.
