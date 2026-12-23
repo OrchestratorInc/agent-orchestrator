@@ -152,6 +152,17 @@ export async function getConversationPage(
 	return toSnapshot((await res.json()) as WireSnapshot);
 }
 
+/** The daemon's smallest command-output cap: only a tail's messages are read. */
+const TAIL_OUTPUT_LIMIT = 64;
+
+/** A few of a conversation's messages, without the output of the work between them. */
+export async function getConversationTail(cfg: ServerConfig, sessionId: string, limit: number, beforeSequence?: number): Promise<ConversationPage> {
+	const query = new URLSearchParams({ limit: String(limit), outputLimit: String(TAIL_OUTPUT_LIMIT) });
+	if (beforeSequence !== undefined) query.set("beforeSequence", String(beforeSequence));
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
+	return toSnapshot((await res.json()) as WireSnapshot);
+}
+
 export async function getReviewerConversationPage(
 	cfg: ServerConfig,
 	reviewId: string,

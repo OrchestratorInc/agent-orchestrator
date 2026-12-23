@@ -585,8 +585,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * the newest below it (see chatHistory.ts); `since` narrows a `before`
 		 * read to events created at or after a time.
 		 */
-		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; signal?: AbortSignal }) =>
-			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
+		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; types?: string; signal?: AbortSignal }) =>
+			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey, timeZone: deviceTimeZone() }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */

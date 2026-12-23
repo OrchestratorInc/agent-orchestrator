@@ -1,11 +1,12 @@
 // The Projects tab on an Orchestrator V2 machine: its orchestrators as a
 // messaging list (face, name, a one-line preview, time, unread), newest first,
 // and every other project as it was. Pure, so the rules are unit-tested.
-import type { HostedProjectRow } from "../hostedRows";
+import { hostedRowKey, type HostedProjectRow } from "../hostedRows";
 import type { OrchestratorMode } from "../orchestratorMode";
 import { orchestratorState } from "../orchestratorView";
 import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 import { orchestratorPresentation } from "./identity";
+import type { LatestMessage } from "./latestMessage";
 
 export type OrchestratorListState = "working" | "needs-you" | "idle" | "off";
 
@@ -80,36 +81,49 @@ export function orchestratorListState(link: HostedProjectRow["link"]): Orchestra
 	return "idle";
 }
 
-function previewOf(row: HostedProjectRow, state: OrchestratorListState): string {
+export const LIST_STATE_WORDS: Partial<Record<OrchestratorListState, string>> = { "needs-you": "Needs your input", working: "Working" };
+
+/** `latest` is null when its chat shows no message, undefined when that is not known. */
+function previewOf(row: HostedProjectRow, state: OrchestratorListState, latest: LatestMessage | null | undefined): string {
 	if (!row.link?.id) return "Not started";
-	if (state === "needs-you") return "Needs your input";
-	if (state === "working") return "Working";
-	return row.link.latestMessage ? previewLine(row.link.latestMessage) : "";
+	if (latest?.attachmentsOnly) return "Attachments only";
+	const said = latest === undefined ? row.link.latestMessage : latest?.text;
+	return (said && previewLine(said)) || LIST_STATE_WORDS[state] || (latest === null ? "No messages yet" : "");
 }
 
-const timeOf = (at: string | null) => (at ? Date.parse(at) || 0 : 0);
+const timeOf = (at: string | null | undefined) => (at ? Date.parse(at) || 0 : 0);
+
+const presentationOf = (row: HostedProjectRow, modeOf: (hostId: string) => OrchestratorMode) =>
+	orchestratorPresentation(modeOf(row.project.hostId), row.project.name, row.project.identity);
+
+/** The rows listed as orchestrators. */
+export function orchestratorRows(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode): HostedProjectRow[] {
+	return rows.filter((row) => presentationOf(row, modeOf).kind === "orchestrator");
+}
 
 /**
  * Splits a fleet's project rows: those a V2 machine shows as orchestrators,
  * newest first, and the rest in their own order.
  */
-export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
+export function orchestratorListSections(rows: readonly HostedProjectRow[], modeOf: (hostId: string) => OrchestratorMode, latestOf?: ReadonlyMap<string, LatestMessage | null>): { orchestrators: OrchestratorListRow[]; projects: HostedProjectRow[] } {
 	const orchestrators: OrchestratorListRow[] = [];
 	const projects: HostedProjectRow[] = [];
 	for (const row of rows) {
-		const presentation = orchestratorPresentation(modeOf(row.project.hostId), row.project.name, row.project.identity);
+		const presentation = presentationOf(row, modeOf);
 		if (presentation.kind !== "orchestrator") {
 			projects.push(row);
 			continue;
 		}
 		const state = orchestratorListState(row.link);
+		const latest = row.link?.id ? latestOf?.get(hostedRowKey(row.project.hostId, row.link.id)) : undefined;
+		const activityAt = row.link?.activityAt ?? row.activityAt ?? null;
 		orchestrators.push({
 			row,
 			name: presentation.name,
 			look: presentation.look,
 			character: presentation.character,
-			preview: previewOf(row, state),
-			at: row.link?.activityAt ?? row.activityAt ?? null,
+			preview: previewOf(row, state, latest),
+			at: latest && timeOf(latest.at) > timeOf(activityAt) ? latest.at : activityAt,
 			unread: Boolean(row.link?.unread),
 			state,
 		});

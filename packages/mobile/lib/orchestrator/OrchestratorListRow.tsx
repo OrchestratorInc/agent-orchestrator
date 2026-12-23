@@ -10,7 +10,7 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, iconSize, space, type } from "../tokens";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
-import type { OrchestratorListRow as Entry } from "./orchestratorList";
+import { LIST_STATE_WORDS, type OrchestratorListRow as Entry } from "./orchestratorList";
 
 const FACE = 40;
 
@@ -34,7 +34,8 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const time = entry.at ? relativeTime(entry.at) : "";
 	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	const state = LIST_STATE_WORDS[entry.state];
+	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, state !== entry.preview && state, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}

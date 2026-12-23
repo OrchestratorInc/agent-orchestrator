@@ -37,7 +37,7 @@ describe("OrchestratorListRow", () => {
 		const onOpen = vi.fn();
 		const tree = render(<OrchestratorListRow entry={entry()} showMachine onOpen={onOpen} />);
 		const button = tree.root.findByProps({ testID: "orchestrator-row-release" });
-		expect(button.props.accessibilityLabel).toBe("Release Captain. on Mac Studio. Unread. Ship 2.6 tonight. Updated 5 minutes ago");
+		expect(button.props.accessibilityLabel).toBe("Release Captain. on Mac Studio. Unread. Needs your input. Ship 2.6 tonight. Updated 5 minutes ago");
 		expect(tree.root.findAllByProps({ testID: "orchestrator-row-unread" }).length).toBeGreaterThan(0);
 		expect(tree.root.findAllByProps({ testID: "orchestrator-row-dot" }).length).toBeGreaterThan(0);
 		act(() => button.props.onPress());

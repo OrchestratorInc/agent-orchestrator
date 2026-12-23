@@ -36,8 +36,9 @@ import { reachIsLoading } from "../../../lib/machineConnection";
 import { useExperiment } from "../../../lib/experiments/store";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
-import { orchestratorListSections, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
+import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
+import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
 import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
@@ -130,17 +131,18 @@ export default function ProjectsScreen() {
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
 	);
+	const latestMessages = useLatestMessages(useMemo(() => (orchestratorsOn ? orchestratorRows(rows, modeOf) : []), [modeOf, orchestratorsOn, rows]));
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, (hostId) => modeOf(hostId));
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [modeOf, orchestratorsOn, rows]);
+	}, [latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();
