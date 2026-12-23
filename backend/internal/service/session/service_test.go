@@ -6697,3 +6697,48 @@ func TestWorkspaceGitRecoveryIsScopedToOperation(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreachableChatHostMapsToAStopChoiceWithThePID(t *testing.T) {
+	// The chain the incident in T-31 produced, with the typed host error.
+	err := fmt.Errorf("resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive,
+		fmt.Errorf("chat host ownership is inconclusive: %w: dial tcp 127.0.0.1:54802: connection refused",
+			&ports.ChatHostUnreachableError{PID: 32780}))
+	var e *apierr.Error
+	if !errors.As(toAPIError(err), &e) || e.Code != "CHAT_RECOVERY_INCONCLUSIVE" || e.Kind != apierr.KindConflict {
+		t.Fatalf("mapped = %v, want CHAT_RECOVERY_INCONCLUSIVE conflict", e)
+	}
+	if e.Details["reason"] != "host_unreachable" || e.Details["canStopHost"] != true || e.Details["hostPid"] != 32780 {
+		t.Fatalf("details = %#v", e.Details)
+	}
+	if !strings.Contains(e.Message, "PID 32780") || !strings.Contains(e.Message, "can be lost") {
+		t.Fatalf("message = %q, want the pid and the lost-turn warning", e.Message)
+	}
+
+	owned := fmt.Errorf("resume chat: %w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, errors.New("chat host already has a controller"))
+	if !errors.As(toAPIError(owned), &e) || e.Details["reason"] != "host_owned" || e.Details["canStopHost"] != false {
+		t.Fatalf("owned host details = %#v", e.Details)
+	}
+}
+
+func TestResumeAgentWithStopsTheUnreachableHostOnlyOnRequest(t *testing.T) {
+	svc := &Service{}
+	if _, err := svc.ResumeAgentWith(context.Background(), "mer-1", ResumeAgentOptions{StopUnreachableHost: true}); err == nil {
+		t.Fatal("ResumeAgentWith without a wired stopper returned no error")
+	} else if e := (*apierr.Error)(nil); !errors.As(err, &e) || e.Code != "CHAT_HOST_STOP_UNAVAILABLE" {
+		t.Fatalf("error = %v, want CHAT_HOST_STOP_UNAVAILABLE", err)
+	}
+
+	var stopped []domain.SessionID
+	svc.SetChatHostStopper(func(_ context.Context, id domain.SessionID) error {
+		stopped = append(stopped, id)
+		return errors.New("access is denied")
+	})
+	_, err := svc.ResumeAgentWith(context.Background(), "mer-1", ResumeAgentOptions{StopUnreachableHost: true})
+	var e *apierr.Error
+	if !errors.As(err, &e) || e.Code != "CHAT_HOST_STOP_FAILED" || !strings.Contains(e.Message, "access is denied") {
+		t.Fatalf("error = %v, want CHAT_HOST_STOP_FAILED with the cause", err)
+	}
+	if len(stopped) != 1 || stopped[0] != "mer-1" {
+		t.Fatalf("stopped = %v, want [mer-1]", stopped)
+	}
+}

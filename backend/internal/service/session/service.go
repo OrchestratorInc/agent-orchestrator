@@ -168,6 +168,14 @@ type RestoreOutcome struct {
 }
 
 // ResumeAgentOutcome reports the resumed read model and how AO relaunched it.
+// ResumeAgentOptions are the user's explicit choices for one resume request.
+type ResumeAgentOptions struct {
+	// StopUnreachableHost first stops the session's old chat host process when
+	// the OS proves it runs but accepts no connection. The turn that process
+	// was running can be lost, so only a user request sets this.
+	StopUnreachableHost bool
+}
+
 type ResumeAgentOutcome struct {
 	Session domain.Session  `json:"session"`
 	Mode    RestoreModeView `json:"resumeMode"`
@@ -259,6 +267,9 @@ type Service struct {
 	// normal, not a broken pipeline. nil means "unknown": never downgrade.
 	signalCapable         func(domain.AgentHarness) bool
 	chatProviderPreserved func(domain.SessionID) bool
+	// stopUnreachableChatHost ends a session's chat host process only when the
+	// OS proves it still runs and it refuses connections. Nil when unwired.
+	stopUnreachableChatHost func(context.Context, domain.SessionID) error
 	// githubIdentity optionally resolves the operator's authenticated GitHub
 	// account so the handle rides along with product telemetry. Nil disables it
 	// and the emitter degrades to anonymous.
@@ -311,6 +322,12 @@ func (s *Service) SetPRMovedNotifier(notify PRMovedNotifier) { s.prMoved = notif
 // services have been constructed. It performs no provider or filesystem probes.
 func (s *Service) SetChatProviderPreserver(preserves func(domain.SessionID) bool) {
 	s.chatProviderPreserved = preserves
+}
+
+// SetChatHostStopper wires the explicit, user-requested stop of an unreachable
+// chat host process (see ports.ErrChatHostUnreachable).
+func (s *Service) SetChatHostStopper(stop func(context.Context, domain.SessionID) error) {
+	s.stopUnreachableChatHost = stop
 }
 
 // New wires a controller-facing session service over an internal session Manager.
@@ -1066,6 +1083,26 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 		return ExitAgentOutcome{}, err
 	}
 	return ExitAgentOutcome{Session: session}, nil
+}
+
+// ResumeAgentWith is ResumeAgent with the user's explicit recovery choices.
+func (s *Service) ResumeAgentWith(ctx context.Context, id domain.SessionID, opts ResumeAgentOptions) (ResumeAgentOutcome, error) {
+	if opts.StopUnreachableHost {
+		if s.stopUnreachableChatHost == nil {
+			return ResumeAgentOutcome{}, apierr.Unavailable("CHAT_HOST_STOP_UNAVAILABLE", "This daemon cannot stop a chat host process.")
+		}
+		if err := s.stopUnreachableChatHost(ctx, id); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("resume agent: stop unreachable chat host", "session", id, "err", err)
+			}
+			return ResumeAgentOutcome{}, apierr.Conflict("CHAT_HOST_STOP_FAILED",
+				"Orchestrator could not stop the old chat process of this session. Try again, or stop the process by its PID. Details: "+err.Error(), nil)
+		}
+		if s.logger != nil {
+			s.logger.Info("resume agent: stopped unreachable chat host on user request", "session", id)
+		}
+	}
+	return s.ResumeAgent(ctx, id)
 }
 
 // ResumeAgent relaunches an exited agent without restoring a terminated
@@ -2078,13 +2115,25 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_AUTH_REQUIRED", "The agent is installed but not authenticated", nil)
 	case errors.As(err, &relaunchErr) && errors.Is(err, ports.ErrAgentAuthRequired):
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
+	case errors.Is(err, ports.ErrChatHostUnreachable):
+		// The OS proves the old host process runs, but it refuses connections.
+		// It can never serve a controller again; only the user may stop it.
+		details := map[string]any{"reason": "host_unreachable", "canStopHost": true}
+		message := "The old chat process of this session still runs, but it does not accept connections. Stop it and resume the agent. The turn that was in progress can be lost."
+		var unreachable *ports.ChatHostUnreachableError
+		if errors.As(err, &unreachable) && unreachable.PID > 0 {
+			details["hostPid"] = unreachable.PID
+			message = fmt.Sprintf("The old chat process of this session (PID %d) still runs, but it does not accept connections. Stop it and resume the agent. The turn that was in progress can be lost.", unreachable.PID)
+		}
+		return apierr.Conflict("CHAT_RECOVERY_INCONCLUSIVE", message, details)
 	case errors.Is(err, ports.ErrChatRecoveryInconclusive):
 		// Checked before the envelope's transient mapping: a recovery that cannot
 		// safely take over a still-running provider fails the same way on every
 		// retry, often with a deadline in the chain, so it is not "momentarily
 		// unavailable".
 		return apierr.Conflict("CHAT_RECOVERY_INCONCLUSIVE",
-			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
+			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(),
+			map[string]any{"reason": "host_owned", "canStopHost": false})
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):

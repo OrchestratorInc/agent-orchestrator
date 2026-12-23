@@ -14,7 +14,11 @@ import (
 )
 
 // A PID can refer to a different process after Windows restarts a program.
+// A record from an earlier OS boot never names a live host.
 func hostProcessAlive(pid int, recordedAt time.Time) bool {
+	if recordedBeforeBoot(recordedAt) {
+		return false
+	}
 	if !processalive.Alive(pid) {
 		return false
 	}

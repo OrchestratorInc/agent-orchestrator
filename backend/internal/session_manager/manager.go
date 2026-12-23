@@ -532,6 +532,10 @@ type Manager struct {
 	statusRecoveries            map[domain.SessionID]statusRecovery
 	statusVerificationLimit     time.Duration
 	startupChatRetryDelays      []time.Duration
+	chatHostStoppedByReboot     func(domain.SessionID) bool
+	resumeChatAfterReboot       bool
+	rebootStoppedMu             sync.Mutex
+	rebootStoppedChats          []domain.SessionID
 	agentOpMu                   sync.Mutex
 	agentOperations             map[domain.SessionID]agentOperationKind
 	// launchStartWait bounds the wait to see a new supervised launch alive.
@@ -944,7 +948,13 @@ type Deps struct {
 	// RunFilePath is exported to spawned agents as AO_RUN_FILE so their hook
 	// callbacks reach this daemon even when another AO daemon is also running.
 	RunFilePath string
-	Clock       func() time.Time
+	// ChatHostStoppedByReboot reports that the recorded persistent Chat host
+	// of a session ended in an earlier OS boot. Nil disables reboot handling.
+	ChatHostStoppedByReboot func(domain.SessionID) bool
+	// ResumeChatAfterReboot resumes Chat sessions that an OS restart stopped,
+	// after the startup pass. When false, they stay stopped for the principal.
+	ResumeChatAfterReboot bool
+	Clock                 func() time.Time
 	// LookPath overrides exec.LookPath for the pre-launch agent-binary check.
 	// Production wiring leaves this nil and the manager defaults to
 	// exec.LookPath; tests inject a stub so they need not seed real binaries.
@@ -1009,6 +1019,8 @@ func New(d Deps) *Manager {
 		attachments:                    attachmentstore.New(d.DataDir),
 		attachmentSuffix:               randomSuffix,
 		dataDir:                        d.DataDir,
+		chatHostStoppedByReboot:        d.ChatHostStoppedByReboot,
+		resumeChatAfterReboot:          d.ResumeChatAfterReboot,
 		runFilePath:                    strings.TrimSpace(d.RunFilePath),
 		clock:                          d.Clock,
 		reconcileWorkers:               d.ReconcileWorkers,
@@ -4798,6 +4810,9 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 	wg.Wait()
 	if len(retryChats) > 0 && ctx.Err() == nil {
 		go m.retryStartupChatChecks(ctx, retryChats)
+	}
+	if stopped := m.takeRebootStoppedChats(); len(stopped) > 0 && m.resumeChatAfterReboot && ctx.Err() == nil {
+		go m.resumeChatsAfterReboot(ctx, stopped)
 	}
 }
 
