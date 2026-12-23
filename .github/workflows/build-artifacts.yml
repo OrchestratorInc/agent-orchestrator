@@ -203,7 +203,7 @@ jobs:
       # Build Linux native modules, tmux, and the daemon inside a pinned
       # ubuntu:22.04 container on ubuntu-24.04 so every shipped ELF keeps the
       # glibc 2.34 / Ubuntu 22.04 libstdc++ floor after GitHub retires
-      # ubuntu-22.04 runners. clang++-15 is required inside 22.04 because
+      # its 22.04 runners. clang++-15 is required inside 22.04 because
       # Electron 44's V8 headers reject 22.04's GCC 11 and need
       # __builtin_source_location; C builds (tmux) keep GCC.
       - name: Build Ubuntu 22.04 baseline container
