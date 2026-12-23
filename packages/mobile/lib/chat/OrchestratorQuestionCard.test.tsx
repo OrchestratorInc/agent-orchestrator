@@ -115,6 +115,13 @@ describe("which questions the chat asks itself", () => {
 		expect(questionInChat(snapshot, false)).toBeUndefined();
 	});
 
+	it("asks the newest of several open questions, and a turn's before one asked between turns", () => {
+		const at = (id: string, sequence: number, turnId?: string) => ask({ question_0: two.question_0 }, { id, sequence, turnId });
+		const asked = (...items: ConversationItem[]) => questionInChat({ items, harness: "claude-code" } as ConversationSnapshot, true)?.id;
+		expect(asked(at("old", 1, "t"), at("new", 2, "t"), at("between", 3))).toBe("new");
+		expect(asked(at("between", 1), at("turn", 2, "t"))).toBe("turn");
+	});
+
 	it("counts only the person's own words after a question as leaving it", () => {
 		const message = (origin: string) => ({ kind: "message", id: origin, role: "user", origin }) as ConversationItem;
 		const steer = (detail: object) => ({ kind: "activity", id: "s", activityKind: "system", detail: { event: "steer", ...detail } }) as ConversationItem;

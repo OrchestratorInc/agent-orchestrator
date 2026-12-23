@@ -1572,6 +1572,7 @@ const TimelineItem = memo(function TimelineItem({
 	}
 	if (item.activityKind === "user_input") {
 		if (question?.id === item.id) return <View style={styles.assistantRow}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
+		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={styles.assistantRow}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
 	}

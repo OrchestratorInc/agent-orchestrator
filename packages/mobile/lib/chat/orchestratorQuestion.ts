@@ -1,5 +1,5 @@
 import { humanizeInputName, inputOptions, type InputPropertyEntry } from "./elicitationModel";
-import { pendingInput, type ConversationActivity, type ConversationItem, type ConversationSnapshot, type InputProperty } from "./types";
+import { type ConversationActivity, type ConversationItem, type ConversationSnapshot, type InputProperty } from "./types";
 
 /** What an orchestrator's chat asks as a card, and how it reads once answered (the desktop's BotQuestionCard). */
 export type CardQuestion = {
@@ -67,9 +67,18 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 	return questions?.length === fields?.length ? questions : undefined;
 }
 
+/** The newest open question; one asked by a turn goes before one asked between turns. */
+function newestQuestion(items: readonly ConversationItem[]): ConversationActivity | undefined {
+	return items.reduce<ConversationActivity | undefined>((newest, item) => {
+		if (item.kind !== "activity" || item.activityKind !== "user_input" || item.status !== "pending") return newest;
+		if (!newest || Boolean(item.turnId) !== Boolean(newest.turnId)) return !newest || item.turnId ? item : newest;
+		return item.sequence > newest.sequence ? item : newest;
+	}, undefined);
+}
+
 /** The open question an orchestrator's chat asks in the conversation, instead of over the message box. */
 export function questionInChat(snapshot: ConversationSnapshot | undefined, orchestratorChat: boolean): ConversationActivity | undefined {
-	const input = orchestratorChat && snapshot ? pendingInput(snapshot) : undefined;
+	const input = orchestratorChat && snapshot ? newestQuestion(snapshot.items) : undefined;
 	return input?.requestId && cardQuestions(input, snapshot?.harness) ? input : undefined;
 }
 
