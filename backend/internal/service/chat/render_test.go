@@ -17,6 +17,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type renderDetail struct {
@@ -407,6 +408,7 @@ func TestPublishRenderStopsWaitingForAMeasureAtTheTimeout(t *testing.T) {
 }
 
 func TestSaveRenderAsArtifactWritesTheServedPage(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	h := newHarnessForHarness(t, domain.HarnessCodex)
 	ctx := context.Background()
 	// A failed output-type update is only logged; the file is saved.

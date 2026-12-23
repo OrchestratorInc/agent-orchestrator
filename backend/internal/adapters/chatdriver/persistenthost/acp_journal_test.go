@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestACPPromptJournalReplaysResetsAndEnforcesQuota(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	path := filepath.Join(t.TempDir(), "prompt.journal")
 	journal, err := openACPPromptJournal(context.Background(), path)
 	if err != nil {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // iface builds an interface fixture. The MAC is parsed here rather than via hw
@@ -109,6 +111,7 @@ func TestEnsureIdentityCreatesAndPersistsAHostID(t *testing.T) {
 }
 
 func TestEnsureIdentityWritesOwnerOnly(t *testing.T) {
+	testenv.RequireUnixModes(t)
 	path := filepath.Join(t.TempDir(), "mobile", "identity.json")
 	if _, err := EnsureIdentityFor(path, []net.Interface{iface("en0", "aa:bb:cc:dd:ee:01")}); err != nil {
 		t.Fatalf("EnsureIdentity: %v", err)
