@@ -76,7 +76,7 @@ import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
-import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
@@ -3413,10 +3413,13 @@ export function CloudSessionChatSurface({
 		if (!intent) return;
 		if (latestContinuation > intent.sequence || (!snapshot.continueTurnId && snapshot.latestSequence > intent.sequence)) continueIntent.current = undefined;
 	}, [latestContinuation, snapshot.continueTurnId, snapshot.latestSequence]);
+	// The lease each steer with files was sent with: that send hands it to the next in line.
+	const steerSendEpochs = useRef(new Map<string, number>());
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
-			const composerEpoch = leaseRef.current.epoch;
+			const composerEpoch = leaseRef.current.epoch ?? steerSendEpochs.current.get(turnId);
+			steerSendEpochs.current.delete(turnId);
 			let after: number;
 			try {
 				const accepted = await client.steerQueuedMessage(cloud.orgId, session.id, turnId,
@@ -3617,7 +3620,17 @@ export function CloudSessionChatSurface({
 	const sideSnapshotRef = useRef(snapshot);
 	sideSnapshotRef.current = snapshot;
 	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
+	// Holds the kept side chats while this session shows, and for an hour after, as its events are.
+	useQuery({
+		queryKey: cloudSideChatsKey(cloud?.orgId ?? "", session.id),
+		queryFn: () => cloudSideChatsHeld(queryClient, cloud?.orgId ?? "", session.id),
+		enabled: false,
+		staleTime: Infinity,
+		gcTime: CHAT_EVENTS_CACHE_MS,
+		notifyOnChangeProps: [],
+	});
 	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		held: (sessionId) => cloudSideChatsHeld(queryClient, cloud.orgId, sessionId),
 		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
 		toMessage: (request: SideChatSendRequest) => {
 			const extra = btwExtras.current.get(request.clientMessageId);
@@ -3636,7 +3649,7 @@ export function CloudSessionChatSurface({
 				...(attachmentIds.length ? { attachmentIds } : {}),
 			};
 		},
-	}) : undefined, [client, cloud?.orgId]);
+	}) : undefined, [client, cloud?.orgId, queryClient]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
@@ -3658,7 +3671,18 @@ export function CloudSessionChatSurface({
 		filePaths: filesQuery.data?.paths,
 		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
 		pasteAsFiles: true,
-	}), [filesQuery.data?.paths]);
+		harness: session.provider,
+		agentSwitch: {
+			projectId: session.workspaceId,
+			cloudOrgId: cloud?.orgId,
+			agents: [{ id: session.provider, label: agentLabel(session.provider) }],
+			onPendingChange: () => undefined,
+			disabled: true,
+			sideChat: true,
+			harnessView: "cloud" as const,
+		},
+		configOptions,
+	}), [cloud?.orgId, configOptions, filesQuery.data?.paths, session.provider, session.workspaceId]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
@@ -4125,9 +4149,14 @@ export function CloudSessionChatSurface({
 				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
 					// Sent as a message, which carries its files, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					const composerEpoch = leaseRef.current.epoch;
 					return send.mutateAsync({
 						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId, mentions,
-					}).then((sent) => ({ status: "accepted" as const, queuedTurnId: eventTurnID(sent.event) }));
+					}).then((sent) => {
+						const queuedTurnId = eventTurnID(sent.event);
+						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
+						return { status: "accepted" as const, queuedTurnId };
+					});
 				}
 				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });

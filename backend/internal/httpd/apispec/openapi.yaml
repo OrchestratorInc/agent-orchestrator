@@ -1602,6 +1602,69 @@ paths:
         use
       tags:
       - agents
+  /api/v1/agents/{agent}/models/efforts:
+    get:
+      operationId: getAgentModelEfforts
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      - description: Model ID from the agent's catalog whose advertised reasoning
+          levels to probe.
+        in: query
+        name: model
+        required: true
+        schema:
+          description: Model ID from the agent's catalog whose advertised reasoning
+            levels to probe.
+          type: string
+      - description: 'Ignored: effort probes are device-local and never depend on
+          a project or cloud credential scope.'
+        in: query
+        name: projectId
+        schema:
+          description: 'Ignored: effort probes are device-local and never depend on
+            a project or cloud credential scope.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentModelEffortsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Probe the reasoning levels one advertised model offers, without rediscovering
+        the model list
+      tags:
+      - agents
   /api/v1/agents/{agent}/models/refresh:
     post:
       operationId: refreshAgentModels
@@ -24829,6 +24892,17 @@ components:
       - authorizationUrl
       - needsAddress
       type: object
+    AgentModelEffortsResponse:
+      properties:
+        defaultEffort:
+          type: string
+        efforts:
+          items:
+            type: string
+          type: array
+      required:
+      - efforts
+      type: object
     AgentModelInfo:
       properties:
         contextWindow:
@@ -29762,6 +29836,15 @@ components:
       - summary
       - createdAt
       type: object
+    ConversationBotMentionRequest:
+      properties:
+        name:
+          type: string
+        projectId:
+          type: string
+      required:
+      - projectId
+      type: object
     ConversationBranchMaterializationResponse:
       properties:
         replayTruncated:
@@ -30969,6 +31052,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - fake
           type: string
         approvalMode:
@@ -31225,6 +31309,10 @@ components:
       properties:
         available:
           type: boolean
+        canCreate:
+          description: Set when opening with own can make a new simulator or emulator
+            of this platform.
+          type: boolean
         phones:
           description: 'Set when only connected phones can be used: adb is installed
             but the emulator tools are not.'
@@ -31286,6 +31374,10 @@ components:
         id:
           description: Simulator UDID, emulator serial (AVD name while stopped) or
             phone serial.
+          type: string
+        madeFor:
+          description: 'In the device list: the session Orchestrator made this simulator
+            or emulator for. Opening with own answers that session with it.'
           type: string
         name:
           type: string
@@ -32451,6 +32543,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - cloudflared
           - cua-driver
           type: string
@@ -33767,6 +33860,14 @@ components:
         deviceId:
           description: Simulator UDID, emulator serial, or device name.
           type: string
+        model:
+          description: Like own, for one of this model, such as iPhone 17 Pro or Pixel
+            9.
+          type: string
+        own:
+          description: Open a simulator or emulator made for this session, making
+            it if there is none.
+          type: boolean
         platform:
           enum:
           - ios
@@ -34962,14 +35063,17 @@ components:
           description: Human-friendly device label.
           type: string
         hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
+          description: This phone's label for the host; shown in OS push notifications.
           type: string
         installId:
           description: 'Stable per-install device id, keying the registry so a rotated
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        onlyHost:
+          description: This phone is paired with no other host, so its push notifications
+            leave the host's name out.
+          type: boolean
         platform:
           description: Device platform.
           enum:
@@ -36042,6 +36146,11 @@ components:
         attachments:
           items:
             $ref: '#/components/schemas/ConversationImageContentRequest'
+          type: array
+        botMentions:
+          items:
+            $ref: '#/components/schemas/ConversationBotMentionRequest'
+          maxItems: 5
           type: array
         clientMessageId:
           type: string
@@ -39014,6 +39123,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           type: string
         isolation:
           enum:

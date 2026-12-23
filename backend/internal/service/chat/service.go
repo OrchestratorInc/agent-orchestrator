@@ -153,6 +153,8 @@ type Service struct {
 	// launchStops are sessions stopped so a changed launch setting applies;
 	// their background start owns the queue until the provider runs again.
 	launchStops map[domain.SessionID]bool
+	// promptStops are sessions stopped to start again on a new prompt.
+	promptStops map[domain.SessionID]bool
 	otherWriter func(context.Context, domain.SessionRecord, time.Time) (bool, bool)
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
@@ -762,7 +764,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.Permissions = fixedPermissions
 	}
 	// A V2 orchestrator coordinates workers; the code and its edits are theirs.
-	// It writes only its artifacts and runs only ao and read-only shell commands.
+	// It may not change a repo or publish; other tools and commands run (localshell.Policy).
 	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -1965,6 +1967,7 @@ func (s *Service) Send(
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, msg.AgentNote)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -3436,6 +3439,19 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	previous := controller.Settings()
+	_, approvalFixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	if err != nil {
+		// A mode pick needs the answer; any other pick just keeps the saved mode.
+		if configID == "mode" {
+			return nil, err
+		}
+		approvalFixed = true
+	}
+	if approvalFixed && configID == "mode" {
+		if value.Select, err = fixedModePick(ctx, configurer, record.Harness, value.Select, previous.ApprovalMode); err != nil {
+			return nil, err
+		}
+	}
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
 	if aoAutoApprove {
@@ -3452,13 +3468,13 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	options = permissionConfigOptions(record.Harness, options)
-	settings, _ := settingsFromConfigOptions(record.Harness, previous, options)
-	if configID == "mode" {
+	settings, _ := settingsFromConfigOptions(record.Harness, previous, options, approvalFixed)
+	if configID == "mode" && !approvalFixed {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
 		}
 	}
-	if aoAutoApprove && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
+	if aoAutoApprove && !approvalFixed && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
 		settings.ApprovalMode = domain.PermissionModeAuto
 	}
 	if record.Harness == domain.HarnessClaudeCode {
@@ -3553,16 +3569,59 @@ func explicitModeApproval(options []ports.ChatConfigOption, selected string) (do
 	return "", false
 }
 
+// fixedModePick returns the provider mode to send for a mode pick on a session
+// whose approval mode is fixed. The provider runs ask-first there so AO can check
+// each edit and command, so turning Plan off, which picks the saved mode or the
+// default one, returns the provider to its default mode and never to bypass.
+// Any other approval mode is refused; a mode with none, such as Plan, is kept.
+func fixedModePick(
+	ctx context.Context,
+	configurer ports.ChatConfigOptionController,
+	harness domain.AgentHarness,
+	selected string,
+	current domain.PermissionMode,
+) (string, error) {
+	options, err := configurer.ListConfigOptions(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, option := range permissionConfigOptions(harness, options) {
+		if option.ID != "mode" {
+			continue
+		}
+		var picked domain.PermissionMode
+		askFirst := ""
+		for _, choice := range option.Choices {
+			if choice.Value == selected {
+				picked = choice.PermissionMode
+			}
+			if askFirst == "" && choice.PermissionMode == domain.PermissionModeDefault {
+				askFirst = choice.Value
+			}
+		}
+		if picked == "" {
+			return selected, nil
+		}
+		if askFirst == "" || (picked != current && picked != domain.PermissionModeDefault) {
+			return "", ErrOrchestratorPermissionsFixed
+		}
+		return askFirst, nil
+	}
+	return selected, nil
+}
+
+// A fixed approval mode is never taken from the agent's report.
 func settingsFromConfigOptions(
 	harness domain.AgentHarness,
 	settings domain.ConversationSettings,
 	options []ports.ChatConfigOption,
+	approvalFixed bool,
 ) (domain.ConversationSettings, bool) {
 	next := settings
 	hasEffort := false
 	for _, option := range options {
 		for _, choice := range option.Choices {
-			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
+			if !approvalFixed && choice.Value == option.Current.Select && choice.PermissionMode != "" {
 				// agy acp runs AO's auto and bypass tiers in accept-edits, and until
 				// the next turn applies one it still reports the mode before it, so a
 				// passive echo must not downgrade them. An explicit mode selection is

@@ -7650,7 +7650,11 @@ paths:
         connected worker predates it, a message with files is refused and
         runs as its own turn with them. Allowed for whoever may stop the
         queued turn (see deleteQueuedMessage) and, like a steer, only with the
-        composer lease. Answers chat.turn_steer_requested naming the queued
+        composer lease. Sending a message hands the lease to the next person in
+        line, so its sender may present the epoch the message was sent with
+        while that person has not sent yet; a control plane from before this
+        refuses it with COMPOSER_LOCKED or COMPOSER_LEASE_LOST, and the message
+        stays queued. Answers chat.turn_steer_requested naming the queued
         turn (payload.queuedTurnId). The message leaves the queue only once
         the agent takes the guidance: chat.turn_steered with its queuedTurnId,
         then chat.turn_interrupted of reason steered for the queued turn. When
@@ -7674,7 +7678,7 @@ paths:
                   type: integer
                   format: int64
                   minimum: 0
-                  description: The composer lease grant the caller holds; 0 or absent for none.
+                  description: The composer lease grant the caller holds, or the one they sent the queued message with; 0 or absent for none.
       responses:
         "202":
           description: The steer was asked of the agent; its outcome follows as an event.
