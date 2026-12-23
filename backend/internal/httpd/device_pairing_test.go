@@ -351,7 +351,7 @@ func TestDeviceRevocationEnrollmentPolicy(t *testing.T) {
 			if after.RetiredPasswordHash == oldHash {
 				t.Error("stored retired password reused the in-memory credential digest")
 			}
-			if !mobilebridge.RetiredPasswordMatches(after.RetiredPasswordHash, st.Password) {
+			if !mobilebridge.NewRetiredPassword(after.RetiredPasswordHash).Matches(st.Password) {
 				t.Error("stored digest did not recognize the retired password")
 			}
 			st.Password, st.RetiredPasswordHash = after.Password, after.RetiredPasswordHash

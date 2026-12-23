@@ -410,7 +410,7 @@ func TestRotatedPasswordStaysOutOfLockoutAfterDaemonRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mobilebridge.RetiredPasswordMatches(state.RetiredPasswordHash, "secret12") {
+	if !mobilebridge.NewRetiredPassword(state.RetiredPasswordHash).Matches("secret12") {
 		t.Fatal("the rotated credential was not persisted as a retired hash")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,7 @@ type authState struct {
 type authHashes struct {
 	current string
 	account string
-	retired []string
+	retired []*mobilebridge.RetiredPassword
 }
 
 // maxRetiredHashes bounds how many rotated passwords stay exempt from lockout.
@@ -47,7 +48,7 @@ func (a *authState) setHash(h string) {
 			next.account = previous.account
 			next.retired = append(next.retired, previous.retired...)
 			if previous.current != "" {
-				next.retired = append(next.retired, previous.current)
+				next.retired = append(next.retired, mobilebridge.NewRetiredPassword(previous.current))
 			}
 			if len(next.retired) > maxRetiredHashes {
 				next.retired = next.retired[len(next.retired)-maxRetiredHashes:]
@@ -132,8 +133,8 @@ func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
 
 func (a *authState) retiredPasswordMatches(token string) bool {
 	if hashes := a.hashes.Load(); hashes != nil {
-		for _, hash := range hashes.retired {
-			if mobilebridge.RetiredPasswordMatches(hash, token) {
+		for _, password := range slices.Backward(hashes.retired) {
+			if password.Matches(token) {
 				return true
 			}
 		}

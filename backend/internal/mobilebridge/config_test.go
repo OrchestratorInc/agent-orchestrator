@@ -69,8 +69,15 @@ func TestRetiredPasswordStorage(t *testing.T) {
 	if first == second {
 		t.Fatal("each rotation needs its own salt")
 	}
-	if RetiredPasswordMatches(first, "new-test") || RetiredPasswordMatches("malformed", pw) {
+	retired := NewRetiredPassword(first)
+	if retired.Matches("new-test") || NewRetiredPassword("malformed").Matches(pw) {
 		t.Fatal("unexpected stale match")
+	}
+	if !retired.Matches(pw) || retired.hash != HashPassword(pw) {
+		t.Fatal("verified stale password did not switch to a process-local digest")
+	}
+	if !retired.Matches(pw) || retired.Matches("new-test") {
+		t.Fatal("cached match changed stale password classification")
 	}
 }
 
