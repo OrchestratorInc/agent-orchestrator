@@ -1038,6 +1038,84 @@ describe("Sidebar", () => {
 		expect(screen.getByText("26%")).toBeInTheDocument();
 	});
 
+	it("places the Usage tooltip above in the expanded footer and right in the rail, and dismisses it when the popover opens", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+
+		const triggers = Array.from(document.querySelectorAll<HTMLElement>('[data-telemetry-id="sidebar.usage"]'));
+		const expanded = triggers.find((el) => el.tabIndex === 0)!;
+		const rail = triggers.find((el) => el.tabIndex === -1)!;
+		expect(expanded.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "top");
+		expect(rail.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "right");
+
+		await user.hover(expanded);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Usage");
+
+		await user.click(expanded);
+		expect(await screen.findByRole("dialog", { name: "Quick usage" })).toBeInTheDocument();
+		expect(screen.queryAllByRole("tooltip").filter((el) => el.textContent === "Usage")).toHaveLength(0);
+
+		await user.click(screen.getByRole("button", { name: "Open Usage" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
+		// The pointer moved to Open Usage (off the trigger) and the popover closed:
+		// the tooltip must stay dismissed rather than linger where the trigger was.
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(screen.queryAllByRole("tooltip").filter((el) => el.textContent === "Usage")).toHaveLength(0);
+	});
+
+	it("shares one grid track for every window bar in an account, whatever the label length", async () => {
+		const fallback = getMock.getMockImplementation();
+		getMock.mockImplementation((path: string) =>
+			path === "/api/v1/agents/accounts"
+				? Promise.resolve({
+					data: {
+						accounts: [{
+							id: "device-codex",
+							provider: "codex",
+							harness: "codex",
+							device: true,
+							kind: "subscription",
+							default: true,
+							signedIn: true,
+							loggedIn: true,
+							email: "user@example.com",
+							plan: "plus",
+							limits: {
+								fetchedAt: "2026-12-18T18:00:00Z",
+								windows: [
+									{ id: "session", label: "Session (5h)", usedPercent: 100, durationMinutes: 300, resetsAt: "2026-12-23T22:00:00Z" },
+									{ id: "weekly", label: "Weekly", usedPercent: 78, durationMinutes: 10080, resetsAt: "2026-12-24T22:00:00Z" },
+									{ id: "weekly-opus", label: "Weekly · Opus", usedPercent: 50, durationMinutes: 10080, resetsAt: "2026-12-24T22:00:00Z" },
+								],
+							},
+						}],
+					},
+					error: undefined,
+				})
+				: fallback?.(path),
+		);
+		const user = userEvent.setup();
+		renderSidebar();
+
+		const footer = document.querySelector('[data-sidebar="footer"]')!;
+		const usage = within(footer as HTMLElement).getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		await user.click(usage);
+		expect(await screen.findByRole("dialog", { name: "Quick usage" })).toBeInTheDocument();
+
+		const account = document.querySelector<HTMLElement>('[data-usage-account="device-codex"]')!;
+		const bars = within(account).getAllByRole("progressbar");
+		expect(bars).toHaveLength(3);
+		// One grid per account: the progress bars are direct items of the same
+		// grid, so their tracks share the first fit-content(7.5rem) label column
+		// and all 100% bars end up equal length.
+		const grid = bars[0].parentElement!;
+		expect(bars.every((bar) => bar.parentElement === grid)).toBe(true);
+		expect(grid).toHaveClass("grid");
+		expect(grid).toHaveClass("grid-cols-[fit-content(7.5rem)_minmax(0,1fr)_2.25rem_3.75rem]");
+		expect(within(account).getByText("Session (5h)")).toHaveClass("min-w-0", "truncate");
+		expect(within(account).getByText("Weekly · Opus")).toHaveClass("min-w-0", "truncate");
+	});
+
 	it("marks the footer Usage button as the current page on /usage", () => {
 		mockLocation.pathname = "/usage";
 		renderSidebar();

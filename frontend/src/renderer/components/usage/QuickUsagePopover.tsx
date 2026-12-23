@@ -1,6 +1,6 @@
 import { Gauge, RefreshCw } from "@/components/app-icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	agentAccountLabel,
@@ -26,9 +26,21 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { LimitWindowBar } from "./UsageLimits";
 
 /** The sidebar's quick usage view: every subscription's windows at a glance, opening from the Usage button. */
-export function QuickUsagePopover({ trigger, onOpenUsage }: { trigger: ReactElement; onOpenUsage: () => void }) {
+export function QuickUsagePopover({
+	trigger,
+	onOpenUsage,
+	tooltipSide = "top",
+}: {
+	trigger: ReactElement;
+	onOpenUsage: () => void;
+	/** Matches the trigger's layout: above in the V1 footer, below in the V2 footer, right in icon rails. */
+	tooltipSide?: "top" | "right" | "bottom" | "left";
+}) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const [tooltipOpen, setTooltipOpen] = useState(false);
+	const suppressFocusRef = useRef(false);
+	const suppressTimerRef = useRef<number | null>(null);
 	const queryClient = useQueryClient();
 	const warm = useCallback(() => {
 		void queryClient.prefetchQuery({
@@ -37,16 +49,53 @@ export function QuickUsagePopover({ trigger, onOpenUsage }: { trigger: ReactElem
 			staleTime: 30_000,
 		});
 	}, [queryClient]);
+	useEffect(() => () => {
+		if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
+	}, []);
+	// Radix restores focus to the trigger when the popover closes, and the tooltip
+	// trigger opens on focus. Ignore that one focus event so the tooltip stays gone
+	// after Open Usage or Escape; a later hover or Tab focus still opens it.
+	const suppressRestoredFocus = useCallback(() => {
+		suppressFocusRef.current = true;
+		if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
+		suppressTimerRef.current = window.setTimeout(() => {
+			suppressFocusRef.current = false;
+			suppressTimerRef.current = null;
+		}, 100);
+	}, []);
+	const changeOpen = useCallback((next: boolean) => {
+		setOpen(next);
+		// The tooltip's hover state outlives the trigger's content when the popover
+		// takes over on click, so dismiss it explicitly and keep it dismissed until
+		// a fresh hover or focus after the popover closes.
+		if (next) setTooltipOpen(false);
+		if (!next) suppressRestoredFocus();
+	}, [suppressRestoredFocus]);
 
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover open={open} onOpenChange={changeOpen}>
 			<PopoverAnchor asChild>
-				<span className="inline-flex shrink-0" onFocus={warm} onPointerDown={warm} onPointerEnter={warm}>
-					<Tooltip>
+				<span
+					className="inline-flex shrink-0"
+					data-usage-tooltip-side={tooltipSide}
+					onFocusCapture={(event) => {
+						warm();
+						if (suppressFocusRef.current) event.stopPropagation();
+					}}
+					onPointerDown={() => {
+						warm();
+						setTooltipOpen(false);
+					}}
+					onPointerEnter={warm}
+				>
+					<Tooltip
+						open={tooltipOpen && !open}
+						onOpenChange={(next) => setTooltipOpen(next && !open)}
+					>
 						<TooltipTrigger asChild>
 							<PopoverTrigger asChild>{trigger}</PopoverTrigger>
 						</TooltipTrigger>
-						{open ? null : <TooltipContent side="right">{t("usage.title")}</TooltipContent>}
+						{open ? null : <TooltipContent side={tooltipSide}>{t("usage.title")}</TooltipContent>}
 					</Tooltip>
 				</span>
 			</PopoverAnchor>
@@ -61,6 +110,7 @@ export function QuickUsagePopover({ trigger, onOpenUsage }: { trigger: ReactElem
 				<QuickUsagePanel
 					onOpenUsage={() => {
 						setOpen(false);
+						suppressRestoredFocus();
 						onOpenUsage();
 					}}
 				/>
@@ -186,7 +236,10 @@ function QuickAccountRow({ account, peers, harness, now }: {
 				{plan ? <Badge className="px-1.5 text-caption" variant="neutral">{plan}</Badge> : null}
 			</div>
 			{windows.length > 0 ? (
-				<div className="flex flex-col gap-1.5 ps-6">
+				// One grid for every window in this account so the label column and the
+				// bar track are shared: a 100% bar is the same length in every row,
+				// whatever the label length or language.
+				<div className="grid grid-cols-[fit-content(7.5rem)_minmax(0,1fr)_2.25rem_3.75rem] items-center gap-x-2.5 gap-y-1.5 ps-6">
 					{windows.map((window) => <QuickWindowRow harness={harness} key={window.id} now={now} window={window} />)}
 				</div>
 			) : null}
@@ -204,13 +257,13 @@ function QuickWindowRow({ window, harness, now }: { window: AgentAccountLimitWin
 	const percent = `${used}%`;
 	const countdown = formatCountdown(window.resetsAt, now);
 	return (
-		<div className="grid grid-cols-[auto_minmax(0,1fr)_2.25rem_3.75rem] items-center gap-x-2.5">
-			<span className="whitespace-nowrap text-caption text-muted-foreground">{window.label}</span>
+		<>
+			<span className="min-w-0 truncate text-caption text-muted-foreground" title={window.label}>{window.label}</span>
 			<LimitWindowBar harness={harness} label={window.label} percent={percent} used={used} usedAtReset={null} />
 			<span className={cn("text-end text-caption font-medium tabular-nums", used >= 100 ? "text-error" : used >= 75 ? "text-warning" : "text-foreground")}>
 				{percent}
 			</span>
 			<span className="whitespace-nowrap text-end text-caption tabular-nums text-muted-foreground">{countdown ?? ""}</span>
-		</div>
+		</>
 	);
 }
