@@ -22,6 +22,17 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(policy.WorkDir, "a.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sealed := filepath.Join(root, "notes", "sealed", "in")
+	if err := os.MkdirAll(sealed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sealed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sealed, 0o755) })
 	return policy, strings.NewReplacer("/ROOT", root, "/DEEP", filepath.Join(root, "deep"), "/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
 }
 
@@ -64,9 +75,11 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"curl -sD - https://x.y -o /dev/null", "curl -H 'D: x' -sD /tmp/h https://x.y", "tar --list --file /REPO/a.tar", "tar -c -f /tmp/a.tar /REPO/src",
 		"tar -xOf /REPO/a.tar", "git init --template /REPO/t /tmp/scratch", "npm --silent run build", "npm install publish", "docker --context x ps",
 		"gh api repos/o/r/pulls/1/comments/2/replies -f body=x", "gh api repos/o/r/labels -f name=x", "gh api graphql -F n=1 -f query='{ viewer { login } }'",
-		"tar -tf /tmp/a.tar --exclude '-x'", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "mkdir -p /NOTES/x/1/2/3/4/5; rm -rf /NOTES/x",
+		"tar -tf /tmp/a.tar --exclude '-x'", "mkdir -p /NOTES/x/1/2/3/4/5; rm -rf /NOTES/x",
 		"f() { echo x > a; }; (cd /tmp; f)", "cd /tmp; trap 'rm -f a' EXIT; echo x > a", "T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT; cp /REPO/a \"$T\"",
-		"trap \"kill $!\" EXIT", "trap - EXIT", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
+		"trap \"kill $!\" EXIT", "trap - EXIT", "f() { git push; }; f() { git status; }; f", "cd /tmp; f() { echo x > a; if x; then return; fi; f; }; f; echo x > b",
+		"cd /tmp; for d in a b; do if x; then break; fi; echo x > a; done; echo x > b", "cd /REPO; while x; do cd ..; done; ls",
+		"find /ROOT -maxdepth 1 -type f -exec rm {} +", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "find /DEEP/1 -maxdepth 1 -name '*.tmp' -delete", "cd /REPO/src; f() { ls; cd a && f; }; f", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
 	} {
 		if reason := policy.Command(expand(command), ""); reason != "" {
 			t.Errorf("Command(%q) is blocked: %s", command, reason)
@@ -109,6 +122,12 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"f() { echo x > main.go; }; if false; then f() { echo harmless; }; fi; f": "files in a repo", "if false; then git() { :; }; fi; git push": "can't push",
 		"git() { :; }; unset -f git; git push": "can't push", "case x in y) git() { :; };; esac; git push": "can't push",
 		"f1() { f2; }; f2() { f3; }; f3() { f4; }; f4() { f5; }; f5() { f6; }; f6() { f7; }; f7() { f8; }; f8() { f9; }; f9() { f10; }; f10() { git push; }; f1": "can't push", "cd /tmp; f() { echo x > a; cd /REPO; f; }; f": "files in a repo",
+		"find /DEEP -maxdepth 1 -exec rm -rf {} +": "holds a repo", "find /REPO/.. -maxdepth 1 -exec chmod 0 {} +": "holds a repo",
+		"mv /NOTES/sealed /tmp/x": "can't list", "cd /DEEP; f() { echo x > main.go; cd [0-9] && f; }; f": "can't tell",
+		"cd /DEEP; f() { echo x > main.go; cd sub && f; }; f": "can't tell", "cd /DEEP; while x; do echo x > main.go; cd sub; done": "can't tell",
+		"f() { git push; }; trap f INT; f() { git status; }; f": "can't push", "if x; then f() { git push; }; else f() { ls; }; fi": "can't push",
+		"cd /tmp; for i in 1; do cd /REPO; break; cd /tmp; done; echo x > a": "files in a repo", "cd /tmp; f() { cd /REPO; return; }; f; echo x > a": "files in a repo",
+		"f() { if x; then return; fi; ls; f; }; f; git push": "can't push",
 		// Git commands that change a repo.
 		"git commit -am wip": "git commit changes", "git push origin HEAD": "can't push", "cd /REPO && git add . && git status": "git add changes",
 		"git -C /REPO checkout main": "git checkout changes", "/usr/bin/git reset --hard": "git reset changes", "timeout 60 git push": "can't push",
@@ -140,6 +159,10 @@ func TestOrchestratorCommandStartsFromItsFolder(t *testing.T) {
 	policy, expand := blockFixture(t)
 	if reason := policy.Command("echo x > a", expand("/NOTES")); reason != "" {
 		t.Errorf("a write in a plain folder is blocked: %s", reason)
+	}
+	policy.WorkDir = t.TempDir()
+	if reason := policy.Command("find "+filepath.Dir(policy.WorkDir)+" -maxdepth 1 -delete", ""); reason == "" {
+		t.Error("deleting an empty workspace runs")
 	}
 	if reason := policy.Command("echo x > a", expand("/REPO/src")); reason == "" {
 		t.Error("a write in a repo runs")

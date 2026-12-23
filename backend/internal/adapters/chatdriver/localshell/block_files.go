@@ -48,7 +48,7 @@ func init() {
 			ops := operands(args)
 			ops = ops[min(skip, len(ops)):]
 			if strings.ContainsFunc(flags, func(flag rune) bool { return short(args, string(flag)) }) || long(args, "--recursive") {
-				s.tree(ops, everything)
+				s.tree(ops, everything, true)
 				return
 			}
 			s.writeAll(ops)
@@ -76,7 +76,7 @@ func init() {
 		}
 	}
 	fileWriters = map[string]func(*scan, []value){
-		"rm": recursive(0, "rR"), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": func(s *scan, args []value) { s.tree(operands(args), everything) },
+		"rm": recursive(0, "rR"), "rmdir": every(), "unlink": every(), "shred": every("-n", "-s"), "trash": func(s *scan, args []value) { s.tree(operands(args), everything, true) },
 		"mkdir": mkdirWrites, "touch": every("-t", "-d", "-r"), "tee": every(), "sponge": every(),
 		"truncate": every("-s", "--size", "-r"), "mv": mvWrites,
 		"chmod": recursive(1, "R"), "chown": recursive(1, "R"), "chgrp": recursive(1, "R"),
@@ -117,7 +117,7 @@ func mvWrites(s *scan, args []value) {
 	if !ok && len(sources) > 0 {
 		target, sources = sources[len(sources)-1], sources[:len(sources)-1]
 	}
-	s.tree(sources, everything)
+	s.tree(sources, everything, true)
 	s.write(target)
 }
 
@@ -173,10 +173,16 @@ func findWrites(s *scan, args []value) {
 			depth = n
 		}
 	}
+	kind, _ := flagValue(args, "-type")
+	filesOnly := kind.text == "f" && !long(args, "-o", "-or", "-not", "!", ",")
+	reach := depth
+	if !filesOnly {
+		reach++ // a folder found at the last level may be a repo
+	}
 	for i, a := range args {
 		switch a.text {
 		case "-delete":
-			s.tree(roots, depth)
+			s.tree(roots, depth, false)
 		case "-fprint", "-fprint0", "-fprintf", "-fls":
 			if i+1 < len(args) {
 				s.write(args[i+1])
@@ -196,7 +202,7 @@ func findWrites(s *scan, args []value) {
 				}
 				for _, path := range s.paths(found) {
 					s.child(func(c *scan) {
-						c.found, c.foundDepth = filepath.Clean(path), depth
+						c.found, c.foundDepth, c.foundFiles = filepath.Clean(path), reach, filesOnly
 						c.call(command)
 					})
 				}

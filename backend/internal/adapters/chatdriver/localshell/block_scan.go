@@ -76,30 +76,55 @@ func either(a, b []*syntax.Stmt) []*syntax.Stmt {
 	return out
 }
 
+// same reports states that allow the same things.
+func same(a, b state) bool {
+	covers := func(a, b []string) bool {
+		return !slices.ContainsFunc(b, func(dir string) bool { return !slices.Contains(a, dir) })
+	}
+	return a.dead == b.dead && covers(a.dirs, b.dirs) && covers(b.dirs, a.dirs) && maps.Equal(a.vars, b.vars) && maps.Equal(a.made, b.made) &&
+		maps.EqualFunc(a.funcs, b.funcs, slices.Equal[[]*syntax.Stmt])
+}
+
+// maxRounds is how often a loop or a recursive function is read before the folder
+// it is in counts as unknown.
+const maxRounds = 20
+
 // scan walks one command in order. at is the state after the part read so far,
 // when that part succeeded; the walkers return the state for when it failed, and
 // whether it is sure to succeed.
 type scan struct {
 	policy Policy
 	at     state
-	own    []*syntax.Stmt        // functions declared by this shell
-	called map[*syntax.Stmt]bool // shared with subshells
-	active []*syntax.Stmt        // functions being read
-	steps  *int                  // shared with subshells
+	own    []*syntax.Stmt          // functions declared by this shell
+	called map[*syntax.Stmt]bool   // shared with subshells
+	frames map[*syntax.Stmt]*frame // functions being read, shared with subshells
+	frame  *frame                  // the innermost of them
+	loops  []*state                // what break and continue leave, for each loop being read
+	steps  *int                    // shared with subshells
 	reason string
 	depth  int
 
 	traps   []string // commands this shell runs on a signal or at its end
-	visited []string // folders it was in since the first trap
+	visited state    // its folders and functions since the first trap
 	exits   state    // where it may exit early
 
 	found      string // what {} stands for in find -exec
 	foundDepth int
+	foundFiles bool
+}
+
+// frame is a function being read.
+type frame struct {
+	entry    state // where it was called
+	exit     state // where it left off, as far as known
+	returned state // where a return left it
+	recurses bool
 }
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, called: map[*syntax.Stmt]bool{}, steps: new(int), exits: state{dead: true},
+		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int),
+		visited: state{dead: true}, exits: state{dead: true},
 		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -111,7 +136,7 @@ func newScan(policy Policy, dir string) *scan {
 // child runs read as a subshell: its cd, variables and functions end with it.
 func (s *scan) child(read func(*scan)) {
 	c := *s
-	c.at, c.own, c.traps, c.visited, c.exits = s.at.clone(), nil, nil, nil, state{dead: true}
+	c.at, c.own, c.traps, c.visited, c.exits = s.at.clone(), nil, nil, state{dead: true}, state{dead: true}
 	read(&c)
 	c.finish()
 	s.reason = c.reason
@@ -128,16 +153,19 @@ func (s *scan) finish() {
 	s.at.dead = false
 	if traps := s.traps; len(traps) > 0 {
 		end := s.at
-		s.traps, s.at.dirs = nil, s.visited
+		s.traps, s.at.dirs, s.at.funcs = nil, s.visited.dirs, s.visited.funcs
 		for _, command := range traps {
 			s.child(func(c *scan) { c.source(command) })
 		}
 		s.at = end
 	}
 	for _, body := range s.own {
-		if !s.called[body] {
-			s.called[body] = true
-			s.child(func(c *scan) { c.stmt(body) })
+		current := false
+		for _, bodies := range s.at.funcs {
+			current = current || slices.Contains(bodies, body)
+		}
+		if current && !s.called[body] {
+			s.child(func(c *scan) { c.function(body) })
 		}
 	}
 }
@@ -184,11 +212,19 @@ func (s *scan) visit() {
 	if len(s.traps) == 0 {
 		return
 	}
-	for _, dir := range s.at.dirs {
-		if !slices.Contains(s.visited, dir) {
-			s.visited = append(s.visited, dir)
+	s.visited = join(s.visited, s.at)
+}
+
+func (s *scan) leaveLoop(outer bool) {
+	if len(s.loops) == 0 {
+		return
+	}
+	for i, left := range s.loops {
+		if outer || i == len(s.loops)-1 {
+			*left = join(*left, s.at)
 		}
 	}
+	s.at.dead = true
 }
 
 // leave ends the shell here.
@@ -209,6 +245,7 @@ func (s *scan) unset(args []value) {
 			s.at.funcs[a.text] = either(s.at.funcs[a.text], nil)
 		}
 	}
+	s.visit()
 }
 
 // settle goes on after a part whose result does not matter.
@@ -309,6 +346,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	case *syntax.FuncDecl:
 		s.at.funcs[n.Name.Value] = []*syntax.Stmt{n.Body}
 		s.own = append(s.own, n.Body)
+		s.visit()
 	case *syntax.IfClause:
 		s.ifClause(n)
 	case *syntax.WhileClause:
@@ -356,24 +394,51 @@ func (s *scan) functions(bodies []*syntax.Stmt, args []value) (failed state, sur
 	return failed, sure
 }
 
+// function reads a call of body. A recursive one is read again until neither the
+// states it is called in nor the ones it leaves change.
 func (s *scan) function(body *syntax.Stmt) (failed state, sure bool) {
 	s.called[body] = true
-	again := 0
-	for _, active := range s.active {
-		if active == body {
-			again++
-		}
-	}
-	if again > 1 { // recursion: read once from where the function leaves off
+	if f := s.frames[body]; f != nil {
+		f.recurses = true
+		f.entry = join(f.entry, s.at)
+		s.at = f.exit.clone()
 		return s.at.clone(), false
 	}
-	if len(s.active) > 50 {
+	if len(s.frames) > 50 {
 		s.block("the command nests too many functions to read")
 		return s.at.clone(), false
 	}
-	s.active = append(slices.Clone(s.active), body)
-	defer func() { s.active = s.active[:len(s.active)-1] }()
-	return s.stmt(body)
+	f := &frame{entry: s.at.clone(), exit: state{dead: true}}
+	outer, loops := s.frame, s.loops
+	s.frames[body], s.frame, s.loops = f, f, nil
+	defer func() {
+		delete(s.frames, body)
+		s.frame, s.loops = outer, loops
+	}()
+	for round := 0; ; round++ {
+		if round == maxRounds {
+			f.entry.dirs = []string{""}
+		}
+		entry, exit := f.entry.clone(), f.exit.clone()
+		f.returned = state{dead: true}
+		s.at = entry.clone()
+		failed, sure = s.stmt(body)
+		if !f.returned.dead {
+			s.at, failed, sure = join(s.at, f.returned), join(failed, f.returned), false
+		}
+		f.exit = join(f.exit, join(s.at, failed))
+		if s.reason != "" || !f.recurses || (same(entry, f.entry) && same(exit, f.exit)) {
+			break
+		}
+		if round > 2*maxRounds {
+			s.block("can't tell what a recursive function in the command does; write it more simply")
+			break
+		}
+	}
+	if f.recurses && s.at.dead { // it never ends, so the shell stops it
+		s.at = f.entry.clone()
+	}
+	return failed, sure
 }
 
 func (s *scan) binary(n *syntax.BinaryCmd) (failed state, sure bool) {
@@ -424,13 +489,25 @@ func (s *scan) ifClause(n *syntax.IfClause) {
 	}
 }
 
-// loop reads body twice, so what one round leaves behind reaches the next. The
-// body may also not run at all.
+// loop reads body until another round changes nothing. It may also not run at all.
 func (s *scan) loop(body func()) {
-	for range 2 {
+	for round := 0; s.reason == ""; round++ {
+		if round == maxRounds {
+			s.at.dirs = []string{""}
+		}
+		if round > 2*maxRounds {
+			s.block("can't tell what a loop in the command does; write it more simply")
+			return
+		}
 		before := s.at.clone()
+		left := state{dead: true}
+		s.loops = append(slices.Clone(s.loops), &left)
 		body()
-		s.at = join(before, s.at)
+		s.loops = s.loops[:len(s.loops)-1]
+		s.at = join(before, join(s.at, left))
+		if same(before, s.at) {
+			return
+		}
 	}
 }
 
