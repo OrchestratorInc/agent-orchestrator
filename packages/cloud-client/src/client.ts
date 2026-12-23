@@ -45,6 +45,7 @@ import type {
   GitHubRepositoryPage,
   GitHubUserAuthorizationStart,
   GitHubUserConnection,
+  GitHubUserDisconnectImpact,
   IdempotentRequestOptions,
   PaginationOptions,
   Project,
@@ -582,6 +583,12 @@ export class CloudClient {
       method: "POST",
       signal: options.signal,
     });
+  }
+
+  getGitHubUserDisconnectImpact(
+    options: RequestOptions = {},
+  ): Promise<GitHubUserDisconnectImpact> {
+    return this.request("/api/cloud/v1/github/user/disconnect-impact", options);
   }
 
   disconnectGitHubUser(options: RequestOptions = {}): Promise<void> {

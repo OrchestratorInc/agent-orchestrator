@@ -913,6 +913,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/github/user/disconnect-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What disconnectGitHubUser would stop, changing nothing: the projects whose repositories Cloud reaches only through the caller's own GitHub access. A project connected by an administrator of the GitHub App installation keeps working and is not listed. 404 from control planes that predate it, which says nothing about what would stop. */
+        get: operations["getGitHubUserDisconnectImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/github/user/authorize": {
         parameters: {
             query?: never;
@@ -8053,6 +8070,21 @@ export interface components {
             installations: components["schemas"]["GitHubUserInstallation"][];
             /** Format: date-time */
             lastSyncedAt?: string;
+            /** @description True while connected is false because the authorization ended without the caller disconnecting: revoked on GitHub, expired or refused. login then names the account it was for. Absent from control planes that do not tell this from never connected. */
+            authorizationEnded?: boolean;
+        };
+        GitHubUserDisconnectImpact: {
+            /** @description Projects whose sessions and automations can no longer fetch or push once the caller disconnects, until they connect a GitHub account with the same access again; the most shared first. */
+            projects: components["schemas"]["GitHubUserDisconnectImpactProject"][];
+        };
+        GitHubUserDisconnectImpactProject: {
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            projectId: string;
+            displayName: string;
+            /** @description How many other people can open the project or one of its sessions because it is shared with them; 0 when it is not shared. */
+            people: number;
         };
         GitHubUserAuthorizationStart: {
             /** Format: uri */
@@ -14343,6 +14375,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getGitHubUserDisconnectImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects that would stop. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubUserDisconnectImpact"];
+                };
             };
             default: components["responses"]["Error"];
         };

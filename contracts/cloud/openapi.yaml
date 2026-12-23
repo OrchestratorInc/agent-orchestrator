@@ -2327,6 +2327,25 @@ paths:
           description: The account-wide GitHub authorization was revoked.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/github/user/disconnect-impact:
+    get:
+      operationId: getGitHubUserDisconnectImpact
+      tags: [GitHub]
+      description: >-
+        What disconnectGitHubUser would stop, changing nothing: the projects
+        whose repositories Cloud reaches only through the caller's own GitHub
+        access. A project connected by an administrator of the GitHub App
+        installation keeps working and is not listed. 404 from control planes
+        that predate it, which says nothing about what would stop.
+      responses:
+        "200":
+          description: The projects that would stop.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GitHubUserDisconnectImpact"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/github/user/authorize:
     post:
       operationId: startGitHubUserAuthorization
@@ -16900,6 +16919,45 @@ components:
         lastSyncedAt:
           type: string
           format: date-time
+        authorizationEnded:
+          type: boolean
+          description: >-
+            True while connected is false because the authorization ended
+            without the caller disconnecting: revoked on GitHub, expired or
+            refused. login then names the account it was for. Absent from
+            control planes that do not tell this from never connected.
+    GitHubUserDisconnectImpact:
+      type: object
+      additionalProperties: false
+      required: [projects]
+      properties:
+        projects:
+          type: array
+          description: >-
+            Projects whose sessions and automations can no longer fetch or
+            push once the caller disconnects, until they connect a GitHub
+            account with the same access again; the most shared first.
+          items:
+            $ref: "#/components/schemas/GitHubUserDisconnectImpactProject"
+    GitHubUserDisconnectImpactProject:
+      type: object
+      additionalProperties: false
+      required: [orgId, projectId, displayName, people]
+      properties:
+        orgId:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        people:
+          type: integer
+          minimum: 0
+          description: >-
+            How many other people can open the project or one of its sessions
+            because it is shared with them; 0 when it is not shared.
     GitHubUserAuthorizationStart:
       type: object
       additionalProperties: false

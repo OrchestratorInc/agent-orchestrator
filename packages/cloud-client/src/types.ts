@@ -121,6 +121,7 @@ export type GitHubInstallation = Schemas["GitHubInstallation"];
 export type GitHubInstallationStart = Schemas["GitHubInstallationStart"];
 export type GitHubUserInstallation = Schemas["GitHubUserInstallation"];
 export type GitHubUserConnection = Schemas["GitHubUserConnection"];
+export type GitHubUserDisconnectImpact = Schemas["GitHubUserDisconnectImpact"];
 export type GitHubUserAuthorizationStart =
   Schemas["GitHubUserAuthorizationStart"];
 export type GitHubRepositoryAccessState =
