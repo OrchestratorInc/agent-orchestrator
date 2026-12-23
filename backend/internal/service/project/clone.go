@@ -202,8 +202,9 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 	if err != nil {
 		return Project{}, err
 	}
-	for _, clone := range prepared {
-		removeClonePreparationMarker(clone.Path)
+	// An unfinished clone of a reused folder must not remove it any more.
+	for _, destination := range destinations {
+		removeClonePreparationMarker(destination.Path)
 	}
 	return project, nil
 }

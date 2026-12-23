@@ -347,9 +347,19 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 	}
 
 	gitRepoWithCommit(t, filepath.Join(sources, "web"))
+	unfinished, err := m.PrepareClone(ctx, project.CloneInput{RemoteURL: remote("api"), DestinationParent: filepath.Join(parent, "shop")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	proj, err := m.Clone(ctx, in)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := m.CleanupPreparedClone(ctx, project.ClonePreparationCleanupInput{Path: unfinished.Path, PreparationID: unfinished.PreparationID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(unfinished.Path, ".git")); err != nil {
+		t.Fatalf("cancelling another clone removed the workspace's repository: %v", err)
 	}
 	if proj.Path != filepath.Join(parent, "shop") || len(proj.WorkspaceRepos) != 2 || proj.WorkspaceRepos[0].Repo != remote("api") || proj.WorkspaceRepos[1].Repo != remote("web") {
 		t.Fatalf("project = %+v", proj)
