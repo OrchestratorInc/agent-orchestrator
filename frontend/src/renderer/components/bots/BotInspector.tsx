@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -57,6 +57,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
+	const prSessions = useBotOps().prSessions ?? botSessions;
 	const routines = useBotOps().routines;
 	const botRoutines = routines?.data;
 	const navigate = useNavigate();
@@ -93,6 +94,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		return () => observer.disconnect();
 	}, [enabled, splitRef]);
 
+	// The rail's Browser opens the chat's links; the rail holds it, so the chat reaches it through here.
+	const browserLink = useRef<((uri: string) => Promise<void>) | undefined>(undefined);
+	const openLinkInBrowser = useCallback(async (uri: string) => { await browserLink.current?.(uri); }, []);
+	const setBrowserLink = useCallback((open: ((uri: string) => Promise<void>) | undefined) => { browserLink.current = open; }, []);
 	// Stable, so the chat's Subagents hookup is not rebuilt on every render.
 	const panelOpenChange = useRef(onPanelOpenChange);
 	panelOpenChange.current = onPanelOpenChange;
@@ -116,10 +121,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 
 	// An artifact opened from Summary or the card opens in the Artifacts tab.
 	const [artifactRequests, setArtifactRequests] = useState<Record<string, ArtifactOpenRequest>>({});
-	const openArtifact = (target: { feedback?: boolean; path: string }) => {
+	const openArtifact = useCallback((target: { feedback?: boolean; path: string }) => {
 		setArtifactRequests((current) => ({ ...current, [uiKey]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() } }));
 		openView("artifacts");
-	};
+	}, [openView, uiKey]);
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
 	const cardHasRows = botSessions.length > 0 || Boolean(botRoutines?.length)
@@ -128,9 +133,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
 	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
 
-	if (!home) return { enabled: false as const };
 	// The bot's face and name head the overview card and name the Summary tab.
-	const identity = { icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name };
+	const identity = useMemo(() => ({ icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name }), [bot.color, bot.name]);
+	if (!home) return { enabled: false as const };
+	const showConnectors = connectorsOn && !home.cloud;
 	return {
 		enabled: true as const,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
@@ -146,14 +152,14 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles, onOpenLinkInBrowser: openLinkInBrowser },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
 				inspectorOpen={panelOpen}
 				isOpen={quickDetailsShown}
 				onDismiss={closeQuickDetails}
-				onVisibleChange={setQuickDetailsCardVisible}
+				onVisibleChange={showConnectors ? setQuickDetailsCardVisible : undefined}
 				reserveSpace={canDock}
 				sessionKey={uiKey}
 				// Under the top bar, whose band the rail shares, as on a session's page.
@@ -162,7 +168,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			>
 				<SessionQuickDetailsPanel
 					// A Cloud chat has no connectors row, so the card holds no room for one.
-					connectorsRef={connectorsOn && !home.cloud ? setConnectorsContainer : undefined}
+					connectorsRef={showConnectors ? setConnectorsContainer : undefined}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}
@@ -188,12 +194,14 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				})}
 				onOpenArtifact={openArtifact}
 				onOpenView={openView}
+				onBrowserLink={setBrowserLink}
+				prSessions={prSessions}
 				panelOpen={panelOpen}
 				settledClosed={settledClosed}
 				sideChatView={showSideChatTab ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSideChatContainer} /> : undefined}
 				subagentsView={subagentsAvailable ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSubagentContainer} /> : undefined}
 				// Inset like Summary's own sections.
-				summaryTab={{ ...identity, lead: <BotPanel bot={bot} className="px-3" /> }}
+				summaryTab={{ ...identity, lead: <BotPanel bot={bot} className="px-3" open={panelOpen} /> }}
 			/>
 		),
 	};
@@ -204,7 +212,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
  * view, the one its session page shows, so what the bot opens with
  * `ao preview` is there; a new preview opens the tab, as on the session page.
  */
-function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView }: {
+function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView, onBrowserLink, prSessions }: {
 	home: WorkspaceSession;
 	hostId?: string;
 	panelOpen: boolean;
@@ -216,6 +224,8 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	onArtifactRequestConsumed: (key: number) => void;
 	onOpenArtifact: (target: { feedback?: boolean; path: string }) => void;
 	onOpenView: (view: InspectorView) => void;
+	onBrowserLink: (open: ((uri: string) => Promise<void>) | undefined) => void;
+	prSessions: readonly WorkspaceSession[];
 }) {
 	const uiKey = sessionUiKey(home.id, hostId ?? home.hostId);
 	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
@@ -235,6 +245,11 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		previewUrl,
 		previewRevision: home.previewRevision,
 	});
+	const openBrowserLink = browserView.openLink;
+	useEffect(() => {
+		onBrowserLink(openBrowserLink);
+		return () => onBrowserLink(undefined);
+	}, [onBrowserLink, openBrowserLink]);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: home.id,
 		hostId,
@@ -267,6 +282,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			sideChatView={sideChatView}
 			subagentsView={subagentsView}
 			summaryTab={summaryTab}
+			prSessions={prSessions}
 		/>
 	);
 }

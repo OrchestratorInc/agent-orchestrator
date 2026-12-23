@@ -107,6 +107,7 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 		Platform:   req.Platform,
 		DeviceName: req.DeviceName,
 		HostName:   req.HostName,
+		OnlyHost:   req.OnlyHost,
 		CreatedAt:  now,
 		LastSeenAt: now,
 	}

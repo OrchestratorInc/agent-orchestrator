@@ -51,7 +51,17 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 			"claude-host.mjs",
+			"sandbox-launcher.mjs",
+			"sandbox-policy.mjs",
 		]);
+	});
+});
+
+describe("Claude Agent SDK pin", () => {
+	it("matches the version the ACP adapter pins, so the runtime ships one copy", () => {
+		const { packages } = JSON.parse(readFileSync(join(import.meta.dirname, "../acp-runtime/package-lock.json"), "utf8"));
+		const sdk = "@anthropic-ai/claude-agent-sdk";
+		expect(packages[""].dependencies[sdk]).toBe(packages["node_modules/@agentclientprotocol/claude-agent-acp"].dependencies[sdk]);
 	});
 });
 

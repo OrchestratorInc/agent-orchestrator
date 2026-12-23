@@ -13,7 +13,7 @@ import { configForEndpoint } from "./connect";
 import { probeEndpoint } from "./connectRuntime";
 import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
-import { findHost, type HostMetadata } from "./hosts";
+import { findHost, loadHosts, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
 import { loadNotificationPreferences, notificationPreferences, pushNotificationsFor } from "./notificationPreferences";
 import { withDeadline } from "./request";
@@ -358,6 +358,7 @@ async function registerForPushNow(
 			platform: Platform.OS,
 			deviceName: Device.deviceName ?? undefined,
 			hostName,
+			onlyHost: (await loadHosts()).length === 1,
 			notifications: pushNotificationsFor(notificationPreferences(), cfg.hostId),
 		});
 	} catch (e) {

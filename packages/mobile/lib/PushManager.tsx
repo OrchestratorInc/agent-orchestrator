@@ -69,16 +69,18 @@ export function PushManager(): null {
 	const cloudRef = useRef(cloud);
 	cloudRef.current = cloud;
 	// Polls can refresh host snapshots without changing a connection. Only a
-	// changed endpoint, credential or open/closed transition refreshes push.
+	// changed endpoint, credential, open/closed transition or number of machines
+	// (a push names its machine once there are two) refreshes push.
 	const connectedKey = useAppSelector((state) => {
 		if (!shouldPoll(AppState.currentState)) return "[]";
-		return JSON.stringify(
-			state.hostStates.flatMap(({ config, connection, name }) =>
+		return JSON.stringify([
+			state.hostStates.length,
+			...state.hostStates.flatMap(({ config, connection, name }) =>
 				config && connection === "open"
 					? [[config.hostId, config.host, config.httpPort, config.secure, config.password, name]]
 					: [],
 			),
-		);
+		]);
 	});
 
 	// Create the Android channel once at startup.

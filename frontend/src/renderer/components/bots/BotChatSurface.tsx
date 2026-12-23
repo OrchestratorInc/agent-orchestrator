@@ -1,5 +1,5 @@
 import { PanelRight } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
@@ -107,6 +107,17 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// in for the row: it shows the start until that hello arrives. In Orchestrator Cloud
 	// only one in Orchestrator V2 does.
 	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && (!home?.cloud || home.cloud.orchestratorV2));
+	const timelineStart = useMemo(() => {
+		if (setupActive && setupRecord) return <BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />;
+		if (greetsItself || !setupRecord?.done) return undefined;
+		return (
+			<BotSetupStack>
+				<BotSetupGreeting bot={bot} plain={Boolean(setupRecord.page)} />
+				{!setupRecord.page && <BotSetupRecords bot={bot} record={setupRecord} />}
+				<BotSetupReady bot={bot} />
+			</BotSetupStack>
+		);
+	}, [bot, greetsItself, setupActive, setupRecord, setSetupRecord]);
 	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
 		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
@@ -175,28 +186,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										onSetUp={settingUp ? finishSettingUp : undefined}
 										setupActive={setupActive}
 										{...(inspector.enabled ? inspector.chat : {})}
-										// The setup is asked in the chat itself, at the top of the thread, as soon
-										// as the chat opens; afterwards its answers stay there.
-										timelineStart={setupActive && setupRecord ? (
-											<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
-										) : greetsItself ? (
-											// Made in the New orchestrator pop-up: the orchestrator opens its chat itself
-											// (it is asked to as it starts), so nothing is written for it here.
-											undefined
-										) : setupRecord?.done && setupRecord.page ? (
-											// One a control plane without V2 runs opens on a plain hello, no record of the answer.
-											<BotSetupStack>
-												<BotSetupGreeting bot={bot} plain />
-												<BotSetupReady bot={bot} />
-											</BotSetupStack>
-										) : setupRecord?.done ? (
-											<BotSetupStack>
-												<BotSetupGreeting bot={bot} />
-												<BotSetupRecords bot={bot} record={setupRecord} />
-												{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
-												<BotSetupReady bot={bot} />
-											</BotSetupStack>
-										) : undefined}
+										timelineStart={timelineStart}
 									/>
 								</TimelineStartTime.Provider>
 							) : homeMissing && setupActive && setupRecord ? (

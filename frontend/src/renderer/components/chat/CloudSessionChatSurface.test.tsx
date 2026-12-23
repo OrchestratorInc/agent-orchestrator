@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SideChatsState } from "../../lib/side-chats";
+import { cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import type { CloudCpClient, CloudCpClientEvent } from "../../lib/cloud-cp";
@@ -17,14 +18,17 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { orchestratorTellText } from "../../types/conversation";
 import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
 import { recordCloudTerminalSelection, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
-import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
+import { isSubagentSpawn, launchedSession } from "./subagent-team";
+import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
+import { TooltipProvider } from "../ui/tooltip";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { isSubagentLaunch, partitionSubagentSteps, readSubagent } from "./subagent-team";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
@@ -95,7 +99,7 @@ vi.mock("./ChatWorkspace", async () => {
 	const { useEffect, useRef } = await import("react");
 	return {
 		SENT_OUTSIDE_TRANSCRIPT: Symbol.for("test.sentOutsideTranscript"),
-		Timeline: () => null,
+		Timeline: ({ snapshot }: { snapshot?: { items: { id: string; text?: string }[] } }) => <>{snapshot?.items.map((item) => <p key={item.id}>{item.text}</p>)}</>,
 		localEchoContent: () => undefined,
 		ChatWorkspace: (props: unknown) => {
 			cloudMocks.chatProps(props);
@@ -1027,6 +1031,16 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("keeps a subagent's start, in the agent's turn or a person's between turns, and no other action a worker names", () => {
+		const start = (id: string, action: string, turnId?: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence: Number(id), type: "chat.activity", createdAt: session.updatedAt,
+			payload: { ...(turnId ? { turnId } : {}), activity: { id, kind: "ao_action", status: "completed", summary: "Spawned an agent",
+				detail: { action, subagent: true, targetSessionId: `sub-${id}`, displayName: "Audit", harness: "codex" } } },
+		});
+		const items = toSnapshot(session, [start("1", "session.spawned", "t-1"), start("2", "session.spawned"), start("3", "session.terminated", "t-1")]).items;
+		expect(items.map((item) => [item.turnId, isSubagentSpawn(item) && launchedSession(item)])).toEqual([["t-1", "sub-1"], [undefined, "sub-2"]]);
+	});
+
 	describe("retry, edit and branches, and compaction", () => {
 		const at = session.updatedAt;
 		const turn = (sequence: number, turnId: string, end: "chat.turn_completed" | "chat.turn_aborted", payload: Record<string, unknown> = {}): CloudCpClientEvent[] => [
@@ -1734,6 +1748,42 @@ describe("CloudSessionChatSurface", () => {
 		expect(outcome).toBe("steered");
 	});
 
+	// A steer with files is sent as a message, which carries them, and steered in
+	// from the queue. A control plane that would drop them there keeps the old answer.
+	it("steers files only where the control plane carries them", async () => {
+		const { queued } = steerEvents();
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-files" } } });
+		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
+		const steer = async (features: string[]) => {
+			cloudSetup.features = features;
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSteer).toEqual(expect.any(Function)));
+			let outcome: unknown;
+			await act(async () => { outcome = await cloudMocks.chatProps.mock.lastCall?.[0].onSteer(text, undefined, "client-1"); });
+			view.unmount();
+			return outcome;
+		};
+		expect(await steer(["queued-steer"])).toMatchObject({ status: "not-accepted" });
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		expect(await steer(["queued-steer", "queued-steer-attachments"])).toEqual({ status: "accepted", queuedTurnId: "turn-files" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+			expect.objectContaining({ text: "look", attachmentIds: ["file-1"] }), { idempotencyKey: "client-1" });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+	});
+
+	it("shows the files a steer brought, and none of the text that names files sent alone", () => {
+		const { queued, steered } = steerEvents();
+		const attachments = [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3, sha256: "ab" }];
+		const events = [...queued, ...steered].map((event) => event.type === "chat.turn_steered"
+			? { ...event, payload: { ...event.payload, text: "shot.png", displayText: "", attachments } } : event);
+		expect(toSnapshot(session, events).items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []))
+			.toEqual([expect.objectContaining({ text: "", cloudAttachments: [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3 }] })]);
+	});
+
 	// A steer the agent never answered (the worker went silent before the
 	// control plane recorded the expiry) is not read as steering forever: past
 	// the time it could be answered in, the message is back in the queue with
@@ -1802,6 +1852,8 @@ describe("CloudSessionChatSurface", () => {
 		};
 		expect(await outcome(new TypeError("Failed to fetch")))
 			.toBe("Couldn't steer: Orchestrator Cloud could not be reached. It's back in the queue; select Steer to try again.");
+		expect(await outcome(new CloudCpError("Its files can't go in.", { status: 409, code: "STEER_CONTENT_UNSUPPORTED" })))
+			.toBe("Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued and runs next with its files.");
 		expect(await outcome(new CloudCpError("The agent is not running a turn it can take guidance in.", { status: 409, code: "TURN_NOT_STEERABLE" })))
 			.toBe("Couldn't steer: the agent's running turn can't take guidance. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The request could not be completed.", { status: 500, code: "internal_error" })))
@@ -2875,6 +2927,16 @@ describe("CloudSessionChatSurface", () => {
 		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
+	it("gives the chat both halves of a tell that was cut inside a link, to put back together", () => {
+		const cut = { kind: "tell", text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png)." };
+		const [item] = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "11111111-1111-4111-8111-111111111111", attempt: 1, activity: { id: "orchestrator-message:1", kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator_message", orchestratorMessage: cut } } },
+		}]).items;
+		const told = (item as { detail: { orchestratorMessage: { text: string; detail?: string } } }).detail.orchestratorMessage;
+		expect(orchestratorTellText(told.text, told.detail)).toBe("Nothing merged: [before and after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).");
 	});
 
 	it("shows a V2 orchestrator's summary, which belongs to no turn", () => {
@@ -5775,6 +5837,71 @@ describe("Cloud side chats", () => {
 		await act(async () => { listB({ sideChats: [{ ...sideChat, sessionId: "session-b" }] }); });
 		await waitFor(() => expect(reportB).toHaveBeenCalledWith({ present: true, creating: false }));
 		expect(reportB).not.toHaveBeenCalledWith(expect.objectContaining({ present: false }));
+	});
+
+	const keptSetup = () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		// As SessionView does, each session's panel has its own container.
+		const container = document.body.appendChild(document.createElement("div"));
+		const otherContainer = document.createElement("div");
+		onTestFinished(() => container.remove());
+		HTMLElement.prototype.scrollTo = vi.fn();
+		const cloudSession = (id: string) => ({ ...session, id, cloud: { orgId: "org-1", createdByUserId: "user-1", sideChats: { available: true } } }) as WorkspaceSession;
+		const surface = (id: string) =>
+			<QueryClientProvider client={queryClient}><TooltipProvider><CloudSessionChatSurface session={cloudSession(id)} sideChatContainer={id === "session-a" ? container : otherContainer} /></TooltipProvider></QueryClientProvider>;
+		const sides = ["one", "two"].map((name) => ({ ...sideChat, id: `side-${name}`, sessionId: "session-a", label: `Side ${name}`, state: "ready" }));
+		const reply = (sideId: string, sequence: number, text: string) => ({ sessionId: "session-a", sequence, type: "side_chat.user_message", createdAt: session.updatedAt, payload: { sideChatId: sideId, sideTurnId: `turn-${sequence}`, clientMessageId: `c-${sequence}`, text } });
+		cloudMocks.listSideChats.mockImplementation(async (_org: string, id: string) => ({ sideChats: id === "session-a" ? sides : [] }));
+		cloudMocks.listSideChatEvents.mockImplementation(async (_org: string, _id: string, sideId: string) => ({ events: [reply(sideId, 1, `Question in ${sideId}`)], hasMore: false, nextAfter: 1 }));
+		return { queryClient, container, surface, sides, reply };
+	};
+
+	it.each(["another Cloud session", "a page without this surface"])("shows the chosen side chat at once on return from %s, then what is new", async (away) => {
+		const { container, surface, sides, reply } = keptSetup();
+		let view = render(surface("session-a"));
+		await userEvent.click(await within(container).findByRole("tab", { name: /Side one/ }));
+		await within(container).findByText("Question in side-one");
+		if (away === "another Cloud session") {
+			view.rerender(surface("session-b"));
+			await waitFor(() => expect(cloudMocks.listSideChats).toHaveBeenLastCalledWith("org-1", "session-b"));
+			expect(within(container).queryByText("Question in side-one")).toBeNull();
+		} else view.unmount();
+		let list!: (value: unknown) => void;
+		let events!: (value: unknown) => void;
+		cloudMocks.listSideChats.mockImplementation(() => new Promise((resolve) => { list = resolve; }));
+		cloudMocks.listSideChatEvents.mockReset().mockImplementation(() => new Promise((resolve) => { events = resolve; }));
+		if (away === "another Cloud session") view.rerender(surface("session-a"));
+		else view = render(surface("session-a"));
+		expect(within(container).getByText("Question in side-one")).toBeInTheDocument();
+		expect(within(container).getByRole("tab", { name: /Side one/ })).toHaveAttribute("aria-selected", "true");
+		await waitFor(() => expect(cloudMocks.listSideChatEvents).toHaveBeenCalledWith("org-1", "session-a", "side-one", { after: 1, limit: 500 }));
+		await act(async () => { events({ events: [reply("side-one", 2, "Asked while away")], hasMore: false, nextAfter: 2 }); });
+		await within(container).findByText("Asked while away");
+		await act(async () => { list({ sideChats: [sides[0]] }); });
+		await waitFor(() => expect(within(container).queryByRole("tab", { name: /Side two/ })).toBeNull());
+	});
+
+	it("keeps side chats for an hour after leaving, and none past sign-out", async () => {
+		const { queryClient, container, surface } = keptSetup();
+		const key = cloudSideChatsKey("org-1", "session-a");
+		const view = render(surface("session-a"));
+		await within(container).findByText("Question in side-two");
+		expect(queryClient.getQueryCache().find({ queryKey: key })?.gcTime).toBe(60 * 60_000);
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		view.unmount();
+		vi.advanceTimersByTime(59 * 60_000);
+		expect(queryClient.getQueryData(key)).toBeDefined();
+		vi.advanceTimersByTime(2 * 60_000);
+		expect(queryClient.getQueryData(key)).toBeUndefined();
+		vi.useRealTimers();
+		const again = render(surface("session-a"));
+		await within(container).findByText("Question in side-two");
+		again.unmount();
+		clearCloudChatCaches(queryClient);
+		cloudMocks.listSideChats.mockImplementation(() => new Promise(() => {}));
+		render(surface("session-a"));
+		expect(within(container).queryByText("Question in side-two")).toBeNull();
 	});
 
 	it("reports its side chats to the inspector for a person who can compose", async () => {

@@ -8,19 +8,66 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+// hiddenWakeReplySQL is whether message m is a reply an Orchestrator V2 chat
+// hides: its turn was opened by Orchestrator's own prompt, holds nothing of the
+// user's, and did not fail on their account. What such a turn has for the user
+// arrives as an orchestrator_message activity. The chat views apply the same
+// rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
+// from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
+// while this machine is set to V1.
+const hiddenWakeReplySQL = `(
+  COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
+  AND COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
+      AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
+    FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
+    ORDER BY l.sequence LIMIT 1), 0)
+  AND NOT EXISTS (SELECT 1 FROM conversation_messages y WHERE y.turn_id = m.turn_id AND y.role = 'user'
+    AND (y.origin = 'human' OR y.authored_by_user = 1))
+  AND NOT EXISTS (SELECT 1 FROM conversation_activities y WHERE y.turn_id = m.turn_id AND (
+    y.kind IN ('approval', 'user_input')
+    OR (y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND y.detail_json NOT LIKE '%"senderSessionId":%')))
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns f WHERE f.id = m.turn_id AND f.state = 'failed'
+    AND (f.failure_code = 'auth_required' OR f.usage_limit_resets_at IS NOT NULL))
+  AND NOT COALESCE(
+    (SELECT k.provider_item_id LIKE 'ao-orchestrator-v2%' FROM conversation_activities k
+      WHERE k.conversation_id = c.id AND k.provider_item_id <> '' AND +k.sequence > m.sequence
+        AND k.provider_item_id >= 'ao-orchestrator-v1' AND k.provider_item_id < 'ao-orchestrator-v3'
+      ORDER BY k.sequence LIMIT 1),
+    (SELECT k.provider_item_id LIKE 'ao-orchestrator-v1%' FROM conversation_activities k
+      WHERE k.conversation_id = c.id AND k.provider_item_id <> ''
+        AND k.provider_item_id >= 'ao-orchestrator-v1' AND k.provider_item_id < 'ao-orchestrator-v3'
+      ORDER BY k.sequence DESC LIMIT 1),
+    0))`
+
 // sessionLatestMessagesSQL reads each listed session conversation's newest
 // transcript text on its active branch: the agent's latest reply, or the
 // person's latest prompt before one. Turns the transcript hides (undone,
 // cancelled, or folded into a later turn) are skipped, using the same rule as
 // SelectConversationMessages. Only the first 600 bytes are read, which is
-// all the sidebar's one line needs. The ids arrive as one JSON array.
+// all the sidebar's one line needs. The ids arrive as one JSON array. An
+// Orchestrator V2 orchestrator's chat is its project's conversation, read for
+// the session that currently drives it: there a reply the chat hides is
+// skipped, and a delivered tell or digest counts as a reply.
 const sessionLatestMessagesSQL = `
-SELECT c.session_id, COALESCE(
-  (SELECT substr(m.text, 1, 600) FROM conversation_messages m
-    WHERE m.branch_id = c.active_branch_id AND m.role = 'assistant' AND trim(m.text) <> ''
-    AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
-      d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
-    ORDER BY m.sequence DESC LIMIT 1),
+SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id END, c.scope, COALESCE(
+  (SELECT text FROM (
+    SELECT * FROM (SELECT substr(m.text, 1, 600) AS text, m.sequence AS sequence FROM conversation_messages m
+      WHERE m.branch_id = c.active_branch_id AND m.role = 'assistant' AND trim(m.text) <> ''
+      AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
+        d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
+      AND (c.scope = 'session' OR NOT ` + hiddenWakeReplySQL + `)
+      ORDER BY m.sequence DESC LIMIT 1)
+    UNION ALL
+    SELECT * FROM (SELECT substr(COALESCE(
+        CASE WHEN json_extract(a.detail_json, '$.orchestratorMessage.kind') = 'digest'
+          THEN NULLIF(json_extract(a.detail_json, '$.orchestratorMessage.items[0]'), '') END,
+        a.summary), 1, 600) AS text, a.sequence AS sequence FROM conversation_activities a
+      WHERE c.scope = 'project' AND a.conversation_id = c.id AND a.branch_id = c.active_branch_id AND a.provider_item_id <> ''
+      AND a.provider_item_id >= 'orchestrator-message:' AND a.provider_item_id < 'orchestrator-message;'
+      AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = a.turn_id AND (
+        d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
+      ORDER BY a.sequence DESC LIMIT 1))
+    ORDER BY sequence DESC LIMIT 1),
   (SELECT substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'user' AND m.origin = 'human' AND trim(m.text) <> ''
     AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
@@ -28,13 +75,16 @@ SELECT c.session_id, COALESCE(
     ORDER BY m.sequence DESC LIMIT 1),
   '')
 FROM conversations c
-WHERE c.scope = 'session' AND c.active_branch_id <> ''
-  AND c.session_id IN (SELECT value FROM json_each(?))`
+WHERE c.active_branch_id <> '' AND (
+  (c.scope = 'session' AND c.session_id IN (SELECT value FROM json_each(?1)))
+  OR (c.scope = 'project' AND c.current_session_id IN (SELECT value FROM json_each(?1))))`
 
 // SessionLatestMessages reads, for each chat session in ids, the newest
 // transcript text on its conversation's active branch: the agent's latest
 // reply, or the person's latest prompt while the agent has not replied yet. A
-// session without a chat conversation, or with no text yet, is absent.
+// session without a chat conversation, or with no text yet, is absent. An
+// orchestrator whose chat shows nothing yet has an empty text, so its hidden
+// replies are not read from elsewhere instead.
 func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
 	out := make(map[domain.SessionID]string, len(ids))
 	if len(ids) == 0 {
@@ -50,11 +100,11 @@ func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionI
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var id, text string
-		if err := rows.Scan(&id, &text); err != nil {
+		var id, scope, text string
+		if err := rows.Scan(&id, &scope, &text); err != nil {
 			return nil, errors.Errorf("session latest messages: %w", err)
 		}
-		if text != "" {
+		if text != "" || scope == string(domain.ConversationScopeProject) {
 			out[domain.SessionID(id)] = text
 		}
 	}

@@ -44,6 +44,7 @@ type PushDevice struct {
 	Platform   string    `json:"platform,omitempty"`
 	DeviceName string    `json:"deviceName,omitempty"`
 	HostName   string    `json:"hostName,omitempty"`
+	OnlyHost   bool      `json:"onlyHost,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 	// Notifications is which of this daemon's notifications the phone wants
@@ -203,6 +204,10 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 	}
 	if dev.Notifications == nil {
 		dev.Notifications = merged.Notifications
+	}
+	// An announce carries no token and does not say how many hosts the phone has.
+	if dev.Token == "" {
+		dev.OnlyHost = merged.OnlyHost
 	}
 	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
 		oversizedPushField(dev.Token, existing.Token, maxPushTokenBytes) ||

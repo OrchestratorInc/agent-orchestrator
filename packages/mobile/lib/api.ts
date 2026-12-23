@@ -1,4 +1,7 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./orchestrator/identity";
+import { parseEnsureChat, type EnsureChatAnswer } from "./orchestrator/ensureChat";
+import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
@@ -74,6 +77,8 @@ export type SessionProvisionStep = {
 export type DashboardSession = {
 	id: string;
 	projectId: string;
+	/** The session that started this one: in Orchestrator V2, its project's orchestrator. */
+	parentSessionId?: string;
 	/** Opaque daemon runtime handle used only for terminal mux operations. */
 	terminalHandleId?: string;
 	status: string | null;
@@ -182,6 +187,15 @@ export type OrchestratorLink = {
 	hasRuntime?: boolean;
 	isTerminal?: boolean;
 	isRestorable?: boolean;
+	/** Its project's Orchestrator V2 identity; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
+	/** A reply the person hasn't read yet. */
+	unread?: boolean;
+	replyAt?: string | null;
+	/** When the chat last moved: its latest message either way, else its last event. */
+	activityAt?: string | null;
 };
 
 export type ProjectInfo = {
@@ -191,6 +205,12 @@ export type ProjectInfo = {
 	sessionPrefix?: string;
 	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
 	repo?: string;
+	/** How Orchestrator V2 shows the project; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
+	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
+	rootManaged?: boolean;
+	/** The project's folder on its machine; absent for one Orchestrator owns. */
+	path?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
@@ -204,6 +224,8 @@ export type ProjectDetail = ProjectInfo & {
 		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
 		reviewers?: { harness?: string; agentConfig?: { model?: string; mode?: string; effort?: string } }[];
 	};
+	/** The repos a workspace project's agents work in. */
+	workspaceRepos?: { name: string; sourcePath?: string; repo?: string }[];
 };
 
 export type DashboardStats = {
@@ -292,6 +314,7 @@ type WireSession = {
 	// Absent for a standalone agent session: the daemon marks the field
 	// omitempty and a standalone session has no project to name.
 	projectId?: string;
+	parentSessionId?: string;
 	terminalHandleId?: string;
 	issueId?: string;
 	kind?: string; // worker | orchestrator
@@ -320,6 +343,8 @@ type WireSession = {
 	replyAt?: string | null;
 	readAt?: string | null;
 	unread?: boolean;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -336,6 +361,9 @@ type WireProject = {
 	name: string;
 	kind?: string;
 	sessionPrefix?: string;
+	identity?: unknown;
+	rootManaged?: boolean;
+	path?: string;
 };
 
 function mapProjectKind(kind?: string): ProjectInfo["kind"] {
@@ -394,6 +422,7 @@ function mapSession(s: WireSession): DashboardSession {
 		// "" rather than undefined: every consumer treats the id as a string, and
 		// `shortLabel(undefined)` threw inside render and took the whole board down.
 		projectId: s.projectId ?? "",
+		...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
 		terminalHandleId: s.terminalHandleId,
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
@@ -438,8 +467,9 @@ function mapSession(s: WireSession): DashboardSession {
 	};
 }
 
-function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink {
+function mapOrchestrator(s: WireSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
+		...(identity ? { identity } : {}),
 		id: s.id,
 		projectId: s.projectId ?? "",
 		terminalHandleId: s.terminalHandleId,
@@ -452,7 +482,23 @@ function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink 
 		hasRuntime: !s.isTerminated,
 		isTerminal: !!s.isTerminated,
 		isRestorable: !!s.isTerminated,
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
+		replyAt: s.replyAt || null,
+		// Messages first: a restart or a status change moves its event times, not its conversation.
+		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
+}
+
+/** The newest of some ISO times, or null when none is set. */
+function latestOf(...times: Array<string | null | undefined>): string | null {
+	let best: string | null = null;
+	let bestAt = -Infinity;
+	for (const time of times) {
+		const at = time ? Date.parse(time) : NaN;
+		if (!Number.isNaN(at) && at > bestAt) { best = time as string; bestAt = at; }
+	}
+	return best;
 }
 
 // ---- Low-level fetch with friendly errors ----------------------------------
@@ -694,18 +740,44 @@ export async function getProjects(cfg: ServerConfig, init?: Pick<RequestInit, "s
 	const res = await req(cfg, `${API}/projects`, init);
 	const data = await res.json();
 	const projects = Array.isArray(data?.projects) ? data.projects : [];
-	return projects.map((p: WireProject) => ({
-		id: p.id,
-		name: p.name,
-		kind: mapProjectKind(p.kind),
-		sessionPrefix: p.sessionPrefix,
-	}));
+	return projects.map((p: WireProject) => {
+		const identity = parseOrchestratorIdentity(p.identity);
+		return {
+			id: p.id,
+			name: p.name,
+			kind: mapProjectKind(p.kind),
+			sessionPrefix: p.sessionPrefix,
+			...(identity ? { identity } : {}),
+			...(p.rootManaged ? { rootManaged: true } : {}),
+			...(typeof p.path === "string" && p.path && !p.rootManaged ? { path: p.path } : {}),
+		};
+	});
 }
 
 export async function getProject(cfg: ServerConfig, id: string): Promise<ProjectDetail> {
 	const res = await req(cfg, `${API}/projects/${encodeURIComponent(id)}`);
 	const data = await res.json();
-	return (data?.project ?? data) as ProjectDetail;
+	const project = (data?.project ?? data) as ProjectDetail & { identity?: unknown };
+	if (!project || typeof project !== "object") return project;
+	const identity = parseOrchestratorIdentity(project.identity);
+	const { identity: _raw, ...rest } = project;
+	return identity ? { ...rest, identity } : rest;
+}
+
+/**
+ * Asks the machine which way it shows its projects (see orchestratorMode.ts),
+ * at most once a minute. Never fails the poll: a machine that cannot answer
+ * keeps the mode it had.
+ */
+async function refreshOrchestratorMode(cfg: ServerConfig): Promise<void> {
+	const hostId = cfg.hostId;
+	if (!hostId || !claimOrchestratorModeRefresh(hostId)) return;
+	try {
+		const settings = await getSettings(cfg);
+		setOrchestratorMode(hostId, settings.orchestratorMode ?? "v1");
+	} catch {
+		releaseOrchestratorModeRefresh(hostId);
+	}
 }
 
 export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">): Promise<SessionsResponse> {
@@ -750,9 +822,11 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	const [orchRes, projects] = await Promise.all([
 		req(cfg, `${API}/orchestrators`, init),
 		getProjects(cfg, init).catch(() => null),
+		refreshOrchestratorMode(cfg),
 	]);
 	const orchData = await orchRes.json();
 	const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
+	const identityOf = new Map((projects ?? []).flatMap((p) => (p.identity ? [[p.id, p.identity] as const] : [])));
 
 	const rawSessions: WireSession[] = Array.isArray(sessData?.sessions) ? sessData.sessions : [];
 	const rawOrchestrators: WireSession[] = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
@@ -775,7 +849,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 		if (!cur || cur.isTerminated) bestByProject.set(s.projectId, s);
 	}
 	const orchestrators = [...bestByProject.values()].map((s) =>
-		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? ""),
+		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? "", identityOf.get(s.projectId ?? "")),
 	);
 
 	return { sessions, orchestrators, orchestratorId: null, stats: {}, projects, archive };
@@ -1333,12 +1407,20 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
+	/** Cloud starts a session on the default row itself when none is sent. */
+	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {
 	defaultSessionMode: SessionMode;
 	chatHarnesses: string[];
+	/** Undefined for a machine from before Orchestrator V2. */
+	orchestratorMode?: OrchestratorMode;
+	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
+	orchestratorNotifications?: OrchestratorNotifications;
 };
+
+export type OrchestratorNotifications = { needsYou: boolean; routines: boolean };
 
 export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	const res = await req(cfg, `${API}/settings`);
@@ -1346,7 +1428,22 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	return {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
+		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
+		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
 	};
+}
+
+function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as { needsYou?: unknown; routines?: unknown };
+	return { needsYou: raw.needsYou !== false, routines: raw.routines === true };
+}
+
+/** Switches what this machine's orchestrators notify about; answers the saved choice. */
+export async function setOrchestratorNotifications(cfg: ServerConfig, update: Partial<OrchestratorNotifications>): Promise<OrchestratorNotifications> {
+	const res = await req(cfg, `${API}/settings/orchestrator-notifications`, { method: "PATCH", body: JSON.stringify(update) });
+	const data = await res.json().catch(() => undefined);
+	return parseOrchestratorNotifications(data?.orchestratorNotifications) ?? { needsYou: true, routines: false, ...update };
 }
 
 /**
@@ -1475,6 +1572,7 @@ export async function registerPushDevice(
 		platform?: string;
 		deviceName?: string;
 		hostName?: string;
+		onlyHost?: boolean;
 		/** What this phone wants pushed from the machine; an older daemon ignores it. */
 		notifications?: { enabled: boolean; mutedKinds: string[] };
 	},
@@ -1551,7 +1649,9 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested";
+	| "review_changes_requested"
+	| "turn_finished"
+	| "orchestrator_message";
 
 export type NotificationRecord = {
 	id: string;
@@ -2167,6 +2267,97 @@ export async function launchOrchestrator(
 	};
 }
 
+/** Gets a V2 project orchestrator's home session into Chat: one step, asked again until it answers ready. */
+export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: string): Promise<EnsureChatAnswer> {
+	const res = await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`, { method: "POST", body: "{}" });
+	return parseEnsureChat(await res.json());
+}
+
+/** What a new orchestrator is made with: its name, look token ("violet.listener") and objective. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+
+/**
+ * Creates a V2 orchestrator on a machine: a project in a folder Orchestrator
+ * owns, with no repos yet, its identity already set up. Answers its project id.
+ */
+export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
+	const objective = input.objective?.trim();
+	const res = await setupReq(cfg, `${API}/projects`, {
+		method: "POST",
+		body: JSON.stringify({
+			path: "",
+			name: input.name.trim(),
+			repos: [],
+			config: { identity: { color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
+		}),
+	});
+	const data = (await res.json()) as { project?: { id?: unknown } };
+	if (typeof data.project?.id !== "string") throw new AoError("ORCHESTRATOR_CREATE_NO_ID", "The machine didn't say which orchestrator it made.");
+	return data.project.id;
+}
+
+/** Changes any of an orchestrator's name, look and objective. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+const MAX_REPO_NAME_ATTEMPTS = 50;
+/** The daemon's limit on a repo's name. */
+const MAX_REPO_NAME_LENGTH = 64;
+
+/**
+ * Adds a folder on the machine to a project; one already in it is not an error.
+ * A taken name is tried again as name-2, as the desktop does: the daemon checks
+ * names first, so only a free one shows that the folder itself is already there.
+ */
+export async function addProjectRepo(cfg: ServerConfig, projectId: string, path: string): Promise<void> {
+	const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+	for (let attempt = 1; ; attempt += 1) {
+		const suffix = `-${attempt}`;
+		const body = attempt === 1 ? { path } : { path, name: `${base.slice(0, MAX_REPO_NAME_LENGTH - suffix.length)}${suffix}` };
+		try {
+			await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`, { method: "POST", body: JSON.stringify(body) });
+			return;
+		} catch (cause) {
+			const code = cause instanceof ApiError ? cause.code : undefined;
+			if (code === "PROJECT_REPO_ALREADY_ADDED") return;
+			if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_REPO_NAME_ATTEMPTS) throw cause;
+		}
+	}
+}
+
+/** A repo an orchestrator's agents work in. One that came with its folder can't be removed. */
+export type ProjectRepo = { name: string; path?: string; fixed: boolean };
+
+export async function listProjectRepos(cfg: ServerConfig, projectId: string): Promise<ProjectRepo[]> {
+	const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`);
+	const data = (await res.json()) as { repos?: { name: string; sourcePath?: string; relativePath?: string; origin?: string }[] };
+	return (data.repos ?? []).map((repo) => ({ name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" }));
+}
+
+export async function removeProjectRepo(cfg: ServerConfig, projectId: string, name: string): Promise<void> {
+	await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+/** Work an orchestrator does on a schedule. */
+export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; paused: boolean; lastResult?: string };
+
+/** The routines a user gave it, without those Orchestrator runs for its objective. A machine too old for routines lists none. */
+export async function listProjectRoutines(cfg: ServerConfig, projectId: string): Promise<OrchestratorRoutine[]> {
+	try {
+		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines`);
+		const { routines = [] } = (await res.json()) as { routines?: (OrchestratorRoutine & { objectiveManaged?: boolean })[] };
+		return routines.filter((routine) => !routine.objectiveManaged);
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) return [];
+		throw cause;
+	}
+}
+
+export async function setRoutinePaused(cfg: ServerConfig, projectId: string, routineId: string, paused: boolean): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`, { method: "POST", body: JSON.stringify({ paused }) });
+}
+
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {
 	await req(cfg, `${API}/prs/${pr.number}/merge`, { method: "POST" });
 }
@@ -2183,17 +2374,3 @@ export async function pingServer(cfg: ServerConfig): Promise<number> {
 // Derived status helpers live in sessionStatus.ts so pure modules can import
 // them; re-exported here because call sites reach for them via api.
 export { attentionOf, isTerminalStatus, sessionTitle } from "./sessionStatus";
-
-// Project ids carry a generated hash suffix (`my-app_98d163a851`), which is
-// wider than a phone card. Middle-truncate: a plain tail-cut would drop the hash
-// and make two projects sharing a base name render identically, so keep the head
-// (the readable part) AND the tail (the part that disambiguates).
-const MAX_LABEL = 20;
-
-export function shortLabel(value: string, max = MAX_LABEL): string {
-	if (value.length <= max) return value;
-	const keep = max - 1; // room for the ellipsis
-	const head = Math.ceil(keep / 2);
-	const tail = Math.floor(keep / 2);
-	return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
-}
