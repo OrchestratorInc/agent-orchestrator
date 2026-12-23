@@ -86,6 +86,7 @@ type Service struct {
 	onModelChanged   func(domain.SessionID, string)
 	onEffortChanged  func(domain.SessionID, string)
 	stopProviderHost func(context.Context, domain.SessionID) error
+	liveSideHosts    func() []string
 	harnessName      func(domain.AgentHarness) string
 	reports          *reportsvc.Coordinator
 	userMessage      OrchestratorUserMessage
@@ -357,6 +358,8 @@ type Options struct {
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
+	// LiveSideHosts names the side chat provider hosts that still run.
+	LiveSideHosts func() []string
 	// HarnessName is the product name of an agent, for messages to the user.
 	HarnessName func(domain.AgentHarness) string
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
@@ -450,6 +453,7 @@ func New(opts Options) *Service {
 		onModelChanged:         opts.OnModelChanged,
 		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
+		liveSideHosts:          opts.LiveSideHosts,
 		harnessName:            opts.HarnessName,
 		renders:                opts.Renders,
 		media:                  media,

@@ -603,6 +603,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
+		LiveSideHosts: func() []string { return liveSideChatHosts(cfg.DataDir) },
 		// Adapts the store's own snapshot type, so the chat service never has to
 		// import the storage layer.
 		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {

@@ -2507,6 +2507,39 @@ func (m *sideManager) retryCleanup() {
 	for _, side := range m.store.CleanupPending() {
 		m.finishSideClose(ctx, side)
 	}
+	m.stopUnusedHosts(ctx)
+}
+
+// stopUnusedHosts stops providers that outlived their side chat or session:
+// their stop failed, or they started while it was closing.
+func (m *sideManager) stopUnusedHosts(ctx context.Context) {
+	if m.service.liveSideHosts == nil || m.service.stopProviderHost == nil {
+		return
+	}
+	for _, host := range m.service.liveSideHosts() {
+		id := strings.TrimPrefix(host, SideHostPrefix)
+		m.mu.Lock()
+		used := m.runtimes[id] != nil || m.restoring[id] != nil || m.refreshing[id] != nil
+		m.mu.Unlock()
+		if used || !m.hostUnused(ctx, id) {
+			continue
+		}
+		if err := m.service.stopProviderHost(ctx, domain.SessionID(host)); err != nil {
+			m.service.log.Warn("unused side provider host stop will be retried", "side", id, "error", err)
+		}
+	}
+}
+
+func (m *sideManager) hostUnused(ctx context.Context, id string) bool {
+	side, err := m.store.SideConversation(ctx, id)
+	if err != nil {
+		return errors.Is(err, ErrSideClosed)
+	}
+	record, err := m.service.requireChatSession(ctx, side.SessionID)
+	if err != nil {
+		return errors.Is(err, ports.ErrSessionNotFound) || errors.Is(err, ErrNotChatMode)
+	}
+	return record.IsTerminated
 }
 
 // sideLaunchConfig joins what the side froze at its first question with the

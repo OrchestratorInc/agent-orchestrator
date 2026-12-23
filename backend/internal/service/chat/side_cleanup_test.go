@@ -157,3 +157,54 @@ func TestSideClosedCleanupSurvivesRecovery(t *testing.T) {
 		t.Fatalf("finished cleanup came back: %v", err)
 	}
 }
+
+type sideHostSessions struct {
+	sideSessionReader
+	record domain.SessionRecord
+	found  bool
+	err    error
+}
+
+func (s *sideHostSessions) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+	return s.record, s.found, s.err
+}
+
+func TestSideHostWithoutAnOpenSessionIsStopped(t *testing.T) {
+	open := domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat}
+	ended := open
+	ended.IsTerminated = true
+	for name, test := range map[string]struct {
+		sessions          sideHostSessions
+		closed, connected bool
+		stopped           bool
+	}{
+		"open session":      {sessions: sideHostSessions{record: open, found: true}},
+		"unreadable":        {sessions: sideHostSessions{err: errors.New("database is locked")}},
+		"still connected":   {sessions: sideHostSessions{}, connected: true},
+		"session ended":     {sessions: sideHostSessions{record: ended, found: true}, stopped: true},
+		"session deleted":   {sessions: sideHostSessions{}, stopped: true},
+		"side chat deleted": {sessions: sideHostSessions{record: open, found: true}, closed: true, stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := New(Options{Sessions: &test.sessions, LiveSideHosts: func() []string { return []string{SideHostPrefix + "side"} }})
+			side := domain.SideConversation{PolicyVersion: sidePolicyVersion, ID: "side", SessionID: "session-1", MainConversationID: "main", ProviderHostID: SideHostPrefix + "side", Generation: "g", State: "ready"}
+			if _, _, err := svc.sides.store.CreateSideConversation(t.Context(), side); err != nil {
+				t.Fatal(err)
+			}
+			if test.closed {
+				if _, err := svc.sides.store.CloseSideConversation(t.Context(), side.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.connected {
+				svc.sides.runtimes[side.ID] = &sideRuntime{side: side}
+			}
+			var stopped []domain.SessionID
+			svc.stopProviderHost = func(_ context.Context, host domain.SessionID) error { stopped = append(stopped, host); return nil }
+			svc.sides.stopUnusedHosts(t.Context())
+			if (len(stopped) == 1) != test.stopped {
+				t.Fatalf("stopped %v", stopped)
+			}
+		})
+	}
+}
