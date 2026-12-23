@@ -4921,7 +4921,7 @@
 	"chat.automation.screenshots_one": "{{count}} referans ekran görüntüsü",
 	"chat.automation.screenshots_other": "{{count}} referans ekran görüntüsü",
 	"chat.automation.steered": "Yönlendirildi",
-	"chat.steerFilesUnsupported": "Yönlendirilemedi: Bu oturumun aracısı, çalışan bir tura dosya alamaz. Mesaj kuyrukta kalır ve sırada dosyalarıyla birlikte çalışır.",
+	"chat.steerFilesUnsupported": "Yönlendirilemedi: Bu oturumun aracısı, çalışan bir tura dosya alamaz. Mesaj, dosyalarıyla birlikte kuyrukta kalır.",
 	"chat.automation.reviewComments_one": "<pr>#{{number}}</pr> üzerinde <strong>{{count}} inceleme yorumu</strong>",
 	"chat.automation.reviewComments_other": "<pr>#{{number}}</pr> üzerinde <strong>{{count}} inceleme yorumu</strong>",
 	"chat.automation.failedChecks_one": "{{count}} kontrol",

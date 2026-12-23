@@ -5176,7 +5176,7 @@
 	"chat.automation.screenshots_one": "{{count}} captura de referência",
 	"chat.automation.screenshots_other": "{{count}} capturas de referência",
 	"chat.automation.steered": "Orientado",
-	"chat.steerFilesUnsupported": "Não foi possível orientar: o agente desta sessão não pode receber arquivos em um turno em execução. A mensagem continua na fila e será executada em seguida com os arquivos.",
+	"chat.steerFilesUnsupported": "Não foi possível orientar: o agente desta sessão não pode receber arquivos em um turno em execução. A mensagem continua na fila com os arquivos.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} comentário de revisão</strong> em <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_many": "<strong>{{count}} comentários de revisão</strong> em <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_other": "<strong>{{count}} comentários de revisão</strong> em <pr>#{{number}}</pr>",
