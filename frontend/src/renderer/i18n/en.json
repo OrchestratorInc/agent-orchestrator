@@ -7671,6 +7671,7 @@
 	"bots.repoSetup.secretsUseGitignore": "Tick Add a .gitignore to leave them out.",
 	"bots.repoSetup.secretsMove": "To leave them out, move them out of the folder or add them to its .gitignore, then come back.",
 	"bots.repoSetup.secretsConfirm": "Push these files anyway",
+	"quickDetails.label": "Details",
 	"quickDetails.open": "Open session details",
 	"quickDetails.close": "Close session details",
 	"quickDetails.aria": "Session quick details",

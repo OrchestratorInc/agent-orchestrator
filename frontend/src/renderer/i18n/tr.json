@@ -7561,6 +7561,7 @@
 	"bots.repoSetup.secretsUseGitignore": "Dışarıda bırakmak için .gitignore ekle seçeneğini işaretleyin.",
 	"bots.repoSetup.secretsMove": "Dışarıda bırakmak için klasörden taşıyın ya da .gitignore'a ekleyip geri dönün.",
 	"bots.repoSetup.secretsConfirm": "Bu dosyaları yine de gönder",
+	"quickDetails.label": "Ayrıntılar",
 	"quickDetails.open": "Oturum ayrıntılarını aç",
 	"quickDetails.close": "Oturum ayrıntılarını kapat",
 	"quickDetails.aria": "Oturum hızlı ayrıntıları",
