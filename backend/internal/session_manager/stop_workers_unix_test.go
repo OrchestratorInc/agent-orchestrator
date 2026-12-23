@@ -43,7 +43,7 @@ func (l *treeStopChatLauncher) StopChat(_ context.Context, id domain.SessionID) 
 func spawnTestProcessTree(t *testing.T, dir string) (*exec.Cmd, int) {
 	t.Helper()
 	pidFile := filepath.Join(dir, "grandchild.pid")
-	cmd := exec.CommandContext(context.Background(), "sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")
+	cmd := exec.CommandContext(context.Background(), "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "_", pidFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start process tree: %v", err)
@@ -196,5 +196,42 @@ func TestRepeatedStopServeCyclesLeaveNoOrphanedChatHosts(t *testing.T) {
 		if st.sessions[sessionID].Activity.State != domain.ActivityExited {
 			t.Fatalf("cycle %d: session state = %q, want exited", cycle, st.sessions[sessionID].Activity.State)
 		}
+	}
+}
+
+func TestForceStopWorkersDoesNotWriteReceiptWhenProcessSurvives(t *testing.T) {
+	dataDir := t.TempDir()
+	cmd, _ := spawnTestProcessTree(t, t.TempDir())
+	hostPID := cmd.Process.Pid
+
+	st := newFakeStore()
+	st.projects["demo"] = domain.ProjectRecord{ID: "demo", Config: testRoleAgents()}
+	st.sessions["demo-stuck"] = domain.SessionRecord{
+		ID: "demo-stuck", ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/demo-stuck", Branch: "ao/demo-stuck"},
+	}
+
+	// recordingLauncher.StopChat succeeds without killing cmd, leaving hostPID alive.
+	manager := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: &recordingLauncher{},
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, func(id domain.SessionID) (int, bool) {
+		if id == "demo-stuck" {
+			return hostPID, true
+		}
+		return 0, false
+	})
+	if err == nil || !strings.Contains(err.Error(), "surviving pids") {
+		t.Fatalf("err = %v, want surviving pids error", err)
+	}
+	if len(receipts) != 0 {
+		t.Fatalf("receipts = %+v, want empty on incomplete termination", receipts)
+	}
+	if _, statErr := os.Stat(TerminationReceiptPath(dataDir, "demo-stuck")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no receipt file on incomplete termination, stat err = %v", statErr)
 	}
 }
