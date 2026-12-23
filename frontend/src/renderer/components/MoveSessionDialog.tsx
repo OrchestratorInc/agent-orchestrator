@@ -192,7 +192,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							{error instanceof MoveError && error.pushed ? (
 								<p className="text-settings-muted">
 									{error.pushed.wip
-										? t("move.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
+										? error.pushed.several
+											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
+											: t("move.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
 										: t("move.failedPushed", { branch: error.pushed.branch })}
 								</p>
 							) : null}
@@ -678,7 +680,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 									<>
 										<UncommittedList changes={changes} />
 										<p className="text-sm text-settings-muted">
-											{changes.length > 0 ? t("moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
+											{changes.length > 0 ? t(several ? "moveHere.consequenceSeveral" : "moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
 										</p>
 									</>
 								)}
@@ -714,7 +716,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							{error instanceof MoveError && error.pushed ? (
 								<p className="text-settings-muted">
 									{error.pushed.wip
-										? t("moveHere.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
+										? error.pushed.several
+											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
+											: t("moveHere.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
 										: t("move.failedPushed", { branch: error.pushed.branch })}
 								</p>
 							) : null}

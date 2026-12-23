@@ -144,7 +144,7 @@ describe("moveSession", () => {
 			const cp = placing({ state: "failed", error: { code: "repository_checkout_failed", message: "Orchestrator couldn't bring the work in other/api to this session." } });
 			const state = {};
 			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait, cloudRequest: state }).catch((e: unknown) => e);
-			expect(error).toMatchObject({ step: "import", code: "repository_checkout_failed", rolledBack: true, message: expect.stringContaining("other/api") });
+			expect(error).toMatchObject({ step: "import", code: "repository_checkout_failed", rolledBack: true, message: expect.stringContaining("other/api"), pushed: { wip: true, several: true } });
 			expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
 			expect(calls.at(-1)).toBe(resume);
 			expect(calls).not.toContain(complete);

@@ -55,6 +55,12 @@ export interface MovePushed {
 	tip: string;
 	/** The tip is the commit of the session's uncommitted files. */
 	wip: boolean;
+	several?: boolean;
+}
+
+function movePushed(m: { branch: string; tip: string; wip: boolean; repositories?: readonly { wip?: boolean }[] | null }): MovePushed {
+	const { branch, tip, wip, repositories } = m;
+	return repositories?.length ? { branch, tip, wip: repositories.some((repo) => repo.wip), several: true } : { branch, tip, wip };
 }
 
 /**
@@ -486,7 +492,7 @@ export async function moveSession(
 		...(m.repositories?.length ? { repositories: m.repositories.map((repo) => ({ url: repo.url, commit: repo.tip ?? "" })) } : {}),
 	};
 	state.current = request;
-	state.pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	state.pushed = movePushed(m);
 	return startInCloud(request, state.pushed);
 }
 
@@ -781,7 +787,7 @@ export async function moveSessionHere(
 
 	deps.onStep?.("import");
 	const { interface: cloudInterface, ...m } = exported.manifest;
-	const pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	const pushed = movePushed(m);
 	// The session starts here in the interface it had in Cloud; this computer
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
