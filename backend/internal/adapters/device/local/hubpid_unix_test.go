@@ -51,7 +51,7 @@ func TestStaleHubIsStoppedOnStart(t *testing.T) {
 	if err := os.MkdirAll(p.stateRoot(), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	leftover := startLeftover(t, hubTool.entryPath(filepath.Join(hubTool.home(p.toolsRoot()), "0.0.1")))
+	leftover := startLeftover(t, hubTool.entryPath(filepath.Join(hubTool.home(p.toolsRoot()), "0.0.1"))+" --port 0")
 	p.recordHubPID(leftover.cmd.Process.Pid)
 
 	p.stopStaleHub()
@@ -69,7 +69,7 @@ func TestRecycledHubPIDIsLeftAlone(t *testing.T) {
 	if err := os.MkdirAll(p.stateRoot(), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	unrelated := startLeftover(t, filepath.Join(hubTool.home(p.toolsRoot()), "0.0.1", "package-lock.json"))
+	unrelated := startLeftover(t, hubTool.entryPath(filepath.Join(hubTool.home(p.toolsRoot()), "0.0.1")))
 	p.recordHubPID(unrelated.cmd.Process.Pid)
 
 	p.stopStaleHub()
