@@ -285,6 +285,8 @@ export interface CloudCpMutationOptions extends CloudCpRequestOptions {
 export interface CloudCpArtifactCommentsListOptions extends CloudCpRequestOptions {
 	/** The link version to read; omit for the current one. */
 	version?: number;
+	/** Every version's threads, in place of one version's. */
+	allVersions?: boolean;
 	/** The ETag of the copy the caller has; sent as If-None-Match. */
 	etag?: string;
 }
@@ -1511,7 +1513,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
 		listArtifactShareComments: async (linkId, o) => {
 			const response = await send("GET", `/artifact-shares/${seg(linkId)}/comments`, {
-				query: { version: o?.version },
+				query: { version: o?.version, versions: o?.allVersions ? "all" : undefined },
 				headers: o?.etag === undefined ? undefined : { "If-None-Match": o.etag },
 				passStatuses: [304],
 				resourceForbidden: true,

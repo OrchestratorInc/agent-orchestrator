@@ -38486,7 +38486,14 @@ components:
           description: For an HTML page, each file it used and its version then; empty
             for one that was missing.
           type: object
+        pageSha256:
+          description: For an HTML page, its own SHA-256 when published.
+          type: string
         shareId:
+          type: string
+        uploadedSha256:
+          description: For an HTML page, the SHA-256 of the copy its link was given,
+            which may be rewritten to load copied libraries.
           type: string
         url:
           description: The link's address while it is active.

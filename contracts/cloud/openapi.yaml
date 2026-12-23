@@ -1632,6 +1632,11 @@ paths:
         nothing about currentVersion, which a client learns only from a 200
         (or from an unpinned read). Clients poll this at most every 30
         seconds while the comments panel is open. Authors are named by display name only, never email.
+        versions=all reads the threads of every version of the link
+        together, oldest first, each with its own version; the response's
+        version is then the current one, and its ETag is
+        "r<revision>-v<version>-all". A control plane from before
+        versions=all ignores it and answers the current version alone.
       parameters:
         - name: version
           in: query
@@ -1640,6 +1645,15 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - name: versions
+          in: query
+          required: false
+          description: >-
+            all for the threads of every version. Not with version: both
+            together, or any other value, is 400.
+          schema:
+            type: string
+            enum: [all]
         - name: If-None-Match
           in: header
           required: false
@@ -1649,13 +1663,15 @@ paths:
       responses:
         "200":
           description: >-
-            Every thread on the version read, with its comments, and the
-            link's currentVersion as of this response.
+            Every thread on the version read (or on every version, with
+            versions=all), with its comments, and the link's currentVersion
+            as of this response.
           headers:
             ETag:
               description: >-
                 "r<revision>-v<version>", quoted; version is the version
-                read, not necessarily the current one.
+                read, not necessarily the current one. With versions=all,
+                "r<revision>-v<version>-all", version the current one.
               schema:
                 type: string
           content:
@@ -20947,6 +20963,16 @@ components:
           description: >-
             Up to 120 characters of the element's text, kept for the agent
             message and diagnostics. Never shown in the comments UI.
+        quote:
+          type: string
+          minLength: 1
+          maxLength: 1200
+          description: >-
+            The exact text the thread was started on, when a reader selected
+            text rather than a whole element: a viewer finds it again in the
+            page and highlights it. Element anchors only. Not only
+            whitespace, and no NUL. A control plane from before quote drops
+            it.
         kind:
           type: string
           enum: [element, lines, image, video]

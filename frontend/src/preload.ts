@@ -84,6 +84,7 @@ import {
 	type CloudShareGrants,
 	type CloudShareInvite,
 	type CloudShareInspection,
+	type CloudShareInspectOptions,
 	type CloudShareLink,
 	type CloudShareLinks,
 	type CloudShareProgress,
@@ -647,8 +648,7 @@ const api = {
 	// The main process reads and uploads the file; the renderer never sees
 	// the file or the token. See shared/cloud-share.ts.
 	cloudShare: {
-		// linkOnly reads the link alone, without looking up whether the page's files changed.
-		inspect: (file: CloudShareFile, options?: { linkOnly?: boolean }) =>
+		inspect: (file: CloudShareFile, options?: CloudShareInspectOptions) =>
 			ipcRenderer.invoke("cloudShare:inspect", file, options) as Promise<CloudShareInspection>,
 		available: (baseUrl: string) => ipcRenderer.invoke("cloudShare:available", { baseUrl }) as Promise<boolean | null>,
 		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
