@@ -5,9 +5,10 @@ import { FreshnessDot } from "../FreshnessDot";
 import { freshnessAccessibilityLabel, freshnessTone, type MachineFreshness } from "../machineFreshness";
 import { relativeTime } from "../notificationView";
 import { spokenAge } from "../workerRowPullRequest";
+import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { gutter, space, type } from "../tokens";
+import { gutter, iconSize, space, type } from "../tokens";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
 import type { OrchestratorListRow as Entry } from "./orchestratorList";
 
@@ -17,9 +18,11 @@ const FACE = 40;
  * One orchestrator in the Projects tab, as a messaging app lists a contact:
  * its face, its name, the last thing said, and when.
  */
-export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, freshness, onOpen, onLongPress }: {
+export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, busy = false, freshness, onOpen, onLongPress }: {
 	entry: Entry;
 	showMachine: boolean;
+	/** Its chat is being opened. */
+	busy?: boolean;
 	/** Its machine's freshness, for the dot beside the machine's name. */
 	freshness?: MachineFreshness;
 	onOpen(entry: Entry): void;
@@ -37,6 +40,8 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			testID={`orchestrator-row-${entry.row.project.id}`}
 			accessibilityRole="button"
 			accessibilityLabel={label}
+			accessibilityState={{ disabled: busy, busy }}
+			disabled={busy}
 			onPress={() => onOpen(entry)}
 			onLongPress={onLongPress ? () => onLongPress(entry) : undefined}
 			accessibilityActions={onLongPress ? [{ name: "details", label: "Details" }] : undefined}
@@ -53,7 +58,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
 					<View style={styles.trailing}>
 						{entry.unread ? <View testID="orchestrator-row-unread" style={styles.unreadDot} /> : null}
-						{time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
+						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> : time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
 					</View>
 				</View>
 				{entry.preview ? <Text style={[styles.preview, entry.unread && styles.previewUnread]} numberOfLines={1}>{entry.preview}</Text> : null}

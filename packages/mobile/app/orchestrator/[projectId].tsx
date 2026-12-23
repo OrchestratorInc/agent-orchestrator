@@ -20,7 +20,7 @@ export default function OrchestratorDetailsScreen() {
 	const router = useRouter();
 	const navigation = useNavigation();
 	const { projectId, hostId } = useLocalSearchParams<{ projectId: string; hostId?: string }>();
-	const { hostStates, refreshHost } = useApp();
+	const { hostStates, launchConductor, refreshHost } = useApp();
 	const modeOf = useOrchestratorModes();
 	const on = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const host = hostStates.find((item) => item.hostId === hostId);
@@ -40,14 +40,16 @@ export default function OrchestratorDetailsScreen() {
 		try {
 			const config = host.config;
 			const chat = await waitForOrchestratorChat(() => ensureOrchestratorChat(config, projectId));
+			// Its agent can't chat: it opens as the project's orchestrator always has.
+			const sessionId = chat.kind === "open" ? chat.sessionId : (await launchConductor(projectId, false, undefined, host.hostId))?.id;
 			// Left while it opened: whatever is showing now stays.
-			if (chat.kind === "open" && navigation.isFocused()) router.push({ pathname: "/session/[id]", params: { id: chat.sessionId, projectId, hostId: host.hostId } });
+			if (sessionId && navigation.isFocused()) router.push({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: host.hostId } });
 		} catch (cause) {
 			if (navigation.isFocused()) Alert.alert("Couldn't open the orchestrator", cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			setOpening(false);
 		}
-	}, [host, link, navigation, opening, projectId, router]);
+	}, [host, launchConductor, link, navigation, opening, projectId, router]);
 	const openWorker = useCallback((session: DashboardSession) => {
 		if (!host) return;
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });
