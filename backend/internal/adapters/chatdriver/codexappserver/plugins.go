@@ -49,7 +49,7 @@ func (f *PluginFactory) OpenPlugins(ctx context.Context) (ports.CodexPluginClien
 	client.conn = newConn(proc.stdin, proc.stdout, f.log, func(context.Context, serverRequest) (any, error) {
 		return nil, errors.New("server request is not supported by the plugin client")
 	})
-	if err := initializeConnection(ctx, client.conn); err != nil {
+	if _, err := initializeConnection(ctx, client.conn); err != nil {
 		_ = client.Close()
 		return nil, err
 	}
