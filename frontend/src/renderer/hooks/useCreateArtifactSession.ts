@@ -29,23 +29,23 @@ export function useCreateArtifactSession() {
 	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp();
 	const navigateToSession = useNavigateToSession();
-	const agentsQuery = useAgentReadinessQuery();
+	const { data: agentsData, refetch: refetchAgents } = useAgentReadinessQuery();
 	const { settings, isLoading: settingsLoading, error: settingsError } = useSettings();
 	const [pending, setPending] = useState(false);
 	const rankedReadyAgent = useMemo(
 		() =>
 			buildRankedAgentOptions({
-				agents: agentsQuery.data?.agents,
+				agents: agentsData?.agents,
 				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
 				agentOrder: settingsError ? undefined : settings?.agentOrder,
 				fallbackAgents: [],
 			}).find(isReadyAgent)?.id ?? "",
-		[agentsQuery.data, settings?.agentOrder, settingsError],
+		[agentsData, settings?.agentOrder, settingsError],
 	);
 	// Creation re-resolves against settled settings and readiness, so the
 	// saved order is never skipped just because one loaded first.
 	const resolveReadyAgent = useCallback(async () => {
-		const agents = agentsQuery.data?.agents ?? (await agentsQuery.refetch().then((result) => result.data?.agents).catch(() => undefined));
+		const agents = agentsData?.agents ?? (await refetchAgents().then((result) => result.data?.agents).catch(() => undefined));
 		const rank = (agentOrder?: string[]) =>
 			buildRankedAgentOptions({
 				agents,
@@ -56,7 +56,7 @@ export function useCreateArtifactSession() {
 		if (!settingsLoading) return rank(settingsError ? undefined : settings?.agentOrder);
 		const fetched = await queryClient.fetchQuery(settingsQueryOptions()).catch(() => undefined);
 		return rank(fetched?.agentOrder);
-	}, [agentsQuery.data, agentsQuery.refetch, queryClient, settings?.agentOrder, settingsError, settingsLoading]);
+	}, [agentsData, refetchAgents, queryClient, settings?.agentOrder, settingsError, settingsLoading]);
 
 	const create = useCallback(
 		async (projectId?: string, cloudOrgId?: string) => {
@@ -119,7 +119,7 @@ export function useCreateArtifactSession() {
 		create,
 		pending,
 		/** False once readiness has loaded and no agent can launch. */
-		agentReady: agentsQuery.data === undefined || rankedReadyAgent !== "",
+		agentReady: agentsData === undefined || rankedReadyAgent !== "",
 		/** True while settings load; local creation waits so the saved order is not skipped. */
 		settingsLoading,
 	};
