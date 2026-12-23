@@ -146,10 +146,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if cfg.ChatMode {
 		return nil
 	}
-	instructions, err := standingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile)
-	if err != nil {
-		return err
-	}
+	instructions := strings.TrimSpace(cfg.SystemPrompt)
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("perplexity: workspace path is required")
 	}
@@ -178,20 +175,6 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		return errors.Errorf("perplexity: ignore standing instructions: %w", err)
 	}
 	return nil
-}
-
-func standingInstructions(inline, file string) (string, error) {
-	if text := strings.TrimSpace(inline); text != "" {
-		return text, nil
-	}
-	if strings.TrimSpace(file) == "" {
-		return "", nil
-	}
-	data, err := os.ReadFile(file) //nolint:gosec // AO-owned launch config path
-	if err != nil {
-		return "", errors.Errorf("perplexity: read system prompt file: %w", err)
-	}
-	return strings.TrimSpace(string(data)), nil
 }
 
 // AugmentRuntimeLaunchEnv names the terminal, so Perplexity records which session this launch runs.
@@ -227,10 +210,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err := rejectToolRules(cfg.AllowedTools, cfg.DisallowedTools); err != nil {
 		return nil, err
 	}
-	instructions, err := standingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile)
-	if err != nil {
-		return nil, err
-	}
+	instructions := strings.TrimSpace(cfg.SystemPrompt)
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return nil, err
