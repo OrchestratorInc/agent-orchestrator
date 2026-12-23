@@ -419,7 +419,7 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 		if name == "xargs" && len(inner) > 0 {
 			inner = append(slices.Clone(inner), value{}) // read from its input
 		}
-		if name == "command" && (short(rest, "v") || short(rest, "V")) {
+		if name == "command" && looksUp(rest) {
 			return s.at.clone(), false // only looks the command up
 		}
 		if name == "command" || name == "builtin" {
@@ -473,6 +473,19 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 		}
 	}
 	return s.at.clone(), false
+}
+
+// looksUp reports command -v, which only says what a name runs.
+func looksUp(args []value) bool {
+	for _, a := range args {
+		if !strings.HasPrefix(a.text, "-") || a.text == "--" {
+			return false
+		}
+		if strings.ContainsAny(a.text, "vV") {
+			return true
+		}
+	}
+	return false
 }
 
 // publishes is the publishing action args name, or "". A word after a flag may be

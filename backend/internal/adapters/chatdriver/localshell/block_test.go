@@ -77,7 +77,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"gh api repos/o/r/pulls/1/comments/2/replies -f body=x", "gh api repos/o/r/labels -f name=x", "gh api graphql -F n=1 -f query='{ viewer { login } }'",
 		"tar -tf /tmp/a.tar --exclude '-x'", "mkdir -p /NOTES/x/1/2/3/4/5; rm -rf /NOTES/x",
 		"f() { echo x > a; }; (cd /tmp; f)", "cd /tmp; trap 'rm -f a' EXIT; echo x > a", "T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT; cp /REPO/a \"$T\"",
-		"trap \"kill $!\" EXIT", "trap - EXIT", "find /DEEP/1 -type f -maxdepth 1 -exec rm -rf {} +", "cd /tmp 2>&1 >/tmp/ao9-log; echo x > a", "command -v exit; ls", "cd /tmp; command cd /NOTES; echo x > a",
+		"trap \"kill $!\" EXIT", "trap - EXIT", "find /DEEP/1 -type f -maxdepth 1 -exec rm -rf {} +", "cd /tmp >/dev/null 2>&1; echo x > a", "cd /tmp >/tmp/ao9-log && echo x > a", "command -pv rm /REPO/a", "command -v exit; ls", "cd /tmp; command cd /NOTES; echo x > a",
 		"cd /tmp < /REPO/.git/../../notes; echo x > /tmp/a", "f() { return; git push; }; f", "f() { git push; }; f() { git status; }; f", "cd /tmp; f() { echo x > a; if x; then return; fi; f; }; f; echo x > b",
 		"cd /tmp; for d in a b; do if x; then break; fi; echo x > a; done; echo x > b", "cd /REPO; while x; do cd ..; done; ls",
 		"find /ROOT -maxdepth 1 -type f -exec rm {} +", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "find /DEEP/1 -maxdepth 1 -name '*.tmp' -delete", "cd /REPO/src; f() { ls; cd a && f; }; f", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
@@ -132,6 +132,8 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"find /DEEP -maxdepth 1 -exec rm -rf {} \\; -type f": "holds a repo", "f() { bash -c 'return; git push'; }; f": "can't push",
 		"for i in 1; do bash -c 'break; git push'; done": "can't push", "git() { :; }; bash -c 'git push'": "can't push", "f() { env return; git push; }; f": "can't push",
 		"for i in 1; do env break; git push; done": "can't push", "nice exit; git push": "can't push", "command -v exit; git push": "can't push", "env cd /tmp; echo x > a": "files in a repo",
+		"command rm -v /REPO/tracked": "files in a repo", "command -- rm -v /REPO/tracked": "files in a repo", "f() { return >&9; git push; }; f": "can't push",
+		"cd /tmp >&9; echo x > main.go": "files in a repo", "cd /tmp > /tmp; echo x > main.go": "files in a repo",
 		"f() { return < /missing/input; git push; }; f": "can't push", "cd /tmp < /missing/input; echo x > main.go": "files in a repo", "exit > /missing/out; git push": "can't push",
 		// Git commands that change a repo.
 		"git commit -am wip": "git commit changes", "git push origin HEAD": "can't push", "cd /REPO && git add . && git status": "git add changes",

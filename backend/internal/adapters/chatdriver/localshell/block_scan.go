@@ -318,21 +318,14 @@ func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
 
 // opens reports a redirection that is sure to work.
 func (s *scan) opens(r *syntax.Redirect) bool {
-	switch r.Op {
-	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.DplIn, syntax.DplOut:
-		return true
-	}
 	target := s.word(r.Word)
-	paths := s.paths(target.text)
-	if !target.known || len(paths) == 0 || len(paths) < len(s.at.dirs) && !filepath.IsAbs(target.text) {
-		return false
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return true
+	case syntax.DplIn, syntax.DplOut:
+		return target.known && slices.Contains([]string{"-", "0", "1", "2"}, target.text)
 	}
-	for _, path := range paths {
-		if _, err := os.Stat(path); err != nil && (r.Op == syntax.RdrIn || !s.exists(filepath.Dir(path))) {
-			return false
-		}
-	}
-	return true
+	return target.known && target.text == "/dev/null"
 }
 
 // substitutions reads the $(...) and <(...) inside node.
