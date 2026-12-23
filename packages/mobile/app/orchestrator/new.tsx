@@ -2,7 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { CLOUD_HOST_ID } from "../../lib/cloud/mapping";
-import { useCanCreateCloudProject } from "../../lib/cloud/useCanCreateCloudProject";
+import { useCloudProjectOffer } from "../../lib/cloud/useCanCreateCloudProject";
 import { connectedSpawnHosts } from "../../lib/hostRoute";
 import { useOrchestratorModes } from "../../lib/orchestratorMode";
 import { NewOrchestratorFlow } from "../../lib/orchestrator/NewOrchestratorFlow";
@@ -24,7 +24,7 @@ export default function NewOrchestratorScreen() {
 	const navigation = useNavigation();
 	const params = useLocalSearchParams<{ hostId?: string }>();
 	const { hostStates, refreshHost } = useApp();
-	const cloudOffered = useCanCreateCloudProject();
+	const cloudOffered = useCloudProjectOffer() === "yes";
 	const modeOf = useOrchestratorModes();
 	const open = useMemo(() => connectedSpawnHosts(hostStates), [hostStates]);
 	const v2 = open.filter((item) => modeOf(item.id) === "v2");
