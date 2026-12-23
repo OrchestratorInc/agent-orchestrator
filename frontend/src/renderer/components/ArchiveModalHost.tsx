@@ -97,6 +97,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 
 	return (
 		<SessionArchiveModal
+			scope={request.scope}
 			connected={connected}
 			hostId={hostId}
 			initialQuery={request.query}

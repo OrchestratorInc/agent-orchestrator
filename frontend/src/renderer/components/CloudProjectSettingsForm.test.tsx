@@ -322,8 +322,8 @@ describe("Cloud project settings", () => {
 		project.config.sessionPrefix = "team";
 		const view = mount("general");
 		expect(await screen.findByRole("link", { name: "https://github.com/owner/repo" })).toHaveAttribute("href", project.repositoryUrl);
-		await userEvent.click(screen.getByRole("button", { name: "Edit Session prefix" }));
-		const prefix = screen.getByRole("textbox", { name: "Session prefix" });
+		await userEvent.click(screen.getByRole("button", { name: "Edit Worker prefix" }));
+		const prefix = screen.getByRole("textbox", { name: "Worker prefix" });
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "review");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { sessionPrefix: "review" } }));
@@ -357,7 +357,7 @@ describe("Cloud project settings", () => {
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
 			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
 		);
-		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
+		expect(screen.queryByText("Auto-spawn workers from matching tracker issues.")).not.toBeInTheDocument();
 	});
 
 	it("refreshes the shared project list after a rename so the sidebar and board show the new name", async () => {

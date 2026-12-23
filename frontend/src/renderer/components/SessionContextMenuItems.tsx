@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -54,6 +55,7 @@ export type SessionMenuOptions = {
  */
 export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
@@ -126,7 +128,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-pin",
 				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+				label: session.isPinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession"),
 				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 				accelerator: "p",
 			},
@@ -145,7 +147,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: t(workerLabels ? "sessionFork.fork" : "sessionFork.forkSession"),
 			disabled: Boolean(refused),
 			title: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
@@ -216,12 +218,12 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	const webLink = session?.url;
 	if (webLink) {
-		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t(workerLabels ? "worker.archive" : "shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
 	// Like removing a project, leaving takes no menu letter.
@@ -233,7 +235,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-leave",
 				icon: <LogOut aria-hidden="true" />,
-				label: t("share.leaveSession"),
+				label: t(workerLabels ? "share.leaveConfirm" : "share.leaveSession"),
 				destructive: true,
 				onSelect: () => useUiStore.getState().openLeaveShare({
 					kind: "session",

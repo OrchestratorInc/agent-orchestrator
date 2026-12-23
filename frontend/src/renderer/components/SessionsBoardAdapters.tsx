@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -117,9 +118,9 @@ export function toBoardSessionPresentation(
 	};
 }
 
-export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
+export function sessionsBoardLabels(t: TFunction, workerLabels: boolean): BoardColumnLabels {
 	return {
-		columnAria: (label) => t("shell.sessionsAria", { label }),
+		columnAria: (label) => workerLabels ? label : t("shell.sessionsAria", { label }),
 	};
 }
 
@@ -287,6 +288,7 @@ function DesktopSessionCard({
 	still?: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const queryClient = useQueryClient();
 	const issue = useSessionIssueLink(session);
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -352,7 +354,7 @@ function DesktopSessionCard({
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">
-						{termination.isPending ? t("shell.archivingSession") : t("shell.archiveSession")}
+						{t(workerLabels ? "worker.archive" : termination.isPending ? "shell.archivingSession" : "shell.archiveSession")}
 					</TooltipContent>
 				</Tooltip>
 			}
@@ -833,6 +835,7 @@ export function DeleteArchivedSessionDialog({
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -869,7 +872,7 @@ export function DeleteArchivedSessionDialog({
 				params: { path: { sessionId: session.id }, query: { cleanup: true, ...(keeping ? { keepArtifacts: true } : {}) } },
 			});
 			if (deleteError) {
-				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
+				setError(apiErrorMessage(deleteError, t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed")));
 				return;
 			}
 			// Kept files keep their threads; deleted ones take them along.
@@ -882,7 +885,7 @@ export function DeleteArchivedSessionDialog({
 				...(keepable ? [queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey })] : []),
 			]);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("deleteSession.failed"));
+			setError(err instanceof Error ? err.message : t(workerLabels ? "worker.deleteFailed" : "deleteSession.failed"));
 		} finally {
 			setDeleting(false);
 		}
@@ -893,7 +896,7 @@ export function DeleteArchivedSessionDialog({
 	return (
 		<ConfirmDialog
 			busy={deleting}
-			confirmAriaLabel={t("deleteSession.confirmAria")}
+			confirmAriaLabel={t(workerLabels ? "shell.deleteSession" : "deleteSession.confirmAria")}
 			busyLabel={t("deleteSession.deleting")}
 			confirmLabel={t("deleteSession.confirm")}
 			description={body}
@@ -902,7 +905,7 @@ export function DeleteArchivedSessionDialog({
 			onConfirm={() => void confirmDelete()}
 			onOpenChange={onOpenChange}
 			open={open}
-			title={t("deleteSession.dialog")}
+			title={t(workerLabels ? "worker.deleteDialog" : "deleteSession.dialog")}
 		>
 			{keepable && artifactCount > 0 ? (
 				<div className="flex items-start gap-2">
@@ -942,6 +945,7 @@ function ArchiveRestoreButton({
 	isDisabled: boolean;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -961,7 +965,7 @@ function ArchiveRestoreButton({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+				{workerLabels ? t("archiveModal.restore") : isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
 			</TooltipContent>
 		</Tooltip>
 	);

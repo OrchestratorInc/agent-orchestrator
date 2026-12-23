@@ -137,7 +137,7 @@ function BotPagePreview() {
 						</div>
 					))}
 					<div className={cn(head, "mt-2.5")}>
-						<span className="flex-1">{t("shell.sessions")}</span>
+						<span className="flex-1">{t("inspector.workers")}</span>
 						<Plus className="size-icon-md text-muted-foreground" />
 						<Ellipsis className="size-icon-md text-muted-foreground" />
 					</div>
