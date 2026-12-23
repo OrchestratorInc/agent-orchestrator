@@ -5935,6 +5935,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSubagents
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         The session's subagents, newest 200, oldest first. A subagent is another
@@ -5943,6 +5944,8 @@ paths:
         chat with the subagent's id: the side-chat routes read its events, send
         it messages, answer its permission requests, stop its turn and end it.
         Every participant who can read the session sees them.
+        With a service key those routes find subagents only, never a person's
+        own side chats.
       responses:
         "200":
           description: The session's subagents.
@@ -5961,6 +5964,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createSubagent
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Starts a subagent on the brief, in the session's sandbox. It reports to
@@ -5993,6 +5997,7 @@ paths:
       - $ref: "#/components/parameters/SubagentId"
     get:
       operationId: getSubagent
+      x-ao-key-level: read
       tags: [Sessions]
       responses:
         "200":
@@ -6014,6 +6019,7 @@ paths:
       - $ref: "#/components/parameters/SubagentId"
     get:
       operationId: findSubagent
+      x-ao-key-level: read
       tags: [Sessions]
       description: A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it.
       responses:
@@ -6120,6 +6126,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: closeSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Closes a side chat: its running message is stopped, its queued ones
@@ -6137,6 +6144,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     get:
       operationId: listSideChatEvents
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         One side chat's events after a sequence, as JSON or, with Accept
@@ -6165,6 +6173,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: sendSideChatMessage
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Queues a message in a side chat. Files are uploaded to the session
@@ -6201,6 +6210,7 @@ paths:
       - $ref: "#/components/parameters/SideChatId"
     post:
       operationId: interruptSideChat
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -6220,6 +6230,7 @@ paths:
           format: uuid
     post:
       operationId: cancelSideChatTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       responses:
         "202":
@@ -6239,6 +6250,7 @@ paths:
           format: uuid
     post:
       operationId: decideSideChatApproval
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat.
       requestBody:
@@ -6269,6 +6281,7 @@ paths:
           format: uuid
     post:
       operationId: resolveSideChatInput
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat.
       requestBody:
@@ -22719,7 +22732,10 @@ components:
           enum: [working, needs_input, done, stopped, failed]
         result:
           type: string
-          description: Its final message when done, why it stopped or failed, or what it asks.
+          description: >-
+            Its final message when done, why it stopped or failed, or what it
+            asks. listSubagents leaves out a finished one's message; read it
+            with getSubagent.
         startedByAgent:
           type: boolean
           description: An agent started it, so its result is reported to that agent.

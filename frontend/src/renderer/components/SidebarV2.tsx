@@ -977,9 +977,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
+	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const listedBots = useMemo(
-		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }),
-		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt],
+		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }),
+		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds],
 	);
 	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
@@ -2668,6 +2669,8 @@ function OrchestratorsSection({
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
+	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
@@ -2702,7 +2705,8 @@ function OrchestratorsSection({
 		const activeId = String(active.id);
 		dragClickGuard.markDragEnded(activeId);
 		clearDropTransitionFrame();
-		if (!over) {
+		// Pins keep their pin order, so a drop on or among them glides home.
+		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id))) {
 			setListDragging(false);
 			setDropTransitionDisabledId(null);
 			return;
@@ -2717,7 +2721,7 @@ function OrchestratorsSection({
 			dropTransitionFrameRef.current = null;
 			setDropTransitionDisabledId(null);
 		});
-	}, [clearDropTransitionFrame, dragClickGuard, listedIds, setOrchestratorOrder]);
+	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder]);
 
 	const onDragCancel = useCallback(() => {
 		clearDropTransitionFrame();
@@ -2790,8 +2794,10 @@ function OrchestratorsSection({
 										listIsDragging={listDragging}
 										onActivity={touchOrchestrator}
 										onOpenSettings={onOpenSettings}
+										onPinnedChange={setOrchestratorPinned}
 										onRemove={handleRowRemove}
 										optimisticActivityAt={orchestratorActivityAt[key]}
+										pinned={pinnedIds.includes(key)}
 										project={project}
 									/>
 								);
@@ -2971,6 +2977,8 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	onActivity,
 	onOpenSettings,
 	onRemove,
+	pinned,
+	onPinnedChange,
 	consumeDragClick,
 	listIsDragging,
 	dropTransitionDisabled,
@@ -2983,6 +2991,8 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
+	pinned: boolean;
+	onPinnedChange: (projectKey: string, pinned: boolean) => void;
 	consumeDragClick: (id: string) => boolean;
 	listIsDragging: boolean;
 	dropTransitionDisabled: boolean;
@@ -3002,8 +3012,10 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 			listIsDragging={listIsDragging}
 			onActivity={onActivity}
 			onOpenSettings={onOpenSettings}
+			onPinnedChange={onPinnedChange}
 			onRemove={onRemove}
 			optimisticActivityAt={optimisticActivityAt}
+			pinned={pinned}
 			project={project}
 			reorder={reorder}
 		/>
@@ -3018,6 +3030,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	onActivity,
 	onOpenSettings,
 	onRemove,
+	pinned,
+	onPinnedChange,
 	consumeDragClick,
 	listIsDragging = false,
 	reorder,
@@ -3032,6 +3046,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
+	pinned: boolean;
+	onPinnedChange: (projectKey: string, pinned: boolean) => void;
 	consumeDragClick?: (id: string) => boolean;
 	listIsDragging?: boolean;
 	reorder?: SessionReorder;
@@ -3117,6 +3133,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		},
 		[setPreviewRow, setSortableNode],
 	);
+	const pinLabel = pinned ? t("shell.unpinProject") : t("shell.pinProject");
+	const togglePinned = () => onPinnedChange(rowKey, !pinned);
+	const restingMarkClass = cn(
+		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
+		menuOpen && "invisible",
+	);
 
 	return (
 		<ContextMenu
@@ -3192,12 +3214,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5"
 								data-orchestrator-meta=""
 							>
-								{displayTimeIso ? (
+								{pinned ? (
+									<Pin aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", restingMarkClass)} data-orchestrator-pin-mark="" />
+								) : displayTimeIso ? (
 									<time
 										className={cn(
 											"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-											showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
-											menuOpen && "invisible",
+											restingMarkClass,
 										)}
 										data-session-message-age=""
 										dateTime={displayTimeIso}
@@ -3243,6 +3266,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									</Button>
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end" className="min-w-40">
+									<DropdownMenuItem onSelect={togglePinned}>{pinLabel}</DropdownMenuItem>
 									{!project.standaloneAgent ? (
 										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 											{t("shell.orchestratorSettings")}
@@ -3277,6 +3301,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			</HoverCard>
 			{contextMenuOpen ? (
 				<ContextMenuContent className="min-w-40">
+					<ContextMenuItem onSelect={togglePinned}>{pinLabel}</ContextMenuItem>
 					{!project.standaloneAgent ? (
 						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 							{t("shell.orchestratorSettings")}
