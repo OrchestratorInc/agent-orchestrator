@@ -199,6 +199,46 @@ func TestStartGoalRefusedReplacementRestoresTheOldGoalPaused(t *testing.T) {
 	}
 }
 
+// A replacement whose reply never came may have been accepted, so the old goal
+// is put back only when Codex holds none.
+func TestStartGoalWithALostReplyKeepsAnAcceptedReplacement(t *testing.T) {
+	conv, srv := openConversation(t)
+	srv.respondSequence("thread/goal/get",
+		`{"goal":{"threadId":"thread-1","objective":"Old","status":"active","tokensUsed":9,"timeUsedSeconds":6,"createdAt":1,"updatedAt":1}}`,
+		`{"goal":{"threadId":"thread-1","objective":"New","status":"active","tokensUsed":0,"timeUsedSeconds":0,"createdAt":2,"updatedAt":2}}`)
+	srv.reply("thread/goal/clear", `{"cleared":true}`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := conv.StartGoal(ctx, "New", nil)
+		done <- err
+	}()
+	srv.awaitFrame(func(f frame) bool { return f.Method == "thread/goal/set" })
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("StartGoal succeeded without a reply")
+	}
+
+	srv.mu.Lock()
+	sets, gets := 0, 0
+	for _, f := range srv.seen {
+		switch f.Method {
+		case "thread/goal/set":
+			sets++
+		case "thread/goal/get":
+			gets++
+		}
+	}
+	srv.mu.Unlock()
+	if sets != 1 || gets != 2 {
+		t.Fatalf("sent %d sets and %d gets; want the replacement only, then a fresh read", sets, gets)
+	}
+	if goal, err := conv.Goal(context.Background()); err != nil || goal == nil || goal.Objective != "New" {
+		t.Fatalf("goal = %+v, %v; want the accepted replacement", goal, err)
+	}
+}
+
 func TestStartGoalRefusesBadInputWithoutCallingCodex(t *testing.T) {
 	conv, srv := openConversation(t)
 	zero := int64(0)

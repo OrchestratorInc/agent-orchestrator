@@ -20,6 +20,10 @@ const goalOrigin = "user"
 // maxGoalObjective is Codex's own limit on a goal objective, in characters.
 const maxGoalObjective = 4000
 
+// goalRecoveryTimeout bounds putting back a goal after a failed replacement,
+// which runs even when the caller has gone.
+const goalRecoveryTimeout = 5 * time.Second
+
 var _ ports.ChatGoalKeeper = (*conversation)(nil)
 
 // goalState is the thread's goal as Codex last reported it. Codex announces
@@ -142,9 +146,24 @@ func (c *conversation) StartGoal(ctx context.Context, objective string, tokenBud
 	return goal, err
 }
 
-// restoreGoal puts back, paused, the goal StartGoal cleared before Codex
-// refused its replacement.
+// restoreGoal puts back, paused, the goal StartGoal cleared before its
+// replacement failed. Without a reply from Codex the replacement may still
+// have been accepted, so Codex is asked first and a goal it holds is kept.
 func (c *conversation) restoreGoal(ctx context.Context, previous ports.ChatGoal, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), goalRecoveryTimeout)
+	defer cancel()
+	var rpcErr *rpcError
+	if !errors.As(cause, &rpcErr) {
+		var resp codexproto.ThreadGoalGetResponse
+		if err := c.conn.request(ctx, codexproto.MethodThreadGoalGet, map[string]any{"threadId": c.threadID}, &resp); err != nil {
+			return errors.Join(errors.Errorf("the previous goal was removed and whether its replacement was set is unknown: %w", err), cause)
+		}
+		if resp.Goal != nil {
+			goal := chatGoal(*resp.Goal)
+			c.goals.set(&goal)
+			return cause
+		}
+	}
 	params := map[string]any{
 		"threadId":  c.threadID,
 		"objective": previous.Objective,
