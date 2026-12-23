@@ -32,6 +32,10 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 		return RepositoryState{}, err
 	}
 	st := RepositoryState{Capture: c, WIP: c.Commit != ""}
+	// A fetch does not refresh the cached default branch.
+	if st.DefaultBranch, err = advertisedDefaultBranch(ctx, worktree); err != nil {
+		return RepositoryState{}, err
+	}
 	if c.Commit == "" {
 		if st.Published, err = onOriginBranch(ctx, worktree, c.Base); err != nil {
 			return RepositoryState{}, err
@@ -43,13 +47,12 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 			return RepositoryState{}, err
 		}
 		st.WIP = subject == WIPCommitSubject
-		st.DefaultBranch, err = OriginDefaultBranch(ctx, worktree)
-		return st, err
+		return st, nil
 	}
 	if c.Branch == "" {
 		return RepositoryState{}, ErrDetachedHead
 	}
-	if st.DefaultBranch, err = RefuseDefaultBranch(ctx, worktree, ""); err != nil {
+	if st.DefaultBranch, err = RefuseDefaultBranch(ctx, worktree, st.DefaultBranch); err != nil {
 		return RepositoryState{}, err
 	}
 	if err := CheckPush(ctx, worktree, c, GitHubFileLimit); err != nil {
@@ -88,11 +91,7 @@ func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err
 	if err := FetchOrigin(ctx, repo); err != nil {
 		return "", "", err
 	}
-	// A fetch does not refresh the cached default branch.
-	if branch, err = advertisedDefaultBranch(ctx, repo); err == nil && branch == "" {
-		branch, err = OriginDefaultBranch(ctx, repo)
-	}
-	if err != nil {
+	if branch, err = advertisedDefaultBranch(ctx, repo); err != nil {
 		return "", "", err
 	}
 	tip, ok := resolveRef(ctx, repo, "refs/remotes/origin/"+branch)

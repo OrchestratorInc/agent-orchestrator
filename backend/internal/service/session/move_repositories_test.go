@@ -276,6 +276,11 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 			moveGit(c.t, filepath.Join(c.root, "web"), "switch", "-q", "--detach")
 			moveGit(c.t, c.dir("web"), "switch", "-q", "main")
 		}, "MOVE_DEFAULT_BRANCH", "other/web"},
+		"uncommitted work on origin's new default branch": {func(c *computer, origins string) {
+			web := filepath.Join(origins, "web.git")
+			moveGit(c.t, web, "branch", movedBranch, "main")
+			moveGit(c.t, web, "symbolic-ref", "HEAD", "refs/heads/"+movedBranch)
+		}, "MOVE_DEFAULT_BRANCH", "other/web"},
 		"uncommitted work on no branch": {func(c *computer, _ string) {
 			moveGit(c.t, c.dir("web"), "switch", "-q", "--detach")
 		}, "MOVE_DETACHED_HEAD", "other/web"},
@@ -430,5 +435,10 @@ func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	moveGit(t, webOrigin, "symbolic-ref", "HEAD", "refs/heads/trunk")
 	if branch, tip, err := sessionmove.OriginDefaultTip(context.Background(), web); err != nil || branch != "trunk" || tip != trunk {
 		t.Fatalf("after origin changed its default branch: %s at %s, %v; want trunk at %s", branch, tip, err, trunk)
+	}
+	moveGit(t, web, "remote", "set-head", "origin", "trunk")
+	moveGit(t, webOrigin, "update-ref", "-d", "refs/heads/trunk")
+	if branch, tip, err := sessionmove.OriginDefaultTip(context.Background(), web); !errors.Is(err, sessionmove.ErrNoCommits) {
+		t.Fatalf("after origin deleted its default branch: %s at %s, %v; want ErrNoCommits", branch, tip, err)
 	}
 }
