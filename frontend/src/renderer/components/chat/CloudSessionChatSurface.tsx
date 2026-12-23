@@ -2268,6 +2268,7 @@ export function CloudSessionChatSurface({
 	workspaceTabs,
 	workspaceActiveTabKey,
 	workspaceFileActive,
+	filesMaximized = false,
 	reviewerChat,
 	onOpenReviewerChat,
 	reviewerChatSelected,
@@ -2326,6 +2327,7 @@ export function CloudSessionChatSurface({
 	workspaceActiveTabKey?: string;
 	/** A file in front hides the chat. */
 	workspaceFileActive?: boolean;
+	filesMaximized?: boolean;
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
 	/** The Cloud reviewer terminal, shown as its own tab beside the chat as in local sessions. */
@@ -3683,7 +3685,7 @@ export function CloudSessionChatSurface({
 	const { open: dockedTabs, active: activeDockedTab } = usePRTabs(sideUiSessionId);
 	const sideChatTab = panelTabId("sideChat");
 	const mainViewVisible = useMainViewVisible();
-	const sideChatShown = mainViewVisible && (dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat);
+	const sideChatShown = mainViewVisible && !filesMaximized && (dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat);
 	const openSideInspector = useCallback(() => {
 		const ui = useUiStore.getState();
 		ui.setInspectorView(sideUiSessionId, "sideChat");
