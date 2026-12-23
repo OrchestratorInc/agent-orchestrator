@@ -1111,7 +1111,7 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			deadline := time.Now().Add(5 * time.Second)
 			for {
 				snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
-				if err == nil && snap.Side.State == "ready" && staleConv.backgroundChecks.Load() >= 1 {
+				if err == nil && snap.Side.State == "ready" && staleConv.backgroundChecks.Load() >= 2 {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -1371,7 +1371,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
-		if err == nil && snap.Side.State == "ready" && staleConv.backgroundChecks.Load() >= 1 {
+		if err == nil && snap.Side.State == "ready" && staleConv.backgroundChecks.Load() >= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
