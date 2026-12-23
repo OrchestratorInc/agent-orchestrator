@@ -1080,6 +1080,10 @@ retryProjection:
 		s.Timestamp.Before(rec.Activity.LastActivityAt) {
 		s.Valid, lateSignal = false, true
 	}
+	if currentChatController && rec.Activity.State == domain.ActivityIdle && s.State == domain.ActivityActive &&
+		(s.Event == "chat.approval.resolved" || s.Event == "chat.input.resolved") {
+		s.Valid = false
+	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}

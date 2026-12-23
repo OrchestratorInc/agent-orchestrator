@@ -1215,6 +1215,41 @@ func TestActivity_StaleUserPromptDoesNotResumeExitedWorkload(t *testing.T) {
 	}
 }
 
+func TestActivity_ChatResolutionDoesNotResumeCompletedTurn(t *testing.T) {
+	for _, event := range []string{"chat.approval.resolved", "chat.input.resolved"} {
+		t.Run(event, func(t *testing.T) {
+			m, st, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Mode: domain.SessionModeChat,
+				Metadata: domain.SessionMetadata{ControllerGeneration: "gen-current"},
+				Activity: domain.Activity{State: domain.ActivityWaitingInput},
+			}
+			apply := func(event string, state domain.ActivityState, at time.Time) domain.Activity {
+				t.Helper()
+				if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{
+					Valid: true, State: state, Event: event, Timestamp: at, ControllerGeneration: "gen-current",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return st.sessions["mer-1"].Activity
+			}
+
+			now := time.Unix(123, 0).UTC()
+			if got := apply(event, domain.ActivityActive, now); got.State != domain.ActivityActive {
+				t.Fatalf("resolving a pending request left the session %q", got.State)
+			}
+			done := apply("chat.turn.completed", domain.ActivityIdle, now.Add(time.Minute))
+			got := apply(event, domain.ActivityActive, now.Add(15*time.Minute))
+			if got.State != domain.ActivityIdle || !got.LastActivityAt.Equal(done.LastActivityAt) {
+				t.Fatalf("late resolution changed activity from %+v to %+v", done, got)
+			}
+			if got := apply("chat.turn.started", domain.ActivityActive, now.Add(16*time.Minute)); got.State != domain.ActivityActive {
+				t.Fatalf("new turn left the session %q", got.State)
+			}
+		})
+	}
+}
+
 func TestActivity_CurrentChatControllerResumesExitedWorkload(t *testing.T) {
 	signals := []ports.ActivitySignal{
 		{Valid: true, State: domain.ActivityActive, Event: "chat.turn.started", ControllerGeneration: "gen-current"},
