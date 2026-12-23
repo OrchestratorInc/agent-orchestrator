@@ -453,7 +453,12 @@ func TestNativeLoginCreatesAndActivatesFirstAccountWithoutProviderCheck(t *testi
 	if active := manager.activeAccountID(); active != testAccountID {
 		t.Fatalf("active account = %q", active)
 	}
-	if len(terminal.closed) != 1 || terminal.closed[0] != "shellterm-login-1" {
+	// Windows closes the exited host before the commit, so the later close can repeat it.
+	maxCloses := 1
+	if runtime.GOOS == "windows" {
+		maxCloses = 2
+	}
+	if len(terminal.closed) < 1 || len(terminal.closed) > maxCloses || terminal.closed[0] != "shellterm-login-1" || terminal.closed[len(terminal.closed)-1] != "shellterm-login-1" {
 		t.Fatalf("closed terminals = %#v", terminal.closed)
 	}
 	credential := filepath.Join(manager.catalog.root, testAccountID, codexCredentialHomeDirectory, codexCredentialFilename)
@@ -496,7 +501,7 @@ func TestNativeLoginVerificationDoesNotReplaceExistingDeviceAccount(t *testing.T
 	if completed.Status != domain.CodexAccountLoginCompleted || completed.Account == nil || completed.Account.Active {
 		t.Fatalf("completed login = %#v", completed)
 	}
-	current, err := readOpaqueCredential(manager.globalCredentialPath())
+	current, err := readDeviceOpaqueCredential(manager.globalCredentialPath())
 	if err != nil || !bytes.Equal(current, original) {
 		t.Fatalf("existing device credential changed: %q, %v", current, err)
 	}
@@ -548,7 +553,7 @@ func TestNativeLoginVerificationSavesAccountWhileDeviceReconciliationRetries(t *
 	if _, err := readOpaqueCredential(filepath.Join(manager.catalog.root, testAccountID, codexCredentialHomeDirectory, codexCredentialFilename)); err != nil {
 		t.Fatalf("saved account credential: %v", err)
 	}
-	if credential, err := readOpaqueCredential(manager.globalCredentialPath()); err != nil || !bytes.Equal(credential, testOAuthCredential("", "opaque-login-credential")) {
+	if credential, err := readDeviceOpaqueCredential(manager.globalCredentialPath()); err != nil || !bytes.Equal(credential, testOAuthCredential("", "opaque-login-credential")) {
 		t.Fatalf("first saved account was not installed on the device: %q, %v", credential, err)
 	}
 }
@@ -659,7 +664,7 @@ func TestActiveReauthenticationRevalidatesAndReplacesTheDeviceCredential(t *test
 	if completed.Status != domain.CodexAccountLoginCompleted || completed.Account == nil || !completed.Account.Active {
 		t.Fatalf("completed reauthentication = %#v", completed)
 	}
-	globalCredential, err := readOpaqueCredential(manager.globalCredentialPath())
+	globalCredential, err := readDeviceOpaqueCredential(manager.globalCredentialPath())
 	if err != nil || !bytes.Equal(globalCredential, testOAuthCredential("provider-account", "new-access")) {
 		t.Fatalf("device credential = %q, err=%v", globalCredential, err)
 	}
@@ -742,7 +747,7 @@ func TestActiveReauthenticationPreservesCredentialsWhenDeviceChangesAfterTermina
 	if result.Status != domain.CodexAccountLoginRetryable {
 		t.Fatalf("reauthentication result = %#v", result)
 	}
-	globalCredential, err := readOpaqueCredential(manager.globalCredentialPath())
+	globalCredential, err := readDeviceOpaqueCredential(manager.globalCredentialPath())
 	if err != nil || !bytes.Equal(globalCredential, externalCredential) {
 		t.Fatalf("external device credential changed: credential=%q err=%v", globalCredential, err)
 	}
@@ -1065,7 +1070,7 @@ func TestLogoutActiveAPIKeyRejectsExternalCredentialReplacement(t *testing.T) {
 	if err := manager.logout(context.Background(), record.Snapshot.ID); err == nil {
 		t.Fatal("logout accepted an externally replaced API-key credential")
 	}
-	global, err := readOpaqueCredential(manager.globalCredentialPath())
+	global, err := readDeviceOpaqueCredential(manager.globalCredentialPath())
 	if err != nil || !bytes.Equal(global, testAPIKeyCredential("external-api-key")) {
 		t.Fatalf("external global credential = %q, %v", global, err)
 	}
