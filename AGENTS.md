@@ -35,7 +35,7 @@ Run the narrowest check first, then the full one for each area you touched. `npm
 
 | You changed | Fast check | Before the PR |
 | --- | --- | --- |
-| Go code | `cd backend && go test ./internal/<package>/` | `npm run lint` from the root: all Go tests, then golangci-lint v2.14.0. CI also runs `go vet` and `-race` |
+| Go code | `cd backend && go test ./internal/<package>/`, or `node scripts/verify-go.mjs` for `-race`, vet and lint on every changed package | `npm run lint` from the root: all Go tests, then golangci-lint v2.14.0. CI also runs `go vet` and `-race` |
 | API request/response shapes | `npm run api`, then `cd backend && go test ./internal/httpd/...` | Commit the regenerated files |
 | SQL queries or migrations | `npm run sqlc`, then `cd backend && go test ./internal/storage/sqlite/...` | Commit `gen/` |
 | Desktop UI | `cd frontend && npx vitest run <test file>` and `npm run typecheck` | `npm test` and `npm run lint:design` in `frontend/` |

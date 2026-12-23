@@ -133,6 +133,8 @@ go test -race ./...        # with race detection
 go test -v ./internal/cli/ # a specific package
 ```
 
+`node scripts/verify-go.mjs` (macOS and Linux) runs race tests, vet, gofmt and lint together for the packages with uncommitted changes, with the flags CI uses. `--push` runs everything CI's Go jobs would run for the branch on Linux; `--help` lists the other modes. It keeps test timings, a SQLite template and the linter in `~/.ao/dev/verify-go`, which is safe to delete.
+
 ### Lint
 
 ```bash
