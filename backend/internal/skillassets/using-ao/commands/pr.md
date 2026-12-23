@@ -52,6 +52,10 @@ and resolve the threads you fixed. With several PRs, look at every failure and
 comment first, then order the work by blockers, stack order, failing scope, and
 user priority.
 
+An orchestrator resolves review threads only when the user asks it to, with
+`ao pr resolve-comments` or `gh`. Otherwise it leaves them to the worker that
+fixed them.
+
 ## Admin merge
 
 Only when the human explicitly requests an admin merge and project rules allow
