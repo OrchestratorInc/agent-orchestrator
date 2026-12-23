@@ -203,6 +203,8 @@ export interface BatchedReports {
 	under: ReadonlyMap<string, readonly WorkerUpdate[]>;
 	/** Queued turns whose report now draws under that message, so the turn draws nothing itself. */
 	moved: ReadonlySet<string>;
+	/** The message or steer each moved turn draws under, by turn id. */
+	carriers: ReadonlyMap<string, string>;
 }
 
 export const BatchedReportsContext = createContext<BatchedReports | null>(null);
@@ -217,7 +219,8 @@ export const BatchedReportsContext = createContext<BatchedReports | null>(null);
 export function placeBatchedReports(deliveries: readonly BatchedDelivery[], items: readonly ConversationItem[]): BatchedReports {
 	const under = new Map<string, WorkerUpdate[]>();
 	const moved = new Set<string>();
-	if (deliveries.length === 0) return { under, moved };
+	const carriers = new Map<string, string>();
+	if (deliveries.length === 0) return { under, moved, carriers };
 	// One pass over the timeline: each turn's reports and last human message, and the loaded steers.
 	const reportsOf = new Map<string, WorkerUpdate[]>();
 	const lastHuman = new Map<string, { id: string; sequence: number }>();
@@ -253,8 +256,9 @@ export function placeBatchedReports(deliveries: readonly BatchedDelivery[], item
 		if (!target) continue;
 		under.set(target, [...(under.get(target) ?? []), ...reports]);
 		moved.add(delivery.turnId);
+		carriers.set(delivery.turnId, target);
 	}
-	return { under, moved };
+	return { under, moved, carriers };
 }
 
 export interface WorkerUpdateIndex {

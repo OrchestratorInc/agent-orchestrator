@@ -558,6 +558,17 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("worker-reports")).toHaveTextContent("1 needs you");
 	});
 
+	it("opens a search hit on a folded report at the message it was delivered with", async () => {
+		const value = snapshot([human("run", 1, "How are the workers doing?"), reply("run", 2, "All done."), report("t-report", 3, "[done] [Menus](ao://sessions/proj/proj-285)\nShipped.")]);
+		const view = orchestratorView();
+		const batched = { ...value, batchedDeliveries: [{ turnId: "t-report", deliveredWithTurnId: "run" }] };
+		const { rerender } = render(view(batched));
+		rerender(view(batched, { id: "search:report", text: "Shipped", messageId: "t-report-report" }));
+
+		await waitFor(() => expect(document.querySelector('[data-chat-message-id="run-human"] .chat-annotation-target, [data-chat-message-id="run-human"].chat-annotation-target')).toBeInTheDocument());
+		expect(screen.queryByText("The referenced message is no longer available in this chat.")).not.toBeInTheDocument();
+	});
+
 	it("draws one logo per sender on the reports line", () => {
 		const entries = [1, 2, 3, 4].map((n) => `[done] [Menus](ao://sessions/proj/proj-285)\nStep ${n}.`).join("\n\n");
 		renderOrchestrator([report("t1", 1, entries), reply("t1", 2, "Which one first?")]);

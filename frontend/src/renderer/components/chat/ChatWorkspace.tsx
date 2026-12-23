@@ -6202,7 +6202,9 @@ export function Timeline({
 			});
 			return () => cancelAnimationFrame(frame);
 		}
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === annotationTarget.messageId));
+		const turnId = snapshot.items.find((item) => item.id === annotationTarget.messageId)?.turnId;
+		const messageId = (turnId && batchedReports.carriers.get(turnId)) || annotationTarget.messageId;
+		const index = groups.findIndex((group) => group.items.some((item) => item.id === messageId));
 		if (index < 0) {
 			if (loadingOlder) return;
 			if (hasOlder && onLoadOlder && annotationOlderRequestCursor.current !== sourceSnapshot.oldestSequence) {
@@ -6215,9 +6217,9 @@ export function Timeline({
 			return;
 		}
 		const source = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-message-id], [data-chat-activity-id]") ?? [])
-			.find((element) => (element.dataset.chatMessageId ?? element.dataset.chatActivityId) === annotationTarget.messageId);
+			.find((element) => (element.dataset.chatMessageId ?? element.dataset.chatActivityId) === messageId);
 		if (!source) {
-			const keys = revealKeys(groups[index], (item) => item.id === annotationTarget.messageId);
+			const keys = revealKeys(groups[index], (item) => item.id === messageId);
 			if (keys.some((key) => !activityDisclosureOverrides[key])) {
 				setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 			}
@@ -6305,7 +6307,7 @@ export function Timeline({
 			setAnnotationTarget(undefined);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
+	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container, batchedReports, snapshot.items]);
 	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
 	// The prefix (timelineStart) sits above the virtual content: its coming or
 	// going, and any change in its height (a bot's setup answers settling), move
@@ -10361,7 +10363,7 @@ function isNoticeItem(item: ConversationItem | undefined, quietFailedCalls = fal
 	return item.detail?.event !== undefined && !isSteer(item) && item.activityKind !== "plan";
 }
 
-const NO_BATCHED_REPORTS: BatchedReports = { under: new Map(), moved: new Set() };
+const NO_BATCHED_REPORTS: BatchedReports = { under: new Map(), moved: new Set(), carriers: new Map() };
 const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.freeze({});
 
 /**
