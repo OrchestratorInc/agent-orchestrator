@@ -59,7 +59,7 @@ describe("TitlebarNav", () => {
 		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
 		const home = screen.getByRole("button", { name: "Go to home" });
 		expect(within(nav).getAllByRole("button")).toEqual([home, screen.getByRole("button", { name: "Collapse sidebar" })]);
-		expect(home).toHaveTextContent("Orchestrator");
+		expect(nav).not.toHaveTextContent("Orchestrator");
 		fireEvent.click(home);
 		expect(onHome).toHaveBeenCalledOnce();
 

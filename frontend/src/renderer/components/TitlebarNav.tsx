@@ -1,5 +1,5 @@
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
+import { ArrowLeft, ArrowRight, House, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
@@ -8,7 +8,6 @@ import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
-import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
@@ -46,6 +45,26 @@ export function useCanGoForward(): boolean {
 
 export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brandRef?: React.Ref<HTMLSpanElement> }) {
   const { t } = useTranslation();
+  if (onHome) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            aria-label={t("shell.goHome")}
+            data-telemetry-id="sidebar.home"
+            onClick={onHome}
+            size="icon-sm"
+            style={noDragStyle}
+            type="button"
+            variant="quiet"
+          >
+            <House className="size-icon-md" aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{t("shell.goHome")}</TooltipContent>
+      </Tooltip>
+    );
+  }
   const label = (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
@@ -58,18 +77,7 @@ export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brand
       data-sidebar-brand=""
       ref={brandRef}
     >
-      <BuildInfoTooltip>
-        {onHome ? (
-          <Pressable
-            aria-label={t("shell.goHome")}
-            className="inline-flex min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-            data-telemetry-id="sidebar.home"
-            onClick={onHome}
-          >
-            {label}
-          </Pressable>
-        ) : label}
-      </BuildInfoTooltip>
+      <BuildInfoTooltip>{label}</BuildInfoTooltip>
     </span>
   );
 }
