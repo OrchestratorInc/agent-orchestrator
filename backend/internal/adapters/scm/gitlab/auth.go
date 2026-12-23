@@ -236,9 +236,12 @@ func glabAuthTokenWith(
 	localFallback func() string,
 ) (string, error) {
 	out, err := run(ctx)
-	token := parseGLabTokenLineForHosts(string(out), glabTargetHosts())
+	token, unauthorized := parseGLabTokenStatus(string(out), glabTargetHosts(), err != nil)
 	if token != "" {
 		return token, nil
+	}
+	if unauthorized {
+		return "", ErrAuthFailed
 	}
 	if err == nil {
 		return "", ErrNoToken
@@ -355,15 +358,28 @@ func readGLabConfigToken(path string) string {
 // output. The token appears on a line whose label is "Token:" or "Token found:"
 // (e.g. "✓ Token found: glpat-xxx").
 func parseGLabTokenLine(output string) string {
-	return parseGLabTokenLineForHosts(output, nil)
+	tok, _ := parseGLabTokenStatus(output, nil, false)
+	return tok
 }
 
-func parseGLabTokenLineForHosts(output string, targetHosts []string) string {
+func isGLabUnauthorizedLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "401 unauthorized") ||
+		strings.Contains(lower, ": 401 ") ||
+		strings.Contains(lower, "status 401") ||
+		strings.Contains(lower, "invalid_token")
+}
+
+func parseGLabTokenStatus(output string, targetHosts []string, rejectUnauthorized bool) (string, bool) {
 	allowed := make(map[string]bool, len(targetHosts))
 	for _, h := range targetHosts {
 		allowed[strings.ToLower(h)] = true
 	}
 	byHost := make(map[string]string, len(targetHosts))
+	unauthByHost := make(map[string]bool, len(targetHosts))
+	var hostOrder []string
+	var unscopedToken string
+	var unscopedUnauth bool
 	currentHost := ""
 	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimLeftFunc(strings.TrimSpace(line), func(r rune) bool {
@@ -384,22 +400,57 @@ func parseGLabTokenLineForHosts(output string, targetHosts []string) string {
 			continue
 		}
 		if val := parseGLabTokenValue(trimmed); val != "" {
-			if len(targetHosts) == 0 || currentHost == "" {
-				return val
+			if currentHost == "" {
+				if unscopedToken == "" {
+					unscopedToken = val
+				}
+				continue
 			}
-			if allowed[currentHost] {
+			if len(targetHosts) == 0 || allowed[currentHost] {
 				if _, exists := byHost[currentHost]; !exists {
 					byHost[currentHost] = val
+					hostOrder = append(hostOrder, currentHost)
 				}
+			}
+			continue
+		}
+		if isGLabUnauthorizedLine(trimmed) {
+			if currentHost == "" {
+				unscopedUnauth = true
+			} else if len(targetHosts) == 0 || allowed[currentHost] {
+				unauthByHost[currentHost] = true
 			}
 		}
 	}
+	if len(targetHosts) == 0 {
+		if unscopedToken != "" && !(rejectUnauthorized && unscopedUnauth) {
+			return unscopedToken, false
+		}
+		for _, h := range hostOrder {
+			if rejectUnauthorized && unauthByHost[h] {
+				continue
+			}
+			if tok := byHost[h]; tok != "" {
+				return tok, false
+			}
+		}
+		return "", rejectUnauthorized && (unscopedUnauth || len(unauthByHost) > 0)
+	}
+	sawUnauth := false
 	for _, h := range targetHosts {
-		if tok := byHost[strings.ToLower(h)]; tok != "" {
-			return tok
+		key := strings.ToLower(h)
+		if rejectUnauthorized && unauthByHost[key] {
+			sawUnauth = true
+			continue
+		}
+		if tok := byHost[key]; tok != "" {
+			return tok, false
 		}
 	}
-	return ""
+	if unscopedToken != "" && !(rejectUnauthorized && unscopedUnauth) {
+		return unscopedToken, false
+	}
+	return "", sawUnauth || (rejectUnauthorized && unscopedUnauth)
 }
 
 func parseGLabTokenValue(trimmed string) string {

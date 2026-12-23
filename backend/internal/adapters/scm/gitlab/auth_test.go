@@ -279,6 +279,22 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 		}
 	})
 
+	t.Run("non-zero exit with 401 rejects revoked token without config fallback", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GLAB_HOST", "")
+		t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "")
+		_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte(
+				"gitlab.com\n" +
+					"  x gitlab.com: api call failed: GET https://gitlab.com/api/v4/user: 401 {message: 401 Unauthorized}\n" +
+					"  ✓ Token found in operating system keyring: glpat-revoked\n",
+			), errors.New("exit status 1")
+		}, func() string { return "glpat-revoked-from-config" })
+		if !errors.Is(err, ErrAuthFailed) {
+			t.Fatalf("err = %v, want ErrAuthFailed", err)
+		}
+	})
+
 	t.Run("transient probe timeout uses local config fallback", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancel()
