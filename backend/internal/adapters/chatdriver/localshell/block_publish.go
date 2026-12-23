@@ -87,7 +87,7 @@ var dryRuns = map[string][]string{
 
 // published says why a registry change or a deploy may not run, or "".
 func published(name string, args []value) string {
-	if long(args, "--help") {
+	if enabled(args, "--help") {
 		return ""
 	}
 	for _, kind := range []struct {
@@ -106,21 +106,28 @@ func published(name string, args []value) string {
 }
 
 func dryRun(name string, args []value) bool {
+	return enabled(args, "--dry-run") || (name == "cargo" && enabled(args, "-n"))
+}
+
+// enabled reports a boolean flag whose last setting is on. Some programs take a
+// shortened flag, so one that may turn it off counts as off.
+func enabled(args []value, flag string) bool {
+	on := false
 	for i, a := range args {
-		flag, set, attached := strings.Cut(a.text, "=")
+		name, set, attached := strings.Cut(a.text, "=")
 		switch {
 		case a.text == "--":
-			return false
-		case name == "cargo" && a.text == "-n":
-			return true
-		case flag != "--dry-run":
-			continue
-		case !attached && i+1 < len(args):
-			set = args[i+1].text
+			return on
+		case name == flag:
+			if !attached && i+1 < len(args) {
+				set = args[i+1].text
+			}
+			on = a.known && !slices.Contains([]string{"false", "none", "0", "f", "F", "False", "FALSE"}, set)
+		case len(name) > 4 && (strings.HasPrefix("--no-"+strings.TrimPrefix(flag, "--"), name) || (attached && strings.HasPrefix(flag, name))):
+			on = false
 		}
-		return a.known && !slices.Contains([]string{"false", "none", "0"}, set)
 	}
-	return false
+	return on
 }
 
 // says reports args that start with the words of phrase. A word after a flag may

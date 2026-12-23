@@ -102,7 +102,9 @@ type scan struct {
 	loops  []*state                // what break and continue leave, for each loop being read
 	steps  *int                    // shared with subshells
 	reason string
-	whole  string // the command as given
+	whole  string          // the command as given
+	feeds  string          // the command whose output it reads
+	wrote  map[string]bool // files the command writes, shared with subshells
 	depth  int
 	input  string // what the command reads, as far as known
 	listed []item // the temp files the command reads the names of
@@ -126,7 +128,7 @@ type frame struct {
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int),
+		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int), wrote: map[string]bool{},
 		visited: state{dead: true}, exits: state{dead: true},
 		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
@@ -506,12 +508,20 @@ func (s *scan) binary(n *syntax.BinaryCmd) (failed state, sure bool) {
 	// A pipe: zsh runs its last command in the shell itself, bash does not.
 	before := s.at.clone()
 	s.child(func(c *scan) { c.stmt(n.X) })
-	input, listed := s.input, s.listed
-	s.input, s.listed = s.piped(n.X), s.lists(n.X)
+	input, listed, feeds := s.input, s.listed, s.feeds
+	s.input, s.listed, s.feeds = s.piped(n.X), s.lists(n.X), printed(n.X)
 	s.settle(s.stmt(n.Y))
-	s.input, s.listed = input, listed
+	s.input, s.listed, s.feeds = input, listed, feeds
 	s.at = join(before, s.at)
 	return s.at.clone(), false
+}
+
+func printed(stmt *syntax.Stmt) string {
+	var b strings.Builder
+	if err := syntax.NewPrinter().Print(&b, stmt); err != nil {
+		return ""
+	}
+	return b.String()
 }
 
 func (s *scan) ifClause(n *syntax.IfClause) {

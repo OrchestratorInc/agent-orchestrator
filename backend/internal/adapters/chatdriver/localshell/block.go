@@ -383,6 +383,9 @@ func (s *scan) write(target value) {
 	}
 	unread := !filepath.IsAbs(target.text) && (slices.Contains(s.at.dirs, "") || (!target.known && target.text == ""))
 	for _, path := range s.paths(target.text) {
+		if target.known {
+			s.wrote[filepath.Clean(path)] = true
+		}
 		if unread || (!target.known && !s.policy.scratch(path)) {
 			unread = true
 			break
@@ -490,6 +493,12 @@ type option struct {
 }
 
 func (g grammar) read(args []value) (given []option, rest []value) {
+	given, rest, _ = g.scan(args)
+	return given, rest
+}
+
+// scan is read that also reports a -- that ends the options.
+func (g grammar) scan(args []value) (given []option, rest []value, ended bool) {
 	take := func(name string) {
 		next := value{}
 		if len(args) > 1 {
@@ -502,9 +511,9 @@ func (g grammar) read(args []value) (given []option, rest []value) {
 		name, attached, hasValue := strings.Cut(arg.text, "=")
 		switch {
 		case arg.text == "--":
-			return given, args[1:]
+			return given, args[1:], true
 		case len(arg.text) < 2 || (arg.text[0] != '-' && arg.text[0] != '+'):
-			return given, args
+			return given, args, false
 		case slices.Contains(g.long, name) && hasValue:
 			given = append(given, option{name, value{attached, arg.known}})
 		case slices.Contains(g.long, name):
@@ -526,17 +535,17 @@ func (g grammar) read(args []value) (given []option, rest []value) {
 			}
 		}
 	}
-	return given, nil
+	return given, nil, false
 }
 
 // all is every option in args, also those after an operand.
 func (g grammar) all(args []value) (given []option) {
 	for len(args) > 0 {
-		if args[0].text == "--" {
+		more, rest, ended := g.scan(args)
+		given = append(given, more...)
+		if ended {
 			return given
 		}
-		more, rest := g.read(args)
-		given = append(given, more...)
 		args = rest[min(1, len(rest)):]
 	}
 	return given

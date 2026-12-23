@@ -16,6 +16,7 @@ type item struct {
 	found      string
 	foundDepth int
 	foundFiles bool
+	splits     bool // a name in it has characters that xargs or $(...) splits at
 }
 
 const maxItems = 200
@@ -50,6 +51,9 @@ func (s *scan) items(words []*syntax.Word) []item {
 	var out []item
 	for _, word := range words {
 		if listed := s.substituted(word); listed != nil {
+			if slices.ContainsFunc(listed, func(it item) bool { return it.splits }) {
+				return nil
+			}
 			out = append(out, listed...)
 			continue
 		}
@@ -59,6 +63,9 @@ func (s *scan) items(words []*syntax.Word) []item {
 		}
 		texts := []string{v.text}
 		if slices.ContainsFunc(word.Parts, func(part syntax.WordPart) bool { _, ok := part.(*syntax.ParamExp); return ok }) {
+			if _, ok := s.at.vars["IFS"]; ok {
+				return nil
+			}
 			texts = strings.Fields(v.text) // bash splits an unquoted variable
 		}
 		for _, text := range texts {
@@ -98,7 +105,17 @@ func (s *scan) reading(cond []*syntax.Stmt) string {
 	if !ok || len(call.Args) == 0 || call.Args[0].Lit() != "read" {
 		return ""
 	}
-	_, names := grammar{short: "Ndnptu"}.read(s.words(call.Args[1:]))
+	for _, a := range call.Assigns {
+		if v := s.word(a.Value); a.Name.Value != "IFS" || (a.Value != nil && (!v.known || v.text != "")) {
+			return ""
+		}
+	}
+	given, names := grammar{short: "Ndnptu"}.read(s.words(call.Args[1:]))
+	for _, o := range given {
+		if o.name != "-r" && (o.name != "-d" || !o.value.known || (o.value.text != "" && o.value.text != `\0`)) {
+			return ""
+		}
+	}
 	if len(names) != 1 || !names[0].known {
 		return ""
 	}
@@ -137,11 +154,15 @@ func (s *scan) lists(stmt *syntax.Stmt) []item {
 	case "find":
 		return s.finds(args)
 	case "echo", "printf":
-		for i, a := range args {
-			if i == 0 && (a.text == "-n" || a.text == `%s\n` || a.text == `%s\0`) {
-				continue
-			}
-			if !a.known {
+		prints := call.Args[0].Lit() == "printf"
+		if prints && (len(args) == 0 || (args[0].text != `%s\n` && args[0].text != `%s\0`)) {
+			return nil
+		}
+		if prints || (len(args) > 0 && args[0].text == "-n") {
+			args = args[1:]
+		}
+		for _, a := range args {
+			if !a.known || strings.Contains(a.text, `\`) {
 				return nil
 			}
 			paths = append(paths, strings.Fields(a.text)...)
@@ -165,9 +186,32 @@ func (s *scan) lists(stmt *syntax.Stmt) []item {
 		if !s.temporary(path) {
 			return nil
 		}
-		out = append(out, item{text: path})
+		splits := false
+		if matches, _ := filepath.Glob(path); isGlob(path) {
+			splits = slices.ContainsFunc(matches, splitsUp)
+		}
+		out = append(out, item{text: path, splits: splits || splitsUp(path)})
 	}
 	return out
+}
+
+// splitsUp reports a path that xargs reads as something else.
+func splitsUp(path string) bool { return strings.ContainsAny(path, " \t\n\\'\"") }
+
+// holdsSplit reports a folder with such a name in it, or one too large to tell.
+func holdsSplit(root string) bool {
+	seen, splits := 0, false
+	_ = filepath.WalkDir(resolveLinks(root), func(path string, _ os.DirEntry, err error) error {
+		seen++
+		if splits = seen > maxEntries || splitsUp(path); splits {
+			return filepath.SkipAll
+		}
+		if err != nil {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return splits
 }
 
 func (s *scan) temporary(path string) bool {
@@ -197,7 +241,7 @@ func (s *scan) finds(args []value) []item {
 			return nil
 		}
 		found := filepath.Join(root.text, "found")
-		out = append(out, item{found, found, reach, filesOnly})
+		out = append(out, item{found, found, reach, filesOnly, holdsSplit(root.text)})
 	}
 	return out
 }
@@ -209,6 +253,12 @@ func (s *scan) filters(stmt *syntax.Stmt) bool {
 		return false
 	}
 	args := s.words(call.Args[1:])
+	if slices.ContainsFunc(args, func(a value) bool {
+		name, _, _ := strings.Cut(a.text, "=")
+		return strings.HasPrefix(name, "--") && !slices.Contains([]string{"--lines", "--numeric-sort", "--reverse", "--unique"}, name)
+	}) {
+		return false
+	}
 	switch call.Args[0].Lit() {
 	case "grep", "egrep":
 		for _, letter := range []string{"o", "c", "n", "b", "H", "l", "L", "r", "R", "f"} {
@@ -217,13 +267,13 @@ func (s *scan) filters(stmt *syntax.Stmt) bool {
 			}
 		}
 		patterns := operands(args, "-e", "-m")
-		return !slices.ContainsFunc(args, func(a value) bool { return strings.HasPrefix(a.text, "--") }) && len(patterns) == map[bool]int{true: 0, false: 1}[long(args, "-e")]
+		return len(patterns) == map[bool]int{true: 0, false: 1}[long(args, "-e")]
 	case "head", "tail":
-		return !short(args, "c") && !long(args, "--bytes") && len(operands(args, "-n", "--lines")) == 0
+		return !short(args, "c") && len(operands(args, "-n", "--lines")) == 0
 	case "sort":
-		return !short(args, "o") && !long(args, "--output") && len(operands(args, "-k", "-t")) == 0
+		return !short(args, "o") && len(operands(args, "-k", "-t")) == 0
 	case "uniq":
-		return !short(args, "c") && !long(args, "--count") && len(operands(args)) == 0
+		return !short(args, "c") && len(operands(args)) == 0
 	case "tr":
 		return len(args) == 2 && args[0].text == `\n` && args[1].text == `\0`
 	}
@@ -242,13 +292,27 @@ func (s *scan) xargs(given []option, command []value) {
 	if s.reason == "" || len(listed) == 0 {
 		return
 	}
-	s.reason = ""
-	token := ""
+	token, whole := "", false
 	for _, o := range given {
-		if o.name == "-I" || o.name == "-J" {
+		switch o.name {
+		case "-a", "--arg-file":
+			return
+		case "-d", "--delimiter":
+			if !o.value.known || !slices.Contains([]string{`\n`, `\0`, "\n"}, o.value.text) {
+				return
+			}
+			whole = true
+		case "-0", "--null":
+			whole = true
+		case "-I", "-J":
 			token = o.value.text
 		}
 	}
+	if !whole && slices.ContainsFunc(listed, func(it item) bool { return it.splits }) {
+		s.reason = "some of these file names have spaces or quotes, which xargs splits; use find with -print0 and xargs -0"
+		return
+	}
+	s.reason = ""
 	for _, it := range listed {
 		words := slices.Clone(command)
 		if token == "" {

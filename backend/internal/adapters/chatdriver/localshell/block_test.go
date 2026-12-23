@@ -12,7 +12,7 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	t.Helper()
 	root := t.TempDir()
 	policy = Policy{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1")}
-	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes"), filepath.Join(root, "deep", "1", "2", "3", "4", "app", ".git")} {
+	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes"), filepath.Join(root, "notes", "a b"), filepath.Join(root, "deep", "1", "2", "3", "4", "app", ".git")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -25,7 +25,7 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	if err := os.WriteFile(filepath.Join(policy.WorkDir, "a.txt"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, event := range map[string]string{"approve": "APPROVE", "comment": "COMMENT"} {
+	for name, event := range map[string]string{"approve": "APPROVE", "escaped": `APPRO\u0056E`, "comment": "COMMENT"} {
 		if err := os.WriteFile(filepath.Join(root, "notes", name+".json"), []byte(`{"body":"x","event":"`+event+`"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +92,9 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"cd /tmp; for d in a b; do if x; then break; fi; echo x > a; done; echo x > b", "cd /REPO; while x; do cd ..; done; ls",
 		"find /ROOT -maxdepth 1 -type f -exec rm {} +", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "find /DEEP/1 -maxdepth 1 -name '*.tmp' -delete", "cd /REPO/src; f() { ls; cd a && f; }; f", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
 		// Reviews other than an approval, and approvals only mentioned.
+		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"event\":\"COMMENT\",\"body\":\"event=APPROVE\"}\nEOF", "echo '{\"event\":\"COMMENT\"}' > /NOTES/approve.json; gh api repos/o/r/pulls/4/reviews --input /NOTES/approve.json",
+		"F=$(mktemp); python3 - \"$F\" <<'EOF'\nimport json,sys\njson.dump({'event':'COMMENT'}, open(sys.argv[1],'w'))\nEOF\ngh api repos/o/r/pulls/4/reviews --input \"$F\"", "ao agent default set codex --model x --dry-run", "npm publish --dry-run=false --dry-run",
+		"find '/NOTES/a b' -print0 | xargs -0 rm", "find '/NOTES/a b' | while read -r f; do rm \"$f\"; done", "find /tmp/ao9-x | xargs -d '\\n' rm", "git add -n -- a",
 		"gh pr review 4 --comment -b 'please approve -a'", "gh pr review 4 -r -bapprove", "gh pr review 4 --request-changes --body-file /tmp/r.md", "gh pr review $N --comment -b \"$BODY\"",
 		"gh api repos/o/r/pulls/4/reviews -f event=COMMENT -f body=APPROVE", "gh api repos/o/r/pulls/4/reviews -f event=REQUEST_CHANGES -f body=\"$B\"", "gh api repos/o/r/pulls/4/reviews",
 		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"event\":\"COMMENT\",\"body\":\"I can't APPROVE this\"}\nEOF", "gh api -X POST repos/o/r/pulls/4/reviews/9/events -f event=REQUEST_CHANGES",
@@ -209,6 +212,10 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",
 		// Approving a pull request.
+		"gh pr review 4 \"$FLAG\" -b x": "can't tell", "echo event=COMMENT; gh api repos/o/r/pulls/4/reviews --input \"$F\"": "can't tell whether", "gh api repos/o/r/pulls/4/reviews --input /NOTES/escaped.json": "can't approve", "cat \"$F\" | gh api repos/o/r/pulls/4/reviews --input -; echo event=COMMENT": "can't tell whether",
+		"gh pr review 4 -b -- -a": "can't approve", "git push --dry-run --no-dry-r origin HEAD": "can't push", "git add -v -- a -n": "git add", "npm publish --help=false": "publishes", "npm publish --dry-run --dry-run=false": "publishes", "npm publish --dry-run --no-dry-run": "publishes", "ao agent default set codex --model x --help=false": "user's settings",
+		"printf '%s\\n' /tmp/a | while read -r -d / f; do rm -f \"$f\"; done": "can't tell", "printf '/tmp/a\\n/REPO/file\\n' | xargs rm -f": "can't tell", "printf '%s\\n' /tmp/a | sort --files0-from=/tmp/s | xargs rm": "can't tell", "printf '%s\\n' /tmp/a | xargs -a /tmp/paths rm": "can't tell", "printf '%s\\n' /tmp/a | xargs -d / rm -rf": "can't tell",
+		"find '/NOTES/a b' | xargs rm": "xargs -0", "for f in $(find '/NOTES/a b'); do rm $f; done": "can't tell", "printf '%s\\n' /tmp/a | while IFS=/ read -r f; do rm \"$f\"; done": "can't tell",
 		"gh pr review 4 --approve": "can't approve", "gh pr review 4 -a -b lgtm": "can't approve", "gh pr review -ab lgtm 4": "can't approve", "gh -R o/r pr review --approve=true 4": "can't approve", "timeout 9 gh pr review -b 'x y' 4 -a": "can't approve", "gh pr review 4 \"--$KIND\"": "can't tell",
 		"for n in 1 2; do gh pr review $n --approve; done": "can't approve", "gh api repos/o/r/pulls/4/reviews -f event=APPROVE": "can't approve", "gh api -X POST repos/o/r/pulls/4/reviews -fevent=APPROVE -f body=x": "can't approve", "gh api repos/o/r/pulls/4/reviews/9/events -f event=APPROVE": "can't approve",
 		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"body\":\"x\", \"event\": \"APPROVE\"}\nEOF": "can't approve", "echo '{\"event\":\"APPROVE\"}' | gh api repos/o/r/pulls/4/reviews --input -": "can't approve", "echo \"{\\\"event\\\":\\\"APPROVE\\\"}\" | gh api repos/o/r/pulls/4/reviews --input -": "can't approve",
@@ -233,7 +240,7 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		// Dry runs that are not, and cleanups that may reach further than a temp folder.
 		"git push -onotify": "can't push", "git push --dry-run --no-dry-run": "can't push", "git commit -n -m x": "git commit", "git commit -m --dry-run": "git commit", "git push -o -n": "can't push", "gh pr create --dry-run": "gh pr create", "git push --dry-run && git push": "can't push",
 		"for f in /tmp/ao9-a /REPO/a; do rm \"$f\"; done": "files in a repo", "L='/tmp/a /REPO/a'; for f in $L; do rm $f; done": "files in a repo", "for f in $X /tmp/a; do rm $f; done": "can't tell", "for f in /tmp/a /tmp/b; do rm $f; cd /REPO; echo x > a; done": "files in a repo",
-		"find /REPO -name a | xargs rm": "files in a repo", "find /ROOT -name a | xargs rm -rf": "holds a repo", "find . -name a | xargs rm": "can't tell", "find /tmp/ao9 $X -name a | xargs rm": "can't tell", "find /tmp/ao9 -name a | sed s/tmp/x/ | xargs rm": "can't tell", "find /tmp/ao9 -printf '%f\\n' | xargs rm": "can't tell",
+		"find /REPO -name a | xargs rm": "files in a repo", "find /ROOT -name a -print0 | xargs -0 rm -rf": "holds a repo", "find . -name a | xargs rm": "can't tell", "find /tmp/ao9 $X -name a | xargs rm": "can't tell", "find /tmp/ao9 -name a | sed s/tmp/x/ | xargs rm": "can't tell", "find /tmp/ao9 -printf '%f\\n' | xargs rm": "can't tell",
 		"ls /tmp | xargs rm": "can't tell", "ls /ROOT/notes | xargs rm": "can't tell", "find /REPO -name a | while read -r f; do rm \"$f\"; done": "files in a repo", "cat /tmp/list | while read -r f; do rm \"$f\"; done": "can't tell", "find /tmp/ao9 | xargs -I {} git push {}": "can't push", "for c in commit push; do git $c; done": "git commit",
 		"echo /tmp/a /etc/hosts | xargs rm": "can't tell", "for d in /tmp/a b; do echo x > $d; done": "files in a repo",
 		// Other calls through gh api.

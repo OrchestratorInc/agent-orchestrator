@@ -77,7 +77,7 @@ func Action(id string) string {
 // aoSettings says why an ao command that changes settings may not run, or "".
 func aoSettings(args []value) string {
 	ops := operands(args, "--input", "--host", "--org")
-	if len(ops) < 2 {
+	if len(ops) < 2 || dryRun("ao", args) || enabled(args, "--help") || enabled(args, "-h") {
 		return ""
 	}
 	switch ops[0].text {
@@ -85,12 +85,9 @@ func aoSettings(args []value) string {
 		if !ops[1].known {
 			return "name the ao call action directly"
 		}
-		if dryRun("ao", args) {
-			return ""
-		}
 		return Action(ops[1].text)
 	case "agent":
-		if ops[1].text == "default" && len(ops) > 2 && !long(args, "--help", "-h") {
+		if ops[1].text == "default" && len(ops) > 2 {
 			return "ao agent default " + ops[2].text + " changes the user's settings, which an orchestrator can't do; tell the user what to change and link them to ao://settings"
 		}
 	}

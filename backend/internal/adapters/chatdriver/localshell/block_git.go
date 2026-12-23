@@ -1,7 +1,9 @@
 package localshell
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,7 +88,7 @@ func gitDryRun(sub string, args []value) bool {
 		switch {
 		case o.name == "--dry-run", o.name == "-n" && sub != "commit" && sub != "fetch":
 			dry = true
-		case o.name == "--no-dry-run":
+		case strings.HasPrefix(o.name, "--no-d"): // git also takes --no-dry-r
 			dry = false
 		}
 	}
@@ -195,6 +197,14 @@ func (s *scan) approves(args []value) bool {
 		}
 	}
 	options := grammar{short: "FRb", long: []string{"--body", "--body-file", "--repo"}}
+	// gh refuses --approve together with one of these.
+	comments := slices.ContainsFunc(options.all(args), func(o option) bool {
+		return slices.Contains([]string{"-c", "--comment", "-r", "--request-changes"}, o.name)
+	})
+	if !comments && slices.ContainsFunc(operands(args, "-F", "-R", "-b", "--body", "--body-file", "--repo"), func(a value) bool { return !a.known }) {
+		s.block("can't tell whether this approves the pull request; add --comment or --request-changes")
+		return false
+	}
 	return slices.ContainsFunc(options.all(args), func(o option) bool { return o.name == "-a" || o.name == "--approve" })
 }
 
@@ -316,27 +326,52 @@ func (s *scan) reviewApproves(events []value, input value) bool {
 	return false
 }
 
-// inputEvent is the event of the review input holds: as the command writes it
-// out, or as it is in the file.
+// inputEvent is the event of the review input holds. A body that a program in the
+// command makes is judged by the event written in that program.
 func (s *scan) inputEvent(input value) value {
-	texts := []string{s.input, s.whole}
-	complete := input.text == "-" && s.input != "" && !strings.Contains(s.input, "unread_part")
-	if input.known && input.text != "-" {
-		for _, path := range s.paths(input.text) {
-			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxReview {
-				continue
-			}
-			if text, err := os.ReadFile(path); err == nil {
-				texts, complete = append(texts, string(text)), true
-			}
+	if !input.known {
+		return value{}
+	}
+	if input.text == "-" {
+		if s.input != "" {
+			return bodyEvent(s.input)
+		}
+		return writtenEvent(s.feeds)
+	}
+	for _, path := range s.paths(input.text) {
+		path = filepath.Clean(path)
+		if s.wrote[path] || inside(freshTemp(), path) || strings.Count(s.whole, input.text) > 1 {
+			return writtenEvent(s.whole)
+		}
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxReview {
+			return value{}
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return value{}
+		}
+		if event := bodyEvent(string(text)); !event.known || event.text != "" {
+			return event
 		}
 	}
-	event := value{known: complete}
-	for _, text := range texts {
-		for _, found := range reviewEvent.FindAllStringSubmatch(text, -1) {
-			if event = (value{found[1], true}); event.text == "APPROVE" {
-				return event
-			}
+	return value{known: true}
+}
+
+// bodyEvent is the event field of a request body. Without one the review stays pending.
+func bodyEvent(text string) value {
+	var body map[string]any
+	if json.Unmarshal([]byte(text), &body) != nil {
+		return writtenEvent(text)
+	}
+	event, isText := body["event"].(string)
+	return value{event, (isText || body["event"] == nil) && !strings.Contains(event, "unread_part")}
+}
+
+// writtenEvent is the event named in the text of a program, APPROVE if there are several.
+func writtenEvent(text string) (event value) {
+	for _, found := range reviewEvent.FindAllStringSubmatch(text, -1) {
+		if event = (value{found[1], true}); event.text == "APPROVE" {
+			break
 		}
 	}
 	return event
