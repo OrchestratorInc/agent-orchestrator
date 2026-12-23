@@ -323,7 +323,7 @@ function justOpened(text: string, marker: string): boolean {
 	if (!prose.endsWith(marker)) return false;
 	const before = prose.slice(0, -marker.length);
 	if (openedAt(before, marker) !== -1) return !/\S$/.test(before);
-	const last = before.lastIndexOf(marker);
+	const last = before.replaceAll(`\\${marker}`, "\u0000\u0000\u0000").lastIndexOf(marker);
 	// The other half of a literal pair, as in `~~ a ~~`, stays.
 	return !(last !== -1 && /\s/.test(before[last + marker.length] ?? "") && openedAt(before.slice(0, last), marker) === -1);
 }
