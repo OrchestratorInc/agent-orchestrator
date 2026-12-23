@@ -54,7 +54,9 @@ perplexity computer --resume <session id>
   Perplexity left running in the session's folder. A command carries
   `PERPLEXITY_TASK_ID`, but that is not the session id, so AO matches the folder
   and leaves commands alone while another Perplexity terminal or
-  `computer exec` run uses the same folder.
+  `computer exec` run uses the same folder. When Perplexity cannot be reached
+  (offline, signed out, CLI removed), AO logs that and still removes the session;
+  it may keep working on Perplexity's side. A stop Perplexity refuses fails Kill.
 
 ## Chat
 
@@ -79,7 +81,7 @@ Requests that need an approval are declined.
 - A restored terminal session keeps the model it started with.
 - Perplexity reports credits, not tokens, so AO shows no token usage.
 - A command that changed folder more than once before it started is not found by
-  Kill. macOS uses `ps -E` for the lookup, which was not tested live.
+  Kill. macOS uses `kern.procargs2` for the lookup, which was not tested live.
 - On Windows, commands already running when a session is killed run to their end.
 - Set `PPLX_HOME` for the whole app, not for one project: the stop command runs
   in the daemon's environment.

@@ -169,6 +169,12 @@ func TestParsePerplexityEvents(t *testing.T) {
 	if !reflect.DeepEqual(sink.events, want) || sink.nativeID != "93e8326d-08bb-4c33-97c5-5488b5f9881d" || sink.failure != "" {
 		t.Fatalf("events = %q, id = %q, failure = %q", sink.events, sink.nativeID, sink.failure)
 	}
+	asked := &recordedSink{}
+	nested := `{"type":"interaction.requested","questions":[{"prompt":"Which one?"}]}
+{"type":"turn.failed","error":{"code":"interaction_required","message":"waiting"}}`
+	if err := Parse(strings.NewReader(nested), FormatPerplexityEvents, asked); err != nil || asked.failure != "" {
+		t.Fatalf("a question failed the turn: %q, %v", asked.failure, err)
+	}
 	for _, line := range []string{`{"type":"error","error":"out of credits","code":"credits"}`, `{"type":"turn.failed","error":{"code":"credits","message":"out of credits"}}`} {
 		failed := &recordedSink{}
 		if err := Parse(strings.NewReader(line), FormatPerplexityEvents, failed); err != nil || failed.failure != "out of credits" {

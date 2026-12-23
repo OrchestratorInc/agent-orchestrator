@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -158,6 +159,14 @@ func runJSON(ctx context.Context, binary string, env map[string]string, args ...
 	return reply, nil
 }
 
+// notReached reports that the session could not be asked at all, as opposed to refusing. No code means the CLI gave no answer.
+func (r commandReply) notReached() bool {
+	return slices.Contains([]string{
+		"", "runtime_failed", "sign_in_required", "credentials_rejected", "not_enabled", "update_required",
+		"auth_unavailable", "service_unavailable", "rate_limited",
+	}, r.Code)
+}
+
 // NativeConversationExists asks Perplexity for the session: its TUI stays open on an unknown id instead of failing.
 func (p *Plugin) NativeConversationExists(ctx context.Context, _ ports.SessionRef, nativeID string, env map[string]string) (bool, error) {
 	nativeID = strings.TrimSpace(nativeID)
@@ -176,26 +185,37 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, _ ports.SessionRe
 }
 
 // TerminateNativeSession stops the session, which otherwise keeps working after its terminal closes.
+// A session that cannot be reached is logged instead of failing, so it can still be removed from AO offline.
 func (p *Plugin) TerminateNativeSession(ctx context.Context, ref ports.SessionRef) error {
 	id := strings.TrimSpace(ref.Metadata[ports.MetadataKeyAgentSessionID])
 	if id == "" {
 		return nil
 	}
 	binary, err := p.ResolveBinary(ctx)
-	if err != nil {
-		return err
+	unreached := errors.Is(err, ports.ErrAgentBinaryNotFound)
+	if err == nil {
+		unreached, err = stopTurn(ctx, binary, id)
 	}
-	return StopSession(ctx, binary, id, ref.WorkspacePath)
+	if unreached && ctx.Err() == nil {
+		slog.Default().WarnContext(ctx, "perplexity: could not reach the session to stop it; it may keep working", "session", id, "error", err)
+		err = nil
+	}
+	return errors.Join(err, stopSessionCommands(ctx, id, ref.WorkspacePath))
 }
 
 // StopSession stops a session's turn, then the local commands that turn left running in workspace.
 func StopSession(ctx context.Context, binary, id, workspace string) error {
+	_, err := stopTurn(ctx, binary, id)
+	return errors.Join(err, stopSessionCommands(ctx, id, workspace))
+}
+
+func stopTurn(ctx context.Context, binary, id string) (unreached bool, err error) {
 	if !sessionIDPattern.MatchString(id) {
-		return errors.Errorf("perplexity: %q is not a session id", id)
+		return false, errors.Errorf("perplexity: %q is not a session id", id)
 	}
 	reply, err := runJSON(ctx, binary, nil, "computer", "session", "stop", id, "--yes")
-	if reply.missingSession() {
-		err = nil
+	if err == nil || reply.missingSession() {
+		return false, nil
 	}
-	return errors.Join(err, stopSessionCommands(ctx, id, workspace))
+	return reply.notReached(), err
 }

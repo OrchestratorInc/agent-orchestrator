@@ -533,10 +533,11 @@ func (p *perplexityParser) event(event perplexityEvent) {
 		p.question(event)
 	case "turn.failed", "error":
 		// A question ends the run with interaction_required; the user's next message answers it.
-		if event.Code == "interaction_required" && p.asked {
+		code, message := perplexityError(event.Error)
+		if firstNonEmpty(event.Code, code) == "interaction_required" && p.asked {
 			return
 		}
-		p.sink.Failed(perplexityError(event.Error))
+		p.sink.Failed(message)
 	}
 }
 
@@ -605,14 +606,14 @@ func (p *perplexityParser) question(event perplexityEvent) {
 	p.text(b.String(), true)
 }
 
-func perplexityError(raw json.RawMessage) string {
-	var message string
+func perplexityError(raw json.RawMessage) (code, message string) {
 	if json.Unmarshal(raw, &message) == nil && message != "" {
-		return message
+		return "", message
 	}
 	var detail struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(raw, &detail)
-	return firstNonEmpty(detail.Message, "Perplexity reported a failed turn")
+	return detail.Code, firstNonEmpty(detail.Message, "Perplexity reported a failed turn")
 }

@@ -96,7 +96,7 @@ func readMessages(path string) []ports.NativeMessage {
 		return nil
 	}
 	var messages []ports.NativeMessage
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
 		if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"answer_markdown"`)) {
 			continue
@@ -126,10 +126,17 @@ func readMessages(path string) []ports.NativeMessage {
 		case "answer_markdown":
 			message.Assistant, message.Text = true, item.Markdown
 		}
-		if message.Text == "" || seen[item.ID] {
+		if message.Text == "" {
 			continue
 		}
-		seen[item.ID] = true
+		if at, logged := seen[item.ID]; logged {
+			// An answer can be logged while it is still growing.
+			if message.Assistant {
+				messages[at].Text = message.Text
+			}
+			continue
+		}
+		seen[item.ID] = len(messages)
 		messages = append(messages, message)
 	}
 	return messages

@@ -31,6 +31,7 @@ func TestObserveNativeSessions(t *testing.T) {
 	write("sessions/4.json", terminal(secondID, "tmux:%1", "working", "400"))
 	write("transcripts/"+firstID+".jsonl", `{"ts":"2026-12-23T10:02:13.7Z","type":"item","item":{"id":"a/user","kind":"user_message","text":"/ao-standing-instructions Fix it","created_at":"2026-12-23T10:02:13.5Z"}}
 {"ts":"2026-12-23T10:02:14Z","type":"item","item":{"id":"a/note","kind":"note","markdown":"Looking"}}
+{"ts":"2026-12-23T10:02:22Z","type":"item","item":{"id":"a/answer","kind":"answer_markdown","markdown":"Fi"}}
 {"ts":"2026-12-23T10:02:23Z","type":"item","item":{"id":"a/answer","kind":"answer_markdown","markdown":"Fixed"}}
 {"ts":"2026-12-23T10:02:24Z","type":"item","item":{"id":"b/user","kind":"user_message","text":"","created_at":"2026-12-23T10:02:24Z"}}
 {"ts":"2026-12-23T10:09:00Z","type":"item","item":{"id":"a/user","kind":"user_message","text":"/ao-standing-instructions Fix it","created_at":"2026-12-23T10:02:13.5Z"}}

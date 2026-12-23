@@ -172,9 +172,20 @@ func TestTerminateStopsTheNativeSession(t *testing.T) {
 	if err := stop(secondID); err != nil {
 		t.Fatalf("a deleted session blocked the kill: %v", err)
 	}
-	t.Setenv(homeEnv, "offline")
+	t.Setenv(homeEnv, "refused")
 	if err := stop(firstID); err == nil {
-		t.Fatal("a failed stop was reported as success")
+		t.Fatal("a refused stop was reported as success")
+	}
+	t.Setenv(homeEnv, "offline")
+	if err := stop(firstID); err != nil {
+		t.Fatalf("being offline blocked the kill: %v", err)
+	}
+	if err := StopSession(context.Background(), p.resolvedBinary, firstID, ""); err == nil {
+		t.Fatal("Chat was told an unreached session stopped")
+	}
+	p.resolvedBinary = filepath.Join(dir, "uninstalled")
+	if err := stop(firstID); err != nil {
+		t.Fatalf("an uninstalled CLI blocked the kill: %v", err)
 	}
 }
 

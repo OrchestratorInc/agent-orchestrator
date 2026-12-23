@@ -28,8 +28,11 @@ func runFakePerplexity(dir string, args []string) int {
 	case call == "--version":
 		fmt.Println("perplexity 2026.12.23.1797984783+5211dfa")
 	case os.Getenv(homeEnv) == "offline":
-		fmt.Println(`{"error":"Perplexity is unavailable","code":"unavailable"}`)
-		return 7
+		fmt.Println(`{"error":"Couldn't reach Perplexity. Check your network connection.","code":"runtime_failed"}`)
+		return 1
+	case os.Getenv(homeEnv) == "refused":
+		fmt.Println(`{"error":"stop was refused","code":"confirmation_required"}`)
+		return 5
 	case call == "account status --json":
 		if os.Getenv(homeEnv) == "signed-out" {
 			fmt.Println(`{"signed_in":false,"email":null,"capabilities":{"plan":null}}`)
