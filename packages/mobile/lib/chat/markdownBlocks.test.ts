@@ -191,6 +191,9 @@ describe("repairStreamingInline", () => {
 		expect(repairStreamingInline("Literal ~~ a ~~struck")).toBe("Literal ~~ a ~~struck~~");
 		expect(repairStreamingInline("***italic* bold")).toBe("***italic* bold**");
 		expect(repairStreamingInline("***both")).toBe("***both");
+		for (const literal of ["~~ a ~~", "** a **", "key sk-******abcd", "a ******"]) {
+			expect(repairStreamingInline(literal)).toBe(literal);
+		}
 	});
 
 	it("leaves finished text, escaped markers, and an open code fence alone", () => {

@@ -322,7 +322,10 @@ function justOpened(text: string, marker: string): boolean {
 	const prose = outsideCode(text);
 	if (!prose.endsWith(marker)) return false;
 	const before = prose.slice(0, -marker.length);
-	return openedAt(before, marker) === -1 || !/\S$/.test(before);
+	if (openedAt(before, marker) !== -1) return !/\S$/.test(before);
+	const last = before.lastIndexOf(marker);
+	// The other half of a literal pair, as in `~~ a ~~`, stays.
+	return !(last !== -1 && /\s/.test(before[last + marker.length] ?? "") && openedAt(before.slice(0, last), marker) === -1);
 }
 
 /**
@@ -345,7 +348,8 @@ function outsideCode(text: string): string {
 	// next to an opener that touches inline code.
 	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "\u0000");
 	const open = closed.indexOf("`");
-	return open === -1 ? closed : closed.slice(0, open);
+	// A run of four or more delimiters, as in a masked `sk-******`, is text.
+	return (open === -1 ? closed : closed.slice(0, open)).replace(/\*{4,}|_{4,}|~{4,}/g, "\u0000");
 }
 
 function countUnescaped(text: string, marker: string): number {
