@@ -520,7 +520,7 @@ describe("NewOrchestratorOnboarding", () => {
 		renderOnboarding();
 		await next();
 		await next();
-		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).parentElement).toBe(picker().parentElement?.parentElement);
+		expect(screen.getByRole("radiogroup", { name: "Where should its agents work?" }).parentElement?.contains(picker())).toBe(true);
 		expect(picker()).toHaveAttribute("data-agent", "codex");
 		expect(picker()).toHaveAttribute("data-model", "gpt-5.5");
 		expect(picker()).toHaveAttribute("data-view", "local");
@@ -554,6 +554,22 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		expect(await screen.findByText("repo failed")).toBeInTheDocument();
 		expect(picker().parentElement).toHaveAttribute("inert");
+	});
+
+	it("locks the agent while Continue prepares the repos, so it makes it with the agent shown", async () => {
+		state.agents.local = [readyAgent("claude-code", "Claude Code"), readyAgent("codex", "Codex")];
+		let cloned: (value: { path: string; remoteUrl: string }) => void = () => undefined;
+		prepare.mockReturnValue(new Promise((resolve) => { cloned = resolve; }));
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/acme/docs.git{Enter}");
+		await next();
+		expect(prepare).toHaveBeenCalled();
+		expect(picker().closest("[inert]")).not.toBeNull();
+		await act(async () => cloned({ path: "/Users/me/ao/projects/docs", remoteUrl: "" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "", mode: "", effort: "" } }));
 	});
 
 	it("lists the agents of the machine picked, keeps each machine's pick, and makes it there with that agent", async () => {

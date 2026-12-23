@@ -696,7 +696,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		>
 			<div className="flex items-center gap-2">
 				{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
-				{canMake && !toSetUp ? agent : null}
+				{canMake && !toSetUp ? <div className="contents" inert={busy}>{agent}</div> : null}
 			</div>
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
