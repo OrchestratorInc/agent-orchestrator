@@ -179,6 +179,9 @@ func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 	if !strings.Contains(v2, "Never change code yourself") || !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
 		t.Fatalf("V2 prompt must keep the orchestrator from changing a repo:\n%s", v2)
 	}
+	if !strings.Contains(v2, "When the task needs a repo change, start a new worker for it with `ao spawn` right away") {
+		t.Fatal("V2 prompt must send repo changes to a new worker")
+	}
 	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
 		t.Fatal("V1 prompt keeps its code-change confirmation rule")
 	}

@@ -27,7 +27,7 @@ type Policy struct {
 	Artifacts string
 }
 
-const useWorker = "; start or message a worker for this"
+const useWorker = "; if the task needs it, start a worker with ao spawn (or message the one that owns the task) without asking the user"
 
 // Edit says why the file at path may not be changed, or "" when it may.
 func (p Policy) Edit(path string) string {
