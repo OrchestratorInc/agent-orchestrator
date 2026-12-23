@@ -2,6 +2,7 @@ import { hashKey, replaceEqualDeep, useQuery, type Query } from "@tanstack/react
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { LOCAL_HOST } from "../lib/hosts";
 import { queryClient } from "../lib/query-client";
 
 export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
@@ -10,8 +11,15 @@ export type PullRequestPreview = components["schemas"]["PRPreviewResponse"];
 const PR_PREVIEW_STALE_MS = 2 * 60_000;
 const PR_PREVIEW_CACHE_MS = 30 * 60_000;
 
-function githubPullRequestUrl(url: string) {
-	const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)(?:[/?#]|$)/i.exec(url);
+function githubPullRequestUrl(href: string) {
+	let url: URL;
+	try {
+		url = new URL(href);
+	} catch {
+		return undefined;
+	}
+	if (url.origin !== "https://github.com" || url.username || url.password) return undefined;
+	const match = /^\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/0*([1-9]\d*)(?:\/|$)/i.exec(url.pathname);
 	return match ? `https://github.com/${match[1].toLowerCase()}/pull/${match[2]}` : undefined;
 }
 
@@ -24,8 +32,11 @@ type SessionFacts = { prs?: PRFact[] };
 
 // The inspector can learn about a merge from a session list before its
 // detailed SCM summary arrives. Read only the cache shapes carrying PRs.
-function sessionPRs({ queryKey: [root, , part], state: { data } }: Query): PRFact[] {
+function sessionPRs({ queryKey: [root, host, part], state: { data } }: Query): PRFact[] {
 	if (!data) return [];
+	// Connected daemons can report on their own sessions, but cannot set
+	// the final state of a preview shared across this Desktop's chats.
+	if (root === "session-scm-summary" && host !== LOCAL_HOST) return [];
 	switch (root) {
 		case "cloud-session-scm-summary":
 		case "session-scm-summary":
@@ -37,10 +48,8 @@ function sessionPRs({ queryKey: [root, , part], state: { data } }: Query): PRFac
 		case "cloud-sessions":
 		case "cloud-session-children":
 			return sessionListPRs(data);
-		case "remote-workspaces":
 		case "cloud-shared-workspaces":
 		case "workspaces":
-			if (root === "remote-workspaces" && part === "sessions") return sessionListPRs(data);
 			if (part !== undefined || !Array.isArray(data)) return [];
 			return data.flatMap((workspace) => sessionListPRs(workspace.sessions));
 		default:

@@ -133,7 +133,7 @@ describe("pull request links in chat", () => {
 	it("keeps a merge known before the first hover even when the daemon still serves Open", async () => {
 		queryClient.setQueryData(["cloud-sessions", "cloud", "org"], [{ prs: [{ url: PR, number: 12, state: "merged" }] }]);
 		getMock.mockResolvedValue({ data: { url: PR, number: 12, repo: "acme/api", title: "Checkout", state: "open", stateChangedAt: "2025-01-01T00:00:00Z" } });
-		render(<ChatMarkdown text={`[checkout](${PR}#discussion)`} />);
+		render(<ChatMarkdown text={`[checkout](https://github.com:443/acme/api/pull/0012#discussion)`} />);
 		await userEvent.setup().hover(screen.getByRole("link", { name: "checkout" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		expect(within(card).getByText("Merged")).toBeInTheDocument();
@@ -141,15 +141,17 @@ describe("pull request links in chat", () => {
 		expect(queryClient.getQueryData<PullRequestPreview>(pullRequestPreviewQueryKey(PR))?.stateChangedAt).toBeFalsy();
 	});
 
-	it("applies a remote session merge to a previously viewed preview without refreshing its age", () => {
+	it("isolates remote hosts and applies a local merge without refreshing the preview age", () => {
 		seed(PR, {});
 		const key = pullRequestPreviewQueryKey(PR);
 		const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
-		const remote = ["remote-workspaces", "host", "sessions"];
+		const local = ["workspaces"];
 		const pr = { url: PR, number: 12, state: "merged" };
-		queryClient.setQueryData(remote, [{ prs: [{ ...pr, url: "https://git.example/acme/api/pull/12" }, { ...pr, number: 13 }] }]);
+		queryClient.setQueryData(["remote-workspaces", "host", "sessions"], [{ prs: [pr] }]);
+		queryClient.setQueryData(["session-scm-summary", "host", "worker"], { prs: [pr] });
+		queryClient.setQueryData(local, [{ sessions: [{ prs: [{ ...pr, url: "https://git.example/acme/api/pull/12" }, { ...pr, number: 13 }] }] }]);
 		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("open");
-		queryClient.setQueryData(remote, [{ prs: [pr] }]);
+		queryClient.setQueryData(local, [{ sessions: [{ prs: [pr] }] }]);
 		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("merged");
 		expect(queryClient.getQueryState(key)?.dataUpdatedAt).toBe(updatedAt);
 	});
