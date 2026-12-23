@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -608,13 +609,16 @@ func TestV2OrchestratorSubagentsRunInTheModeV2Replaced(t *testing.T) {
 	}
 }
 
-// askFirstClaude reports mode "default", as Claude does under NoFileEdits.
-type askFirstClaude struct{ *claudeDefaultsConversation }
+// askFirstClaude starts in mode "default", as Claude does under NoFileEdits.
+type askFirstClaude struct {
+	*claudeDefaultsConversation
+	mode string
+}
 
 func (c *askFirstClaude) withMode(options []ports.ChatConfigOption, err error) ([]ports.ChatConfigOption, error) {
 	return append(options, ports.ChatConfigOption{
 		ID: "mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
-		Current: ports.ChatConfigOptionValue{Select: "default"},
+		Current: ports.ChatConfigOptionValue{Select: c.mode},
 		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "auto"}, {Value: "bypassPermissions"}, {Value: "plan"}},
 	}), err
 }
@@ -624,6 +628,9 @@ func (c *askFirstClaude) ListConfigOptions(ctx context.Context) ([]ports.ChatCon
 }
 
 func (c *askFirstClaude) SetConfigOption(ctx context.Context, id string, v ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	if id == "mode" {
+		c.mode = v.Select
+	}
 	return c.withMode(c.claudeDefaultsConversation.SetConfigOption(ctx, id, v))
 }
 
@@ -631,17 +638,27 @@ func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
 	for _, tc := range []struct {
 		kind      domain.SessionKind
 		id, value string
+		planOn    bool
+		sent      string // the value the provider gets; empty when none is sent
 		wantErr   error
 		want      domain.PermissionMode
 		replaced  string
 	}{
-		{kind: domain.KindOrchestrator, id: "effort", value: "high", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
-		{kind: domain.KindOrchestrator, id: "model", value: "opus-4.7", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
-		{kind: domain.KindOrchestrator, id: "mode", value: "plan", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
-		{kind: domain.KindOrchestrator, id: "mode", value: "default", wantErr: chatsvc.ErrOrchestratorPermissionsFixed, want: domain.PermissionModeBypassPermissions, replaced: "auto"},
-		{kind: domain.KindWorker, id: "effort", value: "high", want: domain.PermissionModeDefault},
+		{kind: domain.KindOrchestrator, id: "effort", value: "high", sent: "high", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "model", value: "opus-4.7", sent: "opus-4.7", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "plan", sent: "plan", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "bypassPermissions", planOn: true, sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "default", planOn: true, sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "bypassPermissions", sent: "default", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "auto", wantErr: chatsvc.ErrOrchestratorPermissionsFixed, want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindWorker, id: "effort", value: "high", sent: "high", want: domain.PermissionModeDefault},
+		{kind: domain.KindWorker, id: "mode", value: "bypassPermissions", planOn: true, sent: "bypassPermissions", want: domain.PermissionModeBypassPermissions},
 	} {
-		t.Run(string(tc.kind)+"/"+tc.id+"="+tc.value, func(t *testing.T) {
+		name := string(tc.kind) + "/" + tc.id + "=" + tc.value
+		if tc.planOn {
+			name += "/leaving-plan"
+		}
+		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			st := openStore(t)
 			created, err := st.CreateSession(ctx, domain.SessionRecord{
@@ -651,7 +668,10 @@ func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conv := &askFirstClaude{&claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"}}
+			conv := &askFirstClaude{
+				claudeDefaultsConversation: &claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"},
+				mode:                       "default",
+			}
 			conv.providerConversationID = "claude-thread"
 			caps := maps.Clone(orchestratorPermissionCaps)
 			caps[ports.ChatCapabilityApprovals] = true
@@ -669,8 +689,24 @@ func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			if tc.planOn {
+				if _, err := svc.SetConfigOption(ctx, created.ID, "mode", ports.ChatConfigOptionValue{Select: "plan"}); err != nil {
+					t.Fatalf("turn Plan on: %v", err)
+				}
+				if conv.mode != "plan" {
+					t.Fatalf("provider mode = %q after turning Plan on, want plan", conv.mode)
+				}
+			}
+			conv.calls = nil
 			if _, err := svc.SetConfigOption(ctx, created.ID, tc.id, ports.ChatConfigOptionValue{Select: tc.value}); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("SetConfigOption err = %v, want %v", err, tc.wantErr)
+			}
+			var wantCalls []string
+			if tc.sent != "" {
+				wantCalls = []string{tc.id + ":" + tc.sent}
+			}
+			if !slices.Equal(conv.calls, wantCalls) {
+				t.Errorf("sent to provider = %v, want %v", conv.calls, wantCalls)
 			}
 			after, err := st.ConversationForSession(ctx, created.ID)
 			if err != nil {

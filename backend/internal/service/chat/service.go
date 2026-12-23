@@ -3438,7 +3438,7 @@ func (s *Service) SetConfigOption(
 	previous := controller.Settings()
 	approvalFixed := s.kindPermissionsFixed(ctx, record.Kind, controller.harness)
 	if approvalFixed && configID == "mode" {
-		if err := refuseApprovalChange(ctx, configurer, record.Harness, value.Select, previous.ApprovalMode); err != nil {
+		if value.Select, err = fixedModePick(ctx, configurer, record.Harness, value.Select, previous.ApprovalMode); err != nil {
 			return nil, err
 		}
 	}
@@ -3559,29 +3559,45 @@ func explicitModeApproval(options []ports.ChatConfigOption, selected string) (do
 	return "", false
 }
 
-// refuseApprovalChange rejects a mode pick that would move a fixed approval mode.
-func refuseApprovalChange(
+// fixedModePick returns the provider mode to send for a mode pick on a session
+// whose approval mode is fixed. The provider runs ask-first there so AO can check
+// each edit and command, so turning Plan off, which picks the saved mode or the
+// default one, returns the provider to its default mode and never to bypass.
+// Any other approval mode is refused; a mode with none, such as Plan, is kept.
+func fixedModePick(
 	ctx context.Context,
 	configurer ports.ChatConfigOptionController,
 	harness domain.AgentHarness,
 	selected string,
 	current domain.PermissionMode,
-) error {
+) (string, error) {
 	options, err := configurer.ListConfigOptions(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, option := range permissionConfigOptions(harness, options) {
 		if option.ID != "mode" {
 			continue
 		}
+		var picked domain.PermissionMode
+		askFirst := ""
 		for _, choice := range option.Choices {
-			if choice.Value == selected && choice.PermissionMode != "" && choice.PermissionMode != current {
-				return ErrOrchestratorPermissionsFixed
+			if choice.Value == selected {
+				picked = choice.PermissionMode
+			}
+			if askFirst == "" && choice.PermissionMode == domain.PermissionModeDefault {
+				askFirst = choice.Value
 			}
 		}
+		if picked == "" {
+			return selected, nil
+		}
+		if askFirst == "" || (picked != current && picked != domain.PermissionModeDefault) {
+			return "", ErrOrchestratorPermissionsFixed
+		}
+		return askFirst, nil
 	}
-	return nil
+	return selected, nil
 }
 
 // A fixed approval mode is never taken from the agent's report.
