@@ -25,6 +25,7 @@ import (
 
 type sessionOptions struct {
 	project    string
+	place      string
 	json       bool
 	transcript string
 	before     string
@@ -39,6 +40,8 @@ type sessionListOptions struct {
 	quiet             bool
 	// mine lists the sessions the calling bot session started.
 	mine bool
+	// everywhere also lists the sessions of linked projects in other places.
+	everywhere bool
 }
 
 type sessionCleanupOptions struct {
@@ -135,6 +138,8 @@ type sessionActivity struct {
 
 type sessionListResponse struct {
 	Sessions []sessionDTO `json:"sessions"`
+	// Elsewhere counts the sessions of linked projects in other places.
+	Elsewhere int `json:"elsewhere"`
 }
 
 // sessionPRSummaryResponse mirrors the daemon's curated PR read model. The
@@ -279,9 +284,12 @@ type sessionListPR struct {
 
 type sessionListOutput struct {
 	Data []sessionListEntry `json:"data"`
-	Meta struct {
+	// Elsewhere holds the sessions in other places, with --everywhere.
+	Elsewhere *[]remoteSession `json:"elsewhere,omitempty"`
+	Meta      struct {
 		HiddenTerminatedCount   int `json:"hiddenTerminatedCount"`
 		HiddenOrchestratorCount int `json:"hiddenOrchestratorCount"`
+		HiddenElsewhereCount    int `json:"hiddenElsewhereCount,omitempty"`
 		// Hint repeats the text output's "hidden" footer so a script or agent
 		// reading only --json learns that orchestrators were left out and how
 		// to show them. Omitted when nothing is hidden.
@@ -333,6 +341,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
 	f.BoolVar(&opts.mine, "mine", false, "Inside a session: only the sessions this session started")
+	f.BoolVar(&opts.everywhere, "everywhere", false, "Also list the sessions that linked projects run in Cloud and on your other computers")
 	return cmd
 }
 
@@ -347,6 +356,10 @@ With --transcript N, also print the newest N chat entries (one message or one
 activity each), oldest first. The count does not filter by type. Turn state,
 plan progress, diff size, controller state, and usage are printed as an
 uncounted header.
+
+A session that a linked project runs in Cloud or on another of your computers
+is found too, with what that place last said about it. --place names the place
+when several have a session with this id.
 
 --transcript reads only this machine's daemon. A Terminal UI session has no
 durable transcript and the command exits 1. Cloud sessions and sessions that
@@ -371,6 +384,7 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 	f := cmd.Flags()
 	addSessionProjectFlag(f, &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
+	f.StringVar(&opts.place, "place", "", "Where the session runs: here, cloud, or a computer of a linked project by name or id")
 	f.StringVar(&opts.transcript, "transcript", "", "Newest N chat entries to include, from 1 to 500 (messages and activities)")
 	f.StringVar(&opts.before, "before", "", "Exclusive sequence cursor (entries with sequence < SEQ); requires --transcript")
 	f.StringVar(&opts.fieldCap, "cap", "1000", "Max Unicode characters kept per text field (0 = full text, otherwise 80 to 1000000); requires --transcript")
@@ -793,6 +807,9 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err != nil {
 		return err
 	}
+	if opts.everywhere && opts.quiet {
+		return usageError{errors.New("--everywhere cannot be used with --quiet: a session id alone does not say where the session runs")}
+	}
 	parent := ""
 	if opts.mine {
 		if parent, err = mineParent(opts.project); err != nil {
@@ -846,14 +863,37 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err != nil {
 		return err
 	}
+	var elsewhere []remoteSession
+	if opts.everywhere || res.Elsewhere > 0 {
+		known, err := c.linkedProjects(ctx, opts.project)
+		if err != nil && opts.everywhere {
+			return err
+		}
+		elsewhere = known.elsewhere(opts, agent, parent)
+	}
 	if opts.json {
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
 		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
+		if opts.everywhere {
+			out.Elsewhere = &elsewhere
+		} else if len(elsewhere) > 0 {
+			out.Meta.HiddenElsewhereCount = len(elsewhere)
+			out.Meta.Hint = strings.TrimPrefix(out.Meta.Hint+"\n"+elsewhereHint(elsewhere), "\n")
+		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
+	if err := writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now()); err != nil {
+		return err
+	}
+	if opts.everywhere {
+		return writeRemoteSessions(cmd.OutOrStdout(), elsewhere, c.deps.Now())
+	}
+	if len(elsewhere) > 0 {
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), elsewhereHint(elsewhere))
+	}
+	return err
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
@@ -979,7 +1019,21 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	if err != nil {
 		return err
 	}
+	place := strings.TrimSpace(opts.place)
+	here := strings.EqualFold(place, "here")
+	if place != "" && !here {
+		if req.enabled {
+			return usageError{errors.New("--transcript reads only sessions on this computer")}
+		}
+		return c.getRemoteSession(ctx, cmd, id, place, opts)
+	}
 	sess, err := c.fetchScopedSession(ctx, id, opts.project)
+	var refused apiResponseError
+	if errors.As(err, &refused) && refused.ErrorBody.Code == "SESSION_NOT_FOUND" && !here && !req.enabled && !c.onCloud() {
+		if remoteErr := c.getRemoteSession(ctx, cmd, id, "", opts); !errors.Is(remoteErr, errNotElsewhere) {
+			return remoteErr
+		}
+	}
 	if err != nil {
 		return err
 	}

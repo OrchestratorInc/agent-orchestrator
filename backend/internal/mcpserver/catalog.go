@@ -565,6 +565,9 @@ var catalog = []catalogTool{
 					}
 					return row
 				})
+				if n, linked := m["elsewhere"]; linked {
+					out["elsewhere"] = fmt.Sprintf("%v more run in Cloud or on the user's other computers. `ao session ls --everywhere --all` lists them; session_send reaches them.", n)
+				}
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,

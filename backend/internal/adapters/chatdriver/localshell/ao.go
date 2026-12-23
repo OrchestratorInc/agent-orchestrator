@@ -35,7 +35,7 @@ var aoCommands = map[string][]string{
 	"pane":         {"close", "focus", "interrupt", "list", "ls", "read", "remove", "split", "ungroup"},
 	"pr":           nil,
 	"preview":      nil,
-	"project":      nil,
+	"project":      {"add", "delete", "get", "list", "ls", "move", "remove", "repo", "rm", "set-config"},
 	"render":       nil,
 	"report":       nil,
 	"review":       {"cancel", "execute", "list", "ls", "restart", "stop", "submit", "trigger"},

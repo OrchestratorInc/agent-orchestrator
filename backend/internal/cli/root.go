@@ -355,7 +355,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 			if ctx.dryRun && ctx.onCloud() {
 				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
 			}
-			if cmd.Flags().Changed("org") && !ctx.onCloud() {
+			if cmd.Flags().Changed("org") && !ctx.onCloud() && cmd.Annotations[cloudOrgAnnotation] == "" {
 				return usageError{errors.New("--org applies only with --host cloud")}
 			}
 			if ctx.host != "" {
@@ -448,6 +448,9 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 
 	return root, ctx
 }
+
+// cloudOrgAnnotation marks a command that takes --org without --host cloud.
+const cloudOrgAnnotation = "cloud-org"
 
 type commandContext struct {
 	deps Deps

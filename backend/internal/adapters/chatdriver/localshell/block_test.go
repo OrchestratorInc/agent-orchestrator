@@ -62,6 +62,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"gh pr comment 4 --body hi", "gh issue create -t x -b y", "gh run rerun 5", "gh api -X POST repos/o/r/issues/1/comments -f body=x",
 		"gh api graphql -f query='query { viewer { login } }'", "gh api -iXGET repos/o/r", "gh api search/issues -X GET -f q=x",
 		"ao pr merge 42", "ao spawn --prompt \"$(cat <<'EOF'\ngit push and rm -rf /REPO\nEOF\n)\"", "ao --json session ls",
+		"ao session ls -p web --everywhere --json", "ao session get s1 --place cloud", "ao send --session web-3 --place 'Studio' --message hi", "ao project get web", "ao project set-config web --help",
 		// Writing outside every repo.
 		"echo hi > /tmp/ao9-a.md", "echo hi > /NOTES/a.md", "cat <<'EOF' > /ART/plan.md\n# git push\nEOF", "mkdir -p /ART/shots && cp /REPO/a.png /ART/shots/",
 		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
@@ -176,6 +177,7 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"glab api -X PUT projects/1/merge_requests/2/merge": "glab api", "glab api projects/1/repository/commits -f branch=x": "glab api", "glab api projects/1/uploads --form file=@a": "glab api",
 		// ao commands that run a program, change this machine or grant access.
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
+		"ao project link web --cloud-project p1": "ao project link", "ao --json project unlink web": "ao project unlink",
 		"timeout 5 ao stop": "ao stop",
 	} {
 		reason := policy.Command(expand(command), "")

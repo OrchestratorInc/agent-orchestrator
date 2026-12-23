@@ -252,6 +252,8 @@ type projectListResult struct {
 type projectGetResult struct {
 	Status  string         `json:"status"`
 	Project projectDetails `json:"project"`
+	// Link is added by the CLI when the project also runs in other places.
+	Link *projectLink `json:"link,omitempty"`
 }
 
 type projectResult struct {
@@ -277,6 +279,8 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
 	cmd.AddCommand(newProjectRepoCommand(ctx))
 	cmd.AddCommand(newProjectMoveCommand(ctx))
+	cmd.AddCommand(newProjectLinkCommand(ctx))
+	cmd.AddCommand(newProjectUnlinkCommand(ctx))
 	return cmd
 }
 
@@ -320,13 +324,25 @@ func newConfigGetCommand(ctx *commandContext, noun, short string) *cobra.Command
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			var res projectGetResult
+			var links []linkedProject
+			if !ctx.onCloud() {
+				if known, err := ctx.linkedProjects(cmd.Context(), id); err == nil {
+					links = known.Projects
+				}
+			}
 			if err := ctx.getJSON(cmd.Context(), "projects/"+url.PathEscape(id), &res); err != nil {
 				return err
 			}
 			if opts.json {
+				if len(links) > 0 {
+					res.Link = &links[0].projectLink
+				}
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			return writeProjectDetails(cmd, res)
+			if err := writeProjectDetails(cmd, res); err != nil || len(links) == 0 {
+				return err
+			}
+			return writeProjectLink(cmd.OutOrStdout(), links[0], ctx.deps.Now())
 		},
 	}
 	ctx.bindJSON(cmd, &opts.json)

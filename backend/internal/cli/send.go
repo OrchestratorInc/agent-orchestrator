@@ -19,6 +19,7 @@ import (
 
 type sendOptions struct {
 	session         string
+	place           string
 	message         string
 	steer           bool
 	clientMessageID string
@@ -33,6 +34,9 @@ type sendOptions struct {
 type sendResult struct {
 	SessionID       string                  `json:"sessionId"`
 	URL             string                  `json:"url,omitempty"`
+	Place           string                  `json:"place,omitempty"`
+	PlaceName       string                  `json:"placeName,omitempty"`
+	State           string                  `json:"state,omitempty"`
 	ClientMessageID string                  `json:"clientMessageId,omitempty"`
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	Wait            *sessionWaitResult      `json:"wait,omitempty"`
@@ -47,6 +51,7 @@ type sendAPIRequest struct {
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	SenderName      string `json:"senderName,omitempty"`
 	Message         string `json:"message"`
+	Place           string `json:"place,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
@@ -81,7 +86,11 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"With --wait, block until the session next finishes a turn or asks for an\n" +
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
 			"already in before the message does not count. With --json as well, the\n" +
-			"result includes the agent's reply.",
+			"result includes the agent's reply.\n\n" +
+			"A session that a linked project runs in Cloud or on another of your\n" +
+			"computers gets the message too. --place names the place when several have\n" +
+			"a session with this id. A computer that is asleep gets it when it wakes,\n" +
+			"for up to 24 hours. --steer and --wait reach only sessions here.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
@@ -103,6 +112,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
+	cmd.Flags().StringVar(&opts.place, "place", "", "Where the session runs: here, cloud, or a computer of a linked project by name or id (default: wherever it is)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
@@ -129,7 +139,7 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	}
 	var before sessionResponse
 	if err := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(session), &before); err != nil {
-		return err
+		return c.onlyHere(cmd.Context(), session, err)
 	}
 	if before.Session.Activity.State == "active" && !opts.steer {
 		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
@@ -176,6 +186,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 }
 
 func (opts sendOptions) usage() error {
+	if place := strings.TrimSpace(opts.place); (opts.steer || opts.wait) && place != "" && !strings.EqualFold(place, "here") {
+		return usageError{errors.New("usage: --steer and --wait reach only sessions on this computer; send a plain message to another place")}
+	}
 	if opts.recoverOnly && !opts.steer {
 		return usageError{errors.New("usage: --recover-only requires --steer")}
 	}
@@ -219,26 +232,38 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		var raw *rawResponse
-		var out any
-		if opts.result != nil {
-			raw = &rawResponse{}
-			out = raw
+		req := sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == "", Place: strings.TrimSpace(opts.place)}
+		if req.Place == "" && opts.wait && c.host == "" {
+			req.Place = "here"
 		}
+		var raw rawResponse
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
+			return c.postJSON(ctx, path+"/send", req, &raw)
 		})
-		if raw != nil && raw.body != nil {
-			var receipt struct {
-				URL string `json:"url"`
-			}
-			_ = json.Unmarshal(raw.body, &receipt)
-			opts.result.URL = receipt.URL
+		if err != nil {
+			return err
+		}
+		var receipt struct {
+			URL       string `json:"url"`
+			Place     string `json:"place"`
+			PlaceName string `json:"placeName"`
+			State     string `json:"state"`
+		}
+		_ = json.Unmarshal(raw.body, &receipt)
+		if opts.result != nil {
+			opts.result.URL, opts.result.Place, opts.result.PlaceName, opts.result.State = receipt.URL, receipt.Place, receipt.PlaceName, receipt.State
 			return nil
+		}
+		if receipt.Place != "" {
+			sent := "Sent to " + session + " " + onPlace(receipt.PlaceName) + "."
+			if receipt.State == "waiting" {
+				sent = "Message to " + session + " waits for " + receipt.PlaceName + ", for up to 24 hours. It arrives once."
+			}
+			_, err = fmt.Fprintln(c.deps.Out, sent)
 		}
 		return err
 	}
-	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return c.onlyHere(ctx, session, c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result))
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string) {

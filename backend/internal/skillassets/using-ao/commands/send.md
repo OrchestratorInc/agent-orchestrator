@@ -19,6 +19,7 @@ ao send [flags]
 |---|---|---|
 | `--message string` | Message body | Required unless `--recover-only` |
 | `--session string` | Session id | Required |
+| `--place string` | Where the session runs: `here`, `cloud`, or a computer of a linked project by name or id | Wherever a session with this id runs |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
@@ -61,6 +62,18 @@ session with `ao session wait` or `ao session get`.
 Every message starts with a note that tells the receiving agent who sent it:
 `[from <session>]` from an Orchestrator session, `[via <agent>]` from another
 agent, and `[via ao send]` otherwise.
+
+## Sessions in other places
+
+A linked project (see [project.md](project.md)) also has sessions in Cloud and
+on the user's other computers; `ao session ls --everywhere` lists them. `ao
+send` reaches them by the same session id. When several places have that id,
+the command sends nothing and names the `--place` choices.
+
+The result says `delivered`, or `waiting` when that computer is asleep: the
+message then waits for it up to 24 hours and arrives once, so don't send it
+again (`place`, `placeName` and `state` with `--json`). `--steer` and `--wait`
+reach only sessions on this computer.
 
 ## Steering and recovery
 

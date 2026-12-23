@@ -316,6 +316,16 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestSessionListCountsSessionsInOtherPlaces(t *testing.T) {
+	for body, want := range map[string]bool{`{"sessions":[],"elsewhere":2}`: true, `{"sessions":[]}`: false} {
+		startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions": fixed(200, body)})
+		text, isError := callTool(t, "session_list", nil)
+		if isError || strings.Contains(text, `"elsewhere":"2 more run in Cloud or on`) != want || strings.Contains(text, "elsewhere") != want {
+			t.Errorf("%s: isError = %v, answer = %s", body, isError, text)
+		}
+	}
+}
+
 func TestActToolNeedsFullAccess(t *testing.T) {
 	for _, tc := range []struct {
 		name, conversation string
