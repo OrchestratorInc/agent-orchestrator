@@ -53,6 +53,7 @@ let syncedLanguage: string | null | undefined;
 type LanguageMigration = { language: string | null; confirmed?: DictationStatus };
 
 let migrationInFlight: Promise<LanguageMigration> | undefined;
+let languageWriteGeneration = 0;
 
 function normalizeStoredLanguage(value: string | null | undefined): string | null {
 	const trimmed = value?.trim();
@@ -99,6 +100,7 @@ export async function migrateDictationLanguage(
 		return { language: remote };
 	}
 	if (!migrationInFlight) {
+		const generation = languageWriteGeneration;
 		migrationInFlight = save(legacy)
 			.then((updated) => {
 				if (!updated || typeof updated.language !== "string") {
@@ -107,8 +109,12 @@ export async function migrateDictationLanguage(
 				}
 				const saved = normalizeStoredLanguage(updated.language);
 				write(keys.languageMigrated, "1");
-				write(keys.language, saved);
-				syncedLanguage = saved;
+				// A save from the picker may have landed while this request was in
+				// flight; its newer choice owns the cache and the in-memory value.
+				if (generation === languageWriteGeneration) {
+					write(keys.language, saved);
+					syncedLanguage = saved;
+				}
 				return { language: saved, confirmed: updated };
 			})
 			.catch(() => {
@@ -138,6 +144,7 @@ export function dictationLanguageForModel(
 export function resetDictationLanguageCache() {
 	syncedLanguage = undefined;
 	migrationInFlight = undefined;
+	languageWriteGeneration = 0;
 }
 
 /** The language the person speaks, for choosing a model. Defaults to the app's configured locale. */
@@ -152,6 +159,7 @@ export function dictationForcedLanguage(): string | undefined {
 
 export function setDictationLanguage(language: string | null) {
 	const next = normalizeStoredLanguage(language);
+	languageWriteGeneration += 1;
 	syncedLanguage = next;
 	write(keys.language, next);
 }

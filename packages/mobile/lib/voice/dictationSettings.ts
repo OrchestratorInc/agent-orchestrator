@@ -9,8 +9,8 @@ let syncVersion = 0;
 let activeHost: string | undefined;
 let pendingSave = 0;
 
-function hostKey(cfg: ServerConfig | null): string | undefined {
-	return cfg?.hostId || cfg?.host;
+function hostKey(cfg: ServerConfig | null, owner?: string): string | undefined {
+	return owner || cfg?.hostId || cfg?.host;
 }
 
 function cacheKey(host: string | undefined): string {
@@ -86,9 +86,9 @@ export async function fetchDictationStatus(cfg: ServerConfig | null): Promise<Re
 	}
 }
 
-export async function saveDictationLanguage(cfg: ServerConfig | null, language: string | null): Promise<RemoteDictationStatus | null> {
+export async function saveDictationLanguage(cfg: ServerConfig | null, language: string | null, owner?: string): Promise<RemoteDictationStatus | null> {
 	const version = ++syncVersion;
-	const host = hostKey(cfg);
+	const host = hostKey(cfg, owner);
 	activeHost = host;
 	pendingSave = version;
 	try {
@@ -128,11 +128,11 @@ async function postDictationLanguage(cfg: ServerConfig, next: string): Promise<R
 	);
 }
 
-export async function syncSharedDictationLanguage(cfg: ServerConfig | null): Promise<{
+export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owner?: string): Promise<{
 	language: string | null;
 	status: RemoteDictationStatus | null;
 }> {
-	const host = hostKey(cfg);
+	const host = hostKey(cfg, owner);
 	if (host !== activeHost) {
 		activeHost = host;
 		syncVersion++;

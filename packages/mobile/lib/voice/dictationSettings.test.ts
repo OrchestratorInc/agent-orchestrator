@@ -90,4 +90,15 @@ describe("shared dictation language sync", () => {
 		await settings.syncSharedDictationLanguage(host("a"));
 		expect(provider.getSharedDictationLanguage()).toBeNull();
 	});
+
+	it("keeps an offline selection with the selected machine, not the route", async () => {
+		await settings.saveDictationLanguage(null, "fr", "a");
+
+		expect(storage.values.get("ao.dictation.language:a")).toBe("fr");
+		expect(storage.values.has("ao.dictation.language:unpaired")).toBe(false);
+
+		const result = await settings.syncSharedDictationLanguage(null, "a");
+		expect(result.language).toBe("fr");
+		expect(provider.getSharedDictationLanguage()).toBe("fr");
+	});
 });

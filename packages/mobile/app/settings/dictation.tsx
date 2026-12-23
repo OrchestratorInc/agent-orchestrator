@@ -43,7 +43,7 @@ function deviceLocale(): string {
 
 export default function DictationSettingsScreen() {
 	const t = useTheme();
-	const { config, paired } = useApp();
+	const { config, paired, currentHostId } = useApp();
 	const [supportedLocales, setSupportedLocales] = useState<string[]>([]);
 	const [sharedLanguage, setSharedLanguage] = useState<string>(() => getSharedDictationLanguage() ?? "system");
 	const [remote, setRemote] = useState<RemoteDictationStatus | null>(null);
@@ -53,7 +53,7 @@ export default function DictationSettingsScreen() {
 	useFocusEffect(
 		useCallback(() => {
 			let active = true;
-			void Promise.all([loadSupportedRecognitionLocales(), syncSharedDictationLanguage(config)]).then(
+			void Promise.all([loadSupportedRecognitionLocales(), syncSharedDictationLanguage(config, currentHostId)]).then(
 				([locales, synced]) => {
 					if (!active) return;
 					setSupportedLocales(locales);
@@ -64,7 +64,7 @@ export default function DictationSettingsScreen() {
 			return () => {
 				active = false;
 			};
-		}, [config]),
+		}, [config, currentHostId]),
 	);
 
 	const preferred = sharedLanguage === "system" ? null : sharedLanguage;
@@ -118,7 +118,7 @@ export default function DictationSettingsScreen() {
 			haptics.select();
 			setSharedLanguage(next);
 			const value = next === "system" ? null : next;
-			const updated = await saveDictationLanguage(config, value);
+			const updated = await saveDictationLanguage(config, value, currentHostId);
 			if (updated) setRemote(updated);
 		} catch (error) {
 			Alert.alert("Could not sync language", error instanceof Error ? error.message : "Saved on this phone only.");

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
 import { dictationClient } from "./dictation-client";
 import type { DictationStatus } from "./dictation-install";
-import { migrateDictationLanguage, resetDictationLanguageCache } from "./dictation-preferences";
+import { dictationLanguagePreference, migrateDictationLanguage, resetDictationLanguageCache, setDictationLanguage } from "./dictation-preferences";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -332,4 +332,20 @@ it("reports a terminal error when an automatic stop's audio flush is never ackno
 		{ timeout: 3000 },
 	);
 	off();
+});
+
+it("ignores a late migration response after a newer language save", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	resetDictationLanguageCache();
+	const unconfigured = { language: "", models: [] } as unknown as DictationStatus;
+	let resolveSave!: (status: DictationStatus) => void;
+	const save = vi.fn(() => new Promise<DictationStatus>((resolve) => { resolveSave = resolve; }));
+	const migrating = migrateDictationLanguage(unconfigured, save);
+	await vi.waitFor(() => expect(save).toHaveBeenCalled());
+	setDictationLanguage("fr");
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	resolveSave(confirmed);
+	await expect(migrating).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(dictationLanguagePreference()).toBe("fr");
+	expect(localStorage.getItem("ao.dictation.language")).toBe("fr");
 });

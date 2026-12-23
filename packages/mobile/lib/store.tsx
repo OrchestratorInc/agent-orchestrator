@@ -699,8 +699,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const lastDictationSyncRef = useRef(0);
 	useEffect(() => {
 		lastDictationSyncRef.current = Date.now();
-		void syncSharedDictationLanguage(config);
-	}, [config]);
+		void syncSharedDictationLanguage(config, selectedHostId ?? undefined);
+	}, [config, selectedHostId]);
 
 	// Load persisted active project once.
 	useEffect(() => {
@@ -1481,7 +1481,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				failStreak.current = 0;
 				if (Date.now() - lastDictationSyncRef.current >= DICTATION_SYNC_MS) {
 					lastDictationSyncRef.current = Date.now();
-					void syncSharedDictationLanguage(config);
+					void syncSharedDictationLanguage(config, selectedHostIdRef.current ?? undefined);
 				}
 			} else {
 				failStreak.current += 1;
