@@ -1,14 +1,14 @@
 package openhands
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"context"
 	"regexp"
 	"strconv"
 	"time"
 
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
 
 // minVersion is the first OpenHands CLI release that loads .openhands/hooks.json

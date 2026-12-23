@@ -19,12 +19,12 @@ import (
 	"github.com/google/uuid"
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // EnvComputerUse is set to "1" on a chat session's `ao mcp` server when the

@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // ConversationUsageLimit describes a settled provider quota refusal. A missing

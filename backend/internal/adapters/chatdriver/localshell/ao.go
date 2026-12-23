@@ -3,7 +3,7 @@
 // desktop CLI's ao commands it may run.
 package localshell
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 
 // Orchestrator holds the ao commands of a local orchestrator.
 var Orchestrator = orchestratorshell.New(aoCommands)

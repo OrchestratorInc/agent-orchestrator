@@ -14,13 +14,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
-	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
-	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/requestscope"
+	automationsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/automation"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/webhook"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/hookcall"
 )
 
 type fakeAutomationService struct {

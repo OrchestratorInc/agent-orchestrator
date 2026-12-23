@@ -1,8 +1,8 @@
 package agentaccounts
 
 import (
-	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	codexagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // SetCustomEndpoint late-binds whether a provider's harness runs on a custom

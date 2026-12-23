@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	reviewcore "github.com/OrchestratorInc/agent-orchestrator/backend/internal/review"
 )
 
 const (

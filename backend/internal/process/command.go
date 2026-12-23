@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 )
 
 // Command creates a non-interactive child process. On Windows it suppresses

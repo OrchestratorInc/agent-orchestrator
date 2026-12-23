@@ -1,6 +1,6 @@
 package domain
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 // ProviderSwitchMaxBootstrapChars is the hard upper bound for the text sent to
 // a target provider during a handoff.

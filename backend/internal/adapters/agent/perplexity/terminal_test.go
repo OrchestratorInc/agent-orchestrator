@@ -3,7 +3,7 @@ package perplexity
 import (
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 const deviceRow = "   ● This device · /tmp/wt · Light · ⎇ wt1"

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
 )
 
 type mcpSigner struct {

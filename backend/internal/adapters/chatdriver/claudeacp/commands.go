@@ -1,8 +1,8 @@
 package claudeacp
 
 import (
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/agentruntime"
 )
 
 // hiddenCommands are Claude Code built-ins kept out of the `/` menu.

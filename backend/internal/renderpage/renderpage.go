@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/pagecomments"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/pagecomments"
 )
 
 //go:embed render_bootstrap.js
