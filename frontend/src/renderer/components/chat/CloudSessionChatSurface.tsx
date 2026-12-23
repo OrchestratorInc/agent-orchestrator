@@ -76,7 +76,7 @@ import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
-import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
@@ -3617,7 +3617,17 @@ export function CloudSessionChatSurface({
 	const sideSnapshotRef = useRef(snapshot);
 	sideSnapshotRef.current = snapshot;
 	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
+	// Holds the kept side chats while this session shows, and for an hour after, as its events are.
+	useQuery({
+		queryKey: cloudSideChatsKey(cloud?.orgId ?? "", session.id),
+		queryFn: () => cloudSideChatsHeld(queryClient, cloud?.orgId ?? "", session.id),
+		enabled: false,
+		staleTime: Infinity,
+		gcTime: CHAT_EVENTS_CACHE_MS,
+		notifyOnChangeProps: [],
+	});
 	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		held: (sessionId) => cloudSideChatsHeld(queryClient, cloud.orgId, sessionId),
 		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
 		toMessage: (request: SideChatSendRequest) => {
 			const extra = btwExtras.current.get(request.clientMessageId);
@@ -3636,7 +3646,7 @@ export function CloudSessionChatSurface({
 				...(attachmentIds.length ? { attachmentIds } : {}),
 			};
 		},
-	}) : undefined, [client, cloud?.orgId]);
+	}) : undefined, [client, cloud?.orgId, queryClient]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
