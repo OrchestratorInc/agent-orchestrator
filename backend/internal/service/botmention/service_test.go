@@ -416,12 +416,58 @@ func TestLaterOutcomeAfterAFailedSettleReplacesTheNotice(t *testing.T) {
 		Store: &failingSettle{Store: f.store}, Chat: f.chat, Now: func() time.Time { return f.now },
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
 	})
-	f.chat.unconfirm = errors.New("connection lost")
 	f.share(t, "m1")
-	f.chat.finish(f.target, domain.TurnStateCompleted, "The migration.")
+	f.chat.finish(f.target, domain.TurnStateFailed, "")
+	f.service.RunPending(context.Background())
 	f.service.RunPending(context.Background())
 	if len(f.chat.replyKeys) != 2 || f.chat.replyKeys[0] != f.chat.replyKeys[1] {
 		t.Fatalf("keys = %q", f.chat.replyKeys)
+	}
+}
+
+type failingTurnLookup struct {
+	*sqlitestore.Store
+	failing domain.SessionID
+}
+
+func (s *failingTurnLookup) BotMentionTurn(ctx context.Context, session domain.SessionID, clientMessageID string) (string, bool, error) {
+	if session == s.failing {
+		return "", false, errors.New("database is locked")
+	}
+	return s.Store.BotMentionTurn(ctx, session, clientMessageID)
+}
+
+func TestADeliveryErrorAfterTheMessageWasSavedIsFollowed(t *testing.T) {
+	f := newFixture(t)
+	f.chat.unconfirm = errors.New("connection lost")
+	f.share(t, "m1")
+	if len(f.chat.replies) != 0 {
+		t.Fatalf("reported as not delivered: %+v", f.chat.replies)
+	}
+	f.chat.finish(f.target, domain.TurnStateFailed, "")
+	f.service.RunPending(context.Background())
+	if len(f.chat.replies) != 1 || !strings.Contains(f.chat.replies[0].Text, "its turn failed") {
+		t.Fatalf("replies = %+v, want the target's own failure", f.chat.replies)
+	}
+}
+
+func TestADeliveryErrorStaysPendingWhenTheChatCannotBeRead(t *testing.T) {
+	f := newFixture(t)
+	store := &failingTurnLookup{Store: f.store, failing: f.target}
+	f.service = botmention.New(botmention.Deps{
+		Store: store, Chat: f.chat, Now: func() time.Time { return f.now },
+		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+	})
+	f.chat.refuse = errors.New("no controller")
+	f.share(t, "m1")
+	if len(f.chat.replies) != 0 {
+		t.Fatalf("settled without knowing whether the message was saved: %+v", f.chat.replies)
+	}
+	store.failing = ""
+	f.now = f.now.Add(time.Hour)
+	f.service.RunPending(context.Background())
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+		t.Fatalf("replies = %+v", f.chat.replies)
 	}
 }
 

@@ -242,6 +242,11 @@ func (s *Service) deliver(ctx context.Context, mention domain.BotMention, text s
 		s.log.Warn("bot mention not confirmed", "session", mention.TargetSessionID, "error", err)
 		return
 	}
+	// The chat saves a message before it reaches the provider, so it may still be queued or have failed there.
+	if _, saved, lookupErr := s.store.BotMentionTurn(ctx, mention.TargetSessionID, deliveryID(mention)); saved || lookupErr != nil {
+		s.log.Warn("bot mention delivery error after the message was saved", "session", mention.TargetSessionID, "error", errors.Join(err, lookupErr))
+		return
+	}
 	s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
 	reply := domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: notDelivered(mention)}
 	if err := s.settle(ctx, mention, domain.BotMentionFailed, reply); err != nil {
