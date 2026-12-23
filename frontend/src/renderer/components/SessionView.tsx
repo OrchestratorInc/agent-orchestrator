@@ -83,7 +83,6 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
-import { HideTurnChanges } from "./chat/ChatTimelineItems";
 import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
@@ -3979,7 +3978,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
 							{showChatSurface && session?.cloud ? (
-								<HideTurnChanges.Provider value={isOrchestrator}>
+								<>
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
@@ -4024,7 +4023,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onRevealSubagents={revealSubagentsPanel}
 									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
-								</HideTurnChanges.Provider>
+								</>
 							) : null}
 							{/* Recent chats stay mounted, hidden, so switching back shows them at once. Other
 							    sessions' chats stay kept while a terminal session is shown; this session's own
@@ -4033,7 +4032,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{showChatSurface && chatSession && !session?.cloud ? (
 								<SessionTopbarScope>
 								<OrchestratorBotEra session={chatSession}>
-								<HideTurnChanges.Provider value={isOrchestrator}>
 								<SessionChatSurface
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
@@ -4094,7 +4092,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
-								</HideTurnChanges.Provider>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
 							) : null}

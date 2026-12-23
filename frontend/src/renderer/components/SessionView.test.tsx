@@ -377,8 +377,7 @@ vi.mock("../hooks/useSettings", () => ({
 	}),
 }));
 vi.mock("./chat/SessionChatSurface", async () => {
-	const { memo, useContext } = await vi.importActual<typeof import("react")>("react");
-	const { HideTurnChanges } = await vi.importActual<typeof import("./chat/ChatTimelineItems")>("./chat/ChatTimelineItems");
+	const { memo } = await vi.importActual<typeof import("react")>("react");
 	return { SessionChatSurface: memo(({
 		session,
 		onOpenShell,
@@ -438,7 +437,6 @@ vi.mock("./chat/SessionChatSurface", async () => {
 		return (
 		<div
 			data-testid="chat-surface"
-			data-hide-turn-changes={useContext(HideTurnChanges) ? "true" : "false"}
 			data-transitioning={controllerTransitioning || agentResuming ? "true" : "false"}
 			data-new-work-disabled={newWorkDisabled ? "true" : "false"}
 		>
@@ -535,13 +533,10 @@ vi.mock("./chat/SessionChatSurface", async () => {
 	};
 });
 
-vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => {
-	const { useContext } = await vi.importActual<typeof import("react")>("react");
-	const { HideTurnChanges } = await vi.importActual<typeof import("./chat/ChatTimelineItems")>("./chat/ChatTimelineItems");
-	return {
+vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
 	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, accountMoving, accountMoveQueues, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; accountMoving?: boolean; accountMoveQueues?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
-		<div data-testid="cloud-chat-surface" data-hide-turn-changes={useContext(HideTurnChanges) ? "true" : "false"} data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"} data-account-moving={accountMoving ? "true" : "false"} data-account-move-queues={accountMoveQueues ? "true" : "false"}>
+		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"} data-account-moving={accountMoving ? "true" : "false"} data-account-move-queues={accountMoveQueues ? "true" : "false"}>
 			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
@@ -551,8 +546,7 @@ vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => {
 			<span data-testid="cloud-chat-target">{reviewerTarget ? `reviewer:${reviewerTarget.handleId}:${reviewerTarget.harness}` : shellTarget ? `shell:${shellTarget.handleId}` : "chat"}</span>
 		</div>
 	),
-	};
-});
+}));
 vi.mock("./TerminalAgentControls", () => ({ TerminalAgentPickerRow: () => null }));
 // The session tab's ⋮ menu is stood in for by its interface switch row, as a button.
 vi.mock("./TabContextMenu", async (importOriginal) => {
@@ -3453,22 +3447,6 @@ describe("SessionView", () => {
 		act(() => useUiStore.getState().requestChatMessageFocus("sess-1", "m1", "flaky login", "review-1"));
 		expect(await screen.findByTestId("reviewer-chat-surface")).toHaveTextContent("review-1");
 		act(() => useUiStore.setState({ chatMessageFocusRequest: null }));
-	});
-
-	it.each([false, true])("hides a turn's changed files in an orchestrator's own chat but not a worker's (Cloud %s)", (cloud) => {
-		for (const id of ["sess-1", "sess-orch"]) {
-			const session = workerSession(id);
-			session.mode = "chat";
-			if (!cloud) continue;
-			session.runtimeConnected = true;
-			session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "running" };
-		}
-		const surface = cloud ? "cloud-chat-surface" : "chat-surface";
-		const worker = render(<SessionView sessionId="sess-1" />);
-		expect(screen.getByTestId(surface)).toHaveAttribute("data-hide-turn-changes", "false");
-		worker.unmount();
-		render(<SessionView sessionId="sess-orch" />);
-		expect(screen.getByTestId(surface)).toHaveAttribute("data-hide-turn-changes", "true");
 	});
 
 	it("does not offer a new terminal for orchestrator sessions", () => {
