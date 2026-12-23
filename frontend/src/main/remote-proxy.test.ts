@@ -1882,7 +1882,7 @@ describe("startRemoteProxy when the upstream fails", () => {
 		expect(warned).toContainEqual(expect.stringContaining("on GET /api/v1/projects (upstream stopped answering pings); sending it again"));
 	});
 
-	it("reports a host as heard only while its own daemon answers through the tunnel", async () => {
+	it("reports a host as heard while its own daemon answers, but not over direct HTTPS", async () => {
 		const host = await startTunnelDaemon((_req, res) => res.end("{}"));
 		const relay = await startRelay(host.port);
 		const heard = vi.fn();
@@ -1898,6 +1898,12 @@ describe("startRemoteProxy when the upstream fails", () => {
 		const port = await startH2Daemon((_req, res) => res.end("{}"));
 		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`), undefined, fast, heard);
 		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		await proxy.close();
+		heard.mockClear();
+		const untunneled = await startTunnelDaemon((_req, res) => res.end("{}"), { failUpgrades: Number.POSITIVE_INFINITY });
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${untunneled.port}`), undefined, fast, heard);
+		expect(await (await fetch(`${proxy.base}/api/v1/projects`)).json()).toEqual({ direct: "2.0" });
 		await new Promise((resolve) => setTimeout(resolve, 3 * fast.pingMs));
 		expect(heard).not.toHaveBeenCalled();
 	});

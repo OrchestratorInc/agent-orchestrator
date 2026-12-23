@@ -417,7 +417,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			if (session.destroyed) return;
 			const quiet = session.socket.bytesRead === received;
 			received = session.socket.bytesRead;
-			if (!quiet && tunneled.has(session)) onHeard?.();
+			if (!quiet && (tunneled.has(session) || !secure)) onHeard?.();
 			if (awaitingPong && quiet) return void session.destroy(new Error("upstream stopped answering pings"));
 			if (!awaitingPong) awaitingPong = session.ping(() => { awaitingPong = false; });
 		}, timing.pingMs);
