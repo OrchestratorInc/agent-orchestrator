@@ -1,0 +1,360 @@
+package session
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
+)
+
+// MoveRepo is one repository of a session that has its repositories side by side in one folder.
+type MoveRepo struct {
+	Name          string `json:"name"`
+	RepoKey       string `json:"repoKey"`
+	Branch        string `json:"branch"`
+	Tip           string `json:"tip"`
+	WIP           bool   `json:"wip"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+	// Pushed is false for a repository the session did not change: its commit is already on the default branch.
+	Pushed bool `json:"pushed"`
+}
+
+// movingRepo is one repository a move carries. name is "" when it is the session's only checkout.
+type movingRepo struct {
+	name          string
+	repoKey       string
+	worktree      string
+	configured    string
+	exclude       []string
+	defaultBranch string
+	capture       sessionmove.Capture
+	push          bool
+}
+
+const maxParallelMoveRepos = 4
+
+// movingRepos lists the checkouts a session's move carries, without reading them.
+func (s *Service) movingRepos(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]movingRepo, error) {
+	noOrigin := func(name string) error {
+		return moveRepoError(name, apierr.Conflict("MOVE_NO_ORIGIN", "The project has no origin repository Orchestrator Cloud can fetch from.", nil))
+	}
+	switch project.Kind.WithDefault() {
+	case domain.ProjectKindSingleRepo:
+		key := domain.RepositoryKey(project.RepoOriginURL)
+		if key == "" {
+			return nil, noOrigin("")
+		}
+		return []movingRepo{{
+			repoKey: key, worktree: rec.Metadata.WorkspacePath,
+			configured: project.Config.WorktreeBaseBranch(), exclude: project.Config.Symlinks,
+		}}, nil
+	case domain.ProjectKindWorkspace:
+	default:
+		return nil, apierr.Conflict("MOVE_UNSUPPORTED_PROJECT", "This project has no repository to move.", nil)
+	}
+
+	registered, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+	}
+	if rec.WorkspaceLayout == domain.SessionWorkspaceLayoutSingle {
+		source := filepath.Clean(rec.Metadata.WorkspaceRepoPath)
+		for _, repo := range registered {
+			if rec.Metadata.WorkspaceRepoPath == "" || filepath.Clean(repo.SourcePathUnder(project.Path)) != source {
+				continue
+			}
+			key := domain.RepositoryKey(repo.RepoOriginURL)
+			if key == "" {
+				return nil, noOrigin(repo.Name)
+			}
+			return []movingRepo{{
+				repoKey: key, worktree: rec.Metadata.WorkspacePath,
+				configured: repo.DefaultBranch, exclude: repo.Setup.Symlinks,
+			}}, nil
+		}
+		return nil, apierr.Conflict("MOVE_REPO_REMOVED", "The session's repository is no longer in the project. Add it back before moving the session.", nil)
+	}
+	if !project.RootManaged && domain.RepositoryKey(project.RepoOriginURL) != "" {
+		return nil, apierr.Conflict("MOVE_NESTED_REPOSITORIES",
+			"This project's folder is a repository with other repositories inside it. Orchestrator Cloud keeps repositories side by side, so the session cannot move.", nil)
+	}
+	byName := make(map[string]domain.WorkspaceRepoRecord, len(registered))
+	for _, repo := range registered {
+		byName[repo.Name] = repo
+	}
+	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil {
+		return nil, errors.Errorf("list worktrees of %s: %w", rec.ID, err)
+	}
+	var repos []movingRepo
+	for _, row := range rows {
+		if row.RepoName == domain.RootWorkspaceRepoName {
+			continue
+		}
+		repo, ok := byName[row.RepoName]
+		if !ok {
+			return nil, apierr.Conflict("MOVE_REPO_REMOVED",
+				fmt.Sprintf("%s is no longer in the project. Add it back before moving the session.", row.RepoName), nil)
+		}
+		key := domain.RepositoryKey(repo.RepoOriginURL)
+		if key == "" {
+			return nil, noOrigin(repo.Name)
+		}
+		repos = append(repos, movingRepo{
+			name: repo.Name, repoKey: key, worktree: row.WorktreePath,
+			configured: repo.DefaultBranch, exclude: repo.Setup.Symlinks,
+		})
+	}
+	if len(repos) == 0 {
+		return nil, apierr.Conflict("MOVE_NO_ORIGIN", "The session has no repository to move.", nil)
+	}
+	return repos, nil
+}
+
+// captureMovingRepos reads every checkout and refuses the whole move when one cannot be pushed. It pushes nothing.
+func (s *Service) captureMovingRepos(ctx context.Context, repos []movingRepo, checkAccess bool) error {
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxParallelMoveRepos)
+	for i := range repos {
+		group.Go(func() error {
+			if err := captureMovingRepo(groupCtx, &repos[i], checkAccess); err != nil {
+				return moveRepoError(repos[i].name, s.moveAPIError(ctx, err))
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	var first *movingRepo
+	for i := range repos {
+		repo := &repos[i]
+		if !repo.push {
+			continue
+		}
+		if first == nil {
+			first = repo
+		} else if repo.capture.Branch != first.capture.Branch {
+			return apierr.Conflict("MOVE_BRANCH_MISMATCH",
+				fmt.Sprintf("%s is on %s but %s is on %s. Orchestrator Cloud uses one branch name for every repository, so rename one to match first.",
+					first.name, first.capture.Branch, repo.name, repo.capture.Branch), nil)
+		}
+	}
+	return nil
+}
+
+func captureMovingRepo(ctx context.Context, repo *movingRepo, checkAccess bool) error {
+	def, refusal := sessionmove.RefuseDefaultBranch(ctx, repo.worktree, repo.configured)
+	if refusal != nil && !errors.Is(refusal, sessionmove.ErrDefaultBranch) {
+		return refusal
+	}
+	if refusal != nil && repo.name == "" {
+		return refusal
+	}
+	capture, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: repo.worktree, Exclude: repo.exclude})
+	if err != nil {
+		return err
+	}
+	repo.defaultBranch, repo.capture = def, capture
+	repo.push = repo.name == "" || capture.Commit != "" || !sessionmove.NothingToPush(ctx, repo.worktree, def, capture.Branch, capture.Base)
+	if !repo.push {
+		return nil
+	}
+	if refusal != nil {
+		return refusal
+	}
+	if err := sessionmove.CheckPush(ctx, repo.worktree, capture, sessionmove.GitHubFileLimit); err != nil {
+		return err
+	}
+	if checkAccess {
+		return sessionmove.CheckPushAccess(ctx, repo.worktree, capture)
+	}
+	return nil
+}
+
+// primaryMovingRepo is the repository the manifest's single-repository fields describe: the first the move pushes.
+func primaryMovingRepo(repos []movingRepo) movingRepo {
+	for _, repo := range repos {
+		if repo.push {
+			return repo
+		}
+	}
+	return repos[0]
+}
+
+// manifestRepos lists the repositories of a session that has them side by side, and nil for one checkout.
+func manifestRepos(repos []movingRepo) []MoveRepo {
+	if len(repos) == 1 && repos[0].name == "" {
+		return nil
+	}
+	out := make([]MoveRepo, 0, len(repos))
+	for _, repo := range repos {
+		out = append(out, MoveRepo{
+			Name: repo.name, RepoKey: repo.repoKey, Branch: repo.capture.Branch, Tip: repo.capture.Tip(),
+			WIP: repo.capture.Commit != "", DefaultBranch: repo.defaultBranch, Pushed: repo.push,
+		})
+	}
+	return out
+}
+
+// inRepo writes a path in repo as the session sees it, from the folder that holds its repositories.
+func inRepo(repo movingRepo, file string) string {
+	if repo.name == "" {
+		return file
+	}
+	return path.Join(repo.name, file)
+}
+
+// moveRepoError names the repository in a refusal when the session has several.
+func moveRepoError(name string, err error) error {
+	var refusal *apierr.Error
+	if name == "" || !errors.As(err, &refusal) {
+		return err
+	}
+	named := *refusal
+	named.Message = name + ": " + refusal.Message
+	named.Details = map[string]any{"repo": name}
+	for key, value := range refusal.Details {
+		named.Details[key] = value
+	}
+	return &named
+}
+
+// looseFiles lists what the session wrote in the folder that holds its repositories, outside every one of them.
+func (s *Service) looseFiles(ctx context.Context, rec domain.SessionRecord) ([]string, error) {
+	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil {
+		return nil, errors.Errorf("list worktrees of %s: %w", rec.ID, err)
+	}
+	for _, row := range rows {
+		if row.RepoName != domain.RootWorkspaceRepoName {
+			continue
+		}
+		root := row.WorktreePath
+		files, err := sessionmove.ChangedSince(ctx, row.WorktreePath, cmp.Or(row.BaseSHA, "HEAD"))
+		if err != nil {
+			return nil, s.moveAPIError(ctx, err)
+		}
+		return slices.DeleteFunc(files, func(file string) bool {
+			return file == domain.ProjectReposFileName || file == domain.ProjectObjectiveFileName ||
+				slices.ContainsFunc(rows, func(repo domain.SessionWorktreeRecord) bool {
+					return repo.RepoName != domain.RootWorkspaceRepoName && filepath.Join(root, file) == filepath.Clean(repo.WorktreePath)
+				})
+		}), nil
+	}
+	return nil, nil
+}
+
+// sessionWorktreePaths lists every checkout the session holds a branch in.
+func (s *Service) sessionWorktreePaths(ctx context.Context, rec domain.SessionRecord) []string {
+	var paths []string
+	if rec.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle {
+		rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
+		if err != nil {
+			s.moveLog().WarnContext(ctx, "move: list the session's worktrees", "session", rec.ID, "err", err)
+		}
+		for _, row := range rows {
+			if row.WorktreePath != "" {
+				paths = append(paths, row.WorktreePath)
+			}
+		}
+	}
+	if root := rec.Metadata.WorkspacePath; root != "" && !slices.Contains(paths, root) {
+		paths = append(paths, root)
+	}
+	return paths
+}
+
+// repoMatch is a repository a move from Orchestrator Cloud places on this machine.
+type repoMatch struct {
+	name    string
+	want    MoveRepo
+	matches func(origin string) bool
+}
+
+// movedRepos lists the repositories a moved session needs here.
+func (s *Service) movedRepos(ctx context.Context, m MoveManifest) []repoMatch {
+	repos := m.Repos
+	if len(repos) == 0 {
+		repos = []MoveRepo{{RepoKey: m.RepoKey, Tip: m.Tip, Pushed: true}}
+	}
+	out := make([]repoMatch, 0, len(repos))
+	for _, repo := range repos {
+		out = append(out, repoMatch{name: repo.Name, want: repo, matches: s.moveRepoMatcher(ctx, repo.RepoKey)})
+	}
+	return out
+}
+
+// projectRepoPaths finds where project has each of the wanted repositories, and lists the keys of those it lacks.
+// A workspace project may have more repositories than the session.
+func (s *Service) projectRepoPaths(ctx context.Context, project domain.ProjectRecord, wanted []repoMatch) (paths, missing []string, err error) {
+	type source struct{ path, origin string }
+	var sources []source
+	switch project.Kind.WithDefault() {
+	case domain.ProjectKindSingleRepo:
+		sources = []source{{project.Path, project.RepoOriginURL}}
+	case domain.ProjectKindWorkspace:
+		registered, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+		if err != nil {
+			return nil, nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+		}
+		for _, repo := range registered {
+			if repo.GitStatus != domain.GitStatusNeedsInit {
+				sources = append(sources, source{repo.SourcePathUnder(project.Path), repo.RepoOriginURL})
+			}
+		}
+	}
+	for _, want := range wanted {
+		i := slices.IndexFunc(sources, func(src source) bool { return want.matches(src.origin) })
+		if i < 0 {
+			missing = append(missing, want.want.RepoKey)
+			continue
+		}
+		paths = append(paths, sources[i].path)
+	}
+	return paths, missing, nil
+}
+
+// placeMovedRepos puts the pushed branch in every repository of project, after checking that each one can take it.
+func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRecord, m MoveManifest) error {
+	wanted := s.movedRepos(ctx, m)
+	paths, missing, err := s.projectRepoPaths(ctx, project, wanted)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		message := "This project is a different repository from the moved session's."
+		if len(wanted) > 1 {
+			message = "This project does not have every repository of the moved session: " + strings.Join(missing, ", ") + "."
+		}
+		return apierr.Conflict("MOVE_REPO_MISMATCH", message, map[string]any{
+			"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": missing[0], "missing": missing,
+		})
+	}
+	if len(m.Repos) > 0 {
+		for i, repo := range wanted {
+			if err := sessionmove.CheckImportBranch(ctx, paths[i], m.Branch); err != nil {
+				return moveRepoError(repo.name, s.moveAPIError(ctx, err))
+			}
+		}
+	}
+	for i, repo := range wanted {
+		if !repo.want.Pushed {
+			continue
+		}
+		if err := sessionmove.ImportBranch(ctx, paths[i], m.Branch, repo.want.Tip); err != nil {
+			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
+		}
+	}
+	return nil
+}

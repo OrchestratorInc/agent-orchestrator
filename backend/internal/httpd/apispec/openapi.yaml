@@ -21606,13 +21606,17 @@ paths:
     get:
       operationId: listSessionMoveTargets
       parameters:
-      - description: The repository's key, lower-case github.com/<owner>/<name>.
+      - description: The key of a repository the session has, lower-case github.com/<owner>/<name>.
+          Repeat the parameter for several repositories.
         in: query
         name: repoKey
         required: true
         schema:
-          description: The repository's key, lower-case github.com/<owner>/<name>.
-          type: string
+          description: The key of a repository the session has, lower-case github.com/<owner>/<name>.
+            Repeat the parameter for several repositories.
+          items:
+            type: string
+          type: array
       - description: The branch the session continues on.
         in: query
         name: branch
@@ -33587,6 +33591,10 @@ components:
           minLength: 1
           pattern: ^[A-Za-z0-9._-]+$
           type: string
+        repositories:
+          description: The caller reads manifest.repos. Without it a session with
+            several repositories is refused with MOVE_MULTI_REPOSITORY.
+          type: boolean
         sourceLabel:
           maxLength: 100
           type: string
@@ -33681,6 +33689,13 @@ components:
           type: array
         repoKey:
           type: string
+        repos:
+          description: Every repository of a session that has its repositories side
+            by side in one folder. repoKey, branch, tip and wip then describe the
+            first one pushed. Absent for a session with one checkout.
+          items:
+            $ref: '#/components/schemas/MoveRepo'
+          type: array
         requestedOutput:
           type: string
         sourceLabel:
@@ -33722,6 +33737,19 @@ components:
           description: 'The repository''s default branch: the project''s configured
             one, else origin''s. Absent when neither is known.'
           type: string
+        looseFiles:
+          description: Files in the folder that holds the session's repositories,
+            in none of them. They stay on this computer.
+          items:
+            type: string
+          type: array
+        repos:
+          description: Every repository of a session that has them side by side in
+            one folder. Paths in changes and withheld then start with the repository's
+            folder. Absent for a session with one checkout.
+          items:
+            $ref: '#/components/schemas/MoveRepo'
+          type: array
         transcript:
           $ref: '#/components/schemas/ControllersMoveTranscriptInfo'
         withheld:
@@ -33735,6 +33763,30 @@ components:
       - branch
       - changes
       - transcript
+      type: object
+    MoveRepo:
+      properties:
+        branch:
+          type: string
+        defaultBranch:
+          type: string
+        name:
+          type: string
+        pushed:
+          type: boolean
+        repoKey:
+          type: string
+        tip:
+          type: string
+        wip:
+          type: boolean
+      required:
+      - name
+      - repoKey
+      - branch
+      - tip
+      - wip
+      - pushed
       type: object
     MoveRequest:
       properties:

@@ -3330,6 +3330,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		Branch:           branch,
 		FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 		RequireNewBranch: cfg.RequireNewBranch,
+		ContinueBranch:   cfg.MovedHere,
 		RootRepoPath:     project.Path,
 		BaseBranch:       project.Config.WorktreeBaseBranch(),
 		BaseRef:          baseRefs[filepath.Clean(project.Path)],

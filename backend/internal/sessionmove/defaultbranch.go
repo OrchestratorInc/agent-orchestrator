@@ -69,3 +69,16 @@ func OriginDefaultBranch(ctx context.Context, worktree string) (string, error) {
 	}
 	return "", nil
 }
+
+// NothingToPush reports whether origin, as last fetched, has no branch of its
+// own for the worktree and its default branch def already contains commit.
+func NothingToPush(ctx context.Context, worktree, def, branch, commit string) bool {
+	if def == "" {
+		return false
+	}
+	if _, ok := resolveRef(ctx, worktree, "refs/remotes/origin/"+branch); ok && branch != def {
+		return false
+	}
+	_, err := runGit(ctx, worktree, nil, nil, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+def)
+	return err == nil
+}

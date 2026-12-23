@@ -509,6 +509,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMoveCompleteRequest":                      "MoveCompleteRequest",
 	"ControllersMoveCompleteResponse":                     "MoveCompleteResponse",
 	"SessionMoveManifest":                                 "MoveManifest",
+	"SessionMoveRepo":                                     "MoveRepo",
 	"DomainSessionMove":                                   "SessionMove",
 	"ControllersResumeAgentResponse":                      "ResumeAgentResponse",
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",

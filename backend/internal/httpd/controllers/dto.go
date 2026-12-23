@@ -5958,11 +5958,13 @@ type BrowserRemoteCommandResponse struct {
 // MovePreviewResponse is what a move to AO Cloud would push now: the branch
 // and the uncommitted paths its WIP commit would carry.
 type MovePreviewResponse struct {
-	Branch        string             `json:"branch"`
-	DefaultBranch string             `json:"defaultBranch,omitempty" description:"The repository's default branch: the project's configured one, else origin's. Absent when neither is known."`
-	Changes       []MoveChange       `json:"changes"`
-	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
-	Transcript    MoveTranscriptInfo `json:"transcript"`
+	Branch        string                `json:"branch"`
+	DefaultBranch string                `json:"defaultBranch,omitempty" description:"The repository's default branch: the project's configured one, else origin's. Absent when neither is known."`
+	Changes       []MoveChange          `json:"changes"`
+	Withheld      []string              `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
+	Repos         []sessionsvc.MoveRepo `json:"repos,omitempty" description:"Every repository of a session that has them side by side in one folder. Paths in changes and withheld then start with the repository's folder. Absent for a session with one checkout."`
+	LooseFiles    []string              `json:"looseFiles,omitempty" description:"Files in the folder that holds the session's repositories, in none of them. They stay on this computer."`
+	Transcript    MoveTranscriptInfo    `json:"transcript"`
 	// Artifacts are outside the worktree, so a move carries none of them.
 	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
@@ -6000,7 +6002,8 @@ type MoveExportRequest struct {
 	MoveID string `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
-	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
+	SourceLabel  string `json:"sourceLabel,omitempty" maxLength:"100"`
+	Repositories bool   `json:"repositories,omitempty" description:"The caller reads manifest.repos. Without it a session with several repositories is refused with MOVE_MULTI_REPOSITORY."`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -6037,8 +6040,8 @@ type MoveImportTranscript struct {
 // MoveTargetsQuery names the repository and branch a session from
 // Orchestrator Cloud would move into.
 type MoveTargetsQuery struct {
-	RepoKey string `query:"repoKey" required:"true" description:"The repository's key, lower-case github.com/<owner>/<name>."`
-	Branch  string `query:"branch" required:"true" description:"The branch the session continues on."`
+	RepoKey []string `query:"repoKey" required:"true" description:"The key of a repository the session has, lower-case github.com/<owner>/<name>. Repeat the parameter for several repositories."`
+	Branch  string   `query:"branch" required:"true" description:"The branch the session continues on."`
 }
 
 // MoveTargetsResponse lists the projects here a session from Orchestrator

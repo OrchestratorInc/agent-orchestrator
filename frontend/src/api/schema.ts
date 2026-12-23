@@ -11623,6 +11623,8 @@ export interface components {
         };
         MoveExportRequest: {
             moveId: string;
+            /** @description The caller reads manifest.repos. Without it a session with several repositories is refused with MOVE_MULTI_REPOSITORY. */
+            repositories?: boolean;
             sourceLabel?: string;
         };
         MoveExportResponse: {
@@ -11660,6 +11662,8 @@ export interface components {
             permissions?: string;
             pullRequests?: string[];
             repoKey: string;
+            /** @description Every repository of a session that has its repositories side by side in one folder. repoKey, branch, tip and wip then describe the first one pushed. Absent for a session with one checkout. */
+            repos?: components["schemas"]["MoveRepo"][];
             requestedOutput?: string;
             sourceLabel: string;
             sourceSessionId: string;
@@ -11674,9 +11678,22 @@ export interface components {
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
             defaultBranch?: string;
+            /** @description Files in the folder that holds the session's repositories, in none of them. They stay on this computer. */
+            looseFiles?: string[];
+            /** @description Every repository of a session that has them side by side in one folder. Paths in changes and withheld then start with the repository's folder. Absent for a session with one checkout. */
+            repos?: components["schemas"]["MoveRepo"][];
             transcript: components["schemas"]["ControllersMoveTranscriptInfo"];
             /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
             withheld?: string[];
+        };
+        MoveRepo: {
+            branch: string;
+            defaultBranch?: string;
+            name: string;
+            pushed: boolean;
+            repoKey: string;
+            tip: string;
+            wip: boolean;
         };
         MoveRequest: {
             /** Format: date-time */
@@ -41229,8 +41246,8 @@ export interface operations {
     listSessionMoveTargets: {
         parameters: {
             query: {
-                /** @description The repository's key, lower-case github.com/<owner>/<name>. */
-                repoKey: string;
+                /** @description The key of a repository the session has, lower-case github.com/<owner>/<name>. Repeat the parameter for several repositories. */
+                repoKey: string[];
                 /** @description The branch the session continues on. */
                 branch: string;
             };

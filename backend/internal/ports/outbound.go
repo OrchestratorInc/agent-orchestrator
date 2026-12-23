@@ -784,7 +784,9 @@ type WorkspaceProjectConfig struct {
 	Branch           string
 	FreshBranch      bool
 	RequireNewBranch bool
-	RootRepoPath     string
+	// ContinueBranch checks out Branch where it exists instead of choosing another name.
+	ContinueBranch bool
+	RootRepoPath   string
 	// BaseBranch applies only to RootRepoPath. Empty asks the workspace adapter
 	// to resolve that repository's default independently from every child.
 	BaseBranch string

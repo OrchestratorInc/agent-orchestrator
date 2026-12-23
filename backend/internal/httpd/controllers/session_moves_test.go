@@ -74,7 +74,7 @@ func TestMoveExportAndCompleteRefuseAnOversizedBody(t *testing.T) {
 
 type targetsMover struct{ SessionMover }
 
-func (targetsMover) MoveTargets(_ context.Context, repoKey, branch string) ([]sessionsvc.MoveTarget, error) {
+func (targetsMover) MoveTargets(_ context.Context, _ []string, branch string) ([]sessionsvc.MoveTarget, error) {
 	return []sessionsvc.MoveTarget{
 		{Project: domain.ProjectRecord{ID: "app", DisplayName: "app", Path: "/code/app"}},
 		{Project: domain.ProjectRecord{ID: "app-2", DisplayName: "app-2", Path: "/work/app"}, Refusal: apierr.Conflict("MOVE_LOCAL_AHEAD", branch+" here has commits", nil)},

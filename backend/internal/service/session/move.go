@@ -54,6 +54,8 @@ func (s *Service) SetMoveNoter(n MoveNoter) { s.moveNotes = n }
 type MoveExportInput struct {
 	MoveID      string
 	SourceLabel string
+	// Repositories says the caller carries every repository in the manifest, not only the one its top-level fields name.
+	Repositories bool
 }
 
 // MoveManifest is what the destination needs to start the session again.
@@ -77,6 +79,7 @@ type MoveManifest struct {
 	TerminateOnPRMerge bool                   `json:"terminateOnPrMerge"`
 	AutoInjectReview   bool                   `json:"autoInjectReview"`
 	AutoInjectCI       bool                   `json:"autoInjectCI"`
+	Repos              []MoveRepo             `json:"repos,omitempty" description:"Every repository of a session that has its repositories side by side in one folder. repoKey, branch, tip and wip then describe the first one pushed. Absent for a session with one checkout."`
 }
 
 // MoveExport is the pushed session: what AO Cloud needs to continue it.
@@ -134,24 +137,42 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if in.MoveID == "" {
 		return MoveExport{}, apierr.Invalid("MOVE_ID_REQUIRED", "moveId is required", nil)
 	}
-	rec, project, repoKey, err := s.moveSource(ctx, id, true)
+	rec, _, repos, err := s.moveSource(ctx, id, true)
 	if err != nil {
 		return MoveExport{}, err
+	}
+	if len(repos) > 1 && !in.Repositories {
+		return MoveExport{}, apierr.Conflict("MOVE_MULTI_REPOSITORY", "This version of Orchestrator moves only sessions with one repository. Update it, then move the session.", nil)
 	}
 
 	label := strings.TrimSpace(in.SourceLabel)
 	if label == "" {
 		label = defaultMoveSource
 	}
-	wt := rec.Metadata.WorkspacePath
-	if _, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch()); err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+	if err := s.captureMovingRepos(ctx, repos, len(repos) > 1); err != nil {
+		return MoveExport{}, err
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
-	if err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+	out := MoveExport{Artifacts: s.artifactTotals(ctx, rec)}
+	var wipCommits []string
+	for _, repo := range repos {
+		out.Changes += len(repo.capture.Changes)
+		for _, submodule := range repo.capture.Submodules {
+			out.Submodules = append(out.Submodules, inRepo(repo, submodule))
+		}
+		if repo.capture.Commit == "" {
+			continue
+		}
+		commit := repo.capture.Commit
+		if repo.name != "" {
+			commit += " in " + repo.name
+		}
+		wipCommits = append(wipCommits, commit)
 	}
-	out := MoveExport{Changes: len(c.Changes), Submodules: c.Submodules, Artifacts: s.artifactTotals(ctx, rec)}
+	primary := primaryMovingRepo(repos)
+	branch := primary.capture.Branch
+	if !primary.push && rec.Metadata.Branch != "" {
+		branch = rec.Metadata.Branch
+	}
 
 	// Everything that can fail without pushing runs first, so a failed export
 	// leaves origin and the local branch as they were.
@@ -160,8 +181,8 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		return MoveExport{}, err
 	}
 	out.Manifest = MoveManifest{
-		SourceSessionID: id, SourceLabel: label, RepoKey: repoKey,
-		Branch: c.Branch, Tip: c.Tip(), WIP: c.Commit != "",
+		SourceSessionID: id, SourceLabel: label, RepoKey: primary.repoKey,
+		Branch: branch, Tip: primary.capture.Tip(), WIP: primary.capture.Commit != "", Repos: manifestRepos(repos),
 		Harness: rec.Harness, Model: rec.Metadata.Model, Effort: rec.Metadata.Effort,
 		Permissions: rec.Metadata.Permissions, Mode: rec.Mode, DisplayName: rec.DisplayName,
 		IssueID: rec.IssueID, RequestedOutput: rec.RequestedOutput, PullRequests: prs,
@@ -169,7 +190,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		AutoInjectReview: rec.AutoInjectReview, AutoInjectCI: rec.AutoInjectCI,
 	}
 	if s.moveNotes != nil {
-		if out.HandoffNote, err = s.moveNotes.MoveNote(ctx, rec, label, c.Commit, CloudPromptMaxBytes); err != nil {
+		if out.HandoffNote, err = s.moveNotes.MoveNote(ctx, rec, label, strings.Join(wipCommits, " and commit "), CloudPromptMaxBytes); err != nil {
 			return MoveExport{}, err
 		}
 	}
@@ -183,8 +204,13 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 			return MoveExport{}, err
 		}
 	}
-	if err := sessionmove.PushBranch(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+	for _, repo := range repos {
+		if !repo.push {
+			continue
+		}
+		if err := sessionmove.PushBranch(ctx, repo.worktree, repo.capture, sessionmove.GitHubFileLimit); err != nil {
+			return MoveExport{}, moveRepoError(repo.name, s.moveAPIError(ctx, err))
+		}
 	}
 	return out, nil
 }
@@ -196,6 +222,10 @@ type MovePreview struct {
 	// the move creates gets; "" when it cannot be resolved.
 	DefaultBranch string
 	Changes       []sessionmove.Change
+	// Repos lists every repository of a session that has them side by side.
+	Repos []MoveRepo
+	// LooseFiles are the files in the folder that holds the repositories, in none of them. They stay on this computer.
+	LooseFiles []string
 	// Withheld lists the secret environment files that stay on this computer.
 	Withheld   []string
 	Transcript MoveTranscriptInfo
@@ -262,62 +292,70 @@ type cloudTranscripts interface {
 // and any refusal, before the agent stops. It contacts origin once, with a
 // dry-run push, to check that this machine may push the branch.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePreview, error) {
-	rec, project, _, err := s.moveSource(ctx, id, false)
+	rec, project, repos, err := s.moveSource(ctx, id, false)
 	if err != nil {
 		return MovePreview{}, err
 	}
-	wt := rec.Metadata.WorkspacePath
-	defaultBranch, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch())
-	if err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+	if err := s.captureMovingRepos(ctx, repos, true); err != nil {
+		return MovePreview{}, err
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
-	if err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+	primary := primaryMovingRepo(repos)
+	out := MovePreview{
+		Branch: primary.capture.Branch, DefaultBranch: primary.defaultBranch, Repos: manifestRepos(repos),
+		Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec),
 	}
-	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+	if !primary.push && rec.Metadata.Branch != "" {
+		out.Branch = rec.Metadata.Branch
 	}
-	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+	for _, repo := range repos {
+		for _, change := range repo.capture.Changes {
+			change.Path = inRepo(repo, change.Path)
+			out.Changes = append(out.Changes, change)
+		}
+		for _, file := range repo.capture.Withheld {
+			out.Withheld = append(out.Withheld, inRepo(repo, file))
+		}
 	}
-	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}, nil
+	if out.Repos != nil {
+		if out.LooseFiles, err = s.looseFiles(ctx, rec); err != nil {
+			return MovePreview{}, err
+		}
+	}
+	return out, nil
 }
 
-// moveSource loads a session that can move to AO Cloud and its project.
+// moveSource loads a session that can move to AO Cloud, its project and the
+// repositories it has checked out.
 // stopped also requires its agent to have exited.
-func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped bool) (domain.SessionRecord, domain.ProjectRecord, string, error) {
+func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped bool) (domain.SessionRecord, domain.ProjectRecord, []movingRepo, error) {
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return rec, domain.ProjectRecord{}, "", err
+		return rec, domain.ProjectRecord{}, nil, err
 	}
 	if !found {
-		return rec, domain.ProjectRecord{}, "", apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
+		return rec, domain.ProjectRecord{}, nil, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
 	switch {
 	case rec.MovedTo != nil:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
+		return rec, domain.ProjectRecord{}, nil, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	case rec.IsTerminated:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_TERMINATED", "Restore the session before moving it.", nil)
+		return rec, domain.ProjectRecord{}, nil, apierr.Conflict("SESSION_TERMINATED", "Restore the session before moving it.", nil)
 	case rec.Kind != domain.KindWorker:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_UNSUPPORTED_SESSION", "Only worker sessions can move.", nil)
+		return rec, domain.ProjectRecord{}, nil, apierr.Conflict("MOVE_UNSUPPORTED_SESSION", "Only worker sessions can move.", nil)
 	case stopped && rec.Activity.State != domain.ActivityExited:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_AGENT_RUNNING", "Stop the agent before moving the session.", nil)
+		return rec, domain.ProjectRecord{}, nil, apierr.Conflict("MOVE_AGENT_RUNNING", "Stop the agent before moving the session.", nil)
 	case rec.Metadata.WorkspacePath == "":
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
+		return rec, domain.ProjectRecord{}, nil, apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
 	}
 	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
-		return rec, project, "", err
+		return rec, project, nil, err
 	}
-	if !found || project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
-		return rec, project, "", apierr.Conflict("MOVE_UNSUPPORTED_PROJECT", "Only sessions in a single-repository project can move.", nil)
+	if !found {
+		return rec, project, nil, apierr.Conflict("MOVE_UNSUPPORTED_PROJECT", "The session's project no longer exists.", nil)
 	}
-	repoKey := domain.RepositoryKey(project.RepoOriginURL)
-	if repoKey == "" {
-		return rec, project, "", apierr.Conflict("MOVE_NO_ORIGIN", "The project has no origin repository Orchestrator Cloud can fetch from.", nil)
-	}
-	return rec, project, repoKey, nil
+	repos, err := s.movingRepos(ctx, rec, project)
+	return rec, project, repos, err
 }
 
 // ImportMove starts a session AO Cloud pushed, on this machine: it places the
@@ -349,6 +387,11 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if !fullCommitSHA.MatchString(m.Tip) {
 		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "tip must be a full commit id", nil)
 	}
+	for _, repo := range m.Repos {
+		if repo.RepoKey == "" || !fullCommitSHA.MatchString(repo.Tip) || (repo.Pushed && repo.Branch != m.Branch) {
+			return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "every repository needs a repoKey, a full commit id and the session's branch", nil)
+		}
+	}
 	hash := moveRequestHash(in)
 	if rec, found, err := s.replayClientRequest(ctx, in.MoveID, hash); err != nil {
 		return MoveImportOutcome{}, err
@@ -366,12 +409,8 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if !found {
 		return MoveImportOutcome{}, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
 	}
-	if !s.moveRepoMatcher(ctx, m.RepoKey)(project.RepoOriginURL) {
-		return MoveImportOutcome{}, apierr.Conflict("MOVE_REPO_MISMATCH",
-			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
-	}
-	if err := sessionmove.ImportBranch(ctx, project.Path, m.Branch, m.Tip); err != nil {
-		return MoveImportOutcome{}, s.moveAPIError(ctx, err)
+	if err := s.placeMovedRepos(ctx, project, m); err != nil {
+		return MoveImportOutcome{}, err
 	}
 
 	// A session that moved from here to this Cloud session supplies what Cloud
@@ -398,8 +437,8 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if prompt == "" {
 		prompt = "This Orchestrator-managed session moved here from " + m.SourceLabel + ". Check the branch's files and git log, then wait for the user."
 	}
-	wipNotice := moveWIPNotice(m)
-	if wipNotice != "" && !strings.Contains(prompt, m.Tip) {
+	wipNotice, wipTip := moveWIPNotice(m)
+	if wipNotice != "" && !strings.Contains(prompt, wipTip) {
 		prompt += "\n\n" + wipNotice
 	}
 	cfg := ports.SpawnConfig{
@@ -548,9 +587,9 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 	if !rec.IsTerminated {
 		// The branch continues in AO Cloud. A worktree the archive keeps for
 		// files the move left here (an untracked .env) must not hold it.
-		if wt := rec.Metadata.WorkspacePath; wt != "" {
+		for _, wt := range s.sessionWorktreePaths(ctx, rec) {
 			if err := sessionmove.ReleaseBranch(ctx, wt); err != nil {
-				s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", id, "err", err)
+				s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", id, "worktree", wt, "err", err)
 			}
 		}
 		if _, err := s.manager.RequestKill(ctx, id); err != nil {
@@ -634,7 +673,11 @@ func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord
 const defaultMoveSource = "the user's computer"
 
 func moveRequestHash(in MoveImportInput) string {
-	sum := sha256.Sum256([]byte(string(in.ProjectID) + "\x00" + in.Manifest.Branch + "\x00" + in.Manifest.Tip))
+	key := string(in.ProjectID) + "\x00" + in.Manifest.Branch + "\x00" + in.Manifest.Tip
+	for _, repo := range in.Manifest.Repos {
+		key += "\x00" + repo.RepoKey + "\x00" + repo.Tip
+	}
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -816,9 +859,9 @@ type projectLister interface {
 	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 }
 
-// MoveTargets lists this machine's single-repository projects of repoKey and
-// whether branch could be placed in each, as move/import would.
-func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]MoveTarget, error) {
+// MoveTargets lists this machine's projects that have every repository in
+// repoKeys and whether branch could be placed in each, as move/import would.
+func (s *Service) MoveTargets(ctx context.Context, repoKeys []string, branch string) ([]MoveTarget, error) {
 	lister, ok := s.store.(projectLister)
 	if !ok {
 		return nil, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot list projects for a move")
@@ -828,15 +871,27 @@ func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]Mo
 		return nil, err
 	}
 	var out []MoveTarget
-	sameRepo := s.moveRepoMatcher(ctx, repoKey)
+	wanted := make([]repoMatch, 0, len(repoKeys))
+	for _, key := range repoKeys {
+		wanted = append(wanted, repoMatch{matches: s.moveRepoMatcher(ctx, key)})
+	}
 	for _, project := range projects {
-		if !project.ArchivedAt.IsZero() || project.Kind.WithDefault() != domain.ProjectKindSingleRepo ||
-			!sameRepo(project.RepoOriginURL) {
+		if !project.ArchivedAt.IsZero() {
+			continue
+		}
+		paths, missing, err := s.projectRepoPaths(ctx, project, wanted)
+		if err != nil {
+			return nil, err
+		}
+		if len(missing) > 0 {
 			continue
 		}
 		target := MoveTarget{Project: project}
-		if err := sessionmove.CheckImportBranch(ctx, project.Path, branch); err != nil {
-			target.Refusal = s.moveTargetRefusal(ctx, project, branch, err)
+		for _, path := range paths {
+			if err := sessionmove.CheckImportBranch(ctx, path, branch); err != nil {
+				target.Refusal = s.moveTargetRefusal(ctx, project, branch, err)
+				break
+			}
 		}
 		out = append(out, target)
 	}
@@ -1020,17 +1075,27 @@ func (s *Service) openPullRequests(ctx context.Context, id domain.SessionID) ([]
 }
 
 // moveWIPNotice tells the agent the move committed the source's uncommitted
-// work, so it does not take that commit for one it made; "" without one.
-func moveWIPNotice(m MoveManifest) string {
-	if !m.WIP {
-		return ""
+// work, so it does not take that commit for one it made, and returns the first
+// such commit; "" without one.
+func moveWIPNotice(m MoveManifest) (notice, tip string) {
+	var commits []string
+	if m.WIP && len(m.Repos) == 0 {
+		commits, tip = []string{m.Tip}, m.Tip
+	}
+	for _, repo := range m.Repos {
+		if repo.WIP {
+			commits, tip = append(commits, repo.Tip+" in "+repo.Name), cmp.Or(tip, repo.Tip)
+		}
+	}
+	if tip == "" {
+		return "", ""
 	}
 	source := strings.TrimSpace(m.SourceLabel)
 	if source == "" {
 		source = "Orchestrator Cloud"
 	}
 	return fmt.Sprintf("This session moved here from %s. The move committed the work that was not committed there as commit %s on branch %s. Orchestrator made that commit, not you or the user. Keep it, amend it, or squash it.",
-		source, m.Tip, m.Branch)
+		source, strings.Join(commits, " and commit "), m.Branch), tip
 }
 
 // validPermissionMode accepts an approval mode this machine knows, and none.

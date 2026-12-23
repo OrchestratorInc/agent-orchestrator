@@ -1247,3 +1247,221 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 		t.Fatalf("move_started = %q, want the newer move-b kept", got)
 	}
 }
+
+type workspaceMoveStore struct {
+	moveStore
+	repos []domain.WorkspaceRepoRecord
+}
+
+func (s workspaceMoveStore) ListWorkspaceRepos(context.Context, string) ([]domain.WorkspaceRepoRecord, error) {
+	return s.repos, nil
+}
+
+func (s workspaceMoveStore) ListProjects(context.Context) ([]domain.ProjectRecord, error) {
+	var out []domain.ProjectRecord
+	for _, project := range s.projects {
+		out = append(out, project)
+	}
+	return out, nil
+}
+
+// workspaceMove is a workspace session with api, web and docs side by side, each cloned from its own origin and on feat/move.
+type workspaceMove struct {
+	store workspaceMoveStore
+	svc   *Service
+	root  string
+	git   func(dir string, args ...string) string
+}
+
+func newWorkspaceMove(t *testing.T) workspaceMove {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", filepath.Join(root, dir), "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	st := newFakeStore()
+	st.projects["ws"] = domain.ProjectRecord{ID: "ws", Kind: domain.ProjectKindWorkspace, Path: root + "/local", RootManaged: true}
+	st.sessions["ws-1"] = domain.SessionRecord{
+		ID: "ws-1", ProjectID: "ws", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityExited},
+		Metadata: domain.SessionMetadata{WorkspacePath: root + "/session", Branch: "feat/move"},
+	}
+	git("", "init", "-q", "-b", "main", "session")
+	git("session", "commit", "-q", "--allow-empty", "-m", "root")
+	git("session", "switch", "-q", "-c", "feat/move")
+	st.worktrees = map[domain.SessionID][]domain.SessionWorktreeRecord{"ws-1": {{
+		SessionID: "ws-1", RepoName: domain.RootWorkspaceRepoName, Branch: "feat/move",
+		BaseSHA: git("session", "rev-parse", "HEAD"), WorktreePath: root + "/session",
+	}}}
+	store := workspaceMoveStore{moveStore: moveStore{fakeStore: st}}
+	for _, name := range []string{"api", "web", "docs"} {
+		git("", "init", "-q", "--bare", "-b", "main", name+".git")
+		git("", "init", "-q", "-b", "main", "seed-"+name)
+		git("seed-"+name, "commit", "-q", "--allow-empty", "-m", "seed")
+		git("seed-"+name, "push", "-q", root+"/"+name+".git", "main")
+		for _, clone := range []string{"local/", "session/"} {
+			git("", "clone", "-q", root+"/"+name+".git", clone+name)
+		}
+		git("session/"+name, "switch", "-q", "-c", "feat/move")
+		store.repos = append(store.repos, domain.WorkspaceRepoRecord{ProjectID: "ws", Name: name, RelativePath: name, RepoOriginURL: "https://github.com/acme/" + name})
+		st.worktrees["ws-1"] = append(st.worktrees["ws-1"], domain.SessionWorktreeRecord{
+			SessionID: "ws-1", RepoName: name, Branch: "feat/move", WorktreePath: root + "/session/" + name,
+		})
+	}
+	return workspaceMove{store: store, svc: NewWithDeps(Deps{Manager: &fakeCommander{}, Store: store}), root: root, git: git}
+}
+
+func (w workspaceMove) write(t *testing.T, file string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(w.root, file), []byte("work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A workspace session's work in every repository reaches origin, and the import puts each repository back at the same commit.
+func TestMoveCarriesEveryRepository(t *testing.T) {
+	w := newWorkspaceMove(t)
+	w.write(t, "session/web/uncommitted.txt")
+	w.write(t, "session/notes.txt")
+	w.git("session/docs", "commit", "-q", "--allow-empty", "-m", "docs work")
+
+	preview, err := w.svc.PreviewMove(context.Background(), "ws-1")
+	if err != nil {
+		t.Fatalf("PreviewMove: %v", err)
+	}
+	if len(preview.Changes) != 1 || preview.Changes[0].Path != "web/uncommitted.txt" || len(preview.Repos) != 3 ||
+		!slices.Contains(preview.LooseFiles, "notes.txt") || slices.Contains(preview.LooseFiles, "web/") {
+		t.Fatalf("preview = %+v", preview)
+	}
+	var refusal *apierr.Error
+	if _, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_MULTI_REPOSITORY" {
+		t.Fatalf("export for an app that reads one repository: err = %v, want MOVE_MULTI_REPOSITORY", err)
+	}
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	tips := map[string]string{}
+	for _, repo := range out.Manifest.Repos {
+		tips[repo.Name] = repo.Tip
+		got := w.git(repo.Name+".git", "for-each-ref", "--format=%(objectname)", "refs/heads/feat/move")
+		if want := repo.Tip; repo.Pushed && got != want {
+			t.Fatalf("%s: origin has %q, want %s", repo.Name, got, want)
+		}
+		if repo.Name == "api" && (repo.Pushed || got != "") {
+			t.Fatalf("api was not changed, but the move pushed it: %+v, origin %q", repo, got)
+		}
+	}
+	if w.git("web.git", "ls-tree", "--name-only", tips["web"]) != "uncommitted.txt" {
+		t.Fatal("web's uncommitted file is not in the pushed commit")
+	}
+
+	targets, err := w.svc.MoveTargets(context.Background(), []string{"github.com/acme/web", "github.com/acme/docs"}, "feat/move")
+	if err != nil || len(targets) != 1 || targets[0].Refusal != nil {
+		t.Fatalf("MoveTargets = %+v, %v; want the workspace project", targets, err)
+	}
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); err != nil {
+		t.Fatalf("ImportMove: %v", err)
+	}
+	for _, name := range []string{"web", "docs"} {
+		if got := w.git("local/"+name, "rev-parse", "feat/move"); got != tips[name] {
+			t.Fatalf("%s: imported feat/move = %s, want %s", name, got, tips[name])
+		}
+	}
+}
+
+// One repository that cannot move leaves origin untouched in all of them.
+func TestMoveRefusesAllRepositoriesWhenOneCannotMove(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spoil func(w workspaceMove)
+		code  string
+		repo  string
+	}{
+		"changed on the default branch": {func(w workspaceMove) {
+			w.git("session/web", "switch", "-q", "main")
+			w.write(t, "session/web/uncommitted.txt")
+		}, "MOVE_DEFAULT_BRANCH", "web"},
+		"detached": {func(w workspaceMove) { w.git("session/web", "checkout", "-q", "--detach") }, "MOVE_DETACHED_HEAD", "web"},
+		"another branch": {func(w workspaceMove) {
+			w.git("session/web", "switch", "-q", "-c", "other")
+			w.write(t, "session/web/uncommitted.txt")
+		}, "MOVE_BRANCH_MISMATCH", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorkspaceMove(t)
+			w.git("session/api", "commit", "-q", "--allow-empty", "-m", "api work")
+			tc.spoil(w)
+			for step, move := range map[string]func() error{
+				"preview": func() error { _, err := w.svc.PreviewMove(context.Background(), "ws-1"); return err },
+				"export": func() error {
+					_, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+					return err
+				},
+			} {
+				var refusal *apierr.Error
+				if err := move(); !errors.As(err, &refusal) || refusal.Code != tc.code || (tc.repo != "" && refusal.Details["repo"] != tc.repo) {
+					t.Fatalf("%s err = %v, want %s in %q", step, err, tc.code, tc.repo)
+				}
+			}
+			for _, repo := range []string{"api", "web", "docs"} {
+				if got := w.git(repo+".git", "branch", "--list", "--format=%(refname:short)"); got != "main" {
+					t.Fatalf("%s: origin branches = %q, want only main", repo, got)
+				}
+			}
+		})
+	}
+}
+
+// An import that would lose a repository, or cannot place its branch in one, places it in none.
+func TestImportMoveNeedsEveryRepository(t *testing.T) {
+	w := newWorkspaceMove(t)
+	for _, name := range []string{"api", "web"} {
+		w.git("session/"+name, "commit", "-q", "--allow-empty", "-m", "work")
+	}
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	in := MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}
+	refused := func(svc *Service, code string) {
+		t.Helper()
+		var refusal *apierr.Error
+		if _, err := svc.ImportMove(context.Background(), in); !errors.As(err, &refusal) || refusal.Code != code {
+			t.Fatalf("ImportMove err = %v, want %s", err, code)
+		}
+		if got := w.git("local/api", "branch", "--list", "feat/move"); got != "" {
+			t.Fatalf("a refused import placed api's branch: %q", got)
+		}
+	}
+	fewer := w.store
+	fewer.repos = fewer.repos[:1]
+	refused(NewWithDeps(Deps{Manager: &fakeCommander{}, Store: fewer}), "MOVE_REPO_MISMATCH")
+	w.git("local/web", "switch", "-q", "-c", "feat/move")
+	refused(w.svc, "MOVE_BRANCH_CHECKED_OUT")
+}
+
+// The archived worktrees of a moved session let go of its branch in every repository, so the session can come back.
+func TestCompleteMoveReleasesEveryBranch(t *testing.T) {
+	w := newWorkspaceMove(t)
+	rec := w.store.sessions["ws-1"]
+	rec.MoveStarted = "m-1"
+	w.store.sessions["ws-1"] = rec
+	if _, err := w.svc.CompleteMove(context.Background(), "ws-1", MoveCompleteInput{
+		Destination: domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-1"},
+	}); err != nil {
+		t.Fatalf("CompleteMove: %v", err)
+	}
+	for _, dir := range []string{"session", "session/api", "session/web", "session/docs"} {
+		if got := w.git(dir, "branch", "--show-current"); got != "" {
+			t.Fatalf("%s still has %s checked out", dir, got)
+		}
+	}
+}

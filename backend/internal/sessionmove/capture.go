@@ -2,9 +2,11 @@ package sessionmove
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -414,4 +416,22 @@ func changes(ctx context.Context, wt, base, commit string) ([]Change, error) {
 		list[idx].Size = sizes[i]
 	}
 	return list, nil
+}
+
+// ChangedSince lists the paths in the worktree that differ from base, committed or not, and those git does not track.
+func ChangedSince(ctx context.Context, worktree, base string) ([]string, error) {
+	out, err := runGit(ctx, worktree, nil, nil, "diff", "--name-only", "-z", "--no-renames", base)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := untrackedPaths(ctx, worktree)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			untracked[p] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(untracked)), nil
 }

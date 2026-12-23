@@ -1415,6 +1415,44 @@ func TestWorkspaceIntegrationWorkspaceProjectInfersPerRepoDefaultBranches(t *tes
 	}
 }
 
+// A session moved here continues its own branch in every repository, not a new one with a suffix and none of its work.
+func TestWorkspaceIntegrationWorkspaceProjectContinuesABranch(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	movedRepo := setupOriginClone(t, git, filepath.Join(tmp, "moved"))
+	untouchedRepo := setupOriginClone(t, git, filepath.Join(tmp, "untouched"))
+	_, moved := pushRemoteBranchCommit(t, git, movedRepo, "main", "ao/moved")
+	runGit(t, git, movedRepo, "fetch", "-q", "origin")
+	runGit(t, git, movedRepo, "branch", "ao/moved", moved)
+	ws, err := New(Options{
+		Binary: git, ManagedRoot: filepath.Join(tmp, "managed"),
+		RepoResolver: StaticRepoResolver{"proj": rootRepo},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/moved", ContinueBranch: true,
+		RootRepoPath: rootRepo,
+		Repos: []ports.WorkspaceProjectRepoConfig{
+			{Name: "moved", RelativePath: "moved", RepoPath: movedRepo},
+			{Name: "untouched", RelativePath: "untouched", RepoPath: untouchedRepo},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wt := range info.Worktrees {
+		if got := gitOutput(t, git, wt.Path, "branch", "--show-current"); got != "ao/moved" {
+			t.Fatalf("%s is on %q, want ao/moved", wt.RepoName, got)
+		}
+	}
+	if got := gitOutput(t, git, filepath.Join(info.Root.Path, "moved"), "rev-parse", "HEAD"); got != moved {
+		t.Fatalf("moved repository is at %s, want the moved session's commit %s", got, moved)
+	}
+}
+
 func TestWorkspaceIntegrationWorkspaceProjectCreateRecoversExistingPreparation(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

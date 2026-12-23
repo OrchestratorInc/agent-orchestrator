@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -18,7 +19,7 @@ type SessionMover interface {
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
 	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
 	ImportMove(ctx context.Context, in sessionsvc.MoveImportInput) (sessionsvc.MoveImportOutcome, error)
-	MoveTargets(ctx context.Context, repoKey, branch string) ([]sessionsvc.MoveTarget, error)
+	MoveTargets(ctx context.Context, repoKeys []string, branch string) ([]sessionsvc.MoveTarget, error)
 	CompleteMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error)
 	AbandonMove(ctx context.Context, id domain.SessionID, moveID string) (bool, error)
 }
@@ -64,6 +65,7 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	}
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Withheld: out.Withheld,
+		Repos: out.Repos, LooseFiles: out.LooseFiles,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
 		Artifacts:  out.Artifacts,
 	})
@@ -106,7 +108,7 @@ func (c *SessionMovesController) export(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out, err := c.Svc.ExportMove(r.Context(), sessionID(r), sessionsvc.MoveExportInput{
-		MoveID: in.MoveID, SourceLabel: in.SourceLabel,
+		MoveID: in.MoveID, SourceLabel: in.SourceLabel, Repositories: in.Repositories,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -122,12 +124,12 @@ func (c *SessionMovesController) targets(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/move/targets")
 		return
 	}
-	repoKey, branch := r.URL.Query().Get("repoKey"), r.URL.Query().Get("branch")
-	if repoKey == "" || branch == "" {
+	repoKeys, branch := r.URL.Query()["repoKey"], r.URL.Query().Get("branch")
+	if len(repoKeys) == 0 || slices.Contains(repoKeys, "") || branch == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MOVE_TARGETS_INVALID", "repoKey and branch are required", nil)
 		return
 	}
-	targets, err := c.Svc.MoveTargets(r.Context(), repoKey, branch)
+	targets, err := c.Svc.MoveTargets(r.Context(), repoKeys, branch)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
