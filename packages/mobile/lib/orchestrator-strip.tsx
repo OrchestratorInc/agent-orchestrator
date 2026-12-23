@@ -13,7 +13,6 @@ import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
 import { Dot } from "./ui";
-import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
@@ -328,13 +327,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	if (!shown) return null;
 	return (
 		<View style={styles.strip} accessibilityRole="toolbar" accessibilityLabel="Orchestrators">
-			{/* A divider with its name set in the middle, so the squares read as
-			    each project's orchestrator rather than more workers. */}
-			<View style={styles.divider} accessibilityRole="header" accessible accessibilityLabel="Orchestrators">
-				<View style={styles.rule} />
-				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.dividerLabel}>Orchestrators</Text>
-				<View style={styles.rule} />
-			</View>
 			<Animated.ScrollView
 				ref={scrollRef}
 				horizontal
@@ -690,14 +682,11 @@ const NO_MOVES = { left: false, right: false };
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		strip: { flexGrow: 0 },
-		divider: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: gutter, paddingTop: space.xs, paddingBottom: space.sm },
-		rule: { flex: 1, height: rowDividerWidth, backgroundColor: t.borderDefault },
-		dividerLabel: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", color: t.textTertiary },
 		// The squares line up with the board's gutter (ROW_INSET); the tile's
 		// own side room (SLOT - SQUARE) holds the name under each.
 		// Once the squares overflow, the content outgrows the view and scrolls
 		// from the start; while they fit, the row's offset centres them.
-		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.xxs, paddingBottom: space.md },
+		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.sm, paddingBottom: space.md },
 		row: { flexDirection: "row" },
 		leavingRow: { position: "absolute", top: 0, left: 0 },
 		tile: { width: SLOT, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
