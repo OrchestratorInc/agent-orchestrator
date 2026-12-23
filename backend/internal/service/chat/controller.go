@@ -330,6 +330,7 @@ type Controller struct {
 	sendingTurnID string
 	// A compact request can be accepted before its provider turn starts.
 	compactionPending bool
+	providerCycle     bool
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -5198,6 +5199,7 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 		return
 	}
 	c.mu.Lock()
+	c.providerCycle = state.Status == domain.ThreadStatusActive
 	turnInFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
 	c.mu.Unlock()
 	if turnInFlight {
@@ -5221,6 +5223,8 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
 	c.mu.Lock()
 	stopped := c.state == ports.ChatControllerStopped
+	working := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending || c.providerCycle ||
+		c.threadState.Status == domain.ThreadStatusActive
 	c.mu.Unlock()
 	if stopped {
 		return
@@ -5234,7 +5238,11 @@ func (c *Controller) reportInteractionResolved(ctx context.Context, event string
 	if pending {
 		return
 	}
-	c.reportActivity(ctx, domain.ActivityActive, event, now)
+	activity := domain.ActivityIdle
+	if working {
+		activity = domain.ActivityActive
+	}
+	c.reportActivity(ctx, activity, event, now)
 }
 
 // applyThreadTitle records a title the provider reports for the thread and, when
