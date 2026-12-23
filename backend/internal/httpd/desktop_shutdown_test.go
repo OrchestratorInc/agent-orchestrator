@@ -153,3 +153,76 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestShutdownActiveWorkerGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		body         string
+		active       []string
+		wantStatus   int
+		wantForce    bool
+		wantExplicit bool
+		wantBodySub  string
+	}{
+		{
+			name:        "refuses when workers are active without force",
+			body:        `{"checkActiveWorkers":true,"force":false}`,
+			active:      []string{"demo-1", "demo-2"},
+			wantStatus:  http.StatusConflict,
+			wantBodySub: "demo-1, demo-2",
+		},
+		{
+			name:       "force accepts and marks forced stop",
+			body:       `{"checkActiveWorkers":true,"force":true}`,
+			active:     []string{"demo-1"},
+			wantStatus: http.StatusAccepted,
+			wantForce:  true,
+		},
+		{
+			name:         "no active workers accepts and marks explicit stop",
+			body:         `{"checkActiveWorkers":true,"force":false}`,
+			active:       nil,
+			wantStatus:   http.StatusAccepted,
+			wantExplicit: true,
+		},
+		{
+			name:       "replacement shutdown ignores active worker check",
+			body:       ``,
+			active:     []string{"demo-1"},
+			wantStatus: http.StatusAccepted,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shutdown := make(chan struct{}, 1)
+			forceCalled := false
+			explicitCalled := false
+			router := chi.NewRouter()
+			mountControl(router, ControlDeps{
+				RequestShutdown:     func() { shutdown <- struct{}{} },
+				RequestForceStop:    func() { forceCalled = true },
+				RequestExplicitStop: func() { explicitCalled = true },
+				ActiveWorkers:       func(context.Context) ([]string, error) { return tc.active, nil },
+			})
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/shutdown", strings.NewReader(tc.body))
+			req.RemoteAddr = "127.0.0.1:12345"
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			if resp.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", resp.Code, tc.wantStatus, resp.Body.String())
+			}
+			if forceCalled != tc.wantForce || explicitCalled != tc.wantExplicit {
+				t.Fatalf("force=%v explicit=%v, want force=%v explicit=%v", forceCalled, explicitCalled, tc.wantForce, tc.wantExplicit)
+			}
+			if tc.wantBodySub != "" && !strings.Contains(resp.Body.String(), tc.wantBodySub) {
+				t.Fatalf("body %q missing %q", resp.Body.String(), tc.wantBodySub)
+			}
+			if resp.Code == http.StatusAccepted {
+				select {
+				case <-shutdown:
+				case <-time.After(time.Second):
+					t.Fatal("accepted request did not trigger shutdown")
+				}
+			}
+		})
+	}
+}

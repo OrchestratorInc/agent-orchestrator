@@ -20,7 +20,7 @@ func Descendants(rootPID int) []int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,ppid=").Output() //nolint:forbidigo // read-only process table snapshot
+	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,ppid=").Output()
 	if err != nil {
 		return nil
 	}
