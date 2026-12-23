@@ -63,9 +63,10 @@ export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
 	for (const project of projects) {
 		if (isScratchpadWorkspace(project)) continue;
 		for (const session of project.sessions) {
-			if (!session.parentSessionId || isOrchestratorSession(session) || isArchivedSession(session)) continue;
+			if (isOrchestratorSession(session) || isArchivedSession(session)) continue;
 			const hostId = session.hostId ?? project.hostId;
-			const owner = parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId));
+			const parent = session.parentSessionId ? parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId)) : undefined;
+			const owner = parent ?? (isProjectBotWorkspace(project) ? project : undefined);
 			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
 		}
 	}
@@ -100,8 +101,9 @@ export function sidebarOrchestrators(
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = orchestratorProjectIds ?? [...new Set([...recentOrchestratorProjectIds(bots, orchestratorActivityAt), ...Array.from(workerOwners.values(), key)])];
-	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const projectIds = new Set(orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt));
+	for (const owner of workerOwners.values()) projectIds.add(key(owner));
+	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
 	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
 	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
