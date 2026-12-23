@@ -28,6 +28,18 @@ func TestParseGLabTokenLine(t *testing.T) {
 			want: "glpat-xxxxxxxxxxxxxxxx",
 		},
 		{
+			name: "glab 1.111+ keyring store line",
+			output: "gitlab.com\n" +
+				"  ✓ Logged in to gitlab.com as user\n" +
+				"  ✓ Token found in operating system keyring: glpat-keyring123\n",
+			want: "glpat-keyring123",
+		},
+		{
+			name:   "glab 1.111+ config file store line",
+			output: "✓ Token found in config file: glpat-config456\n",
+			want:   "glpat-config456",
+		},
+		{
 			name:   "plain Token: prefix without checkmark",
 			output: "Token: glpat-yyyy\n",
 			want:   "glpat-yyyy",

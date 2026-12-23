@@ -356,15 +356,25 @@ func parseGLabTokenLineForHost(output, targetHost string) string {
 			currentHost = trimmed
 			continue
 		}
-		for _, prefix := range []string{"Token found:", "Token:"} {
-			if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
-				if targetHost != "" && currentHost != "" && !strings.EqualFold(currentHost, targetHost) {
-					continue
-				}
-				if val := strings.TrimSpace(rest); val != "" {
-					return val
-				}
+		if val := parseGLabTokenValue(trimmed); val != "" {
+			if targetHost != "" && currentHost != "" && !strings.EqualFold(currentHost, targetHost) {
+				continue
 			}
+			return val
+		}
+	}
+	return ""
+}
+
+func parseGLabTokenValue(trimmed string) string {
+	for _, prefix := range []string{"Token found:", "Token:"} {
+		if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "Token found in "); ok {
+		if _, val, ok := strings.Cut(rest, ":"); ok {
+			return strings.TrimSpace(val)
 		}
 	}
 	return ""
