@@ -16767,7 +16767,7 @@ export interface operations {
             query: {
                 /** @description Model ID from the agent's catalog whose advertised reasoning levels to probe. */
                 model: string;
-                /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: effort probes are device-local. */
+                /** @description Ignored: effort probes are device-local and never depend on a project or cloud credential scope. */
                 projectId?: string;
             };
             header?: never;

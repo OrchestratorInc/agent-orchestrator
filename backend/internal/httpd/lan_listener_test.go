@@ -603,7 +603,7 @@ func (c *lanFakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projec
 	return c.Models(ctx, agentID, projectID, true)
 }
 
-func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string, string) (ports.AgentModelEfforts, error) {
+func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
 	c.calls++
 	return ports.AgentModelEfforts{Efforts: []string{}}, nil
 }

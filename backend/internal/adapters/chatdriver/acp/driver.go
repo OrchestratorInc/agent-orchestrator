@@ -464,8 +464,9 @@ func DiscoverConfigOptionsWithoutHistory(
 // ProbeModelConfigOptions opens a short-lived ACP session, selects one
 // advertised model over session/set_config_option, and returns the
 // configuration catalog that model exposes. It sends no prompt. The caller's
-// context bounds the probe; cleanup follows the same session/delete contract
-// as DiscoverConfigOptionsWithoutHistory.
+// context bounds the probe, and cleanup follows the same session/delete contract
+// as DiscoverConfigOptionsWithoutHistory within its own probeCleanupTimeout, so
+// the call is bounded by the caller's context plus that cleanup budget.
 func ProbeModelConfigOptions(
 	ctx context.Context,
 	launch Launch,
@@ -481,6 +482,11 @@ func ProbeModelConfigOptions(
 
 // probeDeleteTimeout bounds the ACP session/delete of a discovery probe.
 const probeDeleteTimeout = 5 * time.Second
+
+// probeCleanupTimeout bounds a model effort probe's cleanup as a whole (ACP
+// session/delete plus the CLI fallback). Cleanup runs even after the probe's
+// context ends, so this cap is what keeps a timed-out request bounded.
+const probeCleanupTimeout = 10 * time.Second
 
 // probeCleanup asks discoverConfigOptions to remove its probe session.
 type probeCleanup struct {
@@ -559,7 +565,13 @@ func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model 
 		return nil, normalizeACPError("ACP session/new", err)
 	}
 	if cleanup != nil {
-		defer cleanup.remove(context.WithoutCancel(ctx), conv, init, string(resp.SessionId), d.log)
+		defer func() {
+			// Cleanup outlives a timed-out probe context so the session is still
+			// removed, but it is capped so the request cannot wait indefinitely.
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeCleanupTimeout)
+			defer cancel()
+			cleanup.remove(cleanupCtx, conv, init, string(resp.SessionId), d.log)
+		}()
 	}
 	options := normalizeConfigOptions(resp.ConfigOptions)
 	modelOption := modelConfigOption(options)

@@ -385,8 +385,9 @@ func (s *Service) Models(ctx context.Context, agentID, scope string, refresh boo
 // ProbeModelEfforts probes the reasoning levels one advertised model accepts.
 // It reads the model list only for discovery inputs, never overwrites the
 // cached catalog, and is bounded by its own timeout so a probe failure or
-// timeout leaves the discovered model list intact.
-func (s *Service) ProbeModelEfforts(ctx context.Context, agentID, scope, model string) (ports.AgentModelEfforts, error) {
+// timeout leaves the discovered model list intact. Probes are device-local:
+// project IDs and cloud credential scopes never apply to them.
+func (s *Service) ProbeModelEfforts(ctx context.Context, agentID, model string) (ports.AgentModelEfforts, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelEfforts{}, err
 	}
@@ -412,15 +413,27 @@ func (s *Service) ProbeModelEfforts(ctx context.Context, agentID, scope, model s
 			binary = resolved
 		}
 	}
-	request, err := s.modelDiscoveryRequest(ctx, agentID, scope, binary)
+	// Probes are device-local, so no project or cloud credential scope applies.
+	request, err := s.modelDiscoveryRequest(ctx, agentID, "", binary)
 	if err != nil {
 		return ports.AgentModelEfforts{}, err
 	}
 	request.Model = model
 	probeCtx, cancel := context.WithTimeout(ctx, modelEffortProbeTimeout)
 	defer cancel()
+	// An effort probe spawns an ACP process like discovery, so it takes one of
+	// the same discovery slots and never exceeds the daemon-wide limit.
+	select {
+	case s.discoverySlots <- struct{}{}:
+		defer func() { <-s.discoverySlots }()
+	case <-probeCtx.Done():
+		return ports.AgentModelEfforts{}, apierr.InternalCause("MODEL_EFFORT_PROBE_FAILED", "Could not read the model's reasoning levels", probeCtx.Err())
+	}
 	efforts, err := prober.ProbeModelEfforts(probeCtx, request)
 	if err != nil {
+		if errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			return ports.AgentModelEfforts{}, apierr.NotImplemented("MODEL_EFFORT_PROBE_UNAVAILABLE", "This agent cannot probe a model's reasoning levels")
+		}
 		return ports.AgentModelEfforts{}, apierr.InternalCause("MODEL_EFFORT_PROBE_FAILED", "Could not read the model's reasoning levels", err)
 	}
 	if efforts.Efforts == nil {

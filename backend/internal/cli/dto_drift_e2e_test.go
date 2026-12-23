@@ -114,7 +114,7 @@ func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID
 	return f.Models(ctx, agentID, projectID, true)
 }
 
-func (f *fakeAgentCatalog) ProbeModelEfforts(context.Context, string, string, string) (ports.AgentModelEfforts, error) {
+func (f *fakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
 	return ports.AgentModelEfforts{Efforts: []string{}}, nil
 }
 

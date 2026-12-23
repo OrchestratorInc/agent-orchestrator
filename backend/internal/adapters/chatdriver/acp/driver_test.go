@@ -6236,6 +6236,81 @@ func TestProbeModelConfigOptionsSelectsTheRequestedModel(t *testing.T) {
 	}
 }
 
+func TestProbeModelConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{SessionCapabilities: acpsdk.SessionCapabilities{
+			Delete: &acpsdk.SessionDeleteCapabilities{},
+		}},
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "opencode-go/muse-ember-1.1", "opencode-go/muse-ember-1.1", "opencode-go/deepseek-v4.1-flash"),
+			selectConfigOption("effort", "Effort", "thought_level", "default", "default", "minimal", "max"),
+		},
+		setConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "opencode-go/deepseek-v4.1-flash", "opencode-go/muse-ember-1.1", "opencode-go/deepseek-v4.1-flash"),
+			selectConfigOption("effort", "Effort", "thought_level", "high", "default", "low", "high", "max"),
+		},
+	}
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil },
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	var fallback []string
+	got, err := driver.probeModelConfigOptions(context.Background(), t.TempDir(), "opencode-go/deepseek-v4.1-flash", &probeCleanup{
+		fallback: func(_ context.Context, sessionID string) error {
+			fallback = append(fallback, sessionID)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("probe returned no config options")
+	}
+	agent.mu.Lock()
+	deleted := append([]string(nil), agent.deletedForks...)
+	agent.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "claude-session-1" {
+		t.Fatalf("deleted sessions = %v, want the probe session removed over ACP", deleted)
+	}
+	if len(fallback) != 0 {
+		t.Fatalf("fallback ran for %v after an ACP delete", fallback)
+	}
+}
+
+func TestProbeModelConfigOptionsRejectsUnadvertisedModel(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "opencode-go/muse-ember-1.1", "opencode-go/muse-ember-1.1"),
+		},
+	}
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil },
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	var fallback []string
+	_, err := driver.probeModelConfigOptions(context.Background(), t.TempDir(), "opencode-go/deepseek-v4.1-flash", &probeCleanup{
+		fallback: func(_ context.Context, sessionID string) error {
+			fallback = append(fallback, sessionID)
+			return nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not offer model") {
+		t.Fatalf("probe error = %v, want an unadvertised model refusal", err)
+	}
+	agent.mu.Lock()
+	_, selected := agent.options["model"]
+	agent.mu.Unlock()
+	if selected {
+		t.Fatal("an unadvertised model was sent to session/set_config_option")
+	}
+	if len(fallback) != 1 {
+		t.Fatalf("fallback sessions = %v, want the refused probe session removed", fallback)
+	}
+}
+
 // OpenCode keeps every session/new in the user's history, so a discovery probe
 // must not leave one behind (review comment on PR #9193).
 func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {

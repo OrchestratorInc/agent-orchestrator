@@ -352,7 +352,7 @@ func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentMo
 	}
 	probe := d.ACPModelEffortProbes[request.AgentID]
 	if probe == nil || request.CredentialType != "" {
-		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable", request.AgentID)
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable: %w", request.AgentID, ports.ErrModelEffortProbeUnavailable)
 	}
 	request.Model = model
 	options, err := probe(ctx, request)

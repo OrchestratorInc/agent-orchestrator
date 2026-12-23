@@ -1533,6 +1533,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		};
 	};
 
+	// The effort a launch sends. An explicit TUI launch cannot send effort to an
+	// agent that needs a Chat launch for it, so the early agent selection and the
+	// delegate payload follow the same rule.
+	const launchEffort = (mode: TaskLaunchOptions["interfaceMode"]) =>
+		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
+
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
@@ -1584,7 +1590,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
-					effort: interfaceMode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort,
+					effort: launchEffort(interfaceMode),
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
 					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
@@ -1733,7 +1739,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? JSON.stringify(agentSelectionBody({
 			agent: selectedAgent as CreateTaskInput["agent"],
 			model: requestedModel,
-			effort: requestedEffort,
+			effort: launchEffort(submitMode),
 			mode: submitMode,
 			approvalMode: launchApproval,
 			accountId,

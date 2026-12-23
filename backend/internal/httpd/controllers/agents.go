@@ -28,7 +28,7 @@ type AgentCatalog interface {
 	ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
 	RefreshModels(ctx context.Context, agentID, projectID string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error)
 	RevalidateModels(ctx context.Context, agentID, projectID string) (ports.AgentModelCatalog, error)
-	ProbeModelEfforts(ctx context.Context, agentID, projectID, model string) (ports.AgentModelEfforts, error)
+	ProbeModelEfforts(ctx context.Context, agentID, model string) (ports.AgentModelEfforts, error)
 }
 
 // AgentsController owns the /agents routes.
@@ -127,8 +127,7 @@ func (c *AgentsController) modelEfforts(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MODEL_REQUIRED", "model is required", nil)
 		return
 	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
-	efforts, err := c.Catalog.ProbeModelEfforts(r.Context(), agentID, projectID, model)
+	efforts, err := c.Catalog.ProbeModelEfforts(r.Context(), agentID, model)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

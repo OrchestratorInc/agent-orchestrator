@@ -22,6 +22,7 @@ import (
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -3304,7 +3305,7 @@ func TestModelEffortProbeTimeoutPreservesTheDiscoveredModelList(t *testing.T) {
 	if discoverer.probeCalls.Load() != 0 {
 		t.Fatal("model discovery probed efforts")
 	}
-	if _, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "", "opencode-go/deepseek-v4.1-flash"); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash"); err == nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("effort probe error = %v, want context deadline exceeded", err)
 	}
 	if discoverer.probedModel != "opencode-go/deepseek-v4.1-flash" {
@@ -3319,5 +3320,53 @@ func TestModelEffortProbeTimeoutPreservesTheDiscoveredModelList(t *testing.T) {
 	}
 	if !reflect.DeepEqual(after.Models, before.Models) || len(after.Models) != 2 {
 		t.Fatalf("models after probe timeout = %#v, want preserved %#v", after.Models, before.Models)
+	}
+}
+
+func TestModelEffortProbeUnavailableMapsToNotImplemented(t *testing.T) {
+	unavailable := fmt.Errorf("ACP model effort probe is unavailable: %w", ports.ErrModelEffortProbeUnavailable)
+	for name, discoverer := range map[string]ports.AgentModelDiscoverer{
+		"discoverer without a probe": successfulModelDiscoverer(),
+		"harness without a probe": &effortProbingModelDiscoverer{
+			fakeModelDiscoverer: successfulModelDiscoverer(),
+			probeErr:            unavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := newService([]agentregistry.HarnessAgent{
+				harnessAgent("opencode-v2", "OpenCode 2", nil),
+			}, &fakeModelCache{}, discoverer)
+			_, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash")
+			var apiErr *apierr.Error
+			if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindNotImplemented || apiErr.Code != "MODEL_EFFORT_PROBE_UNAVAILABLE" {
+				t.Fatalf("effort probe error = %#v (%v), want MODEL_EFFORT_PROBE_UNAVAILABLE", err, err)
+			}
+		})
+	}
+}
+
+func TestModelEffortProbeWaitsForADiscoverySlot(t *testing.T) {
+	previous := modelEffortProbeTimeout
+	modelEffortProbeTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { modelEffortProbeTimeout = previous })
+
+	discoverer := &effortProbingModelDiscoverer{fakeModelDiscoverer: successfulModelDiscoverer()}
+	svc := newService([]agentregistry.HarnessAgent{
+		harnessAgent("opencode-v2", "OpenCode 2", nil),
+	}, &fakeModelCache{}, discoverer)
+	// Hold both global discovery slots so the probe must wait for one.
+	svc.discoverySlots <- struct{}{}
+	svc.discoverySlots <- struct{}{}
+	defer func() {
+		<-svc.discoverySlots
+		<-svc.discoverySlots
+	}()
+
+	_, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash")
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("effort probe error = %v, want context deadline exceeded while waiting for a slot", err)
+	}
+	if discoverer.probeCalls.Load() != 0 {
+		t.Fatalf("probe calls = %d, want none while both discovery slots are busy", discoverer.probeCalls.Load())
 	}
 }

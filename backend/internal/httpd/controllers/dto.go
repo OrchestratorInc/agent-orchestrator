@@ -2572,7 +2572,7 @@ type AgentModelsResponse = ports.AgentModelCatalog
 // the saved model list.
 type AgentModelEffortsQuery struct {
 	Model     string `query:"model" required:"true" description:"Model ID from the agent's catalog whose advertised reasoning levels to probe."`
-	ProjectID string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: effort probes are device-local."`
+	ProjectID string `query:"projectId,omitempty" description:"Ignored: effort probes are device-local and never depend on a project or cloud credential scope."`
 }
 
 // AgentModelEffortsResponse is the reasoning levels one selected model advertised.

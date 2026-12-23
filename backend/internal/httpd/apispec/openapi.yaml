@@ -1622,13 +1622,13 @@ paths:
           description: Model ID from the agent's catalog whose advertised reasoning
             levels to probe.
           type: string
-      - description: 'Optional cloud credential scope. Any other value, including
-          a project identifier, is ignored: effort probes are device-local.'
+      - description: 'Ignored: effort probes are device-local and never depend on
+          a project or cloud credential scope.'
         in: query
         name: projectId
         schema:
-          description: 'Optional cloud credential scope. Any other value, including
-            a project identifier, is ignored: effort probes are device-local.'
+          description: 'Ignored: effort probes are device-local and never depend on
+            a project or cloud credential scope.'
           type: string
       responses:
         "200":

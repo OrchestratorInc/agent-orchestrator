@@ -1243,6 +1243,19 @@ func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
 	}
 }
 
+func TestProbeModelEffortsUnavailableForUnsupportedHarness(t *testing.T) {
+	discoverer := Discoverer{}
+	for _, request := range []ports.AgentModelDiscoveryRequest{
+		{AgentID: "codex", Model: "gpt-5"},
+		{AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash", CredentialType: "anthropic_api_key"},
+	} {
+		_, err := discoverer.ProbeModelEfforts(context.Background(), request)
+		if !errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			t.Fatalf("%s effort probe error = %v, want ErrModelEffortProbeUnavailable", request.AgentID, err)
+		}
+	}
+}
+
 // Only harnesses whose ACP driver sends Effort may advertise levels. Docker
 // Agent rejects any effort and Hermes, Cline and Devin drop it, so a picker
 // there would offer a choice the launch refuses or ignores.
