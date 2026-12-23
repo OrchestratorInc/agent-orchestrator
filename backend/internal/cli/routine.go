@@ -30,7 +30,7 @@ type routineListResult struct {
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
 		"A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
-			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.")
+			"at most once every 15 minutes. Every run happens unless --only-if-changed skips runs when nothing changed.")
 }
 
 // newRoutineCommandFor builds `routine add|list|remove` for `ao routine` and
