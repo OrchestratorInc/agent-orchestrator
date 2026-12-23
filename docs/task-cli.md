@@ -128,7 +128,7 @@ ao task create "Change the queue schema" --definition "$def" --ste-reviewed --as
 | `risk` | `low`, `medium` or `high`. High is for security, data loss, shared contracts and migrations. |
 | `scope` | `small`, `medium` or `large`. Large is a signal to split the task. |
 | `skills` | Optional list of tags. Use up to 16 tags. A tag has lowercase letters, digits and hyphens. |
-| `allowed_agents` | Optional list. An entry is an agent ID, a provider, a model, `provider:model` or a model family. An empty list or `null` removes the limit. |
+| `allowed_agents` | Optional list. An entry is an agent ID, a provider, a model, `provider:model` or a model family. An empty list or `null` means no limit. The queue stores `null`. |
 | `reason` | One sentence of up to 25 words. |
 
 - The first assessment of a task needs `judgement`, `risk`, `scope` and `reason`.

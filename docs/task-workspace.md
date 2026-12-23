@@ -112,7 +112,7 @@ Select **Edit** on a task. Change the **Assessment** group. Save the task.
 - **Judgement** and **Risk** are `low`, `medium` or `high`. **Scope** is `small`, `medium` or `large`.
 - A large scope means that the task must be split. AO shows a note and suggests a split when the task is created.
 - A high risk needs your review. If you give no other reviewer, you review the task.
-- **Skills** are tags. **Allowed agents** is an optional strict list. Only an agent on the list can claim the task. An empty list allows every agent.
+- **Skills** are tags. **Allowed agents** is an optional strict list. Only an agent on the list can claim the task. An empty list allows every agent. The details show **Not set**.
 - **Reason** is one sentence.
 - A task that was made before this feature shows **Not assessed**. Set all of judgement, risk, scope and reason to add an assessment.
 - The task details show **Review outcome**: approved first time, returned, or approved after a return.
