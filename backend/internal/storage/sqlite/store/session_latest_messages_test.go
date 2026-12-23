@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -87,4 +88,53 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	if got[session.ID] != "You're welcome." {
 		t.Fatalf("project conversation = %v, want the reply", got)
 	}
+
+	// A wake's reply is hidden in the chat; only what is delivered from it shows.
+	at := histClock.Add(time.Minute)
+	expect := func(when, want string) {
+		t.Helper()
+		got, err := s.SessionLatestMessages(ctx, []domain.SessionID{session.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[session.ID] != want {
+			t.Fatalf("%s: preview = %q, want %q", when, got[session.ID], want)
+		}
+	}
+	wake := func(n, reply string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		prompt := domain.ConversationMessage{ID: "wake-" + n, Text: "Why you woke: a worker reported", Origin: domain.MessageOriginAutomation}
+		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", prompt, "turn-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindTurnToProvider(ctx, "turn-wake-"+n, "provider-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-wake-"+n, "provider-wake-"+n, reply, "reply-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SettleTurn(ctx, conversation.ID, "provider-wake-"+n, domain.TurnStateCompleted, "", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver := func(n, summary, detail string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-"+n, domain.ConversationActivity{
+			ID: "message-" + n, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: summary,
+			Detail: json.RawMessage(`{"event":"orchestrator_message","orchestratorMessage":` + detail + `}`), ProviderItemID: "orchestrator-message:" + n,
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake("1", "[digest] A merged the schema change.")
+	expect("digest pending or dropped", "You're welcome.")
+	wake("2", "[digest] B is green.")
+	deliver("2", "While you were away", `{"kind":"digest","text":"While you were away","items":["B is green.","C started."]}`)
+	expect("digest delivered", "B is green.")
+	wake("3", "Checkout is blocked, telling the user.")
+	expect("tell held", "B is green.")
+	deliver("3", "Checkout is blocked.", `{"kind":"tell","text":"Checkout is blocked."}`)
+	expect("tell delivered", "Checkout is blocked.")
 }

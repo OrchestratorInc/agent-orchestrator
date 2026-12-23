@@ -3768,7 +3768,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" {
+			if line := latestMessageLine(text); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}
