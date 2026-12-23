@@ -85,7 +85,10 @@ export function useNewOrchestratorAgent({ cloud, hostId, cloudOrgId, disabled }:
 	const [picks, setPicks] = useState<Record<string, OrchestratorAgentPick>>({});
 	const chosen = picks[machine];
 	const pick = chosen && usable(chosen.harness) ? chosen : defaultPick;
-	const update = (patch: Partial<OrchestratorAgentPick>) => setPicks((now) => ({ ...now, [machine]: { ...pick, ...patch } }));
+	const update = (patch: Partial<OrchestratorAgentPick>) => setPicks((now) => {
+		const latest = now[machine];
+		return { ...now, [machine]: { ...(latest && usable(latest.harness) ? latest : defaultPick), ...patch } };
+	});
 	const switchAgent = (next: PendingAgentSwitch | undefined) => {
 		if (!next) return;
 		const catalog = cloud ? undefined : queryClient.getQueryData(agentModelsQueryOptions(next.harness, "", daemonHost).queryKey);

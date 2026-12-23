@@ -61,7 +61,7 @@ vi.mock("../../hooks/useChatPermissionModes", () => ({ useChatPermissionModesQue
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: state.connections }) }));
 // The composer's picker, reduced to what the pop-up hands it and gets back.
 vi.mock("../settings/ProjectAgentRoleControls", () => ({
-	AgentModelField: ({ agentId, model, effort, hostId, cloudOrgId, onEffortChange, agentSwitch }: { agentId: string; model: string; effort: string; hostId?: string; cloudOrgId?: string; onEffortChange: (value: string) => void; agentSwitch: { harnessView?: string; agents: { id: string; label: string; unavailable?: string }[]; onPendingChange: (next: { harness: string; model?: string; effort?: string }) => void } }) => (
+	AgentModelField: ({ agentId, model, effort, hostId, cloudOrgId, onModelChange, onModeChange, onEffortChange, agentSwitch }: { agentId: string; model: string; effort: string; hostId?: string; cloudOrgId?: string; onModelChange: (value: string) => void; onModeChange: (value: string) => void; onEffortChange: (value: string) => void; agentSwitch: { harnessView?: string; agents: { id: string; label: string; unavailable?: string }[]; onPendingChange: (next: { harness: string; model?: string; effort?: string }) => void } }) => (
 		<div role="group" aria-label="Agent picker" data-agent={agentId} data-model={model} data-effort={effort} data-host={hostId ?? ""} data-org={cloudOrgId ?? ""} data-view={agentSwitch.harnessView}>
 			{agentSwitch.agents.map((agent) => (
 				<button key={agent.id} type="button" aria-disabled={agent.unavailable ? true : undefined} onClick={() => agent.unavailable || agentSwitch.onPendingChange({ harness: agent.id, model: `${agent.id}-model`, effort: "high" })}>
@@ -69,6 +69,7 @@ vi.mock("../settings/ProjectAgentRoleControls", () => ({
 				</button>
 			))}
 			<button type="button" onClick={() => onEffortChange("low")}>Low effort</button>
+			<button type="button" onClick={() => { onModelChange("model-b"); onModeChange(""); onEffortChange("max"); }}>Model B</button>
 		</div>
 	),
 }));
@@ -523,12 +524,24 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(picker()).toHaveAttribute("data-agent", "codex");
 		expect(picker()).toHaveAttribute("data-model", "gpt-5.5");
 		expect(picker()).toHaveAttribute("data-view", "local");
-		expect(within(picker()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Claude Code", "Codex", "Gemini · Chat not set up", "Pi · Can't run an orchestrator", "Cursor · Not signed in", "Low effort"]);
+		expect(within(picker()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Claude Code", "Codex", "Gemini · Chat not set up", "Pi · Can't run an orchestrator", "Cursor · Not signed in", "Low effort", "Model B"]);
 		await userEvent.click(within(picker()).getByRole("button", { name: "Claude Code" }));
 		await userEvent.click(within(picker()).getByRole("button", { name: "Low effort" }));
 		expect(picker()).toHaveAttribute("data-agent", "claude-code");
 		await next();
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
+	});
+
+	it("keeps a model picked with its effort, as the picker sets them one after the other", async () => {
+		state.agents.local = [readyAgent("claude-code", "Claude Code")];
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(within(picker()).getByRole("button", { name: "Model B" }));
+		expect(picker()).toHaveAttribute("data-model", "model-b");
+		expect(picker()).toHaveAttribute("data-effort", "max");
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ agent: { harness: "claude-code", model: "model-b", mode: "", effort: "max" } }));
 	});
 
 	it("lists the agents of the machine picked, keeps each machine's pick, and makes it there with that agent", async () => {
