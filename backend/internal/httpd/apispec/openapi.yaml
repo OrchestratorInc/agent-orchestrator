@@ -37041,6 +37041,12 @@ components:
           items:
             $ref: '#/components/schemas/ScanGap'
           type: array
+        read:
+          description: How much was read of repositories that have too much to read
+            it all.
+          items:
+            type: string
+          type: array
         recorded:
           $ref: '#/components/schemas/ScanRecorded'
         repos:

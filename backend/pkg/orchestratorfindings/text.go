@@ -102,6 +102,9 @@ func (r ScanReport) WriteText(w io.Writer) error {
 	if len(r.Skipped) > 0 {
 		fmt.Fprintf(&b, "Left out: %s.\n", strings.Join(r.Skipped, ", "))
 	}
+	for _, read := range r.Read {
+		fmt.Fprintf(&b, "Read %s.\n", read)
+	}
 	if !r.Complete {
 		b.WriteString("This list is NOT complete:\n")
 		var said []string

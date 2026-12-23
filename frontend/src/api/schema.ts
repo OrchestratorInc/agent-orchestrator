@@ -12970,6 +12970,8 @@ export interface components {
             /** @description The worst first. */
             findings: components["schemas"]["ScanFinding"][];
             gaps: components["schemas"]["ScanGap"][];
+            /** @description How much was read of repositories that have too much to read it all. */
+            read?: string[];
             recorded?: components["schemas"]["ScanRecorded"];
             repos: string[];
             scan: string;

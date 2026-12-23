@@ -1,0 +1,22 @@
+{
+ "scan": "ci",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [{"name": "web", "gitHub": "acme/web"}, {"name": "secret", "gitHub": "acme/secret"}, {"name": "api", "gitHub": "acme/api"}, {"name": "lib", "gitHub": "acme/lib"}],
+ "answers": [
+  {"on": "GET /repos/acme/web", "body": {"full_name": "acme/web", "html_url": "https://github.com/acme/web", "default_branch": "main", "archived": false}},
+  {"on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=pull_request&exclude_pull_requests=true&page=1&per_page=100", "body": {"message": "Resource not accessible by integration"}, "status": 403},
+  {"on": "GET /repos/acme/secret", "status": 404, "body": {"message": "Not Found"}},
+  {"on": "GET /repos/acme/api", "body": {"full_name": "acme/api", "html_url": "https://github.com/acme/api", "default_branch": "main", "archived": false}},
+  {"on": "GET /repos/acme/api/actions/runs?created=%3E%3D2026-01-31&event=pull_request&exclude_pull_requests=true&page=1&per_page=100", "body": {"message": "Not Found"}, "status": 404},
+  {"on": "GET /repos/acme/lib", "body": {"full_name": "acme/lib", "html_url": "https://github.com/acme/lib", "default_branch": "main", "archived": false}},
+  {"on": "GET /repos/acme/lib/actions/runs?created=%3E%3D2026-01-31&event=pull_request&exclude_pull_requests=true&page=1&per_page=100", "body": {"workflow_runs": []}},
+  {
+   "on": "GET /repos/acme/lib/actions/runs?created=%3E%3D2026-01-31&event=push&exclude_pull_requests=true&page=1&per_page=100",
+   "body": {
+    "workflow_runs": [{"id": 1000, "path": ".github/workflows/ci.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m1", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1000", "html_url": "https://github.com/acme/lib/actions/runs/1000", "created_at": "2026-03-02T04:00:00Z"}]
+   }
+  },
+  {"on": "GET /repos/acme/lib/actions/runs?created=%3E%3D2026-01-31&event=merge_group&exclude_pull_requests=true&page=1&per_page=100", "body": {"workflow_runs": []}},
+  {"on": "ScanJobs", "owner": "acme", "with": "node(id: \"CS_1000\")", "body": {"data": {"r0": null}, "errors": [{"type": "FORBIDDEN", "path": ["r0", "checkRuns"], "message": "Resource not accessible by integration"}]}}
+ ]
+}
