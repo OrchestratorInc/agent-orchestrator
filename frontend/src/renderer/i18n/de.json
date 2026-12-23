@@ -1758,6 +1758,7 @@
 	"inspector.started": "Gestartet",
 	"inspector.startedFromPrompt": "Aus gespeichertem Prompt gestartet",
 	"inspector.summary": "Zusammenfassung",
+	"inspector.details": "Details",
 	"inspector.closeTab": "{{tab}} schließen",
 	"inspector.launcherAria": "Bereich öffnen",
 	"inspector.archive": "Sitzung archivieren",

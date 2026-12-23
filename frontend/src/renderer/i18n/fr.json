@@ -1795,6 +1795,7 @@
 	"inspector.started": "Démarré",
 	"inspector.startedFromPrompt": "Démarré à partir du prompt enregistré",
 	"inspector.summary": "Résumé",
+	"inspector.details": "Détails",
 	"inspector.closeTab": "Fermer {{tab}}",
 	"inspector.launcherAria": "Ouvrir un panneau",
 	"inspector.archive": "Archiver la session",

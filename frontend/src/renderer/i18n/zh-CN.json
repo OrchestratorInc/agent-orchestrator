@@ -1758,6 +1758,7 @@
 	"inspector.started": "开始时间",
 	"inspector.startedFromPrompt": "从已保存的提示启动",
 	"inspector.summary": "摘要",
+	"inspector.details": "详细信息",
 	"inspector.closeTab": "关闭 {{tab}}",
 	"inspector.launcherAria": "打开面板",
 	"inspector.archive": "归档会话",

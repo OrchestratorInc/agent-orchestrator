@@ -1758,6 +1758,7 @@
 	"inspector.started": "시작됨",
 	"inspector.startedFromPrompt": "저장된 프롬프트에서 시작됨",
 	"inspector.summary": "요약",
+	"inspector.details": "세부 정보",
 	"inspector.closeTab": "{{tab}} 닫기",
 	"inspector.launcherAria": "패널 열기",
 	"inspector.archive": "세션 보관",

@@ -409,7 +409,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// Computer use runs on this machine only, so only a local session has a
 	// timeline. The tab appears once the session has made a call.
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
-	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	const { settings: localSettings } = useSettings();
 	// Calls also come while computer use runs on another computer, even with it
 	// off here or no Cua Driver on this one; the tab then holds the Runs on picker.
 	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
@@ -867,7 +867,10 @@ export const SessionInspector = memo(function SessionInspector({
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
 		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
 	}, []);
-	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.label : t(entry.labelKey));
+	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => {
+		if (entry.id !== "summary") return t(entry.labelKey);
+		return summaryTab?.label ?? t(localSettings?.orchestratorMode === "v2" ? "inspector.details" : "inspector.summary");
+	};
 	const iconOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.icon : entry.icon);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = labelOf(entry);

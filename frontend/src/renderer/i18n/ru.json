@@ -1740,6 +1740,7 @@
 	"inspector.started": "Запущено",
 	"inspector.startedFromPrompt": "Запущено из сохранённого промпта",
 	"inspector.summary": "Сводка",
+	"inspector.details": "Подробности",
 	"inspector.closeTab": "Закрыть {{tab}}",
 	"inspector.launcherAria": "Открыть панель",
 	"inspector.archive": "Архивировать сессию",
