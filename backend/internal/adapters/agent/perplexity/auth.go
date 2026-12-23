@@ -40,7 +40,7 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	identity.Source = domain.CommandSource(binary, accountStatusArgs...).Source
 	ports.RecordAuthEvidence(ctx, identity)
 	if deviceOffline(ctx, binary) {
-		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "device_not_connected"))
+		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_not_connected"))
 	}
 	return status, identity, steps, nil
 }

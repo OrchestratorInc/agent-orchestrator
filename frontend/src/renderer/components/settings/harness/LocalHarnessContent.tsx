@@ -1041,6 +1041,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
 								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
 									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+									: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
 									: localUpdate || cloudUpdate ? <CircleArrowUp
 										className="size-icon-md shrink-0 text-settings-muted"
 										aria-label={localUpdate && cloudUpdate ? (hostId ? t("settings.harness.cloud.updatesAvailableBoth", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.cloud.updatesAvailableBothLocal"))
