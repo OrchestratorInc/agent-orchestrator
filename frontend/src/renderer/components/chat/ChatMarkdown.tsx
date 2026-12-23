@@ -218,6 +218,8 @@ const InertImages = createContext(false);
 /** Web links fetch their site icon on render and their preview on hover or focus. */
 const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+export const TurnArtifactPaths = createContext<{ sessionId: string; paths: Set<string> } | undefined>(undefined);
+
 /**
  * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
  * reports itself here, so the reply can show that artifact as a card under its bubbles.
@@ -1459,11 +1461,13 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
-	if (cards.length === 0) return null;
+	const turn = useContext(TurnArtifactPaths);
+	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
+	if (previews.length === 0) return null;
 	return (
 		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
 		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
-			{cards.map(({ href, session, artifact }) => {
+			{previews.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
 				return (
 					<li key={href} className="w-40 min-w-0">

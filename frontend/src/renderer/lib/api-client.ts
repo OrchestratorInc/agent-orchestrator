@@ -324,6 +324,7 @@ const EXPECTED_PROBE_CONFLICTS = new Set([
 	"GET /api/v1/sessions/:id/conversation/config-options",
 	"GET /api/v1/sessions/:id/conversation/models",
 	"GET /api/v1/sessions/:id/conversation/skills",
+	"GET /api/v1/sessions/:id/conversation/goal",
 	// A remote host older than the new chat page's skill scan answers 404; the
 	// page keeps the list a session last reported.
 	"GET /api/v1/agents/:id/skills",

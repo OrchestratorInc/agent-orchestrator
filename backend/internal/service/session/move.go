@@ -1111,7 +1111,8 @@ func chatUnavailable(err error) bool {
 	var apiErr *apierr.Error
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case "SESSION_MODE_UNSUPPORTED", "CHAT_PERMISSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE", "CHAT_AUTH_REQUIRED":
+		case "SESSION_MODE_UNSUPPORTED", "CHAT_PERMISSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE",
+			ChatAgentUpdateRequiredCode, "CHAT_AUTH_REQUIRED":
 			return true
 		}
 	}

@@ -3,6 +3,8 @@ import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+import { readLimitedBody } from "../../shared/limited-body";
+
 export type { FeatureBuild } from "../../main/feature-builds";
 
 
@@ -204,10 +206,10 @@ export const aoBridge: AoBridge =
 			onProgress: () => () => undefined,
 		},
 		cloudArtifact: {
-			fetch: async (url: string) => {
+			fetch: async (url: string, maxBytes?: number) => {
 				const response = await fetch(url);
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
+				return maxBytes === undefined ? new Uint8Array(await response.arrayBuffer()) : readLimitedBody(response, maxBytes);
 			},
 			fetchShared: async () => {
 				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");

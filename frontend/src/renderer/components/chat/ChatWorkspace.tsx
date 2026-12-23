@@ -651,6 +651,7 @@ export interface ChatWorkspaceProps {
 	onResumeAgent?: () => void | Promise<unknown>;
 	connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 	connectorDock?: ReactNode;
+	goalDock?: ReactNode;
 	resumingAgent?: boolean;
 	resumeError?: string;
 	/** resumeError says another app still holds this chat. */
@@ -1103,6 +1104,7 @@ function ChatWorkspaceContent({
 	onResumeAgent,
 	connectorsMenu,
 	connectorDock,
+	goalDock,
 	resumingAgent,
 	resumeError,
 	resumeOpenElsewhere,
@@ -2734,7 +2736,7 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && !limitedTurn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -3331,6 +3333,7 @@ function ChatWorkspaceContent({
 										</h1>
 									) : null}
 									{connectorDock}
+									{goalDock}
 									<McpServerBanner
 										key={draftScopeKey}
 										sessionId={uiSessionId}
@@ -4026,7 +4029,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} session={session} />}
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(
@@ -7493,7 +7496,7 @@ export function Timeline({
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
+	if (timelineItems.length === 0 && groups.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
 		return null;
 	}
 
@@ -8572,11 +8575,20 @@ const TurnGroup = memo(function TurnGroup({
 		const command = (ranCommand(item.detail) ?? item.detail?.command)?.trim();
 		return command ? [{ command, failed: item.status === "failed" }] : [];
 	});
+	const showResults = group.outcome?.state === "completed" && Boolean(copyableMessageId);
 	return (
 		<TurnCommandRuns.Provider value={commandRuns}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
 		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
+			<TurnResults
+				diff={showResults ? group.diff : undefined}
+				reportedArtifacts={showResults ? group.artifacts : undefined}
+				items={group.items}
+				onReview={onOpenFiles}
+				onOpenFile={onOpenFile}
+				onOpenArtifact={onOpenArtifact}
+			>
 			{body}
 			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
 				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
@@ -8608,18 +8620,7 @@ const TurnGroup = memo(function TurnGroup({
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
 			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
-			{/* Changed-files review is a settled result, not live activity. Keep it
-			    below the completed assistant response and its bottom action row. */}
-			{(group.diff || group.artifacts?.length) && group.outcome?.state === "completed" && copyableMessageId ? (
-				<TurnResults
-					diff={group.diff}
-					reportedArtifacts={group.artifacts}
-					items={group.items}
-					onReview={onOpenFiles}
-					onOpenFile={onOpenFile}
-					onOpenArtifact={onOpenArtifact}
-				/>
-			) : null}
+			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
@@ -10037,6 +10038,27 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			items: [item],
 		};
 		groupForTurn.set(turnId, group);
+		groups.push(group);
+	}
+
+	// A turn held at a usage limit closes on its outcome even when a view hides all it holds.
+	const lastSequence = snapshot.items.at(-1)?.sequence ?? 0;
+	for (const [index, turn] of snapshot.turns.entries()) {
+		if (turn.state !== "failed" || !turn.usageLimit || turn.rolledBack || turn.hasRetryAttempt || groupForTurn.has(turn.id)) continue;
+		if (snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id)) continue;
+		const next = snapshot.turns.slice(index + 1).map((entry) => groupForTurn.get(entry.id)).find(Boolean);
+		const sequence = turn.anchorSequence ?? (next ? next.anchor - 0.5 : lastSequence + 0.5);
+		const group: TimelineGroup = {
+			key: turn.groupKey ?? `${turn.id}-limit`,
+			turnId: turn.id,
+			anchor: sequence,
+			items: [{
+				kind: "message", id: `usage-limit:${turn.id}`, turnId: turn.id, sequence, revision: 0,
+				role: "assistant", origin: "daemon", text: "", streaming: false,
+				createdAt: turn.completedAt ?? turn.requestedAt,
+			}],
+		};
+		groupForTurn.set(turn.id, group);
 		groups.push(group);
 	}
 
