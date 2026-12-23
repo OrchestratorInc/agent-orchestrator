@@ -459,7 +459,6 @@ describe("PostHog identity and opt-out", () => {
 		localStorage.clear();
 		mockBridge(async () => bootstrap);
 		const first = await import("./telemetry");
-		(await import("./archive-on-merge-snapshot")).setOrchestratorModeSnapshot("v1");
 		expect(await first.initTelemetry()).toBe(true);
 		await vi.waitFor(() => {
 			expect(posthogStub.capture).toHaveBeenCalledWith(
@@ -478,7 +477,6 @@ describe("PostHog identity and opt-out", () => {
 		localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
 		mockBridge(async () => bootstrap);
 		const second = await import("./telemetry");
-		(await import("./archive-on-merge-snapshot")).setOrchestratorModeSnapshot("v1");
 		expect(await second.initTelemetry()).toBe(true);
 		await vi.waitFor(() => {
 			expect(posthogStub.capture).toHaveBeenCalledWith(
@@ -496,7 +494,6 @@ describe("PostHog identity and opt-out", () => {
 		localStorage.clear();
 		mockBridge(async () => bootstrap);
 		const third = await import("./telemetry");
-		(await import("./archive-on-merge-snapshot")).setOrchestratorModeSnapshot("v1");
 		third.setProjectClickOpensOrchestratorSnapshot(false);
 		expect(await third.initTelemetry()).toBe(true);
 		await vi.waitFor(() => {
@@ -511,65 +508,24 @@ describe("PostHog identity and opt-out", () => {
 		});
 	});
 
-	it("waits for the first settings read so ao.app.active carries archive_on_merge and orchestrator_mode", async () => {
+	it("reports archive_on_merge on ao.app.active once settings were read, and leaves it out before", async () => {
 		localStorage.clear();
 		mockBridge(async () => bootstrap);
-		const telemetry = await import("./telemetry");
-		const snapshot = await import("./archive-on-merge-snapshot");
-		expect(await telemetry.initTelemetry()).toBe(true);
-		await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.loaded", expect.anything()));
-		expect(posthogStub.capture).not.toHaveBeenCalledWith("ao.app.active", expect.anything());
-		expect(localStorage.getItem("ao.telemetry.activeSlotsByDate")).toBeNull();
-		snapshot.setArchiveOnMergeSnapshot(false);
-		snapshot.setOrchestratorModeSnapshot("v2");
+		const unread = await import("./telemetry");
+		expect(await unread.initTelemetry()).toBe(true);
+		await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer" })));
+		expect(posthogStub.capture).not.toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ archive_on_merge: expect.anything() }));
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const read = await import("./telemetry");
+		(await import("./archive-on-merge-snapshot")).setArchiveOnMergeSnapshot(false);
+		expect(await read.initTelemetry()).toBe(true);
 		await vi.waitFor(() =>
-			expect(posthogStub.capture).toHaveBeenCalledWith(
-				"ao.app.active",
-				expect.objectContaining({ channel: "renderer", archive_on_merge: false, orchestrator_mode: "v2" }),
-			),
+			expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer", archive_on_merge: false })),
 		);
-	});
-
-	it("sends the daily heartbeat once when the window closes before settings load", async () => {
-		localStorage.clear();
-		mockBridge(async () => bootstrap);
-		const telemetry = await import("./telemetry");
-		const snapshot = await import("./archive-on-merge-snapshot");
-		const listeners = vi.spyOn(window, "addEventListener");
-		try {
-			expect(await telemetry.initTelemetry()).toBe(true);
-			const close = listeners.mock.calls.find(([type]) => type === "pagehide")?.[1];
-			if (typeof close !== "function") throw new Error("Missing pagehide handler");
-			close.call(window, new Event("pagehide"));
-			expect(posthogStub.capture).toHaveBeenCalledWith(
-				"ao.app.active",
-				expect.objectContaining({ channel: "renderer" }),
-				{ send_instantly: true, transport: "sendBeacon" },
-			);
-			snapshot.setOrchestratorModeSnapshot("v2");
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			expect(posthogStub.capture.mock.calls.filter(([event]) => event === "ao.app.active")).toHaveLength(1);
-		} finally {
-			listeners.mockRestore();
-		}
-	});
-
-	it("sends ao.app.active without the settings when they never load", async () => {
-		localStorage.clear();
-		vi.useFakeTimers();
-		try {
-			mockBridge(async () => bootstrap);
-			const telemetry = await import("./telemetry");
-			expect(await telemetry.initTelemetry()).toBe(true);
-			await vi.advanceTimersByTimeAsync(12_000);
-			await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer" })));
-			expect(posthogStub.capture).not.toHaveBeenCalledWith(
-				"ao.app.active",
-				expect.objectContaining({ orchestrator_mode: expect.anything() }),
-			);
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 
 	it("refreshes install age on captures from a long-lived renderer", async () => {

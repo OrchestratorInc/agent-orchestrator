@@ -34,7 +34,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
-import { archiveOnMergeSnapshot, localSettingsRead, orchestratorModeSnapshot } from "./archive-on-merge-snapshot";
+import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -290,7 +290,7 @@ type DailyActiveEventTarget = {
 export type DailyActiveHeartbeatOptions = {
 	storage?: DailyActiveStorage;
 	now?: () => Date;
-	capture: () => boolean | void | Promise<boolean | void>;
+	capture: (signal: AbortSignal) => boolean | void | Promise<boolean | void>;
 	window: DailyActiveEventTarget;
 	document: DailyActiveEventTarget & Pick<Document, "visibilityState">;
 };
@@ -682,9 +682,6 @@ async function initialDaemonVersion(): Promise<boolean> {
 	}
 }
 
-// Longer than the settings read's own 10 s bound; the heartbeat starts only after it, so no daily slot is held while waiting.
-const HEARTBEAT_SETTINGS_WAIT_MS = 12_000;
-
 let liveProjectClickOpensOrchestrator: boolean | undefined;
 
 export function setProjectClickOpensOrchestratorSnapshot(value: boolean): void {
@@ -946,19 +943,23 @@ export function startDailyActiveHeartbeat({
 		const captureTime = now();
 		if (!reserveDailyActiveCapture(storage, captureTime)) return;
 
-		let result: boolean | void | Promise<boolean | void>;
-		try {
-			result = capture();
-		} catch {
+		const controller = new AbortController();
+		const cancel = () => {
+			controller.abort();
 			releaseDailyActiveCapture(storage, captureTime);
-			return;
+		};
+		window.addEventListener("pagehide", cancel, { once: true });
+		const finish = (captured: boolean | void) => {
+			window.removeEventListener("pagehide", cancel);
+			if (!controller.signal.aborted && captured === false) releaseDailyActiveCapture(storage, captureTime);
+		};
+		try {
+			const result = capture(controller.signal);
+			if (result instanceof Promise) void result.then(finish, () => finish(false));
+			else finish(result);
+		} catch {
+			finish(false);
 		}
-		void Promise.resolve(result).then(
-			(captured) => {
-				if (captured === false) releaseDailyActiveCapture(storage, captureTime);
-			},
-			() => releaseDailyActiveCapture(storage, captureTime),
-		);
 	};
 	const onVisibilityChange = () => {
 		if (document.visibilityState === "visible") {
@@ -1979,41 +1980,26 @@ export async function initTelemetry(): Promise<boolean> {
 		bindRendererErrorHandlers();
 		const storage = telemetryStorage();
 		if (bootstrap.daysSinceInstall === 0) void sendFirstOpen();
-		const captureActiveOnClose = () => {
-			const now = new Date();
-			if (analyticsOptedOut || isDeniedEvent("ao.app.active") || !reserveDailyActiveCapture(storage, now)) return;
-			if (!captureRendererEventOnUnload("ao.app.active")) releaseDailyActiveCapture(storage, now);
-		};
-		window.addEventListener("pagehide", captureActiveOnClose, { once: true });
-		void localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS).then(() => {
-			window.removeEventListener("pagehide", captureActiveOnClose);
-			startDailyActiveHeartbeat({
-				storage,
-				window,
-				document,
-				// Ride the batched request queue like every other renderer event
-				// (loaded, route_viewed). An earlier `send_instantly: true` here
-				// fired an immediate, un-retried send during init that never
-				// reached PostHog in packaged builds, so renderer app-active
-				// dropped to zero while batched events kept landing.
-				capture: async () => {
-					if (isDeniedEvent("ao.app.active")) return true;
-					return Boolean(
-						posthog.capture(
-							postHogEventName("ao.app.active"),
-							withTelemetryContext(
-								await sanitizeRendererProperties("ao.app.active", {
-									channel: "renderer",
-									project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
-									archive_on_merge: archiveOnMergeSnapshot(),
-									orchestrator_mode: orchestratorModeSnapshot(),
-									...(await heartbeatSessionStates()),
-								}),
-							),
-						),
-					);
-				},
-			});
+		startDailyActiveHeartbeat({
+			storage,
+			window,
+			document,
+			// Ride the batched request queue like every other renderer event
+			// (loaded, route_viewed). An earlier `send_instantly: true` here
+			// fired an immediate, un-retried send during init that never
+			// reached PostHog in packaged builds, so renderer app-active
+			// dropped to zero while batched events kept landing.
+			capture: async (signal) => {
+				if (isDeniedEvent("ao.app.active")) return true;
+				const properties = await sanitizeRendererProperties("ao.app.active", {
+					...(await heartbeatSessionStates()),
+					channel: "renderer",
+					project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+					archive_on_merge: archiveOnMergeSnapshot(),
+				});
+				if (signal.aborted || analyticsOptedOut || isDeniedEvent("ao.app.active")) return false;
+				return Boolean(posthog.capture(postHogEventName("ao.app.active"), withTelemetryContext(properties)));
+			},
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
@@ -2063,18 +2049,15 @@ export function clearRendererTelemetryQueues(): void {}
 export function applyRendererTelemetryPolicy(_enabled: boolean): void {}
 
 /**
- * Sends an event from a `pagehide` listener. PostHog flushes its
+ * Sends an onboarding or performance event from a `pagehide` listener. PostHog flushes its
  * queue from its own pagehide handler, registered at init and so before any
  * of ours; an event queued after it dies with the page. This path sanitizes
  * synchronously and sends at once with sendBeacon, which outlives the page.
  */
 export function captureRendererEventOnUnload(event: string, properties?: Record<string, unknown>): boolean {
-	if (analyticsOptedOut || !posthogReady || isDeniedEvent(event)) return false;
-	let sanitizedProperties: TelemetryProperties;
-	if (event === "ao.app.active") sanitizedProperties = { channel: "renderer" };
-	else if (PERFORMANCE_EVENTS.has(event)) sanitizedProperties = sanitizePerformanceProperties(event, properties);
-	else if (ONBOARDING_EVENTS.has(event)) sanitizedProperties = sanitizeOnboardingProperties(event, properties);
-	else return false;
+	const isPerformanceEvent = PERFORMANCE_EVENTS.has(event);
+	if (analyticsOptedOut || !posthogReady || !(ONBOARDING_EVENTS.has(event) || isPerformanceEvent) || isDeniedEvent(event)) return false;
+	const sanitizedProperties = isPerformanceEvent ? sanitizePerformanceProperties(event, properties) : sanitizeOnboardingProperties(event, properties);
 	if (!reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) return false;
 	try {
 		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(sanitizedProperties), { send_instantly: true, transport: "sendBeacon" }));

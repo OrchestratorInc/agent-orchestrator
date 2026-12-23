@@ -1255,6 +1255,26 @@ describe("daily active heartbeat", () => {
 		}
 	});
 
+	it("releases a pending heartbeat on pagehide without clearing the next window's reservation", async () => {
+		const storage = memoryStorage();
+		const day = new Date("2026-07-23T08:00:00.000Z");
+		const events = new EventTarget();
+		let complete!: (value: boolean) => void;
+		const pending = new Promise<boolean>((resolve) => { complete = resolve; });
+		const capture = vi.fn((_signal: AbortSignal) => pending);
+		const stop = startDailyActiveHeartbeat({ storage, now: () => day, capture, window: events, document });
+		try {
+			events.dispatchEvent(new Event("pagehide"));
+			expect(capture.mock.calls[0]?.[0].aborted).toBe(true);
+			expect(reserveDailyActiveCapture(storage, day)).toBe(true);
+			complete(false);
+			await pending;
+			expect(reserveDailyActiveCapture(storage, day)).toBe(false);
+		} finally {
+			stop();
+		}
+	});
+
 	it("retries the same UTC day when PostHog rejects the first capture", async () => {
 		const storage = memoryStorage();
 		let attempts = 0;
