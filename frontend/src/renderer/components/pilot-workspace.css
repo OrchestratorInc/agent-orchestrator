@@ -69,6 +69,7 @@
 .pilot-rail nav button[aria-current=true] { background: var(--background); box-shadow: 0 0 0 1px var(--border) inset; }
 .pilot-rail nav span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pilot-agent-groups .pilot-agent-row > button { flex: 1; min-width: 0; }
+.pilot-agent-row > button > small { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pilot-agent-project { margin: 4px 0; }
 .pilot-agent-role .pilot-agent-row { padding-left: 14px; }
 .pilot-agent-row { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap; }

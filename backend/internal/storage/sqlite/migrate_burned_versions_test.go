@@ -271,6 +271,7 @@ var shippedMigrations = map[int64]string{
 	20261115071147951: "20261115071147951_allow_docker_agent_harness.sql",
 	20261115072651599: "20261115072651599_allow_minimax_code_harness.sql",
 	20261125215933743: "20261125215933743_enrich_pr_cdc_payloads.sql",
+	20261223050111060: "20261223050111060_session_model_effort_cdc.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

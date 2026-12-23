@@ -4414,6 +4414,64 @@ func TestSetTurnSettingsPersistsModelBeforeRouting(t *testing.T) {
 	}
 }
 
+// TestSetTurnSettingsPersistsEffort checks that a Chat effort choice reaches the
+// session metadata, where agent lists read it. A model change alone does not
+// write the effort, and the picker's "default" choice clears it.
+func TestSetTurnSettingsPersistsEffort(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	conv := newFakeConversation()
+	var (
+		logMu sync.Mutex
+		log   []string
+	)
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return "persist-effort-id" },
+		OnEffortChanged: func(id domain.SessionID, effort string) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			log = append(log, string(id)+":"+effort)
+		},
+	})
+	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	want := func(entries ...string) {
+		t.Helper()
+		logMu.Lock()
+		defer logMu.Unlock()
+		if len(entries) == 0 && len(log) == 0 {
+			return
+		}
+		if !reflect.DeepEqual(log, entries) {
+			t.Fatalf("effort persistence log = %v, want %v", log, entries)
+		}
+	}
+	set := func(settings domain.ConversationSettings) {
+		t.Helper()
+		if _, err := svc.SetTurnSettings(ctx, testSession, settings); err != nil {
+			t.Fatalf("SetTurnSettings(%+v): %v", settings, err)
+		}
+	}
+	session := string(testSession)
+
+	set(domain.ConversationSettings{Model: "5.6-luna"})
+	want()
+	set(domain.ConversationSettings{Model: "5.6-luna", ReasoningEffort: "high"})
+	want(session + ":high")
+	set(domain.ConversationSettings{Model: "5.6-luna", ReasoningEffort: "high"})
+	want(session + ":high")
+	set(domain.ConversationSettings{Model: "5.6-luna", ReasoningEffort: "default"})
+	want(session+":high", session+":")
+}
+
 type failConversationReadStore struct {
 	*sqlite.Store
 	reads int
