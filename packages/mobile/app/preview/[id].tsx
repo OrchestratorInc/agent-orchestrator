@@ -15,7 +15,7 @@ import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { HostScope, useAppSelector } from "../../lib/store";
+import { HostScope, useApp, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
 import { toolbarIcon } from "../../lib/toolbarIcon";
@@ -34,8 +34,8 @@ function SessionPreviewContent() {
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const config = useAppSelector((state) => state.config);
-	const currentHostId = useAppSelector((state) => state.currentHostId);
+	// Read via useApp() so preview requests queue ahead of selector-driven covered chats on resume.
+	const { config, currentHostId } = useApp();
 	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const t = useTheme();

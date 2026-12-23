@@ -314,7 +314,7 @@ linters:
         text: "backend/internal/adapters/agent/terminalui' .*layering:"
         linters: [depguard]
       - path: ^internal/service/systeminstall/[^/]+\.go$
-        text: "backend/internal/adapters/agent/(grok|hermes)' .*layering:"
+        text: "backend/internal/adapters/agent/hermes' .*layering:"
         linters: [depguard]
       - path: ^internal/session_manager/[^/]+\.go$
         text: "backend/internal/adapters/(agent/agy|agent/codex|agent/cursorstore|agent/kiro|agent/memcode|agent/modelcatalog|chatdriver/opencodeidentity|chatdriver/persistenthost|workspace/dirseed|workspace/forkseed)' .*layering:"
