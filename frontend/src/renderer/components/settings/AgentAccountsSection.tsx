@@ -239,7 +239,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		const current = () => generation === signInGeneration.current;
 		setError("");
 		setNeedsDeveloperMode(false);
+		const previous = accountOperation.current;
+		accountOperation.current = undefined;
 		try {
+			if (previous) await actions.cancelLogin(previous).catch(() => undefined);
 			if (method === API_KEY_METHOD) {
 				if (target) await actions.replaceApiKey(target.id, secret);
 				else if (provider === "claude") await actions.addApiKey(provider, name, secret, color);
