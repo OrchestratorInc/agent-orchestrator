@@ -491,6 +491,7 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 		name, replacement string
 		broken, updated   bool
 		unreadable, grok  bool
+		direct            bool
 		want              Status
 		note              string
 	}{
@@ -499,6 +500,7 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 		{name: "unchanged but unreadable", unreadable: true, want: StatusSucceeded, note: "Verified version 1.3.0."},
 		{name: "already updated while waiting", updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
 		{name: "npm Grok already updated while waiting", grok: true, updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
+		{name: "no script and a failed owner probe", direct: true, want: StatusSucceeded, note: "Updated 1.2.0 to 1.3.0."},
 		{name: "another npm prefix", replacement: "other" + installPath, want: StatusFailed},
 		{name: "broken in another npm prefix", replacement: "other" + installPath, broken: true, want: StatusFailed},
 		{name: "another installer", replacement: "vendor/codex", want: StatusFailed},
@@ -510,14 +512,18 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			}
 			script, link := accountScriptFixture(t, string(target), realPath)
 			s := newTestService("linux", "npm")
-			s.executables = executableFinderFunc(func(string) (string, error) { return script, nil })
 			s.managedRoot = t.TempDir()
+			if tt.direct {
+				script, s.managedRoot = link, ""
+			}
+			s.executables = executableFinderFunc(func(string) (string, error) { return script, nil })
 			s.updateWhenIdle = true
 			sessions := []domain.SessionRecord{{ID: "session-1", Harness: domain.AgentHarness(target), Activity: domain.Activity{State: domain.ActivityIdle}}}
 			coordinator := &idleCoordinatorStub{sessions: &sessions}
-			version, installs := "1.2.0", 0
+			version, installs, probeFails := "1.2.0", 0, false
 			s.sessions = mutableSessionLister{mu: &coordinator.mu, sessions: &sessions}
 			s.SetIdleUpdateCoordinator(changingInstallCoordinator{idleCoordinatorStub: coordinator, change: func() {
+				probeFails = tt.direct
 				if tt.updated {
 					version = "1.3.0"
 				}
@@ -539,6 +545,9 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 				}
 			}})
 			s.ownsInstallation = func(_ context.Context, binary, method, pkg string, _ bool) (bool, error) {
+				if probeFails {
+					return false, context.DeadlineExceeded
+				}
 				_, owned := npmPrefixOwningBinary(binary, pkg)
 				return method == "npm" && owned, nil
 			}

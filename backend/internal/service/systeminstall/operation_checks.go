@@ -248,9 +248,9 @@ func (s *Service) lastInstallerJob(ctx context.Context, target Target) (Job, err
 	return jobFromRecord(record), nil
 }
 
-// recheckPlannedInstall reports whether plan still targets the installation it was made for, and refreshes its version.
+// recheckPlannedInstall reports whether plan still targets the CLI it was made for behind an account script, and refreshes its version.
 func (s *Service) recheckPlannedInstall(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
-	if plan.managed || baseline == nil {
+	if plan.managed || baseline == nil || !isAccountScript(baseline.path) {
 		return true
 	}
 	// A broken CLI may be what the update repairs, so only its location and owner count.
