@@ -405,6 +405,25 @@ func TestImportMoveRefusesAnotherRepository(t *testing.T) {
 	}
 }
 
+func TestMovesHereRefuseAnInvalidBranchName(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
+	for _, branch := range []string{"--upload-pack=x", "../../other", "a..b"} {
+		fc := &fakeCommander{}
+		svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+		manifest := importManifest(strings.Repeat("a", 40))
+		manifest.Branch = branch
+		_, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest})
+		var got *apierr.Error
+		if !errors.As(err, &got) || got.Code != "MOVE_MANIFEST_INVALID" || fc.spawnCalls != 0 {
+			t.Fatalf("import %q: err = %v, spawns = %d; want MOVE_MANIFEST_INVALID", branch, err, fc.spawnCalls)
+		}
+		if _, err := svc.MoveTargets(context.Background(), []string{"github.com/acme/app"}, branch); !errors.As(err, &got) || got.Code != "MOVE_TARGETS_INVALID" {
+			t.Fatalf("targets %q: err = %v, want MOVE_TARGETS_INVALID", branch, err)
+		}
+	}
+}
+
 func TestImportMoveRefusesATipThatIsNotACommitID(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}

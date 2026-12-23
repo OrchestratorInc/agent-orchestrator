@@ -385,6 +385,9 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if in.MoveID == "" || m.Branch == "" || m.Tip == "" || m.Harness == "" {
 		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "moveId, branch, tip and harness are required", nil)
 	}
+	if !validWorkspaceBranchName(m.Branch) {
+		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "branch is not a valid branch name", nil)
+	}
 	// git would resolve any revision, such as HEAD, in place of the pushed commit.
 	if !fullCommitSHA.MatchString(m.Tip) {
 		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "tip must be a full commit id", nil)
@@ -864,6 +867,9 @@ type projectLister interface {
 // MoveTargets lists this machine's projects that have every repository in
 // repoKeys and whether branch could be placed in each, as move/import would.
 func (s *Service) MoveTargets(ctx context.Context, repoKeys []string, branch string) ([]MoveTarget, error) {
+	if !validWorkspaceBranchName(branch) {
+		return nil, apierr.Invalid("MOVE_TARGETS_INVALID", "branch is not a valid branch name", nil)
+	}
 	lister, ok := s.store.(projectLister)
 	if !ok {
 		return nil, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot list projects for a move")
