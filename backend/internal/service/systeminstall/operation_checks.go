@@ -235,20 +235,27 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 	return baseline, nil
 }
 
-// plannedInstallUnchanged reports whether plan still targets the installation it was made for.
-func (s *Service) plannedInstallUnchanged(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
+// recheckPlannedInstall reports whether plan still targets the installation it was made for, and refreshes its version.
+func (s *Service) recheckPlannedInstall(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
 	if plan.managed || baseline == nil {
 		return true
 	}
-	current, err := s.confirmInstalledOwner(ctx, plan.Target, plan)
-	if err != nil || current == nil || current.path != baseline.path || current.installed != baseline.installed {
+	// A broken CLI may be what the update repairs, so only its location and owner count.
+	verified, err := s.verifier.Verify(ctx, plan.Target)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok || verified.ResolvedPath != baseline.path || installed != baseline.installed || !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
 		return false
 	}
-	if plan.Method != "npm" {
-		return true
+	if plan.Method == "npm" {
+		if prefix, ok := npmPrefixOwningBinary(installed, packageWithoutLatest(plan.Package)); ok && !samePath(prefix, plan.PackagePrefix) {
+			return false
+		}
 	}
-	prefix, ok := npmPrefixOwningBinary(current.installed, packageWithoutLatest(plan.Package))
-	return !ok || samePath(prefix, plan.PackagePrefix)
+	// runAgentOperation refuses a Grok update when its version changed, so Grok keeps the planned one.
+	if version, ok := baseline.scheme.find(installedVersionText(plan.Target, verified.ResolvedPath, verified.Output)); err == nil && ok && plan.Target != TargetGrok {
+		baseline.version = version.display
+	}
+	return true
 }
 
 func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) bool {

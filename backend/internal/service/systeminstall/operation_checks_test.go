@@ -489,11 +489,16 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 	const installPath = "/lib/node_modules/@openai/codex/bin/codex"
 	for _, tt := range []struct {
 		name, replacement string
+		broken, updated   bool
 		want              Status
+		note              string
 	}{
-		{"unchanged", "", StatusSucceeded},
-		{"another npm prefix", "other" + installPath, StatusFailed},
-		{"another installer", "vendor/codex", StatusFailed},
+		{name: "unchanged", want: StatusSucceeded, note: "Updated 1.2.0 to 1.3.0."},
+		{name: "unchanged but broken", broken: true, want: StatusSucceeded, note: "Updated 1.2.0 to 1.3.0."},
+		{name: "already updated while waiting", updated: true, want: StatusSucceeded, note: "Version unchanged at 1.3.0."},
+		{name: "another npm prefix", replacement: "other" + installPath, want: StatusFailed},
+		{name: "broken in another npm prefix", replacement: "other" + installPath, broken: true, want: StatusFailed},
+		{name: "another installer", replacement: "vendor/codex", want: StatusFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			script, link := accountScriptFixture(t, "codex", "npm"+installPath)
@@ -503,8 +508,12 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			s.updateWhenIdle = true
 			sessions := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}}}
 			coordinator := &idleCoordinatorStub{sessions: &sessions}
+			version, installs := "1.2.0", 0
 			s.sessions = mutableSessionLister{mu: &coordinator.mu, sessions: &sessions}
 			s.SetIdleUpdateCoordinator(changingInstallCoordinator{idleCoordinatorStub: coordinator, change: func() {
+				if tt.updated {
+					version = "1.3.0"
+				}
 				if tt.replacement == "" {
 					return
 				}
@@ -523,11 +532,13 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 				_, owned := npmPrefixOwningBinary(binary, pkg)
 				return method == "npm" && owned, nil
 			}
-			version := "1.2.0"
+			s.jobs[TargetCodex] = &Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm", Output: "codex 1.2.0"}
 			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				if tt.broken && installs == 0 {
+					return VerifyResult{ResolvedPath: script}, errors.New("codex does not start")
+				}
 				return VerifyResult{ResolvedPath: script, Output: "codex " + version}, nil
 			})
-			installs := 0
 			s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error {
 				installs, version = installs+1, "1.3.0"
 				return nil
@@ -539,7 +550,7 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			s.workers.Wait()
 			job, _ = s.Status(context.Background(), TargetCodex)
 			changed := tt.replacement != ""
-			if job.Status != tt.want || (installs == 0) != changed || (coordinator.stops == 0) != changed {
+			if job.Status != tt.want || !strings.Contains(job.Output, tt.note) || (installs == 0) != changed || (coordinator.stops == 0) != changed {
 				t.Fatalf("job = %+v, installs = %d, stops = %d", job, installs, coordinator.stops)
 			}
 		})

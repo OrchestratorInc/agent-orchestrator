@@ -191,7 +191,7 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 		s.setHarnessChanging(target, false)
 		gate.Unlock()
 	}
-	if !s.plannedInstallUnchanged(ctx, plan, baseline) {
+	if !s.recheckPlannedInstall(ctx, plan, baseline) {
 		release()
 		s.finishIdleUpdate(job, run, StatusFailed, fmt.Sprintf("Could not confirm the same %s installation after waiting for idle sessions; nothing was updated. Refresh and retry the update.", target))
 		return nil, true
