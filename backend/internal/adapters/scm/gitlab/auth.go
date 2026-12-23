@@ -2,7 +2,6 @@ package gitlab
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -254,7 +253,7 @@ func glabAuthTokenWith(
 			return fallbackToken, nil
 		}
 	}
-	return "", fmt.Errorf("gitlab scm: glab auth status probe failed: %w", err)
+	return "", errors.Errorf("gitlab scm: glab auth status probe failed: %w", err)
 }
 
 func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
@@ -423,7 +422,7 @@ func parseGLabTokenStatus(output string, targetHosts []string, rejectUnauthorize
 		}
 	}
 	if len(targetHosts) == 0 {
-		if unscopedToken != "" && !(rejectUnauthorized && unscopedUnauth) {
+		if unscopedToken != "" && (!rejectUnauthorized || !unscopedUnauth) {
 			return unscopedToken, false
 		}
 		for _, h := range hostOrder {
@@ -447,7 +446,7 @@ func parseGLabTokenStatus(output string, targetHosts []string, rejectUnauthorize
 			return tok, false
 		}
 	}
-	if unscopedToken != "" && !(rejectUnauthorized && unscopedUnauth) {
+	if unscopedToken != "" && (!rejectUnauthorized || !unscopedUnauth) {
 		return unscopedToken, false
 	}
 	return "", sawUnauth || (rejectUnauthorized && unscopedUnauth)
