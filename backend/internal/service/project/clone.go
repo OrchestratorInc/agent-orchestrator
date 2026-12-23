@@ -136,6 +136,9 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		return Project{}, err
 	}
 	root := filepath.Join(parent, name)
+	if err := validateRepositorySetupPathSafety(root); err != nil {
+		return Project{}, err
+	}
 	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
 	m.workspaceCloneMu.Lock()
 	defer m.workspaceCloneMu.Unlock()

@@ -366,6 +366,14 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "already holds other files") {
 		t.Fatalf("clone into a folder in use = %v", err)
 	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	in.DestinationParent, in.Name = home, ptr("Documents")
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "too broad") {
+		t.Fatalf("clone over the Documents folder = %v", err)
+	}
 }
 
 func TestManager_PrepareClonePreservesEmptyRepositoryForImportSetup(t *testing.T) {
