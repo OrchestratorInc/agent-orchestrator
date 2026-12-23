@@ -73,6 +73,9 @@ function events(name: string) {
 	return mocks.capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
 }
 
+/** The open chat reads the plan's usage every 60 s, up to 20% later (cloudPoll's jitter). */
+const LONGEST_USAGE_WAIT_MS = 73_000;
+
 describe("in-app nudges", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
@@ -229,7 +232,7 @@ describe("in-app nudges", () => {
 				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 360 }));
 				renderWith(<CloudChatNudge shared={false} orgId="org-2" />);
 				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
-				await vi.advanceTimersByTimeAsync(61_000);
+				await vi.advanceTimersByTimeAsync(LONGEST_USAGE_WAIT_MS);
 				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
 				expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 			} finally {
@@ -243,7 +246,7 @@ describe("in-app nudges", () => {
 				mocks.client.getBilling.mockResolvedValue(billing({ entitled: false, plan: "free" }, { window: 360 }));
 				renderWith(<CloudChatNudge shared={false} orgId="org-1" />);
 				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
-				await vi.advanceTimersByTimeAsync(61_000);
+				await vi.advanceTimersByTimeAsync(LONGEST_USAGE_WAIT_MS);
 				expect(mocks.client.getBilling).toHaveBeenCalledTimes(1);
 			} finally {
 				vi.useRealTimers();
@@ -257,7 +260,7 @@ describe("in-app nudges", () => {
 				renderWith(<CloudChatNudge shared={false} />);
 				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
 				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
-				await vi.advanceTimersByTimeAsync(61_000);
+				await vi.advanceTimersByTimeAsync(LONGEST_USAGE_WAIT_MS);
 				expect(await screen.findByTestId("nudge-composer-band")).toHaveAttribute("data-nudge", "warn");
 			} finally {
 				vi.useRealTimers();
