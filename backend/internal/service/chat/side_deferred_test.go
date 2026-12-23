@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,6 +363,39 @@ func TestDeferredSideInterruptedOpeningIsSentOnceAfterRestart(t *testing.T) {
 	}
 	if sideProviderCount(h) != 0 {
 		t.Fatal("interrupted opening forked the main chat again")
+	}
+}
+
+func TestDeferredSideInterruptedForkStopsTheOldProviderFirst(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	h.source(t)
+	forking := make(chan struct{})
+	h.driver.onFork = func(ctx context.Context) error { close(forking); <-ctx.Done(); return ctx.Err() }
+	side := draftSide(t, h, "unrecorded-opening")
+	if _, err := h.svc.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "Keep this question", ClientMessageID: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	<-forking
+	h.svc.StopAll(context.Background())
+	h.driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return newFakeConversation(), nil }
+	var stopped atomic.Bool
+	h.driver.onFork = func(context.Context) error {
+		if !stopped.Load() {
+			return ports.ErrChatRecoveryInconclusive
+		}
+		return nil
+	}
+	h.svc = chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: h.driver}, NewID: uuid.NewString,
+		StopProviderHost: func(context.Context, domain.SessionID) error { stopped.Store(true); return nil }})
+	t.Cleanup(func() { h.svc.StopAll(context.Background()) })
+	h.svc.InitializeSideChats()
+	startMain(t, h, h.svc)
+	if err := h.svc.ResumeSideChats(t.Context(), []string{side.ProviderHostID}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].ProviderTurnID != "" })
+	if sent := h.provider(0).sentTexts(); len(sent) != 1 || !strings.Contains(sent[0], "Keep this question") {
+		t.Fatalf("sent %v", sent)
 	}
 }
 

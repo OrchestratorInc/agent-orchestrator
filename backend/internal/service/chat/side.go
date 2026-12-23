@@ -699,6 +699,13 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		m.announce(side.ID)
 		return nil
 	}
+	if current.State == "failed" {
+		// An interrupted opening can leave a provider that never got the question.
+		if err = m.stopSideHost(ctx, side); err != nil {
+			failOpen(err)
+			return
+		}
+	}
 	if side.ContextMode == "native" {
 		if forker, ok := driver.(ports.ChatIsolatedForker); ok {
 			anchor := side.NativeAnchorID
