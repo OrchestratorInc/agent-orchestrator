@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/aoagents/agent-orchestrator/backend/internal/grokversion"
 )
 
 var (
@@ -56,7 +56,7 @@ var hermesVersionToken = regexp.MustCompile(`^Hermes Agent (v\d[^ \r\n]*)`)
 // that commit.
 func installedVersionText(target Target, resolvedPath, output string) string {
 	if target == TargetGrok {
-		if version := grok.BannerVersion(output); version != "" {
+		if version := grokversion.FromBanner(output); version != "" {
 			return version
 		}
 		return output
