@@ -118,7 +118,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 		);
 	}
 	return (
-		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
+		<ul className={framed ? "@container flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "@container -mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
 			{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
 				<SessionRow child={child} compact={density === "compact"} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
 			))}
@@ -168,9 +168,9 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 			>
 				<NavRowHighlight />
 				<span className="relative min-w-0 flex-1 truncate text-foreground">{session.title || session.id}</span>
-				<span className={cn("relative flex shrink-0 items-center gap-1.5 text-xs", tone)}>
+				<span className={cn("relative flex shrink-0 items-center gap-1.5 text-xs", tone)} title={status}>
 					{indicator === null ? null : isSessionRowWorkingIndicator(indicator) ? <SessionActivityGlyph state={indicator} /> : <SessionMarkerIcon marker={indicator} />}
-					{status}
+					<span className={indicator === null ? undefined : "sr-only @[22rem]:not-sr-only"}>{status}</span>
 				</span>
 				{/* The row's actions take this room while the pointer or focus is on the row. */}
 				<span
