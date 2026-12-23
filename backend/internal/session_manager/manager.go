@@ -485,6 +485,7 @@ type Manager struct {
 	chatUsageRoute      ChatUsageRouteRecorder
 	chatRouteMu         sync.Mutex
 	chatRouteSeq        map[domain.SessionID]uint64
+	projectRunsOn       func(ctx context.Context, project domain.ProjectID, hostID string) bool
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -1063,6 +1064,11 @@ func (m *Manager) recordChatUsageRoute(
 // UsageFlusher stores the usage AO has not read yet.
 type UsageFlusher interface {
 	Flush(ctx context.Context)
+}
+
+// SetProjectRunsOn tells which other computers a project is linked with. Set it before request handling begins.
+func (m *Manager) SetProjectRunsOn(runsOn func(ctx context.Context, project domain.ProjectID, hostID string) bool) {
+	m.projectRunsOn = runsOn
 }
 
 // SetUsageFlusher completes daemon wiring before request handling begins.

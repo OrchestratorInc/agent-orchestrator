@@ -69,6 +69,11 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if !ok {
 		return domain.SessionTransfer{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	if s.moveParents != nil {
+		if t.Parent, err = s.moveParents.ParentForMove(ctx, id); err != nil {
+			return domain.SessionTransfer{}, err
+		}
+	}
 	t.Artifacts = s.artifactTotals(ctx, rec)
 	if t.Branch != "" {
 		rec.Metadata.Branch = t.Branch
@@ -175,10 +180,24 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		unlock = s.lockOrchestratorProject(projectID)
 	}
 	prompt := transferResumeNote(t, orchestrator)
+	if s.moveParents != nil && t.Kind != domain.KindOrchestrator {
+		kept, err := s.moveParents.OrchestratorOf(ctx, projectID, t.Parent)
+		if err != nil {
+			return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
+		}
+		if kept != nil {
+			prompt = workerResumeNote(t, fmt.Sprintf("You still report to the orchestrator %s, which runs %s; `ao report` and `ao send` reach it from here.", kept.ID, kept.Where()))
+		}
+	}
 	rec, err := tc.ReceiveTransfer(ctx, projectID, t, prompt)
 	unlock()
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
+	}
+	if s.moveParents != nil {
+		if err := s.moveParents.MovedHere(ctx, rec.ID, t.Parent); err != nil {
+			return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
+		}
 	}
 	var effects []sessionmanager.ReceiveEffect
 	if t.Mode == domain.SessionModeChat && t.Native != nil {
@@ -217,6 +236,13 @@ func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID)
 	if t.Kind == domain.KindOrchestrator {
 		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached.%s Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label, artifactsStayedNote(t))
 	}
+	if orchestrator != "" {
+		return workerResumeNote(t, fmt.Sprintf("You now report to the orchestrator %s on this computer; the one on %s cannot be reached from here.", orchestrator, t.Source.Label))
+	}
+	return workerResumeNote(t, fmt.Sprintf("This project has no orchestrator on this computer, and the one on %s cannot be reached from here.", t.Source.Label))
+}
+
+func workerResumeNote(t domain.SessionTransfer, orchestrator string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "This session just moved to another computer from %s.", t.Source.Label)
 	b.WriteString(" File paths in this conversation were updated to this computer's worktree.")
@@ -229,11 +255,7 @@ func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID)
 	if len(t.PullRequests) > 0 {
 		fmt.Fprintf(&b, " This session now owns %s.", strings.Join(t.PullRequests, ", "))
 	}
-	if orchestrator != "" {
-		fmt.Fprintf(&b, " You now report to the orchestrator %s on this computer; the one on %s cannot be reached from here.", orchestrator, t.Source.Label)
-	} else {
-		fmt.Fprintf(&b, " This project has no orchestrator on this computer, and the one on %s cannot be reached from here.", t.Source.Label)
-	}
+	fmt.Fprintf(&b, " %s", orchestrator)
 	b.WriteString(" Reply with one line saying you are ready, then wait for the user.")
 	return b.String()
 }

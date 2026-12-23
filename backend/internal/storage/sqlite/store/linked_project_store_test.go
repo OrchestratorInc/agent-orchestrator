@@ -53,11 +53,11 @@ func TestReportsFromBeforeAPlaceJoinedCountAsHandled(t *testing.T) {
 	want(map[domain.SessionRef]string{{Place: "cloud", SessionID: "s9"}: "r9", {Place: "h_b", SessionID: "web-2"}: "r5"})
 
 	later := now.Add(time.Hour)
-	if err := s.SetHandledRemoteReport(ctx, "web", domain.SessionCard{ID: "s9", Place: "cloud", LastReport: &domain.SessionCardReport{ID: "r10", State: "blocked", Text: "key?"}}, later); err != nil {
+	if err := s.SetHandledRemoteReport(ctx, "web", domain.SessionCard{ID: "s9", Place: "cloud", LastReport: &domain.SessionCardReport{ID: "r10", State: "blocked", Text: "key?", At: now}}, later); err != nil {
 		t.Fatal(err)
 	}
 	reports, err := s.HandledRemoteReports(ctx, "web")
-	if got := reports[domain.SessionRef{Place: "cloud", SessionID: "s9"}]; err != nil || got != (domain.HandledRemoteReport{ID: "r10", State: domain.ReportBlocked, Text: "key?", HandledAt: later}) {
+	if got := reports[domain.SessionRef{Place: "cloud", SessionID: "s9"}]; err != nil || got != (domain.HandledRemoteReport{ID: "r10", State: domain.ReportBlocked, Text: "key?", At: now, HandledAt: later}) {
 		t.Fatalf("handled %+v, %v", got, err)
 	}
 
@@ -100,5 +100,83 @@ func TestLatestWorkerReportLeavesOutWhatOrchestratorWrote(t *testing.T) {
 	}
 	if got, found, err := s.LatestWorkerReport(ctx, rec.ID); !found || err != nil || got.ID != "new" {
 		t.Fatalf("latest = %q, %v, %v", got.ID, found, err)
+	}
+}
+
+func TestParentElsewhereAndQueuedMessagesOfASession(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+	seedProject(t, s, "web")
+	at := time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+	rec, err := s.CreateSession(ctx, sampleRecord("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []*domain.SessionRef{nil, {Place: "h_b", SessionID: "site-1"}, {Place: "cloud", SessionID: "s1"}} {
+		if want != nil {
+			if err := s.SetSessionParentElsewhere(ctx, rec.ID, *want); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.SessionParentElsewhere(ctx, rec.ID); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("parent = %+v, %v, want %+v", got, err, want)
+		}
+	}
+
+	queued := func(want bool) {
+		t.Helper()
+		if got, err := s.HasQueuedTurn(ctx, rec.ID); err != nil || got != want {
+			t.Fatalf("queued = %v, %v, want %v", got, err, want)
+		}
+	}
+	queued(false)
+	if _, err := s.CreateConversation(ctx, "conv", domain.ConversationScopeSession, "web", rec.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	queued(false)
+	if _, err := s.AppendUserMessage(ctx, "conv", rec.ID, "gen", domain.ConversationMessage{ID: "m", Text: "next", ClientMessageID: "m", Origin: domain.MessageOriginHuman}, "t", at); err != nil {
+		t.Fatal(err)
+	}
+	queued(true)
+	if err := s.BindTurnToProvider(ctx, "t", "p", at); err != nil {
+		t.Fatal(err)
+	}
+	queued(false)
+}
+
+func TestQuestionsLeftToAnotherPlaceCanBeReopenedOnce(t *testing.T) {
+	s, ctx := newTestStore(t), context.Background()
+	seedProject(t, s, "web")
+	at := time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+	add := func(id string, state domain.ReportState, delivery domain.ReportDeliveryState, change func(*domain.SessionRecord, *domain.ReportRecord)) {
+		t.Helper()
+		rec, report := sampleRecord("web"), domain.ReportRecord{ID: id, ProjectID: "web", State: state, Note: "note", CreatedAt: at, AvailableAt: at, RepeatCount: 1, DeliveryState: delivery}
+		if change != nil {
+			change(&rec, &report)
+		}
+		rec, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report.SessionID = rec.ID
+		if _, err := s.CreateReport(ctx, report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("open", domain.ReportBlocked, domain.ReportAbandoned, nil)
+	add("done", domain.ReportDone, domain.ReportAbandoned, func(_ *domain.SessionRecord, r *domain.ReportRecord) { r.SettlementDeadline = at })
+	add("waits here", domain.ReportBlocked, domain.ReportPending, nil)
+	add("for a session here", domain.ReportBlocked, domain.ReportAbandoned, func(_ *domain.SessionRecord, r *domain.ReportRecord) { r.TargetSessionID = "web-1" })
+	add("ended", domain.ReportBlocked, domain.ReportAbandoned, func(rec *domain.SessionRecord, _ *domain.ReportRecord) { rec.IsTerminated = true })
+	for _, want := range []bool{true, false} {
+		questions, err := s.ListQuestionsLeftElsewhere(ctx)
+		if err != nil || len(questions) != map[bool]int{true: 1, false: 0}[want] || (want && questions[0].ID != "open") {
+			t.Fatalf("questions = %+v, %v", questions, err)
+		}
+		if reopened, err := s.ReopenReport(ctx, "open"); err != nil || reopened != want {
+			t.Fatalf("reopened = %v, %v, want %v", reopened, err, want)
+		}
+	}
+	if got, _, err := s.GetReport(ctx, "open"); err != nil || got.DeliveryState != domain.ReportPending {
+		t.Fatalf("report = %+v, %v", got, err)
 	}
 }

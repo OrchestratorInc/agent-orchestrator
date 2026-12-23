@@ -23,6 +23,10 @@ type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	SessionMovedTo(context.Context, domain.SessionID) (domain.SessionMovedTo, bool, error)
 	LatestWorkerReport(context.Context, domain.SessionID) (domain.ReportRecord, bool, error)
+	GetLatestReportBySession(context.Context, domain.SessionID) (domain.ReportRecord, bool, error)
+	SetSessionParentElsewhere(context.Context, domain.SessionID, domain.SessionRef) error
+	SessionParentElsewhere(context.Context, domain.SessionID) (*domain.SessionRef, error)
+	RecordSessionInteraction(ctx context.Context, id domain.SessionID, sender string, at time.Time) error
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	ListMovedSessionIDs(context.Context) (map[domain.SessionID]bool, error)
 

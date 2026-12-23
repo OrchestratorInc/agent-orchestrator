@@ -37975,6 +37975,8 @@ components:
           type: string
         native:
           $ref: '#/components/schemas/SessionTransferNative'
+        parent:
+          $ref: '#/components/schemas/SessionRef'
         permissions:
           type: string
         preservedRef:

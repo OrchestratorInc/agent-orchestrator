@@ -12,11 +12,14 @@ import (
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
-// RemoteSessions knows the sessions that linked projects run in other places.
-type RemoteSessions interface {
-	LinkedProjects(ctx context.Context) ([]domain.ProjectID, error)
+// LinkedProjects knows the projects that also run in other places.
+type LinkedProjects interface {
+	LinkedProjects(ctx context.Context) ([]domain.ProjectLink, error)
 	RemoteSessions(ctx context.Context, project domain.ProjectID) ([]domain.RemoteSession, error)
 	ReportHandled(ctx context.Context, project domain.ProjectID, session domain.RemoteSession) error
+	// OrchestratorElsewhere returns the orchestrator in another place that a worker here reports to, or nil.
+	OrchestratorElsewhere(ctx context.Context, worker domain.SessionRecord) (*domain.RemoteSession, error)
+	ProjectChanged(project domain.ProjectID)
 }
 
 // RemoteReports brings the reports of workers in other places to the
@@ -26,13 +29,13 @@ type RemoteReports struct {
 		GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 		ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	}
-	remote RemoteSessions
+	remote LinkedProjects
 	waker  Waker
 	mode   func(context.Context) domain.OrchestratorMode
 }
 
 // NewRemoteReports constructs RemoteReports.
-func NewRemoteReports(store FilterStore, remote RemoteSessions, waker Waker, mode func(context.Context) domain.OrchestratorMode) *RemoteReports {
+func NewRemoteReports(store FilterStore, remote LinkedProjects, waker Waker, mode func(context.Context) domain.OrchestratorMode) *RemoteReports {
 	return &RemoteReports{store: store, remote: remote, waker: waker, mode: mode}
 }
 
@@ -74,13 +77,13 @@ func (r *RemoteReports) DueEvents(ctx context.Context, project domain.ProjectID,
 // HealthTick wakes each orchestrator that has a report to act on. One that is
 // paused, busy or gone keeps it for a later pass.
 func (r *RemoteReports) HealthTick(ctx context.Context, _ []domain.ProjectRecord, _ []domain.SessionRecord, now time.Time) error {
-	projects, err := r.remote.LinkedProjects(ctx)
+	links, err := r.remote.LinkedProjects(ctx)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, project := range projects {
-		reports, err := r.waiting(ctx, project, now)
+	for _, link := range links {
+		reports, err := r.waiting(ctx, link.ProjectID, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -89,7 +92,7 @@ func (r *RemoteReports) HealthTick(ctx context.Context, _ []domain.ProjectRecord
 			if !report.wakes {
 				continue
 			}
-			err := r.waker.DeliverWake(ctx, project, reportsvc.WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, "")
+			err := r.waker.DeliverWake(ctx, link.ProjectID, reportsvc.WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, "")
 			if !errors.Is(err, reportsvc.ErrOrchestratorPaused) && !errors.Is(err, reportsvc.ErrNoActiveOrchestrator) && !errors.Is(err, reportsvc.ErrOrchestratorBusy) {
 				errs = append(errs, err)
 			}

@@ -50,6 +50,19 @@ type sessionMoveImportStore interface {
 // SetMoveNoter wires the handoff note builder for session moves.
 func (s *Service) SetMoveNoter(n MoveNoter) { s.moveNotes = n }
 
+// MoveParents knows who a worker of a linked project reports to, so that a move
+// to another place does not change it.
+type MoveParents interface {
+	ParentForMove(ctx context.Context, id domain.SessionID) (*domain.SessionRef, error)
+	MovedHere(ctx context.Context, id domain.SessionID, parent *domain.SessionRef) error
+	MovedFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession string) error
+	// OrchestratorOf is the orchestrator in another place that hears of parent's sessions, or nil.
+	OrchestratorOf(ctx context.Context, project domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error)
+}
+
+// SetMoveParents wires what linked projects know into session moves.
+func (s *Service) SetMoveParents(p MoveParents) { s.moveParents = p }
+
 // MoveExportInput asks this machine to push a session for a move to AO Cloud.
 type MoveExportInput struct {
 	MoveID      string
@@ -467,6 +480,11 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if cfg.Transfer != nil && conversationNotPlaced(in, sess) {
 		warnings = append(warnings, "The conversation could not be placed here, so the session starts from the handoff note.")
 		incomplete = true
+	}
+	if s.moveParents != nil {
+		if err := s.moveParents.MovedFromCloud(ctx, sess.SessionRecord, string(m.SourceSessionID)); err != nil {
+			s.moveLog().WarnContext(ctx, "move: keep who the session reports to", "session", sess.ID, "err", err)
+		}
 	}
 	out := MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete}
 	// A replay reads this; without it the replay reports the conversation

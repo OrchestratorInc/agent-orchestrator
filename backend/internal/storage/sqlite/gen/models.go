@@ -800,13 +800,14 @@ type RemoteSessionCard struct {
 }
 
 type RemoteSessionReport struct {
-	ProjectID domain.ProjectID
-	Place     string
-	SessionID string
-	ReportID  string
-	State     string
-	Text      string
-	HandledAt time.Time
+	ProjectID  domain.ProjectID
+	Place      string
+	SessionID  string
+	ReportID   string
+	State      string
+	Text       string
+	ReportedAt time.Time
+	HandledAt  time.Time
 }
 
 type Report struct {
@@ -1119,6 +1120,12 @@ type SessionInterfaceTransitionMessage struct {
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionParentsElsewhere struct {
+	SessionID       string
+	Place           string
+	ParentSessionID string
 }
 
 type SessionRead struct {

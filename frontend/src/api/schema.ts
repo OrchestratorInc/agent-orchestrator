@@ -12768,8 +12768,8 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
-            /** @description Where the session runs, for a project that also runs in other places: cloud, a computer's name or hostId, here, or empty for wherever a session with this id runs. Absent means here. */
-            place?: null | string;
+            /** @description Where the session runs, for a project that also runs in other places: cloud, a computer's name or hostId, or here. Without it, a request from this computer that names its sender reaches the session wherever it runs; every other request reaches this computer's. */
+            place?: string;
             senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
@@ -13358,6 +13358,7 @@ export interface components {
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];
+            parent?: components["schemas"]["SessionRef"];
             permissions?: string;
             preservedRef?: string;
             pullRequests?: string[];

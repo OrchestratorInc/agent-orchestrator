@@ -1129,7 +1129,11 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {
-			note := fmt.Sprintf("Worker %s moved to %s and continues there as session %s. It cannot be messaged from here. Do not respawn its work.", id, moved.Label, moved.SessionID)
+			reach := "It cannot be messaged from here."
+			if m.projectRunsOn != nil && m.projectRunsOn(ctx, rec.ProjectID, moved.HostID) {
+				reach = "`ao send` still reaches it there."
+			}
+			note := fmt.Sprintf("Worker %s moved to %s and continues there as session %s. %s Do not respawn its work.", id, moved.Label, moved.SessionID, reach)
 			if err := m.Send(ctx, orchestrator, note, nil); err != nil {
 				m.logger.Warn("transfer: could not tell the orchestrator", "sessionID", id, "orchestrator", orchestrator, "error", err)
 			}

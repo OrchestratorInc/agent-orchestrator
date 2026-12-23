@@ -125,6 +125,37 @@ func (q *Queries) GetProjectMessage(ctx context.Context, id string) (ProjectMess
 	return i, err
 }
 
+const getSessionParentElsewhere = `-- name: GetSessionParentElsewhere :one
+SELECT place, parent_session_id FROM session_parents_elsewhere WHERE session_id = ?
+`
+
+type GetSessionParentElsewhereRow struct {
+	Place           string
+	ParentSessionID string
+}
+
+func (q *Queries) GetSessionParentElsewhere(ctx context.Context, sessionID string) (GetSessionParentElsewhereRow, error) {
+	row := q.db.QueryRowContext(ctx, getSessionParentElsewhere, sessionID)
+	var i GetSessionParentElsewhereRow
+	err := row.Scan(&i.Place, &i.ParentSessionID)
+	return i, err
+}
+
+const hasQueuedTurn = `-- name: HasQueuedTurn :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns
+    JOIN conversations ON conversations.id = conversation_turns.conversation_id
+    WHERE conversations.current_session_id = ? AND conversation_turns.state = 'queued'
+)
+`
+
+func (q *Queries) HasQueuedTurn(ctx context.Context, currentSessionID *domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasQueuedTurn, currentSessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertRemoteSessionCard = `-- name: InsertRemoteSessionCard :exec
 INSERT INTO remote_session_cards (project_id, place, session_id, position, card)
 VALUES (?, ?, ?, ?, ?)
@@ -188,6 +219,64 @@ func (q *Queries) ListProjectLinks(ctx context.Context) ([]ProjectLink, error) {
 	return items, nil
 }
 
+const listQuestionsLeftElsewhere = `-- name: ListQuestionsLeftElsewhere :many
+SELECT reports.id, reports.session_id, reports.project_id, reports.state, reports.note, reports.message, reports.created_at, reports.delivery_state, reports.available_at, reports.settlement_deadline, reports.repeat_count, reports.claim_token, reports.claimed_at, reports.delivery_attempts, reports.acknowledged_at, reports.last_error, reports.delivery_batch_id, reports.unacknowledged_attempts, reports.target_session_id, reports.delivered_turn_id, reports.filter_decision, reports.filter_reason, reports.follow_up_id, reports.wake_key FROM reports
+JOIN sessions ON sessions.id = reports.session_id
+WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
+  AND reports.state IN ('needs_input', 'stuck', 'blocked')
+  AND sessions.kind = 'worker' AND sessions.is_terminated = 0
+ORDER BY reports.created_at, reports.id
+`
+
+// Reports of running workers that ask for an answer and were left to an orchestrator in another place.
+func (q *Queries) ListQuestionsLeftElsewhere(ctx context.Context) ([]Report, error) {
+	rows, err := q.db.QueryContext(ctx, listQuestionsLeftElsewhere)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Report{}
+	for rows.Next() {
+		var i Report
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.State,
+			&i.Note,
+			&i.Message,
+			&i.CreatedAt,
+			&i.DeliveryState,
+			&i.AvailableAt,
+			&i.SettlementDeadline,
+			&i.RepeatCount,
+			&i.ClaimToken,
+			&i.ClaimedAt,
+			&i.DeliveryAttempts,
+			&i.AcknowledgedAt,
+			&i.LastError,
+			&i.DeliveryBatchID,
+			&i.UnacknowledgedAttempts,
+			&i.TargetSessionID,
+			&i.DeliveredTurnID,
+			&i.FilterDecision,
+			&i.FilterReason,
+			&i.FollowUpID,
+			&i.WakeKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRemoteSessionCards = `-- name: ListRemoteSessionCards :many
 SELECT card FROM remote_session_cards WHERE project_id = ? ORDER BY position
 `
@@ -216,7 +305,7 @@ func (q *Queries) ListRemoteSessionCards(ctx context.Context, projectID domain.P
 }
 
 const listRemoteSessionReports = `-- name: ListRemoteSessionReports :many
-SELECT project_id, place, session_id, report_id, state, text, handled_at FROM remote_session_reports WHERE project_id = ?
+SELECT project_id, place, session_id, report_id, state, text, reported_at, handled_at FROM remote_session_reports WHERE project_id = ?
 `
 
 func (q *Queries) ListRemoteSessionReports(ctx context.Context, projectID domain.ProjectID) ([]RemoteSessionReport, error) {
@@ -235,6 +324,7 @@ func (q *Queries) ListRemoteSessionReports(ctx context.Context, projectID domain
 			&i.ReportID,
 			&i.State,
 			&i.Text,
+			&i.ReportedAt,
 			&i.HandledAt,
 		); err != nil {
 			return nil, err
@@ -248,6 +338,18 @@ func (q *Queries) ListRemoteSessionReports(ctx context.Context, projectID domain
 		return nil, err
 	}
 	return items, nil
+}
+
+const reopenReport = `-- name: ReopenReport :execrows
+UPDATE reports SET delivery_state = 'pending' WHERE id = ? AND delivery_state = 'abandoned'
+`
+
+func (q *Queries) ReopenReport(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reopenReport, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectLinkRevision = `-- name: SetProjectLinkRevision :exec
@@ -265,23 +367,25 @@ func (q *Queries) SetProjectLinkRevision(ctx context.Context, arg SetProjectLink
 }
 
 const setRemoteSessionReport = `-- name: SetRemoteSessionReport :exec
-INSERT INTO remote_session_reports (project_id, place, session_id, report_id, state, text, handled_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO remote_session_reports (project_id, place, session_id, report_id, state, text, reported_at, handled_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id, place, session_id) DO UPDATE SET
     report_id = excluded.report_id,
     state = excluded.state,
     text = excluded.text,
+    reported_at = excluded.reported_at,
     handled_at = excluded.handled_at
 `
 
 type SetRemoteSessionReportParams struct {
-	ProjectID domain.ProjectID
-	Place     string
-	SessionID string
-	ReportID  string
-	State     string
-	Text      string
-	HandledAt time.Time
+	ProjectID  domain.ProjectID
+	Place      string
+	SessionID  string
+	ReportID   string
+	State      string
+	Text       string
+	ReportedAt time.Time
+	HandledAt  time.Time
 }
 
 func (q *Queries) SetRemoteSessionReport(ctx context.Context, arg SetRemoteSessionReportParams) error {
@@ -292,8 +396,25 @@ func (q *Queries) SetRemoteSessionReport(ctx context.Context, arg SetRemoteSessi
 		arg.ReportID,
 		arg.State,
 		arg.Text,
+		arg.ReportedAt,
 		arg.HandledAt,
 	)
+	return err
+}
+
+const setSessionParentElsewhere = `-- name: SetSessionParentElsewhere :exec
+INSERT INTO session_parents_elsewhere (session_id, place, parent_session_id) VALUES (?, ?, ?)
+ON CONFLICT(session_id) DO UPDATE SET place = excluded.place, parent_session_id = excluded.parent_session_id
+`
+
+type SetSessionParentElsewhereParams struct {
+	SessionID       string
+	Place           string
+	ParentSessionID string
+}
+
+func (q *Queries) SetSessionParentElsewhere(ctx context.Context, arg SetSessionParentElsewhereParams) error {
+	_, err := q.db.ExecContext(ctx, setSessionParentElsewhere, arg.SessionID, arg.Place, arg.ParentSessionID)
 	return err
 }
 

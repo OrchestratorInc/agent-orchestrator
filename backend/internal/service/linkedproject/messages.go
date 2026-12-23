@@ -129,11 +129,21 @@ func (s *Service) deliver(ctx context.Context, p ProjectAnswer, m Message) error
 		}
 	}
 	text := "[from " + strings.NewReplacer("[", "(", "]", ")").Replace(received(sender, 300)) + "] " + domain.SanitizeControlChars(m.Text)
-	err := s.d.Deliver(ctx, domain.SessionID(m.To), text, messageIDPrefix+m.ID)
-	if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
-		return nil
+	now := s.d.Now()
+	if err := s.d.Deliver(ctx, domain.SessionID(m.To), text, messageIDPrefix+m.ID); err != nil && !errors.Is(err, ports.ErrDeliveryUnconfirmed) {
+		return err
 	}
-	return err
+	cards, err := s.d.Store.RemoteSessionCards(ctx, p.LocalProjectID)
+	if err == nil && slices.ContainsFunc(cards, func(card domain.SessionCard) bool {
+		return card.Kind == domain.KindOrchestrator && card.Place == m.From.Place && card.ID == m.From.SessionID
+	}) {
+		// New work, as from an orchestrator here.
+		err = s.d.Store.RecordSessionInteraction(ctx, domain.SessionID(m.To), "", now)
+	}
+	if err != nil {
+		s.d.Logger.Warn("linked projects: record new work", "message", m.ID, "session", m.To, "err", err)
+	}
+	return nil
 }
 
 // Outgoing is a message for a session named by an id, wherever it runs.

@@ -44,6 +44,9 @@ type SessionTransfer struct {
 	IssueID         IssueID         `json:"issueId,omitempty"`
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty"`
 	PullRequests    []string        `json:"pullRequests,omitempty"`
+	// Parent is the session this one reports to when it stays behind, in a
+	// project that is linked in several places.
+	Parent *SessionRef `json:"parent,omitempty"`
 	// Artifacts counts the artifact files the move leaves on the source.
 	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
 }

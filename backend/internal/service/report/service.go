@@ -66,6 +66,7 @@ type Service struct {
 	routine      RoutineOutputs
 	mode         func(context.Context) domain.OrchestratorMode
 	orchestrated func(context.Context, domain.ProjectID) bool
+	elsewhere    func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -84,6 +85,9 @@ type Deps struct {
 	// Orchestrated reports a project with a live orchestrator. V2 report rules cover only the workers
 	// of one, as the worker guard and the worker prompt do; nil means none is.
 	Orchestrated func(context.Context, domain.ProjectID) bool
+	// OrchestratorElsewhere returns the orchestrator in another place that hears of a worker here. Its reports are
+	// kept and shown, and reach nobody here. Nil means none does.
+	OrchestratorElsewhere func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)
 }
 
 // New constructs a report Service.
@@ -94,7 +98,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode, orchestrated: d.Orchestrated}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode, orchestrated: d.Orchestrated, elsewhere: d.OrchestratorElsewhere}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -201,6 +205,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
+	}
+	if target == "" && s.elsewhere != nil {
+		if orchestrator, err := s.elsewhere(ctx, session); err != nil {
+			return domain.ReportRecord{}, err
+		} else if orchestrator != nil {
+			rec.DeliveryState = domain.ReportAbandoned
+		}
 	}
 	if input.FollowUpID != "" && !input.State.AnswersFollowUp() {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_FOLLOW_UP_STATE", "--follow-up goes with --done or --blocked: only those close a follow-up", nil)

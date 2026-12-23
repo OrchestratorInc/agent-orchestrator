@@ -25,14 +25,23 @@ CREATE TABLE remote_session_cards (
 
 -- The last report of a remote session that this computer dealt with.
 CREATE TABLE remote_session_reports (
-    project_id TEXT NOT NULL REFERENCES project_links(project_id) ON DELETE CASCADE,
-    place      TEXT NOT NULL,
-    session_id TEXT NOT NULL,
-    report_id  TEXT NOT NULL,
-    state      TEXT NOT NULL,
-    text       TEXT NOT NULL,
-    handled_at TIMESTAMP NOT NULL,
+    project_id  TEXT NOT NULL REFERENCES project_links(project_id) ON DELETE CASCADE,
+    place       TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    report_id   TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    reported_at TIMESTAMP NOT NULL,
+    handled_at  TIMESTAMP NOT NULL,
     PRIMARY KEY (project_id, place, session_id)
+);
+
+-- Sessions that moved to this computer while the session they report to stayed
+-- in another place.
+CREATE TABLE session_parents_elsewhere (
+    session_id        TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    place             TEXT NOT NULL,
+    parent_session_id TEXT NOT NULL
 );
 
 -- Messages from other places, kept by id so that none is delivered twice.
@@ -45,6 +54,7 @@ CREATE TABLE project_messages (
 
 -- +goose Down
 DROP TABLE project_messages;
+DROP TABLE session_parents_elsewhere;
 DROP TABLE remote_session_reports;
 DROP TABLE remote_session_cards;
 DROP TABLE project_links;

@@ -150,3 +150,92 @@ func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTra
 	}
 	return t.Native != nil && t.Native.NativeID == rec.Metadata.AgentSessionID, warnings, nil
 }
+
+// linkedMoves is a project whose workers report to web-1 on MacBook A.
+type linkedMoves struct {
+	kept map[domain.SessionID]*domain.SessionRef
+	from string
+}
+
+var parentOnA = &domain.SessionRef{Place: "h_a", SessionID: "web-1"}
+
+func (*linkedMoves) ParentForMove(context.Context, domain.SessionID) (*domain.SessionRef, error) {
+	return parentOnA, nil
+}
+
+func (l *linkedMoves) MovedHere(_ context.Context, id domain.SessionID, parent *domain.SessionRef) error {
+	l.kept = map[domain.SessionID]*domain.SessionRef{id: parent}
+	return nil
+}
+
+func (l *linkedMoves) MovedFromCloud(_ context.Context, rec domain.SessionRecord, cloudSession string) error {
+	l.from = string(rec.ID) + " was " + cloudSession
+	return nil
+}
+
+func (*linkedMoves) OrchestratorOf(_ context.Context, _ domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
+	if parent == nil {
+		return nil, nil
+	}
+	return &domain.RemoteSession{SessionCard: domain.SessionCard{ID: parent.SessionID, Place: parent.Place}, PlaceName: "MacBook A"}, nil
+}
+
+// promptCommander keeps what a moved session is told.
+type promptCommander struct {
+	*receivingCommander
+	prompt string
+}
+
+func (c *promptCommander) ReceiveTransfer(ctx context.Context, project domain.ProjectID, t domain.SessionTransfer, prompt string) (domain.SessionRecord, error) {
+	c.prompt = prompt
+	return c.receivingCommander.ReceiveTransfer(ctx, project, t, prompt)
+}
+
+func TestAMoveKeepsWhoTheWorkerReportsTo(t *testing.T) {
+	ctx, st := context.Background(), newFakeStore()
+	rec := domain.SessionRecord{ID: "mer-9", ProjectID: "mer", Kind: domain.KindWorker}
+	st.sessions[rec.ID] = rec
+	fc := &promptCommander{receivingCommander: &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}}
+	svc, links := NewWithDeps(Deps{Manager: fc, Store: st}), &linkedMoves{}
+	if sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false); err != nil || sent.Parent != nil {
+		t.Fatalf("a project with no link sends parent %+v, %v", sent.Parent, err)
+	}
+	svc.SetMoveParents(links)
+	sent, err := svc.PrepareTransfer(ctx, rec.ID, "tr", "MacBook A", domain.SessionTransferDestination{}, false)
+	if err != nil || sent.Parent != parentOnA {
+		t.Fatalf("sent parent %+v, %v", sent.Parent, err)
+	}
+	const still, now = "You still report to the orchestrator web-1, which runs on MacBook A; `ao report` and `ao send` reach it from here.", "and the one on MacBook A cannot be reached from here."
+	for _, tt := range []struct {
+		name      string
+		parent    *domain.SessionRef
+		kind      domain.SessionKind
+		says, not string
+	}{
+		{"linked", parentOnA, domain.KindWorker, still, now},
+		{"from an app that sends no parent", nil, domain.KindWorker, now, still},
+		{"the orchestrator itself", parentOnA, domain.KindOrchestrator, "This orchestrator just moved", still},
+	} {
+		transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Kind: tt.kind, Branch: "feat/x", Parent: tt.parent}
+		if _, _, _, err := svc.ReceiveTransfer(ctx, "mer", transfer); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(fc.prompt, tt.says) || strings.Contains(fc.prompt, tt.not) || links.kept[rec.ID] != tt.parent {
+			t.Errorf("%s: kept %+v, told:\n%s", tt.name, links.kept, fc.prompt)
+		}
+	}
+}
+
+func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
+	clone, tip := pushedBranch(t)
+	st, links := newFakeStore(), &linkedMoves{}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: clone, RepoOriginURL: "https://github.com/acme/app"}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	svc.SetMoveParents(links)
+	manifest := importManifest(tip)
+	manifest.SourceSessionID = "s1"
+	out, err := svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "mer", MoveID: "m-1", Manifest: manifest})
+	if err != nil || links.from != string(out.Session.ID)+" was s1" {
+		t.Fatalf("import = %v, kept %q", err, links.from)
+	}
+}

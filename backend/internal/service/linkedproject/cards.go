@@ -46,6 +46,10 @@ func (s *Service) cards(ctx context.Context, project domain.ProjectID) ([]domain
 	if len(running) > 0 && running[0].Kind == domain.KindOrchestrator {
 		orchestrator = running[0].ID
 	}
+	elsewhere, err := s.d.Store.RemoteSessionCards(ctx, project)
+	if err != nil {
+		return nil, err
+	}
 	cards := []domain.SessionCard{}
 	for _, sess := range append(running, past...) {
 		if len(cards) == maxCards {
@@ -58,7 +62,7 @@ func (s *Service) cards(ctx context.Context, project domain.ProjectID) ([]domain
 		if at.Place != s.d.HostID || !shown(sess.SessionRecord) {
 			continue
 		}
-		card, err := s.card(ctx, sess, orchestrator)
+		card, err := s.card(ctx, sess, orchestrator, elsewhere)
 		if err != nil {
 			return nil, err
 		}
@@ -75,9 +79,8 @@ func kindOrder(kind domain.SessionKind) int {
 }
 
 // card is the only place that reads a session for the wire. orchestrator is the
-// project's running one here: it hears of every worker that has no other parent
-// and that the user did not start themselves.
-func (s *Service) card(ctx context.Context, sess domain.Session, orchestrator domain.SessionID) (domain.SessionCard, error) {
+// project's running one here, elsewhere what the other places run.
+func (s *Service) card(ctx context.Context, sess domain.Session, orchestrator domain.SessionID, elsewhere []domain.SessionCard) (domain.SessionCard, error) {
 	kind := domain.KindWorker
 	if sess.Kind == domain.KindOrchestrator {
 		kind = domain.KindOrchestrator
@@ -97,25 +100,19 @@ func (s *Service) card(ctx context.Context, sess domain.Session, orchestrator do
 	for _, pr := range sess.PRs[:min(len(sess.PRs), maxPullRequests)] {
 		card.PullRequests = append(card.PullRequests, domain.SessionCardPullRequest{URL: pr.URL, Number: pr.Number, State: string(prState(pr))})
 	}
-	switch {
-	case sess.ParentSessionID != "":
-		parent, found, err := s.d.Store.GetSession(ctx, sess.ParentSessionID)
+	if kind == domain.KindWorker {
+		parent, err := s.parent(ctx, sess.SessionRecord, orchestrator, elsewhere)
 		if err != nil {
 			return card, err
 		}
-		if found {
-			at, err := s.whereNow(ctx, parent)
-			if err != nil {
-				return card, err
-			}
-			card.Parent = &at
-		}
-	case sess.CloudOrigin != nil && sess.CloudOrigin.SessionID != "":
-		card.Parent = &domain.SessionRef{Place: domain.PlaceCloud, SessionID: sess.CloudOrigin.SessionID}
-	case kind == domain.KindWorker && !sess.StartedByUser && orchestrator != "":
-		card.Parent = &domain.SessionRef{Place: s.d.HostID, SessionID: string(orchestrator)}
+		card.Parent = parent
 	}
-	report, found, err := s.d.Store.LatestWorkerReport(ctx, sess.ID)
+	latest := s.d.Store.LatestWorkerReport
+	if orchestratorAt(elsewhere, card.Parent) != nil {
+		// Its orchestrator hears of a silent stop only from this card.
+		latest = s.d.Store.GetLatestReportBySession
+	}
+	report, found, err := latest(ctx, sess.ID)
 	if err != nil {
 		return card, err
 	}

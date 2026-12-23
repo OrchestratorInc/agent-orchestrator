@@ -37,13 +37,40 @@ ON CONFLICT DO NOTHING;
 SELECT * FROM remote_session_reports WHERE project_id = ?;
 
 -- name: SetRemoteSessionReport :exec
-INSERT INTO remote_session_reports (project_id, place, session_id, report_id, state, text, handled_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO remote_session_reports (project_id, place, session_id, report_id, state, text, reported_at, handled_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id, place, session_id) DO UPDATE SET
     report_id = excluded.report_id,
     state = excluded.state,
     text = excluded.text,
+    reported_at = excluded.reported_at,
     handled_at = excluded.handled_at;
+
+-- name: SetSessionParentElsewhere :exec
+INSERT INTO session_parents_elsewhere (session_id, place, parent_session_id) VALUES (?, ?, ?)
+ON CONFLICT(session_id) DO UPDATE SET place = excluded.place, parent_session_id = excluded.parent_session_id;
+
+-- name: GetSessionParentElsewhere :one
+SELECT place, parent_session_id FROM session_parents_elsewhere WHERE session_id = ?;
+
+-- name: HasQueuedTurn :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns
+    JOIN conversations ON conversations.id = conversation_turns.conversation_id
+    WHERE conversations.current_session_id = ? AND conversation_turns.state = 'queued'
+);
+
+-- name: ListQuestionsLeftElsewhere :many
+-- Reports of running workers that ask for an answer and were left to an orchestrator in another place.
+SELECT reports.* FROM reports
+JOIN sessions ON sessions.id = reports.session_id
+WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
+  AND reports.state IN ('needs_input', 'stuck', 'blocked')
+  AND sessions.kind = 'worker' AND sessions.is_terminated = 0
+ORDER BY reports.created_at, reports.id;
+
+-- name: ReopenReport :execrows
+UPDATE reports SET delivery_state = 'pending' WHERE id = ? AND delivery_state = 'abandoned';
 
 -- name: TakeProjectMessage :execrows
 INSERT INTO project_messages (id, received_at) VALUES (?, ?) ON CONFLICT DO NOTHING;

@@ -343,6 +343,8 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
+	// moveParents keeps who a moved worker reports to. Nil without linked projects.
+	moveParents MoveParents
 	// statusObserver sees every derived display status (session state
 	// telemetry). Nil disables it.
 	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)

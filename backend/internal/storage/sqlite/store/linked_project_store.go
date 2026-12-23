@@ -131,7 +131,7 @@ func (s *Store) HandledRemoteReports(ctx context.Context, project domain.Project
 	out := make(map[domain.SessionRef]domain.HandledRemoteReport, len(rows))
 	for _, row := range rows {
 		out[domain.SessionRef{Place: row.Place, SessionID: row.SessionID}] = domain.HandledRemoteReport{
-			ID: row.ReportID, State: domain.ReportState(row.State), Text: row.Text, HandledAt: row.HandledAt,
+			ID: row.ReportID, State: domain.ReportState(row.State), Text: row.Text, At: row.ReportedAt, HandledAt: row.HandledAt,
 		}
 	}
 	return out, nil
@@ -155,8 +155,63 @@ func (s *Store) SetHandledRemoteReport(ctx context.Context, project domain.Proje
 func remoteReportParams(project domain.ProjectID, card domain.SessionCard, at time.Time) gen.SetRemoteSessionReportParams {
 	return gen.SetRemoteSessionReportParams{
 		ProjectID: project, Place: card.Place, SessionID: card.ID,
-		ReportID: card.LastReport.ID, State: card.LastReport.State, Text: card.LastReport.Text, HandledAt: at,
+		ReportID: card.LastReport.ID, State: card.LastReport.State, Text: card.LastReport.Text,
+		ReportedAt: card.LastReport.At, HandledAt: at,
 	}
+}
+
+// SetSessionParentElsewhere records the session in another place that a session
+// which moved here still reports to.
+func (s *Store) SetSessionParentElsewhere(ctx context.Context, id domain.SessionID, parent domain.SessionRef) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetSessionParentElsewhere(ctx, gen.SetSessionParentElsewhereParams{SessionID: string(id), Place: parent.Place, ParentSessionID: parent.SessionID}); err != nil {
+		return errors.Errorf("record the parent of %s in another place: %w", id, err)
+	}
+	return nil
+}
+
+// SessionParentElsewhere returns what SetSessionParentElsewhere recorded, or nil.
+func (s *Store) SessionParentElsewhere(ctx context.Context, id domain.SessionID) (*domain.SessionRef, error) {
+	row, err := s.qr.GetSessionParentElsewhere(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Errorf("parent of %s in another place: %w", id, err)
+	}
+	return &domain.SessionRef{Place: row.Place, SessionID: row.ParentSessionID}, nil
+}
+
+// HasQueuedTurn reports a message that waits for the session's next turn.
+func (s *Store) HasQueuedTurn(ctx context.Context, id domain.SessionID) (bool, error) {
+	queued, err := s.qr.HasQueuedTurn(ctx, &id)
+	if err != nil {
+		return false, errors.Errorf("queued turn of %s: %w", id, err)
+	}
+	return queued, nil
+}
+
+// ListQuestionsLeftElsewhere lists the reports of running workers that ask for
+// an answer and were left to an orchestrator in another place.
+func (s *Store) ListQuestionsLeftElsewhere(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListQuestionsLeftElsewhere(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list questions left to other places: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
+// ReopenReport makes a report that was left to another place wait for delivery
+// here. It is false when that was done before.
+func (s *Store) ReopenReport(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.ReopenReport(ctx, id)
+	if err != nil {
+		return false, errors.Errorf("reopen report %s: %w", id, err)
+	}
+	return rows > 0, nil
 }
 
 // TakeProjectMessage claims a message from another place for delivery. When it

@@ -315,6 +315,31 @@ func TestMessageArrivesOnceAndIsAcknowledged(t *testing.T) {
 	requireEqual(t, "acknowledged again", len(inbox.handled), 1)
 }
 
+func TestOnlyAnOrchestratorsMessageCountsAsNewWork(t *testing.T) {
+	c, at := newCloud(t)
+	a, b := c.computer("h_a", "web"), c.computer("h_b", "site")
+	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	other, worker := a.session("web", nil), b.session("site", nil)
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	a.mustSync()
+	b.mustSync()
+	a.mustSync()
+	for _, from := range []domain.SessionRecord{other, boss} {
+		at.at = at.at.Add(time.Minute)
+		if _, err := a.Send(context.Background(), Outgoing{To: string(worker.ID), Sender: from.ID, Text: "go on"}); err != nil {
+			t.Fatal(err)
+		}
+		b.mustSync()
+		got, _, err := b.store.GetSession(context.Background(), worker.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "new work from "+string(from.ID), got.Metadata.LatestInteractionAt.Equal(at.at), from.ID == boss.ID)
+	}
+	requireEqual(t, "messages", len(b.delivered), 2)
+}
+
 func TestMessageThatCannotArriveIsRefused(t *testing.T) {
 	c, _ := newCloud(t)
 	b := c.computer("h_b", "site", "private")
@@ -521,6 +546,191 @@ func TestCardNamesWhoTheSessionReportsTo(t *testing.T) {
 	requireEqual(t, "cards after the move", ids, []string{mine, fromCloud, orchestrator, child})
 }
 
+func TestAMovedWorkerReportsToTheSessionItLeft(t *testing.T) {
+	ctx := context.Background()
+	c, at := newCloud(t)
+	a, b := c.computer("h_a", "web"), c.computer("h_b", "site")
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	leaving, users := a.session("web", nil), a.session("web", func(rec *domain.SessionRecord) { rec.StartedByUser = true })
+	b.session("site", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	arrived := b.session("site", nil)
+
+	for host, want := range map[string]bool{"h_b": true, "h_c": false} {
+		b.mustSync()
+		a.mustSync()
+		requireEqual(t, "web runs on "+host, a.RunsOn(ctx, "web", host), want)
+		requireEqual(t, "a project with no link runs on "+host, a.RunsOn(ctx, "other", host), false)
+	}
+	for id, want := range map[domain.SessionID]*domain.SessionRef{leaving.ID: {Place: "h_a", SessionID: string(boss.ID)}, users.ID: nil, boss.ID: nil, "nope": nil} {
+		got, err := a.ParentForMove(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "parent that goes with "+string(id), got, want)
+	}
+	parent, err := a.ParentForMove(ctx, leaving.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []*domain.SessionRef{nil, {Place: "h_b", SessionID: "site-1"}, {Place: "h_a", SessionID: "x\ny"}} {
+		if err := b.MovedHere(ctx, arrived.ID, bad); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := b.store.SessionParentElsewhere(ctx, arrived.ID); got != nil || err != nil {
+			t.Fatalf("kept %+v, %v", got, err)
+		}
+	}
+	if err := b.MovedHere(ctx, arrived.ID, parent); err != nil {
+		t.Fatal(err)
+	}
+	reports := func(state domain.ReportState) {
+		t.Helper()
+		if _, err := b.store.CreateReport(ctx, domain.ReportRecord{ID: string(state), SessionID: arrived.ID, ProjectID: "site", State: state, Note: "note",
+			CreatedAt: at.at, AvailableAt: at.at, RepeatCount: 1, DeliveryState: domain.ReportAbandoned}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hears := func(what, want string, last domain.ReportState) {
+		t.Helper()
+		a.mustSync()
+		b.mustSync()
+		b.mustSync()
+		orchestrator, err := b.OrchestratorElsewhere(ctx, arrived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if orchestrator != nil {
+			got = orchestrator.Place + "/" + orchestrator.ID
+		}
+		requireEqual(t, what+": the orchestrator elsewhere", got, want)
+		for _, card := range c.projects["P"].computer["h_b"].cards {
+			if card.ID != string(arrived.ID) {
+				continue
+			}
+			requireEqual(t, what+": the card's last report", domain.ReportState(card.LastReport.State), last)
+			requireEqual(t, what+": the card names the other computer", card.Parent.Place == "h_a", want != "")
+		}
+	}
+	reports(domain.ReportCheckpoint)
+	at.at = at.at.Add(time.Minute)
+	reports(domain.ReportSilent)
+	hears("moved", "h_a/"+string(boss.ID), domain.ReportSilent)
+	at.at = at.at.Add(24 * time.Hour)
+	b.mustSync()
+	if got, err := b.OrchestratorElsewhere(ctx, arrived); err != nil || got == nil {
+		t.Fatalf("a computer that is out of reach lost its worker: %+v, %v", got, err)
+	}
+	a.update(boss, func(rec *domain.SessionRecord) { rec.IsTerminated = true })
+	hears("its orchestrator ended", "", domain.ReportCheckpoint)
+	a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	hears("a new orchestrator there", "h_a/web-4", domain.ReportSilent)
+	laptop := c.projects["P"].computer["h_a"]
+	delete(c.projects["P"].computer, "h_a")
+	hears("the other place was unlinked", "", domain.ReportCheckpoint)
+	c.projects["P"].computer["h_a"] = laptop
+	hears("linked again", "h_a/web-4", domain.ReportSilent)
+	delete(c.projects["P"].computer, "h_b")
+	b.mustSync()
+	if got, err := b.OrchestratorElsewhere(ctx, arrived); err != nil || got != nil {
+		t.Fatalf("after the unlink here: %+v, %v", got, err)
+	}
+	if got, err := b.ParentForMove(ctx, arrived.ID); err != nil || got != nil {
+		t.Fatalf("an unlinked project's move carries %+v, %v", got, err)
+	}
+}
+
+func TestAWorkerThatMovesBackReportsHereAgain(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newCloud(t)
+	a, b := c.computer("h_a", "web"), c.computer("h_b", "site")
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	b.session("site", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	move := func(from, to *computer, rec domain.SessionRecord, project string) domain.SessionRecord {
+		t.Helper()
+		parent, err := from.ParentForMove(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "parent that goes with it", parent, &domain.SessionRef{Place: "h_a", SessionID: string(boss.ID)})
+		arrived := to.session(project, nil)
+		if err := to.MovedHere(ctx, arrived.ID, parent); err != nil {
+			t.Fatal(err)
+		}
+		at := domain.SessionMovedTo{TransferID: "t" + string(rec.ID), HostID: to.d.HostID, ProjectID: domain.ProjectID(project)}
+		if err := from.store.RecordPendingTransfer(ctx, rec.ID, at, from.d.Now()); err != nil {
+			t.Fatal(err)
+		}
+		at.SessionID = arrived.ID
+		if ok, err := from.store.FinishPendingTransfer(ctx, rec.ID, at, from.d.Now()); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		for range 2 {
+			a.mustSync()
+			b.mustSync()
+		}
+		return arrived
+	}
+	a.mustSync()
+	b.mustSync()
+	there := move(a, b, a.session("web", nil), "site")
+	requireEqual(t, "elsewhere", a.elsewhere("web"), []string{"site-1 on h_b name", string(there.ID) + " on h_b name"})
+	back := move(b, a, there, "web")
+	if got, err := a.OrchestratorElsewhere(ctx, back); got != nil || err != nil {
+		t.Fatalf("back here it reports to %+v, %v", got, err)
+	}
+	requireEqual(t, "elsewhere, once it is back", a.elsewhere("web"), []string{"site-1 on h_b name"})
+	for _, card := range c.projects["P"].computer["h_a"].cards {
+		if card.ID == string(back.ID) {
+			requireEqual(t, "its parent", card.Parent, &domain.SessionRef{Place: "h_a", SessionID: string(boss.ID)})
+		}
+	}
+	requireEqual(t, "cards of the laptop", len(c.projects["P"].computer["h_a"].cards), 2)
+}
+
+func TestACloudSessionsWorkerReportsOnlyToThatSession(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	worker := func(from string) domain.SessionRecord {
+		return a.session("web", func(rec *domain.SessionRecord) {
+			rec.StartedByUser, rec.CloudOrigin = true, &domain.CloudOrigin{SessionID: from}
+		})
+	}
+	ofOrchestrator, ofOther, ofWorker := worker("s1"), worker("s2"), worker("s3")
+	c.projects["P"].cards = []domain.SessionCard{
+		{ID: "s1", Kind: domain.KindOrchestrator, Place: domain.PlaceCloud},
+		{ID: "s2", Kind: domain.KindOrchestrator, Place: domain.PlaceCloud, Ended: true},
+		{ID: "s3", Kind: domain.KindWorker, Place: domain.PlaceCloud},
+	}
+	a.mustSync()
+	for _, rec := range []domain.SessionRecord{ofOrchestrator, ofOther, ofWorker} {
+		got, err := a.OrchestratorElsewhere(context.Background(), rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "reports to an orchestrator in Cloud: "+string(rec.ID), got != nil && got.ID == "s1", rec.ID == ofOrchestrator.ID)
+	}
+
+	c.projects["P"].cards = append(c.projects["P"].cards, domain.SessionCard{ID: "s4", Kind: domain.KindWorker, Place: domain.PlaceCloud, Parent: &domain.SessionRef{Place: domain.PlaceCloud, SessionID: "s1"}})
+	a.mustSync()
+	for from, want := range map[string]bool{"s4": true, "s3": false, "nope": false} {
+		rec := a.session("web", nil)
+		if err := a.MovedFromCloud(context.Background(), rec, from); err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.OrchestratorElsewhere(context.Background(), rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireEqual(t, "a worker that was "+from+" in Cloud reports there", got != nil, want)
+	}
+}
+
 func TestReportsGoToTheOrchestratorThatHasTheWorker(t *testing.T) {
 	c, _ := newCloud(t)
 	a := c.computer("h_a", "web")
@@ -615,7 +825,7 @@ func TestCardCarriesOnlyTheContractsFields(t *testing.T) {
 	fill(reflect.ValueOf(&sess).Elem(), "LEAK", 0)
 	sess.ID, sess.ProjectID, sess.ParentSessionID, sess.MovedTo = rec.ID, "web", "", nil
 
-	card, err := a.card(context.Background(), sess, "")
+	card, err := a.card(context.Background(), sess, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

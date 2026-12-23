@@ -2,6 +2,7 @@ package linkedproject
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -56,6 +57,14 @@ func (s *Service) List(ctx context.Context, project domain.ProjectID) ([]Project
 	return out, nil
 }
 
+// RunsOn reports a project that is linked with the computer.
+func (s *Service) RunsOn(ctx context.Context, project domain.ProjectID, hostID string) bool {
+	links, err := s.d.Store.ProjectLinks(ctx)
+	return err == nil && slices.ContainsFunc(links, func(link domain.ProjectLink) bool {
+		return link.ProjectID == project && slices.ContainsFunc(link.Computers, func(c domain.ProjectComputer) bool { return c.HostID == hostID })
+	})
+}
+
 // RemoteSessions lists a project's sessions in other places, none when it is
 // not linked.
 func (s *Service) RemoteSessions(ctx context.Context, project domain.ProjectID) ([]domain.RemoteSession, error) {
@@ -97,16 +106,8 @@ func (s *Service) Running(ctx context.Context, project domain.ProjectID) (int, e
 }
 
 // LinkedProjects lists the projects that also run in other places.
-func (s *Service) LinkedProjects(ctx context.Context) ([]domain.ProjectID, error) {
-	links, err := s.d.Store.ProjectLinks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]domain.ProjectID, len(links))
-	for i, link := range links {
-		out[i] = link.ProjectID
-	}
-	return out, nil
+func (s *Service) LinkedProjects(ctx context.Context) ([]domain.ProjectLink, error) {
+	return s.d.Store.ProjectLinks(ctx)
 }
 
 // ReportHandled records that the session's latest report reached the
@@ -155,6 +156,131 @@ func (s *Service) remoteSessions(ctx context.Context, link domain.ProjectLink) (
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// parent is the session that a worker here reports to. orchestrator is the
+// project's running one here: it hears of every worker that has no other parent
+// and that the user did not start themselves.
+func (s *Service) parent(ctx context.Context, rec domain.SessionRecord, orchestrator domain.SessionID, elsewhere []domain.SessionCard) (*domain.SessionRef, error) {
+	if rec.ParentSessionID != "" {
+		parent, found, err := s.d.Store.GetSession(ctx, rec.ParentSessionID)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			at, err := s.whereNow(ctx, parent)
+			return &at, err
+		}
+	}
+	if rec.CloudOrigin != nil && rec.CloudOrigin.SessionID != "" {
+		return &domain.SessionRef{Place: domain.PlaceCloud, SessionID: rec.CloudOrigin.SessionID}, nil
+	}
+	stayed, err := s.d.Store.SessionParentElsewhere(ctx, rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	if orchestrator == "" || rec.StartedByUser || orchestratorAt(elsewhere, stayed) != nil {
+		return stayed, nil
+	}
+	return &domain.SessionRef{Place: s.d.HostID, SessionID: string(orchestrator)}, nil
+}
+
+// orchestratorAt is the running orchestrator that hears of the sessions of
+// parent, nil when parent is in no other place or none runs there. A computer
+// gives a session's reports to whichever orchestrator its project has; Cloud
+// only to the parent itself.
+func orchestratorAt(elsewhere []domain.SessionCard, parent *domain.SessionRef) *domain.SessionCard {
+	if parent == nil {
+		return nil
+	}
+	for i, card := range elsewhere {
+		if card.Kind == domain.KindOrchestrator && !card.Ended && card.Place == parent.Place &&
+			(card.Place != domain.PlaceCloud || card.ID == parent.SessionID) {
+			return &elsewhere[i]
+		}
+	}
+	return nil
+}
+
+// OrchestratorElsewhere returns the orchestrator that a worker here reports to
+// when that runs in another place, else nil. None here hears of the worker then.
+func (s *Service) OrchestratorElsewhere(ctx context.Context, worker domain.SessionRecord) (*domain.RemoteSession, error) {
+	if worker.Kind != domain.KindWorker {
+		return nil, nil
+	}
+	parent, err := s.parent(ctx, worker, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.OrchestratorOf(ctx, worker.ProjectID, parent)
+}
+
+// OrchestratorOf returns the orchestrator in another place that hears of the
+// sessions of parent, nil when there is none.
+func (s *Service) OrchestratorOf(ctx context.Context, project domain.ProjectID, parent *domain.SessionRef) (*domain.RemoteSession, error) {
+	if parent == nil || parent.Place == s.d.HostID {
+		return nil, nil
+	}
+	sessions, err := s.RemoteSessions(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	for i, session := range sessions {
+		if orchestratorAt([]domain.SessionCard{session.SessionCard}, parent) != nil {
+			return &sessions[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// ParentForMove is the session that a worker of a linked project keeps
+// reporting to after it moved to another place, nil when there is none.
+func (s *Service) ParentForMove(ctx context.Context, id domain.SessionID) (*domain.SessionRef, error) {
+	rec, found, err := s.d.Store.GetSession(ctx, id)
+	if err != nil || !found || rec.Kind != domain.KindWorker {
+		return nil, err
+	}
+	links, err := s.d.Store.ProjectLinks(ctx)
+	if err != nil || !slices.ContainsFunc(links, func(link domain.ProjectLink) bool { return link.ProjectID == rec.ProjectID }) {
+		return nil, err
+	}
+	sessions, err := s.d.Store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	orchestrator := domain.SessionID("")
+	for _, other := range sessions {
+		if other.Kind == domain.KindOrchestrator && !other.IsTerminated {
+			orchestrator = other.ID
+		}
+	}
+	elsewhere, err := s.d.Store.RemoteSessionCards(ctx, rec.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.parent(ctx, rec, orchestrator, elsewhere)
+}
+
+// MovedHere records the session that one which moved here still reports to.
+func (s *Service) MovedHere(ctx context.Context, id domain.SessionID, parent *domain.SessionRef) error {
+	if parent == nil || parent.Place == s.d.HostID || !validName(parent.Place) || !validName(parent.SessionID) {
+		return nil
+	}
+	return s.d.Store.SetSessionParentElsewhere(ctx, id, *parent)
+}
+
+// MovedFromCloud does the same for one that continues a Cloud session.
+func (s *Service) MovedFromCloud(ctx context.Context, rec domain.SessionRecord, cloudSession string) error {
+	cards, err := s.d.Store.RemoteSessionCards(ctx, rec.ProjectID)
+	if err != nil {
+		return err
+	}
+	for _, card := range cards {
+		if card.Place == domain.PlaceCloud && card.ID == cloudSession {
+			return s.MovedHere(ctx, rec.ID, card.Parent)
+		}
+	}
+	return nil
 }
 
 // orchestrates reports a parent that is this project's orchestrator here, or

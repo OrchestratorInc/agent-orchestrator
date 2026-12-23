@@ -53,6 +53,7 @@ type HandledRemoteReport struct {
 	ID        string
 	State     ReportState
 	Text      string
+	At        time.Time
 	HandledAt time.Time
 }
 
@@ -83,9 +84,9 @@ func (r RemoteSession) Working() bool {
 }
 
 // NewReport returns the session's latest report when this computer has not
-// dealt with it yet.
+// dealt with it, or with a later one, yet.
 func (r RemoteSession) NewReport() *SessionCardReport {
-	if r.Handled != nil && r.LastReport != nil && r.Handled.ID == r.LastReport.ID {
+	if r.Handled != nil && r.LastReport != nil && (r.Handled.ID == r.LastReport.ID || r.LastReport.At.Before(r.Handled.At)) {
 		return nil
 	}
 	return r.LastReport

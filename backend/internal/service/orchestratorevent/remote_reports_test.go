@@ -32,8 +32,8 @@ func newRemoteRig(t *testing.T) *remoteRig {
 	r.coordinator.SetEventSource(DueEventSources{r.filter, reports})
 	r.h.mode = mode
 	r.h.AddAnyModeTickHook(reports)
-	r.h.SetRemoteSessions(r.places.RemoteSessions)
-	r.o.d.Remote = r.places.RemoteSessions
+	r.h.SetLinkedProjects(r.places)
+	r.o.d.Linked = r.places
 	seen := r.now
 	r.link = domain.ProjectLink{
 		ProjectID: "proj", OrgID: "org", CloudProjectID: "P", SyncAfter: 5 * time.Minute, LinkedAt: r.now, SyncedAt: r.now,
@@ -62,6 +62,22 @@ func (r *remoteRig) sync(cards ...domain.SessionCard) {
 	if err := r.store.SaveProjectLink(r.ctx, r.link, all); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// drop takes one session off the list.
+func (r *remoteRig) drop(place, id string) {
+	r.t.Helper()
+	delete(r.cards, domain.SessionRef{Place: place, SessionID: id})
+	r.sync()
+}
+
+// relink links the project anew at r.link.LinkedAt.
+func (r *remoteRig) relink() {
+	r.t.Helper()
+	if err := r.store.DeleteProjectLink(r.ctx, "proj"); err != nil {
+		r.t.Fatal(err)
+	}
+	r.sync()
 }
 
 func (r *remoteRig) worker(place, id string) domain.SessionCard {
@@ -305,7 +321,7 @@ func TestStatusNamesTheWorkersInOtherPlaces(t *testing.T) {
 	}
 
 	followUps := r.followUps()
-	followUps.SetRemoteSessions(r.places.RemoteSessions)
+	followUps.SetLinkedProjects(r.places)
 	for id, code := range map[domain.SessionID]string{"web-3": "FOLLOW_UP_WORKER_ELSEWHERE", "nope": "FOLLOW_UP_WORKER_NOT_FOUND"} {
 		if _, err := followUps.Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), WorkerID: id, State: "done", Instruction: "x"}); !hasCode(err, code) {
 			t.Errorf("follow-up on %s: %v, want %s", id, err, code)

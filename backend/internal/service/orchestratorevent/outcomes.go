@@ -69,8 +69,8 @@ type OutcomeDeps struct {
 	NewKey func() string
 	// ArtifactDir is a session's default artifact directory, where a routine's handed-over files are linked from.
 	ArtifactDir func(domain.SessionID) string
-	// Remote lists a project's sessions in other places; nil has none.
-	Remote func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)
+	// Linked is nil without linked projects.
+	Linked LinkedProjects
 }
 
 // Outcomes builds every V2 wake, tracks it until the orchestrator says how it ended, and applies that outcome.
@@ -269,6 +269,10 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 		line := "- " + statusLink(projectID, rec)
 		if rec.StartedByUser {
 			line += " (started by the user)"
+		} else if o.d.Linked != nil {
+			if orchestrator, err := o.d.Linked.OrchestratorElsewhere(ctx, rec); err == nil && orchestrator != nil {
+				line += " (reports to the orchestrator " + orchestrator.Where() + ", not to you)"
+			}
 		}
 		line += ": " + activityText(rec)
 		if latest, ok, err := o.d.Store.GetLatestReportBySession(ctx, rec.ID); err == nil && ok {
@@ -305,10 +309,10 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 
 // remoteStatus is one line per worker of this orchestrator in another place, then how many sessions there are not its own.
 func (o *Outcomes) remoteStatus(ctx context.Context, projectID domain.ProjectID, now time.Time) []string {
-	if o.d.Remote == nil {
+	if o.d.Linked == nil {
 		return nil
 	}
-	sessions, err := o.d.Remote(ctx, projectID)
+	sessions, err := o.d.Linked.RemoteSessions(ctx, projectID)
 	if err != nil {
 		return []string{"- (workers in other places unavailable)"}
 	}

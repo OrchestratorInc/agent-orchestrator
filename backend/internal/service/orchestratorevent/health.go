@@ -73,8 +73,8 @@ type HealthLoop struct {
 	hooks []TickHook
 	// anyModeHooks run on every pass in V1 and V2, after hooks.
 	anyModeHooks []TickHook
-	// remote lists a project's sessions in other places; nil has none.
-	remote func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)
+	// linked is nil without linked projects.
+	linked LinkedProjects
 	// digest delivers a project's waiting digest before a routine that is a brief runs.
 	digest func(ctx context.Context, projectID domain.ProjectID, why string) error
 }
@@ -89,9 +89,10 @@ func (h *HealthLoop) AddAnyModeTickHook(hook TickHook) {
 	h.anyModeHooks = append(h.anyModeHooks, hook)
 }
 
-// SetRemoteSessions makes a worker at work in another place count as running. Set it before Start.
-func (h *HealthLoop) SetRemoteSessions(list func(context.Context, domain.ProjectID) ([]domain.RemoteSession, error)) {
-	h.remote = list
+// SetLinkedProjects makes a worker at work in another place count as running, and leaves the workers of an orchestrator
+// in another place to it. Set it before Start.
+func (h *HealthLoop) SetLinkedProjects(linked LinkedProjects) {
+	h.linked = linked
 }
 
 // SetDigestDelivery lets a routine marked deliversDigest send the waiting digest. Set it before Start.
@@ -389,6 +390,15 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 				continue
 			}
 		}
+		if h.linked != nil {
+			orchestrator, err := h.linked.OrchestratorElsewhere(ctx, rec)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if err != nil || orchestrator != nil {
+				continue
+			}
+		}
 		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			// A wait that named its length and is still quiet past it gets one note,
 			// on its own clock rather than after the silent-stop grace.
@@ -442,15 +452,26 @@ func latestDirection(rec domain.SessionRecord) time.Time {
 
 // reportOverdueWait notes a worker still quiet after the time its waiting report named, once per wait.
 func (h *HealthLoop) reportOverdueWait(ctx context.Context, rec domain.SessionRecord, waiting domain.ReportRecord, now time.Time) error {
+	return h.createSilent(ctx, silentReport(rec, overdueNote(waiting, now), now))
+}
+
+func overdueNote(waiting domain.ReportRecord, now time.Time) string {
 	note := "Said it was waiting"
 	if text := strings.TrimSpace(waiting.Note); text != "" {
 		note += " on " + strings.TrimSuffix(text, ".")
 	}
-	note += " for about " + shortDuration(waiting.WaitingUntil().Sub(waiting.CreatedAt)) + "; still quiet " + shortDuration(now.Sub(waiting.WaitingUntil())) + " past that."
-	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
+	return note + " for about " + shortDuration(waiting.WaitingUntil().Sub(waiting.CreatedAt)) + "; still quiet " + shortDuration(now.Sub(waiting.WaitingUntil())) + " past that."
+}
+
+func silentReport(rec domain.SessionRecord, note string, now time.Time) domain.ReportRecord {
+	return domain.ReportRecord{
 		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
 		Note: note, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
-	})
+	}
+}
+
+func (h *HealthLoop) createSilent(ctx context.Context, rec domain.ReportRecord) error {
+	created, err := h.store.CreateReport(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -474,15 +495,11 @@ func pastSilentGrace(rec domain.SessionRecord, turn domain.WorkerTurn, now time.
 }
 
 func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRecord, turn domain.WorkerTurn, now time.Time) error {
-	created, err := h.store.CreateReport(ctx, domain.ReportRecord{
-		ID: "rpt_" + uuid.NewString(), SessionID: rec.ID, ProjectID: rec.ProjectID, State: domain.ReportSilent,
-		Note:      "Stopped mid-task without reporting; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago.",
-		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(RideAlongLimit + time.Hour), RepeatCount: 1,
-	})
-	if err != nil {
-		return err
-	}
-	return h.handleReport(ctx, created)
+	return h.createSilent(ctx, silentReport(rec, silentNote(turn, now), now))
+}
+
+func silentNote(turn domain.WorkerTurn, now time.Time) string {
+	return "Stopped mid-task without reporting; its turn ended " + shortDuration(now.Sub(turn.EndedAt)) + " ago."
 }
 
 func (h *HealthLoop) handleReport(ctx context.Context, rec domain.ReportRecord) error {
@@ -559,8 +576,8 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 		if scheduled {
 			continue
 		}
-		if h.remote != nil {
-			elsewhere, err := h.remote(ctx, projectID)
+		if h.linked != nil {
+			elsewhere, err := h.linked.RemoteSessions(ctx, projectID)
 			if err != nil {
 				errs = append(errs, err)
 				continue
