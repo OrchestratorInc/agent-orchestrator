@@ -3100,7 +3100,7 @@ export function createBrowserViewHost(
           // The tab may already have closed before the window teardown.
         }
       }
-      if (partitionToClear) clearTemporaryPartition(partitionToClear);
+      if (partitionToClear) void clearTemporaryPartition(partitionToClear);
       return;
     }
     for (const entry of session.tabs.values()) {
@@ -3108,7 +3108,7 @@ export function createBrowserViewHost(
       disposeNetworkCapture(entry, "session-closed");
       destroyTabView(entry);
     }
-    if (partitionToClear) clearTemporaryPartition(partitionToClear);
+    if (partitionToClear) void clearTemporaryPartition(partitionToClear);
   };
 
   const destroy = (viewId: string): void => destroySession(viewId, true);

@@ -44,11 +44,6 @@ export function cloudChatStageTitle(
 	return cloudStageLabel(stage);
 }
 
-/** A sandbox paused on purpose: opening it wakes it. */
-export function isCloudPaused(session: CloudSession): boolean {
-	return cloudLifecycleStage(session) === "paused";
-}
-
 /**
  * What opening a session asks of its sandbox, as the desktop does
  * (SessionView and CloudSessionChatSurface resume every session they open):
@@ -101,4 +96,3 @@ export function cloudSessionStatus(session: CloudSession): { label: string; tone
 			return { label: "Idle", tone: "idle" };
 	}
 }
-
