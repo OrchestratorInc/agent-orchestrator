@@ -5,8 +5,8 @@
  * Until the divider is dragged, both wrappers are `display: contents`, so the
  * sections stay rows of the sidebar's grid and share its height exactly as
  * they always have. Once dragged, the Orchestrators section takes the
- * chosen height and Sessions
- * takes the rest; each scrolls inside its own scroller. The CSS clamp in
+ * chosen height up to half the space. Sessions takes the rest. Each scrolls
+ * inside its own scroller. The CSS clamp in
  * `styles.css` (`.sidebar-sections-split`) keeps both at least a header and
  * about one row tall when the window shrinks.
  *
@@ -57,7 +57,7 @@ function measureOrchestrators(split: HTMLElement | null) {
 	const container = split?.closest<HTMLElement>(".sidebar-sections-container");
 	if (!section || !container) return null;
 	const rect = section.getBoundingClientRect();
-	const room = container.getBoundingClientRect().bottom - rect.top - SECTION_GAP_PX - SIDEBAR_SECTION_MIN_PX;
+	const room = (container.getBoundingClientRect().height - SECTION_GAP_PX) / 2;
 	return { height: rect.height, max: Math.max(SIDEBAR_SECTION_MIN_PX, room) };
 }
 
