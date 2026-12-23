@@ -109,7 +109,6 @@ export function TitlebarNav({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeKey]);
 
-  if (!isMac && !isLinux) return null;
   // Native fullscreen changes only the horizontal traffic-light reserve.
   // Sidebar and route state must never move the navigation centerline.
   const leftClass = !isMac
@@ -155,6 +154,8 @@ export function TitlebarNav({
       brand.style.removeProperty("max-width");
     };
   }, [isFullScreen, showBrand, zoomFactor]);
+
+  if (!isMac && !isLinux) return null;
 
   const toggle = (
     <TitlebarButton
