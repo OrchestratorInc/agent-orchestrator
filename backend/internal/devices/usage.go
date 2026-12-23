@@ -15,6 +15,7 @@ import (
 // StorageKind is what an item on the Storage page is.
 type StorageKind string
 
+// The kinds of item.
 const (
 	StorageSimulator StorageKind = "simulator"
 	StorageEmulator  StorageKind = "emulator"
@@ -30,6 +31,7 @@ var storagePlatforms = map[StorageKind]ports.DevicePlatform{
 // StorageState says whether an item can be deleted now.
 type StorageState string
 
+// The states of an item.
 const (
 	StorageFree StorageState = "free"
 	// StorageInUse is held by a session, or used by a process.

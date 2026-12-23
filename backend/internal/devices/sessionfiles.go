@@ -69,6 +69,8 @@ type folderSizes struct {
 type sessionFolder struct {
 	WorkspaceInfo
 	sessions []domain.SessionID
+	// paths are all its names, links to it included: a process may show any.
+	paths []string
 }
 
 // runningCommands is the command line of every process, one per line. A
@@ -104,7 +106,7 @@ func (s *Service) sessionFiles(ctx context.Context) (files []SessionFiles, measu
 		files = append(files, SessionFiles{
 			Session: folder.Session, Title: folder.Title, Project: folder.Project, Bytes: size.bytes,
 			LastActive: folder.LastActive, Ended: folder.Ended,
-			InUse: folder.Busy || commandsErr != nil || s.usedByProcess(commands, size.dirs),
+			InUse: folder.Busy || commandsErr != nil || s.usedByProcess(commands, folder, size.dirs),
 		})
 	}
 	return files, measuring, nil
@@ -134,10 +136,11 @@ func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
 		}
 		i := slices.IndexFunc(folders, func(f sessionFolder) bool { return f.Path == ws.Path })
 		if i < 0 {
-			folders = append(folders, sessionFolder{WorkspaceInfo: ws, sessions: []domain.SessionID{ws.Session}})
+			folders = append(folders, sessionFolder{WorkspaceInfo: ws, sessions: []domain.SessionID{ws.Session}, paths: ids})
 			continue
 		}
 		folders[i].sessions = append(folders[i].sessions, ws.Session)
+		folders[i].paths = append(folders[i].paths, ids...)
 		if ws.LastActive.After(folders[i].LastActive) {
 			folders[i].WorkspaceInfo = ws
 		}
@@ -260,11 +263,13 @@ func installedDirs(worktree string) []string {
 	return dirs
 }
 
-// usedByProcess reports whether a process runs from one of dirs, or an install
-// or a build changed one just now.
-func (s *Service) usedByProcess(commands string, dirs []string) bool {
+// usedByProcess reports whether a process runs from one of the folder's dirs,
+// or an install or a build changed one just now.
+func (s *Service) usedByProcess(commands string, folder sessionFolder, dirs []string) bool {
 	return slices.ContainsFunc(dirs, func(dir string) bool {
-		if slices.ContainsFunc(identities(dir), func(path string) bool { return strings.Contains(commands, path) }) {
+		if slices.ContainsFunc(folder.paths, func(path string) bool {
+			return strings.Contains(commands, path+strings.TrimPrefix(dir, folder.Path))
+		}) {
 			return true
 		}
 		info, err := os.Stat(dir)
@@ -319,7 +324,7 @@ func (s *Service) freeFolder(ctx context.Context, id domain.SessionID, dirs []st
 	if err != nil {
 		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Could not tell whether something is running from this session's packages.", nil)
 	}
-	if s.usedByProcess(commands, dirs) {
+	if s.usedByProcess(commands, folders[i], dirs) {
 		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Something is running from this session's packages, or they are being installed.", nil)
 	}
 	return folders[i], nil
