@@ -192,7 +192,7 @@ function ScenePlayer({ still, playing, progress, onEnd, children }: {
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [onEnd, playing, progress, still]);
-	useEffect(() => () => progress.current?.style.removeProperty("transform"), [progress]);
+	useEffect(() => () => { progress.current?.style.removeProperty("transform"); }, [progress]);
 	return (
 		<div ref={ref} className="showcase" data-paused={playing && !still ? undefined : ""}>
 			<div className="showcase-scene" data-cue={still ? "0-99" : `0.02-${SCENE_SECONDS - 0.25}`}>{children}</div>
