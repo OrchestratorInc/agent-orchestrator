@@ -164,7 +164,7 @@ export function pullRequestMoreWords(pr: WorkerRowPullRequest): string {
 const UNITS: Record<string, [string, string]> = { m: ["minute", "minutes"], h: ["hour", "hours"], d: ["day", "days"], w: ["week", "weeks"] };
 
 /** `5m` as "5 minutes ago", for a screen reader that would say "5 m". */
-function spokenAge(short: string): string {
+export function spokenAge(short: string): string {
 	if (short === "now") return "just now";
 	const match = /^(\d+)([mhdw])$/.exec(short);
 	if (!match) return short;

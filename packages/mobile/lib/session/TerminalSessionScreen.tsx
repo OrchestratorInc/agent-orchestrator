@@ -23,8 +23,9 @@ import {
 	TERMINAL_UNAVAILABLE_NOTICE,
 	type SendTarget,
 } from "./sendRoute";
-import { useApp } from "../store";
+import { useAppSelector, useAppSnapshot } from "../store";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
+import { useOnScreen } from "../chat/useChatViewLease";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { closeShellTerminal } from "../chat/api";
@@ -175,14 +176,30 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		setPaintEpoch((epoch) => epoch + 1);
 	}, []);
 
-	const { sessions, orchestrators, restore, refresh, setWorkerRead, config: activeConfig } = useApp();
+	const getAppState = useAppSnapshot();
+	const activeConfig = useAppSelector((state) => state.config);
+	const sameItem = useCallback(<T,>(a: T | undefined, b: T | undefined): boolean => {
+		if (a === b) return true;
+		if (!a || !b) return false;
+		return JSON.stringify(a) === JSON.stringify(b);
+	}, []);
+	const boardSession = useAppSelector(
+		(state) => (shellOnly ? undefined : state.sessions.find((s) => s.id === sessionId)),
+		sameItem,
+	);
+	const boardKnown = useAppSelector(
+		(state) => state.sessions.find((s) => s.id === sessionId) ?? state.orchestrators.find((o) => o.id === sessionId),
+		sameItem,
+	);
+	const namedSessionName = useAppSelector((state) => {
+		const found = state.sessions.find((session) => session.id === id);
+		return found?.displayName || found?.issueTitle;
+	});
+	const refresh = useCallback(() => getAppState().refresh(), [getAppState]);
 	const focused = useIsFocused();
-	const markRead = useCallback((readId: string, replyAt: string) => setWorkerRead(readId, true, replyAt), [setWorkerRead]);
-	useMarkChatRead(focused && !shellOnly && status === "open", shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);
-	const known =
-		sessions.find((s) => s.id === sessionId) ??
-		orchestrators.find((o) => o.id === sessionId) ??
-		(!shellOnly && resolved?.id === sessionId ? resolved : null);
+	const markRead = useCallback((readId: string, replyAt: string) => getAppState().setWorkerRead(readId, true, replyAt), [getAppState]);
+	useMarkChatRead(focused && !shellOnly && status === "open", boardSession, markRead);
+	const known = boardKnown ?? (!shellOnly && resolved?.id === sessionId ? resolved : null);
 	// Runtime handles are opaque. Native macOS PTYs are versioned (ptyhost-v1:),
 	// so using the session id here would incorrectly route the attach to legacy
 	// tmux. Older daemons omit terminalHandleId and retain the historical
@@ -282,9 +299,10 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	);
 	const dead = notFound || (!shellOnly && known ? isRuntimeGone(known) : false);
 	// Polled so the globe can advertise the optional App preview tab.
-	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
+	const onScreen = useOnScreen();
+	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly && onScreen);
 	// Only an agent session can hold a simulator or emulator for the menu to open.
-	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id)?.device.name;
+	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id, onScreen)?.device.name;
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
@@ -368,8 +386,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 
 	// The session's name, as the chat and the board call it; the short id only
 	// when it has none. Everything else the bar holds is a toolbar item.
-	const named = sessions.find((session) => session.id === id);
-	const sessionName = named?.displayName || named?.issueTitle || params.title;
+	const sessionName = namedSessionName || params.title;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			title: shellOnly ? (params.title || "Worktree shell") : sessionName || (id.length > 22 ? `${id.slice(0, 20)}...` : id),
@@ -738,7 +755,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const onRestore = useCallback(async () => {
 		setRestoring(true);
 		try {
-			await restore(id);
+			await getAppState().restore(id);
 			clearNotice();
 			setNotFound(false);
 			restartPaintWait();
@@ -750,7 +767,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} finally {
 			setRestoring(false);
 		}
-	}, [restore, id, openTerminal, clearNotice, showNotice, restartPaintWait]);
+	}, [getAppState, id, openTerminal, clearNotice, showNotice, restartPaintWait]);
 
 	const xtermOptions = useMemo(
 		() => ({

@@ -239,6 +239,7 @@ type chatSpawn struct {
 // first so no app-server process is left behind holding the worktree.
 func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domain.SessionRecord, error) {
 	id := in.record.ID
+	promptKey := m.builtPromptKey(id)
 	rollbackWorkspace := func() {
 		if !in.keepWorkspace {
 			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
@@ -371,6 +372,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			)
 			completionErr = commitErr
 			controllerCommitted = completionErr == nil
+			if commitErr == nil {
+				m.recordPromptLaunch(ctx, id, started.ControllerGeneration, promptKey, started.LiveReconnect)
+			}
 			if commitErr == nil && !started.LiveReconnect {
 				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 			}
@@ -688,6 +692,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
+	promptKey := m.builtPromptKey(rec.ID)
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
 	folderOwner := rec
@@ -890,6 +895,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				started.CommitProviderHistory, providerHandoff, started.LiveReconnect,
 			)
 			if commitErr == nil {
+				m.recordPromptLaunch(ctx, rec.ID, started.ControllerGeneration, promptKey, started.LiveReconnect)
 				// A new provider process has this launch's environment; an
 				// adopted live one keeps the launch it was recorded with.
 				if !started.LiveReconnect {

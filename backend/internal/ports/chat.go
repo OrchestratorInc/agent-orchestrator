@@ -391,13 +391,12 @@ type ChatStartConfig struct {
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
-	// NoFileEdits limits file edits to the session's artifacts folder while shell
-	// commands still run. Orchestrator V2 sets it for its orchestrators, which
-	// coordinate workers and write only deliverables. Claude denies its edit tools
-	// in the workspace; Codex runs in its read-only sandbox and accepts only
-	// artifact patches; ACP agents run ask-first (OpenCode asks before every edit),
-	// so AO refuses edits outside the folder and applies the user's mode to the
-	// rest. A driver that can do none of these refuses the start.
+	// NoFileEdits keeps a session from changing a repo or its workspace, or
+	// publishing. Orchestrator V2 sets it for its orchestrators, which leave that
+	// to workers. Claude denies its edit tools in the workspace; Codex runs in its
+	// read-only sandbox; ACP agents run ask-first. Each call then reaches AO, which
+	// refuses those (localshell.Policy) and runs the rest under the user's mode,
+	// without asking. A driver that can do none of these refuses the start.
 	NoFileEdits bool
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.

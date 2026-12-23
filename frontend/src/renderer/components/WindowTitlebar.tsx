@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
-import { TitlebarBrand, useCanGoForward } from "./TitlebarNav";
+import { useCanGoForward } from "./TitlebarNav";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,7 +80,7 @@ function TopMenu({
   );
 }
 
-export function WindowTitlebar({ onBack, onHome }: { onBack?: () => void; onHome?: () => void }) {
+export function WindowTitlebar({ onBack, sidebarV2 }: { onBack?: () => void; sidebarV2?: boolean }) {
   const { t } = useTranslation();
   // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
   const shortcutsKeys = useShortcutKeys("keyboard-shortcuts");
@@ -143,10 +143,9 @@ export function WindowTitlebar({ onBack, onHome }: { onBack?: () => void; onHome
   );
 
   return (
-    <header className="window-titlebar" data-sidebar-titlebar={onHome ? "" : undefined}>
-      {isSidebarOpen && onHome ? (
+    <header className="window-titlebar" data-sidebar-titlebar={sidebarV2 ? "" : undefined}>
+      {isSidebarOpen && sidebarV2 ? (
         <div data-sidebar-controls="plain">
-          <TitlebarBrand onHome={onHome} />
           {toggle}
         </div>
       ) : toggle}

@@ -4,12 +4,13 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
+import { isArchivedSession } from "../../lib/standalone-archive";
 import { applyOrder } from "../../lib/sidebar-order";
 import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
 /**
  * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
@@ -46,6 +47,32 @@ export function useProjectOrchestratorBot(workspace: WorkspaceSummary): Workspac
 	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 }
 
+export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
+	const parents = new Map<string, WorkspaceSummary>();
+	const cloudParents = new Map<string, WorkspaceSummary>();
+	const parentsFor = (project: WorkspaceSummary) => project.kind === CLOUD_PROJECT_KIND ? cloudParents : parents;
+	for (const project of projects) {
+		if (!isProjectBotWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session)) {
+				parentsFor(project).set(sessionUiKey(session.id, session.hostId ?? project.hostId), project);
+			}
+		}
+	}
+	const owners = new Map<string, WorkspaceSummary>();
+	for (const project of projects) {
+		if (isScratchpadWorkspace(project)) continue;
+		for (const session of project.sessions) {
+			if (isOrchestratorSession(session) || isArchivedSession(session)) continue;
+			const hostId = session.hostId ?? project.hostId;
+			const parent = session.parentSessionId ? parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId)) : undefined;
+			const owner = parent ?? (isProjectBotWorkspace(project) ? project : undefined);
+			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
+		}
+	}
+	return owners;
+}
+
 /** Whether the orchestrator view of this project is the page showing. */
 export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" | "hostId">, enabled: boolean): boolean {
 	return useRouterState({
@@ -64,20 +91,24 @@ export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceS
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
-	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }: Pick<
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }: Pick<
 		ReturnType<typeof useSidebarViewStore.getState>,
-		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt"
+		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
 	>,
+	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
-	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
+	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
-	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
-	const listed = projectIds.flatMap((id) => byId.get(id) ?? []);
-	if (orchestratorSort === "manual") return applyOrder(listed, key, orchestratorOrder, "end");
-	if (orchestratorSort === "name") return listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name));
+	const pinned = new Set(pinnedOrchestratorIds);
+	const projectIds = new Set(orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt));
+	for (const owner of workerOwners.values()) projectIds.add(key(owner));
+	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
+	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
+	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
 	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
-	return listed.sort((a, b) => activity(b) - activity(a));
+	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {

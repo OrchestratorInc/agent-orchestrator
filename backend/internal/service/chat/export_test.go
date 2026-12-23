@@ -34,6 +34,13 @@ func (s *Service) HoldProviderSwitch(id domain.SessionID) func() {
 // already took, including the work it does after a projection commits.
 func (c *Controller) SettleEvents(ctx context.Context) { c.flushDeltas(ctx) }
 
+// ControllerBusy reports whether the session's controller still holds a turn,
+// which a stored turn state can read as finished before.
+func (s *Service) ControllerBusy(id domain.SessionID) bool {
+	c, err := s.Controller(id)
+	return err == nil && c.busy()
+}
+
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
 
@@ -88,11 +95,11 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	return func() { writeSnapshotRefs = previous }
 }
 
-// ControllerBusy reports whether the session's controller still holds a turn,
-// which a stored turn state can read as finished before.
-func (s *Service) ControllerBusy(id domain.SessionID) bool {
-	c, err := s.Controller(id)
-	return err == nil && c.busy()
+// SetPromptWakeRetryDelaysForTest shortens the waits between starts on a new prompt.
+func SetPromptWakeRetryDelaysForTest(delays ...time.Duration) (restore func()) {
+	previous := promptWakeRetryDelays
+	promptWakeRetryDelays = delays
+	return func() { promptWakeRetryDelays = previous }
 }
 
 // QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
