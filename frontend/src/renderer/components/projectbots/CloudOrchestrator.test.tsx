@@ -87,6 +87,21 @@ describe("cloud orchestrators", () => {
 		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
 	});
 
+	it("lets Add retry the repos still to add after some of them saved", async () => {
+		const choice = (fullName: string, id: string) => cloudRepoChoice({ githubRepositoryId: id, name: fullName.split("/")[1]!, fullName, htmlUrl: `https://github.com/${fullName}`, defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, access: "", grantedAt: "" });
+		const granted = [choice("acme/web", "2"), choice("other/lib", "3")];
+		const onAdd = vi.fn().mockRejectedValueOnce(new Error("Couldn't add other/lib.")).mockResolvedValue(undefined);
+		const dialog = (existing: string[]) => <CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={existing} onAdd={onAdd} onGiveAccess={() => undefined} />;
+		const { rerender } = render(dialog(["https://github.com/acme/api"]));
+		for (const box of screen.getAllByRole("checkbox")) await userEvent.click(box);
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add other/lib.");
+		rerender(dialog(["https://github.com/acme/api", "https://github.com/acme/web"]));
+		expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(onAdd).toHaveBeenCalledTimes(2);
+	});
+
 	it("calls the control plane's orchestrator routes", async () => {
 		const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ project: { id: "p" }, repositories: [], state: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.test", getToken: async () => "token", fetchImpl: fetchMock as unknown as typeof fetch });

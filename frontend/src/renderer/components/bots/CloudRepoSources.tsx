@@ -278,7 +278,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		const ownerChoices = accounts;
 		const owner = step.owner || defaultOwner;
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
-		const clash = owner && !nameInvalid ? cloudReposProblem(t, [...existing, step.created ?? canonicalGitHubUrl(`${owner}/${step.name.trim()}`)]) : undefined;
+		const joined = Boolean(step.created) && existing.some((url) => sameRepository(url, step.created!));
+		const clash = owner && !nameInvalid && !joined ? cloudReposProblem(t, [...existing, step.created ?? canonicalGitHubUrl(`${owner}/${step.name.trim()}`)]) : undefined;
 		element = (
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">
 				<div className="flex items-center gap-2 px-1">
@@ -403,7 +404,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	const shown = granted.filter((repo) =>
 		!existing.some((url) => sameRepository(url, repo.url)) && repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
 	const owners = [...new Set(shown.map((repo) => repo.owner))];
-	const problem = cloudReposProblem(t, [...existing, ...picked]);
+	const problem = cloudReposProblem(t, [...existing, ...picked.filter((url) => !existing.some((other) => sameRepository(other, url)))]);
 	const close = (next: boolean) => {
 		if (!next) {
 			setPicked([]);

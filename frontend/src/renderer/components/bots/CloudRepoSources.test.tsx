@@ -99,6 +99,17 @@ describe("useCloudRepoSources", () => {
 		expect(onRepos).toHaveBeenLastCalledWith(["https://github.com/acme/test"]);
 	});
 
+	it("keeps Retry open once the uploaded repository has joined the bot meanwhile", async () => {
+		createGitHubRepository.mockResolvedValue({ repository: { fullName: "acme/test" } });
+		onRepos.mockRejectedValueOnce(new Error("Couldn't add it."));
+		const { rerender } = render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Create and upload" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add it.");
+		rerender(<Sources existing={["https://github.com/acme/test"]} />);
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+	});
+
 	it("goes on to the next folder when one is left with Back, and does nothing when Finder is cancelled", async () => {
 		chosen = ["/code/one", "/code/two"];
 		render(<Sources />);
