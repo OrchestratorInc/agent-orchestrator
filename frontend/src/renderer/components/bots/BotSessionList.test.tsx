@@ -127,11 +127,11 @@ describe("BotSessionList", () => {
 		const view = show([session({}), session({ id: "w2", title: "Bump deps", prs: [pr] })], onlyPrs);
 		expect(screen.getByRole("button", { name: /Bump deps/ })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Fix login/ })).toBeNull();
-		expect(screen.getByText("1 of 2")).toBeInTheDocument();
 		view.unmount();
 
 		show([session({})], onlyPrs);
-		expect(screen.getByText("No sessions match these filters")).toBeInTheDocument();
+		expect(screen.getByText("This session has no pull request.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Show the session" })).toBeInTheDocument();
 	});
 
 	it("is newest first until another order is picked in View", () => {

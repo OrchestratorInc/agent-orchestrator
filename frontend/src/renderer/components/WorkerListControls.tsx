@@ -120,12 +120,11 @@ export function WorkerViewMenu({
 	);
 }
 
-/** The filters in force, each removable, with how many rows they leave. Draws nothing without a filter. */
-export function WorkerFilterPills({ filters, onFilters, shown, total }: { filters: WorkerFilters; onFilters: FiltersUpdate; shown: number; total: number }) {
+/** One removable pill for each filter in force. */
+export function WorkerFilterChips({ filters, onFilters }: { filters: WorkerFilters; onFilters: FiltersUpdate }) {
 	const { t } = useTranslation();
-	if (filters.repositories.length === 0 && !filters.hasPullRequest) return null;
 	return (
-		<div className="flex flex-wrap items-center gap-1">
+		<>
 			{filters.repositories.map((repository) => (
 				<Button
 					aria-label={t("inspector.workersRemoveFilter", { name: repository })}
@@ -151,6 +150,17 @@ export function WorkerFilterPills({ filters, onFilters, shown, total }: { filter
 					<X aria-hidden="true" className="size-icon-xs text-muted-foreground" />
 				</Button>
 			) : null}
+		</>
+	);
+}
+
+/** The filters in force, each removable, with how many rows they leave. Draws nothing without a filter. */
+export function WorkerFilterPills({ filters, onFilters, shown, total }: { filters: WorkerFilters; onFilters: FiltersUpdate; shown: number; total: number }) {
+	const { t } = useTranslation();
+	if (filters.repositories.length === 0 && !filters.hasPullRequest) return null;
+	return (
+		<div className="flex flex-wrap items-center gap-1">
+			<WorkerFilterChips filters={filters} onFilters={onFilters} />
 			<Button onClick={() => onFilters((current) => ({ ...current, repositories: [], hasPullRequest: false }))} size="xs" variant="link">
 				{t("inspector.workersClearFilters")}
 			</Button>

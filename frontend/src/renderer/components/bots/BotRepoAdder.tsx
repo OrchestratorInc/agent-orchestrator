@@ -185,6 +185,7 @@ export function BotRepoAdder({
 	disabled,
 	existingPaths = [],
 	trigger,
+	menuClassName,
 }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string, signal?: AbortSignal) => Promise<unknown> | unknown;
@@ -194,6 +195,7 @@ export function BotRepoAdder({
 	existingPaths?: readonly string[];
 	/** Replaces the default "Add repo" button. */
 	trigger?: ReactNode;
+	menuClassName?: string;
 }) {
 	const { t } = useTranslation();
 	const adding = useBotRepoAdding({ onAdd, onAddFolders, existingPaths });
@@ -209,7 +211,7 @@ export function BotRepoAdder({
 						</Button>
 					)}
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start">
+				<DropdownMenuContent align="start" className={menuClassName}>
 					<DropdownMenuItem onSelect={adding.openFolder}>
 						<FolderOpen aria-hidden="true" />
 						{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}

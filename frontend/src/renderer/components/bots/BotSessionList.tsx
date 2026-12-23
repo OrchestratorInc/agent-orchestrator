@@ -10,15 +10,17 @@ import { cloudSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { formatTimeTerse } from "../../lib/format-time";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
-import { getSessionStatusDotView } from "../../lib/session-presentation";
+import { getSessionRowIndicator, isSessionRowWorkingIndicator } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
-import { classifyWorker, NO_WORKER_FILTERS, sortWorkers, workerMatches, type WorkerFilters } from "../../lib/worker-groups";
+import { classifyWorker, NO_WORKER_FILTERS, sortWorkers, workerMatches, type ClassifiedWorker, type WorkerFilters } from "../../lib/worker-groups";
 import { useSessionListOptions } from "../../lib/worker-list-options";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { SESSION_MARKER_ICONS, SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
+import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
-import { WorkerFilterPills, WorkerMessageForm, WorkerRowActions } from "../WorkerListControls";
+import { WorkerMessageForm, WorkerRowActions } from "../WorkerListControls";
 import { useBotOps } from "./bot-ops";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 
@@ -40,6 +42,12 @@ function toWorker(session: WorkspaceSession): OrchestratorChildView {
 }
 
 const isOpenPr = (pr: OrchestratorChildView["prs"][number]) => pr.state === "open" || pr.state === "draft";
+
+/** The bot's sessions the filters keep, each once, as the worker rules read them. */
+export function matchingBotSessions(sessions: readonly WorkspaceSession[], filters: WorkerFilters): ClassifiedWorker[] {
+	const byId = new Map(sessions.map((session) => [session.id, session]));
+	return [...byId.values()].map((session) => classifyWorker(toWorker(session))).filter((worker) => workerMatches(worker, filters));
+}
 
 /**
  * The sessions a bot started, from its operations (the bots API for a
@@ -88,8 +96,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	const { density, sort } = useSessionListOptions();
 	const rows = useMemo(() => {
 		const byId = new Map((sessions ?? []).map((session) => [session.id, session]));
-		const matching = [...byId.values()].map((session) => classifyWorker(toWorker(session))).filter((worker) => workerMatches(worker, filters));
-		return sortWorkers(matching, sort).flatMap((worker) => {
+		return sortWorkers(matchingBotSessions(sessions ?? [], filters), sort).flatMap((worker) => {
 			const session = byId.get(worker.child.id);
 			return session ? [{ session, child: worker.child }] : [];
 		});
@@ -97,25 +104,26 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	if (isLoading) return <p className="text-sm text-muted-foreground">{t("bots.sessions.loading")}</p>;
 	if (failed) return <p role="alert" className="text-sm text-error">{t("bots.sessions.loadFailed")}</p>;
 	if (!sessions?.length) return <p className="text-sm text-muted-foreground">{t("bots.sessions.empty")}</p>;
-	const pills = onFilters ? <WorkerFilterPills filters={filters} onFilters={onFilters} shown={rows.length} total={sessions.length} /> : null;
 	if (rows.length === 0) {
+		const onlyPullRequest = filters.hasPullRequest && filters.repositories.length === 0;
+		const message = onlyPullRequest ? t("bots.sessions.noPullRequest", { count: sessions.length }) : t("bots.sessions.noMatch");
+		if (!framed || !onFilters) return <p role="status" className="text-sm text-muted-foreground">{message}</p>;
 		return (
-			<>
-				{pills}
-				<p role="status" className="text-sm text-muted-foreground">{t("bots.sessions.noMatch")}</p>
-			</>
+			<div className="flex flex-col items-start gap-2 rounded-xl bg-card px-3 py-3.5">
+				<p role="status" className="text-sm text-muted-foreground">{message}</p>
+				<Button onClick={() => onFilters((current) => ({ ...current, repositories: [], hasPullRequest: false }))} size="xs" variant="secondary">
+					{t("bots.sessions.showAll", { count: sessions.length })}
+				</Button>
+			</div>
 		);
 	}
 	return (
-		<>
-			{pills}
-			<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
-				{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
-					<SessionRow child={child} compact={density === "compact"} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
-				))}
-				{rows.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
-			</ul>
-		</>
+		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
+			{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
+				<SessionRow child={child} compact={density === "compact"} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
+			))}
+			{rows.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
+		</ul>
 	);
 }
 
@@ -123,7 +131,8 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 	const { t } = useTranslation();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [composing, setComposing] = useState(false);
-	const dot = getSessionStatusDotView(session, t);
+	const indicator = getSessionRowIndicator(session);
+	const tone = indicator === null ? "text-muted-foreground" : indicator === "working" ? "text-status-working" : indicator === "fixing_ci" ? "text-status-validating" : SESSION_MARKER_ICONS[indicator].tone;
 	const status = getDisplayStatusLabel(session.displayStatus ?? "", (key, values) => t(key as never, values));
 	const pr = session.prs?.[0];
 	const time = formatTimeTerse(session.lastInteractionAt ?? session.lastUserMessageAt ?? session.updatedAt);
@@ -158,10 +167,11 @@ function SessionRow({ session, child, framed, compact, onOpen }: { session: Work
 				}
 			>
 				<NavRowHighlight />
-				<span aria-hidden="true" className={cn("relative size-2 shrink-0 rounded-full", dot.className, dot.breathe && "animate-pulse motion-reduce:animate-none")} />
 				<span className="relative min-w-0 flex-1 truncate text-foreground">{session.title || session.id}</span>
-				{/* In words too, not only the dot's colour. */}
-				<span className="relative shrink-0 text-xs text-muted-foreground">{status}</span>
+				<span className={cn("relative flex shrink-0 items-center gap-1.5 text-xs", tone)}>
+					{indicator === null ? null : isSessionRowWorkingIndicator(indicator) ? <SessionActivityGlyph state={indicator} /> : <SessionMarkerIcon marker={indicator} />}
+					{status}
+				</span>
 				{/* The row's actions take this room while the pointer or focus is on the row. */}
 				<span
 					className={cn(
