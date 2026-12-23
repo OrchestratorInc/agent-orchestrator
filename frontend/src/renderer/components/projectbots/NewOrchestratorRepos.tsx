@@ -7,7 +7,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvatars";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
-import { useProviderConnections } from "../../hooks/useProviderConnections";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
@@ -210,6 +210,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloud = draft.cloud;
 	const connections = useProviderConnections(cloud && !made);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	// Back from Settings, an agent connected there is read again.
+	useEffect(() => useUiStore.subscribe((state, before) => {
+		if (before.settingsModal?.scope === "global" && !state.settingsModal) void queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+	}), []);
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const hostId = draft.hostId;
 	const host = hosts.find((item) => item.hostId === hostId);

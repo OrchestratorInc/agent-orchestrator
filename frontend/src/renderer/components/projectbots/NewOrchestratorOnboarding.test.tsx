@@ -53,6 +53,7 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
 vi.mock("../../hooks/useProviderConnections", () => ({
+	providerConnectionsQueryKey: ["cloud-provider-connections"],
 	useProviderConnections: () => ({ isSuccess: true, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
 }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
