@@ -171,38 +171,42 @@ func avdUsedAt(name string) time.Time {
 func (p *Provider) DeleteStored(ctx context.Context, platform ports.DevicePlatform, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	booted, err := p.storedBooted(ctx, platform, id)
+	listed, booted, err := p.findStored(ctx, platform, id)
 	if err != nil {
 		return err
 	}
 	if booted {
 		return ports.ErrStoredDeviceRunning
 	}
-	return p.deleteDevice(ctx, platform, id)
+	return p.deleteDevice(ctx, platform, listed)
 }
 
-func (p *Provider) storedBooted(ctx context.Context, platform ports.DevicePlatform, id string) (bool, error) {
+// findStored looks a device up and returns its id as this machine lists it, so
+// that no path is made from the id asked for.
+func (p *Provider) findStored(ctx context.Context, platform ports.DevicePlatform, id string) (listed string, booted bool, err error) {
 	if platform == ports.DevicePlatformAndroid {
-		if !slices.Contains(avdNames(avdHome()), id) {
-			return false, ports.ErrStoredDeviceGone
+		names := avdNames(avdHome())
+		i := slices.Index(names, id)
+		if i < 0 {
+			return "", false, ports.ErrStoredDeviceGone
 		}
 		boots := p.emulatorBoots(ctx)
 		if boots == nil {
-			return false, errors.New("could not tell which emulators are running")
+			return "", false, errors.New("could not tell which emulators are running")
 		}
-		_, booted := boots[id]
-		return booted, nil
+		_, booted := boots[names[i]]
+		return names[i], booted, nil
 	}
 	sims, err := p.simulators(ctx)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	for _, sim := range sims {
 		if sim.UDID == id && id != "" {
-			return sim.booted(), nil
+			return sim.UDID, sim.booted(), nil
 		}
 	}
-	return false, ports.ErrStoredDeviceGone
+	return "", false, ports.ErrStoredDeviceGone
 }
 
 func (p *Provider) deleteDevice(ctx context.Context, platform ports.DevicePlatform, id string) error {
