@@ -3658,7 +3658,18 @@ export function CloudSessionChatSurface({
 		filePaths: filesQuery.data?.paths,
 		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
 		pasteAsFiles: true,
-	}), [filesQuery.data?.paths]);
+		harness: session.provider,
+		agentSwitch: {
+			projectId: session.workspaceId,
+			cloudOrgId: cloud?.orgId,
+			agents: [{ id: session.provider, label: agentLabel(session.provider) }],
+			onPendingChange: () => undefined,
+			disabled: true,
+			sideChat: true,
+			harnessView: "cloud" as const,
+		},
+		configOptions,
+	}), [cloud?.orgId, configOptions, filesQuery.data?.paths, session.provider, session.workspaceId]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
