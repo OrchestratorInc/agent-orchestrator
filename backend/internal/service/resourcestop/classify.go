@@ -2,6 +2,7 @@ package resourcestop
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -57,7 +58,12 @@ var (
 	killedText  = regexp.MustCompile(`(?i)\bSIGKILL\b|signal: killed|exited with code 137|exit code:? 137`)
 	// otherText names a stop that explains itself, so a full disk beside it is a coincidence.
 	otherText = regexp.MustCompile(`(?i)unauthori[sz]ed|\b(401|403|429|500|502|503|529)\b|rate.?limit|usage limit|quota|overloaded|api key|log ?in\b|logged out|credential|authenticat|expired|ENOTFOUND|ECONN|ETIMEDOUT|network|permission denied|command not found|unknown (option|argument|flag)|heap out of memory|segmentation fault|panic:|no conversation found`)
+	// detailText is what still belongs to the error printed above it: its stack, its fields and the note AO adds.
+	detailText = regexp.MustCompile(`^\s*(at |errno:|code:|syscall:|path:|dest:|fd:|[{}]|Node\.js v|ao: the agent stopped by itself)`)
 )
+
+// lastWords is how many lines at the end of an agent's output can say why it stopped.
+const lastWords = 15
 
 func diskSaid(text string) (disk, quota bool) {
 	for line := range strings.Lines(text) {
@@ -92,15 +98,16 @@ func ClassifyExit(r agentexit.Report, output string, m Machine) Cause {
 	if cause := textCause(output, m); cause != CauseNone {
 		return cause
 	}
-	if m.DiskCritical && !otherText.MatchString(lastLines(output, 15)) {
+	if m.DiskCritical && !slices.ContainsFunc(lastLines(output, lastWords), otherText.MatchString) {
 		return CauseDisk
 	}
 	return CauseNone
 }
 
-func lastLines(text string, n int) string {
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+// lastLines returns the last n lines that are not blank.
+func lastLines(text string, n int) []string {
+	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(line string) bool { return strings.TrimSpace(line) == "" })
+	return lines[max(0, len(lines)-n):]
 }
 
 func isStopSignal(n int) bool {
@@ -118,13 +125,21 @@ func ClassifyFailure(text string, m Machine) Cause {
 	return CauseNone
 }
 
+// textCause reads the last words of an agent from the end. A resource named before another explanation was only
+// mentioned, in a test's output for example. A quota shows on no volume, so its text alone counts only as the last word.
 func textCause(text string, m Machine) Cause {
-	disk, quota := diskSaid(text)
-	if quota || (disk && m.DiskLow) {
-		return CauseDisk
-	}
-	if memoryText.MatchString(text) && (m.MemoryCritical || m.OOMKill) {
-		return CauseMemory
+	last := true
+	for _, line := range slices.Backward(lastLines(text, lastWords)) {
+		disk, quota := diskSaid(line)
+		switch {
+		case (disk || quota) && m.DiskLow, quota && last:
+			return CauseDisk
+		case memoryText.MatchString(line) && (m.MemoryCritical || m.OOMKill):
+			return CauseMemory
+		case otherText.MatchString(line):
+			return CauseNone
+		}
+		last = last && detailText.MatchString(line)
 	}
 	return CauseNone
 }

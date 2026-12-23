@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ type computer struct {
 	told     []string
 	skipped  [][]domain.SessionID
 	tellErr  error
+	tries    int
 	offload  bool
 	dataDir  string
 	// purgeable answers what the system could free on a volume; nil is nothing.
@@ -91,6 +93,7 @@ func (c *computer) tracker() *Tracker {
 		Stopping: func(id domain.SessionID) bool { return c.stopping[id] },
 		Output:   func(context.Context, domain.SessionRecord) (string, error) { return c.screen, nil },
 		Tell: func(_ context.Context, _ domain.ProjectID, skip []domain.SessionID, message string) error {
+			c.tries++
 			if c.tellErr != nil {
 				return c.tellErr
 			}
@@ -389,4 +392,116 @@ func TestRestartKeepsStopsAndFindsTheOnesItMissed(t *testing.T) {
 	cancel()
 	<-done
 	wantShown(t, tr, "before:out_of_disk noted:out_of_disk onscreen:out_of_disk")
+}
+
+func TestAMessageThatFailsIsTriedAFewTimes(t *testing.T) {
+	c := newComputer(t)
+	c.memory, c.tellErr = true, errors.New("the terminal is gone")
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	tr := c.tracker()
+	c.exit(tr, "w", 0, 9, "")
+	for range 12 {
+		c.pass(tr, 5*time.Second)
+	}
+	if c.tries != 3 {
+		t.Fatalf("tried %d times in the first minute, want 3", c.tries)
+	}
+	for range 12 * 60 {
+		c.pass(tr, 5*time.Second)
+	}
+	if c.tries != 5 {
+		t.Fatalf("tried %d times in an hour, want 5", c.tries)
+	}
+	wantShown(t, tr, "w:out_of_memory")
+	c.pass(c.tracker(), 5*time.Second)
+	if c.tries != 5 {
+		t.Fatal("a restarted daemon started over")
+	}
+}
+
+func TestAnOldReportIsNotJudgedByTheDiskOfNow(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	c.free["/work"], c.memory, c.screen = 0, true, "Error: boom"
+	tr := c.tracker()
+	old := agentexit.Report{SessionID: "w", LaunchID: "launch-w", ExitCode: 1, At: c.now.Add(-20 * time.Hour)}
+	killed := old
+	killed.ExitCode, killed.Signal = 0, 9
+	for _, r := range []agentexit.Report{old, killed} {
+		tr.ObserveExit(context.Background(), r)
+		tr.Wait()
+		wantShown(t, tr, "")
+	}
+	killed.MemoryCritical = true
+	tr.ObserveExit(context.Background(), killed)
+	tr.Wait()
+	wantShown(t, tr, "w:out_of_memory")
+	tr.Dismiss("w")
+	c.screen = "ENOSPC: no space left on device, write"
+	tr.ObserveExit(context.Background(), old)
+	tr.Wait()
+	wantShown(t, tr, "w:out_of_disk")
+}
+
+func TestAClosedNoticeSaysNothingAboutRoom(t *testing.T) {
+	const closed, room = "Do not restart it until space has been freed", "There is room again"
+	for _, tc := range []struct {
+		name    string
+		free    uint64
+		tellErr error
+		want    string
+	}{
+		{"the disk is still low", gib, nil, closed},
+		{"room came back before the message went out", 100 * gib, errors.New("database is locked"), room},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newComputer(t)
+			c.add("w", domain.KindWorker, domain.SessionModeTUI)
+			c.free["/work"], c.screen, c.tellErr = 0, "no space left on device", tc.tellErr
+			tr := c.tracker()
+			c.exit(tr, "w", 1, 0, "")
+			tr.Dismiss("w")
+			wantShown(t, tr, "")
+			c.free["/work"] = tc.free
+			for range 6 {
+				c.pass(tr, 10*time.Second)
+			}
+			c.tellErr = nil
+			c.pass(tr, 10*time.Minute)
+			c.pass(tr, time.Minute)
+			if len(c.told) != 1 || !strings.Contains(c.told[0], tc.want) {
+				t.Fatalf("told = %q, want one message with %q", c.told, tc.want)
+			}
+		})
+	}
+}
+
+func TestAVolumeThatNeverAnswersIsAskedOnce(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	tr := c.tracker()
+	read, answer := tr.deps.ReadVolume, make(chan struct{})
+	var asked atomic.Int32
+	tr.deps.ReadVolume = func(path string) (diskspace.Volume, error) {
+		if path == "/work" {
+			asked.Add(1)
+			<-answer
+		}
+		return read(path)
+	}
+	for range 3 {
+		c.pass(tr, 5*time.Second)
+	}
+	if got := asked.Load(); got != 1 {
+		t.Fatalf("asked %d times while the first read hangs, want 1", got)
+	}
+	c.free["/work"] = 0
+	close(answer)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		c.pass(tr, 5*time.Second)
+		if _, disk := tr.List(); disk.Low {
+			return
+		}
+	}
+	t.Fatal("a volume that answers again is not read")
 }

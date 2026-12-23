@@ -32,6 +32,9 @@ type CaptureOptions struct {
 	// Exclude lists repo-relative paths that stay behind as they are in HEAD,
 	// such as AO project symlinks or files the user chose not to move.
 	Exclude []string
+	// Temporary keeps the captured objects apart from the repository's until
+	// Capture.Discard, for a capture that is only looked at.
+	Temporary bool
 }
 
 // Capture is a session's code state: Base plus, when the worktree has
@@ -49,6 +52,47 @@ type Capture struct {
 	// changes the commit leaves out: an untracked or newly staged one, or local
 	// edits to one Base has. They stay in this worktree and never reach origin.
 	Withheld []string
+
+	// objects is the folder of a Temporary capture.
+	objects string
+}
+
+// Discard removes the objects of a Temporary capture.
+func (c Capture) Discard() {
+	if c.objects != "" {
+		_ = os.RemoveAll(c.objects)
+	}
+}
+
+// objectsEnv makes git keep new objects in the capture's own folder, and find them there.
+func (c Capture) objectsEnv() []string {
+	if c.objects == "" {
+		return nil
+	}
+	return []string{"GIT_OBJECT_DIRECTORY=" + c.objects}
+}
+
+// temporaryObjects makes an object folder that reads through to the
+// repository's. It carries the name of git's own temporary ones, which gc
+// removes when a crash leaves one behind.
+func temporaryObjects(ctx context.Context, wt string) (string, error) {
+	objects, err := gitLine(ctx, wt, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(objects, "tmp_objdir-ao-move-")
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	info := filepath.Join(dir, "info")
+	if err = os.Mkdir(info, 0o700); err == nil {
+		err = os.WriteFile(filepath.Join(info, "alternates"), []byte(objects+"\n"), 0o600)
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", errors.WithStack(err)
+	}
+	return dir, nil
 }
 
 // Tip is the commit the target's branch ends at.
@@ -74,7 +118,7 @@ type Change struct {
 // CaptureWorktree records the worktree's uncommitted work, tracked and
 // untracked but not ignored, as a commit on top of HEAD. The worktree, its
 // index and its refs are left exactly as they were.
-func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) {
+func CaptureWorktree(ctx context.Context, opts CaptureOptions) (_ Capture, err error) {
 	wt := opts.Worktree
 	if _, err := gitLine(ctx, wt, "rev-parse", "--show-toplevel"); err != nil {
 		return Capture{}, errors.Errorf("not a git worktree: %w", err)
@@ -104,7 +148,17 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) 
 		return Capture{}, err
 	}
 	defer cleanup()
-	env := []string{"GIT_INDEX_FILE=" + index}
+	if opts.Temporary {
+		if c.objects, err = temporaryObjects(ctx, wt); err != nil {
+			return Capture{}, err
+		}
+		defer func() {
+			if err != nil {
+				c.Discard()
+			}
+		}()
+	}
+	env := append(c.objectsEnv(), "GIT_INDEX_FILE="+index)
 	addArgs := []string{"-c", "core.splitIndex=false", "add", "-A"}
 	if len(opts.Exclude) > 0 {
 		addArgs = append(addArgs, "--")
@@ -141,13 +195,14 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) 
 		return Capture{}, err
 	}
 	commitEnv := append(identityEnv(ctx, wt), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	commitEnv = append(commitEnv, c.objectsEnv()...)
 	commit, err := runGit(ctx, wt, commitEnv, nil, "commit-tree", "-p", base,
 		"-m", WIPCommitSubject, tree)
 	if err != nil {
 		return Capture{}, err
 	}
 	c.Commit = strings.TrimSpace(commit)
-	if c.Changes, err = changes(ctx, wt, base, c.Commit); err != nil {
+	if c.Changes, err = changes(ctx, wt, c.objectsEnv(), base, c.Commit); err != nil {
 		return Capture{}, err
 	}
 	for i := range c.Changes {
@@ -385,8 +440,8 @@ func identityEnv(ctx context.Context, wt string) []string {
 }
 
 // changes lists what commit changes relative to base, with blob sizes.
-func changes(ctx context.Context, wt, base, commit string) ([]Change, error) {
-	out, err := runGit(ctx, wt, nil, nil, "diff-tree", "-r", "-z", "--no-renames", "--raw", base, commit)
+func changes(ctx context.Context, wt string, env []string, base, commit string) ([]Change, error) {
+	out, err := runGit(ctx, wt, env, nil, "diff-tree", "-r", "-z", "--no-renames", "--raw", base, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +461,7 @@ func changes(ctx context.Context, wt, base, commit string) ([]Change, error) {
 		}
 		list = append(list, ch)
 	}
-	sizes, err := objectSizes(ctx, wt, ids)
+	sizes, err := objectSizes(ctx, wt, env, ids)
 	if err != nil {
 		return nil, err
 	}

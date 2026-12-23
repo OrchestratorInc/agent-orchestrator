@@ -51,8 +51,22 @@ func (s *Service) moveSpaceRefusal(ctx context.Context, opts sessionmove.Capture
 
 type volumeNeed struct{ free, need uint64 }
 
-// moveSpaceNeeds lists what the move needs on each volume it writes to.
+// moveSpaceNeeds lists what the move needs on each volume it writes to. Files git already has, from a move that failed
+// after storing them, are looked for only when there would be no room for them.
 func (s *Service) moveSpaceNeeds(ctx context.Context, opts sessionmove.CaptureOptions) []volumeNeed {
+	needs := s.volumeNeeds(ctx, opts)
+	if refuseSpace(needs) == nil {
+		return needs
+	}
+	stored, err := sessionmove.StoredPaths(ctx, opts)
+	if err != nil || len(stored) == 0 {
+		return needs
+	}
+	opts.Exclude = slices.Concat(opts.Exclude, stored)
+	return s.volumeNeeds(ctx, opts)
+}
+
+func (s *Service) volumeNeeds(ctx context.Context, opts sessionmove.CaptureOptions) []volumeNeed {
 	need, err := sessionmove.CaptureSpace(ctx, opts)
 	if err != nil {
 		return nil

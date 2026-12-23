@@ -46,7 +46,7 @@ func CaptureSpace(ctx context.Context, opts CaptureOptions) (Space, error) {
 	if err != nil {
 		return Space{}, err
 	}
-	changed, err := runGit(ctx, wt, nil, nil, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+	files, err := changedFiles(ctx, opts)
 	if err != nil {
 		return Space{}, err
 	}
@@ -56,15 +56,65 @@ func CaptureSpace(ctx context.Context, opts CaptureOptions) (Space, error) {
 		s.TempBytes = 2 * uint64(info.Size()) //nolint:gosec // a file size is never negative.
 		s.RepoBytes += uint64(info.Size())    //nolint:gosec // as above.
 	}
+	for _, file := range files {
+		s.RepoBytes += uint64(file.Size) + fileOverhead //nolint:gosec // as above.
+	}
+	return s, nil
+}
+
+// changedFiles lists the regular files whose content a capture would store.
+func changedFiles(ctx context.Context, opts CaptureOptions) ([]Blob, error) {
+	out, err := runGit(ctx, opts.Worktree, nil, nil, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	var files []Blob
 	seen := map[string]bool{}
-	for path := range strings.SplitSeq(changed, "\x00") {
+	for path := range strings.SplitSeq(out, "\x00") {
 		if path == "" || seen[path] || slices.Contains(opts.Exclude, path) {
 			continue
 		}
 		seen[path] = true
-		if info, err := os.Lstat(filepath.Join(wt, path)); err == nil && info.Mode().IsRegular() {
-			s.RepoBytes += uint64(info.Size()) + fileOverhead //nolint:gosec // as above.
+		if info, err := os.Lstat(filepath.Join(opts.Worktree, path)); err == nil && info.Mode().IsRegular() {
+			files = append(files, Blob{Path: path, Size: info.Size()})
 		}
 	}
-	return s, nil
+	return files, nil
+}
+
+// StoredPaths lists the changed files whose content the repository already has. It reads each of them.
+func StoredPaths(ctx context.Context, opts CaptureOptions) ([]string, error) {
+	files, err := changedFiles(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, file := range files {
+		// git takes one path a line, and one that starts with a quote as quoted.
+		if !strings.Contains(file.Path, "\n") && !strings.HasPrefix(file.Path, `"`) {
+			paths = append(paths, file.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := runGit(ctx, opts.Worktree, nil, strings.NewReader(strings.Join(paths, "\n")+"\n"), "hash-object", "--stdin-paths")
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(out)
+	if len(ids) != len(paths) {
+		return nil, errors.Errorf("hash-object returned %d lines for %d files", len(ids), len(paths))
+	}
+	sizes, err := objectSizes(ctx, opts.Worktree, nil, ids)
+	if err != nil {
+		return nil, err
+	}
+	var stored []string
+	for i, path := range paths {
+		if sizes[i] >= 0 {
+			stored = append(stored, path)
+		}
+	}
+	return stored, nil
 }

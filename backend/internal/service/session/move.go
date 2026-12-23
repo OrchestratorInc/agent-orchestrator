@@ -148,6 +148,9 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
 	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks}
+	if err := s.moveSpaceRefusal(ctx, capture); err != nil {
+		return MoveExport{}, err
+	}
 	c, err := sessionmove.CaptureWorktree(ctx, capture)
 	if err != nil {
 		return MoveExport{}, s.moveCaptureError(ctx, capture, err)
@@ -205,15 +208,6 @@ type MovePreview struct {
 	Artifacts *domain.ArtifactTotals
 }
 
-// capturedPaths is exclude plus the files c already stored in git.
-func capturedPaths(c sessionmove.Capture, exclude []string) []string {
-	paths := slices.Clone(exclude)
-	for _, change := range c.Changes {
-		paths = append(paths, change.Path)
-	}
-	return paths
-}
-
 // artifactTotals counts a session's artifact files, which no move carries.
 func (s *Service) artifactTotals(ctx context.Context, rec domain.SessionRecord) *domain.ArtifactTotals {
 	files, err := sessionartifacts.ListAll(ctx, cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, rec.ID)))
@@ -269,8 +263,9 @@ type cloudTranscripts interface {
 
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
-// and any refusal, before the agent stops. It contacts origin once, with a
-// dry-run push, to check that this machine may push the branch.
+// and any refusal, before the agent stops. It leaves the repository as it was.
+// It contacts origin once, with a dry-run push, to check that this machine may
+// push the branch.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
@@ -281,17 +276,15 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	if err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks}
+	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks, Temporary: true}
+	if err := s.moveSpaceRefusal(ctx, capture); err != nil {
+		return MovePreview{}, err
+	}
 	c, err := sessionmove.CaptureWorktree(ctx, capture)
 	if err != nil {
 		return MovePreview{}, s.moveCaptureError(ctx, capture, err)
 	}
-	// The files are in git now, so what is left to write is small; without room even for that, the move would stop the
-	// agent and then fail to record itself.
-	stored := sessionmove.CaptureOptions{Worktree: wt, Exclude: capturedPaths(c, project.Config.Symlinks)}
-	if err := s.moveSpaceRefusal(ctx, stored); err != nil {
-		return MovePreview{}, err
-	}
+	defer c.Discard()
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
@@ -635,7 +628,8 @@ func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord
 	}
 }
 
-// TellOrchestrators sends msg to projectID's live orchestrators other than skip. It fails only when none of them took it.
+// TellOrchestrators sends msg to projectID's live orchestrators other than skip. It fails only when none of them took
+// it. One whose terminal got the text without confirming it counts: sending again would repeat it.
 func (s *Service) TellOrchestrators(ctx context.Context, projectID domain.ProjectID, skip []domain.SessionID, msg string) error {
 	if projectID == "" {
 		return nil
@@ -652,7 +646,7 @@ func (s *Service) TellOrchestrators(ctx context.Context, projectID domain.Projec
 		if slices.Contains(skip, o.ID) {
 			continue
 		}
-		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
+		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil && !errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
 			errs = append(errs, errors.Errorf("orchestrator %s: %w", o.ID, err))
 			continue
 		}

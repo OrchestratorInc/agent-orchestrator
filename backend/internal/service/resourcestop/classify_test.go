@@ -2,6 +2,7 @@ package resourcestop
 
 import (
 	"fmt"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -15,6 +16,11 @@ var (
 	fullDisk = Machine{DiskLow: true, DiskCritical: true}
 	noMemory = Machine{MemoryCritical: true}
 )
+
+func nodeError(message string) string {
+	code, _, _ := strings.Cut(message, ":")
+	return "Error: " + message + ", write\n    at Object.writeSync (node:fs:930:3)\n    at main (/app/cli.js:12:500) {\n  errno: -28,\n  code: '" + code + "',\n  syscall: 'write'\n}\n\nNode.js v22.1.0"
+}
 
 func TestClassifyExit(t *testing.T) {
 	crash := agentexit.Report{ExitCode: 1}
@@ -44,6 +50,16 @@ func TestClassifyExit(t *testing.T) {
 		{"stopped with a signal on a full disk", agentexit.Report{Signal: 15}, "no space left on device", fullDisk, CauseNone},
 		{"ctrl-c on a full disk", agentexit.Report{ExitCode: 130}, "no space left on device", fullDisk, CauseNone},
 		{"terminal closed on a full disk", agentexit.Report{Signal: 1}, "", fullDisk, CauseNone},
+
+		{"node's whole error", crash, nodeError("ENOSPC: no space left on device"), lowDisk, CauseDisk},
+		{"node's whole error, over quota", crash, nodeError("EDQUOT: disk quota exceeded"), healthy, CauseDisk},
+		{"rate limit, then the failed write", crash, "429 rate limit, retrying\nENOSPC: no space left on device, write", lowDisk, CauseDisk},
+		{"only mentioned, then signed out", crash, "    want ENOSPC, got nil\nI'll look at the failing test.\nError: 401 Unauthorized. Please run /login", lowDisk, CauseNone},
+		{"only mentioned, then a segfault", agentexit.Report{ExitCode: 139}, "  test('shows no space left on device')  ok\n\nSegmentation fault: 11", lowDisk, CauseNone},
+		{"only mentioned, long before the end", crash, "no space left on device\n" + strings.Repeat("reading a file\n", 15) + "Error: boom", lowDisk, CauseNone},
+		{"quota only mentioned, then signed out", crash, "docs: handle 'Disk quota exceeded'\nError: 401 Unauthorized. Please run /login", healthy, CauseNone},
+		{"quota only mentioned, then an unknown error", crash, "docs: handle 'Disk quota exceeded'\nError: boom", healthy, CauseNone},
+		{"memory only mentioned, then signed out", crash, "FAIL alloc_test: cannot allocate memory\nError: API key expired", noMemory, CauseNone},
 
 		{"killed with memory critical", agentexit.Report{Signal: 9}, "", noMemory, CauseMemory},
 		{"killed, shell exit code", agentexit.Report{ExitCode: 137}, "", noMemory, CauseMemory},

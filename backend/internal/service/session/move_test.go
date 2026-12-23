@@ -832,7 +832,18 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	if err := os.WriteFile(wt+"/new.txt", []byte("uncommitted\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	head := git(wt, "rev-parse", "HEAD")
+	stored := func() string {
+		t.Helper()
+		var names []string
+		if err := filepath.WalkDir(wt+"/.git/objects", func(path string, _ os.DirEntry, err error) error {
+			names = append(names, path)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(names, "\n")
+	}
+	head, objects := git(wt, "rev-parse", "HEAD"), stored()
 
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
@@ -858,8 +869,14 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 		refusal.Message != "Moving this session needs 3 MB of free disk space and 0 MB is left. Free up space, then try again." {
 		t.Fatalf("refusal = %q %v", refusal.Message, refusal.Details)
 	}
+	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1"}); refused(err).Details["freeBytes"] != free {
+		t.Fatalf("export = %v", err)
+	}
 	if got := git(wt, "rev-parse", "HEAD") + git(wt, "ls-remote", "origin"); got != head {
 		t.Fatalf("a refused move changed the branch or origin: %q", got)
+	}
+	if got := stored(); got != objects {
+		t.Fatalf("a refused move wrote to the full disk:\n%s\nwant\n%s", got, objects)
 	}
 	if st.sessions["mer-2"].MoveStarted != "" {
 		t.Fatal("a refused move was recorded")
@@ -875,8 +892,16 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	st.projects["mer"] = project
 
 	free = 100 << 20
+	git(wt, "config", "remote.origin.pushurl", root+"/gone.git")
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err == nil {
+		t.Fatal("preview passed though the push cannot reach origin")
+	}
+	git(wt, "config", "--unset", "remote.origin.pushurl")
 	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
 		t.Fatalf("preview with room: %v", err)
+	}
+	if got := stored(); got != objects {
+		t.Fatalf("a preview left objects behind:\n%s\nwant\n%s", got, objects)
 	}
 	full := errors.New("git add -A: exit status 128: fatal: unable to write loose object file: No space left on device")
 	if refusal := refused(svc.moveCaptureError(context.Background(), sessionmove.CaptureOptions{Worktree: wt}, full)); !strings.Contains(refusal.Message, "Free up at least 3 MB") {
@@ -888,6 +913,78 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err != nil {
 		t.Fatalf("export with room: %v", err)
+	}
+}
+
+func TestMoveDoesNotAskForRoomTwice(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	git := func(dir string, args ...string) {
+		t.Helper()
+		args = append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	origin, wt := root+"/origin.git", root+"/wt"
+	git(root, "init", "-q", "--bare", "-b", "main", origin)
+	git(root, "clone", "-q", origin, wt)
+	git(wt, "switch", "-q", "-c", "feat/move")
+	git(wt, "commit", "-q", "--allow-empty", "-m", "work")
+	if err := os.WriteFile(wt+"/big.bin", make([]byte, 8<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
+	st.sessions["mer-2"] = domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
+	}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	free := uint64(20 << 20)
+	svc.readVolume = func(string) (diskspace.Volume, error) {
+		return diskspace.Volume{ID: "one", Total: 1 << 30, Free: free}, nil
+	}
+	git(wt, "config", "remote.origin.pushurl", root+"/gone.git")
+	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1"}); err == nil {
+		t.Fatal("export passed though the push cannot reach origin")
+	}
+	git(wt, "config", "--unset", "remote.origin.pushurl")
+	free = 4 << 20
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+		t.Fatalf("preview after a failed push: %v, want no room asked for files git already has", err)
+	}
+	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1"}); err != nil {
+		t.Fatalf("export after a failed push: %v", err)
+	}
+}
+
+func TestTellOrchestratorsCountsAnUnconfirmedMessageAsTold(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["lead"] = domain.SessionRecord{ID: "lead", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: domain.ActivityIdle}}
+	var sendErr error
+	sent := 0
+	svc := NewWithDeps(Deps{Store: st, Manager: &fakeCommander{sendFunc: func(domain.SessionID, string) error {
+		sent++
+		return sendErr
+	}}})
+	for _, tc := range []struct {
+		err  error
+		told bool
+	}{
+		{nil, true},
+		{fmt.Errorf("send lead: %w", sessionmanager.ErrDeliveryUnconfirmed), true},
+		{errors.New("the terminal is gone"), false},
+	} {
+		sendErr = tc.err
+		if err := svc.TellOrchestrators(context.Background(), "mer", nil, "hello"); (err == nil) != tc.told {
+			t.Errorf("send said %v: TellOrchestrators = %v, want told %v", tc.err, err, tc.told)
+		}
+	}
+	if sent != 3 {
+		t.Fatalf("sent %d messages, want 3", sent)
 	}
 }
 

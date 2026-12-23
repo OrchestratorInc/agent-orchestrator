@@ -3,7 +3,9 @@ package sessionmove
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,11 +108,12 @@ func TestCaptureSubmodules(t *testing.T) {
 func TestCheckPushRefusesAnUnpublishedSubmoduleCommit(t *testing.T) {
 	// Git quotes a non-ASCII path unless asked not to.
 	for _, path := range []string{"vendor/lib", "vendor/café"} {
-		t.Run(path, func(t *testing.T) { checkUnpublishedSubmodule(t, path) })
+		t.Run(path, func(t *testing.T) { checkUnpublishedSubmodule(t, path, false) })
 	}
+	t.Run("temporary", func(t *testing.T) { checkUnpublishedSubmodule(t, "vendor/lib", true) })
 }
 
-func checkUnpublishedSubmodule(t *testing.T, path string) {
+func checkUnpublishedSubmodule(t *testing.T, path string, temporary bool) {
 	f := newFixture(t)
 	sub := filepath.Join(f.tmp, "sub.git")
 	g(t, f.tmp, "init", "-q", "--bare", sub)
@@ -127,10 +130,11 @@ func checkUnpublishedSubmodule(t *testing.T, path string) {
 	writeFile(t, filepath.Join(lib, "lib.txt"), "v2\n", 0o644)
 	g(t, lib, "commit", "-q", "-am", "v2")
 
-	c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src})
+	c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src, Temporary: temporary})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer c.Discard()
 	if err := CheckPush(t.Context(), f.src, c, GitHubFileLimit); !errors.Is(err, ErrSubmoduleUnpushed) || !strings.Contains(err.Error(), path) {
 		t.Fatalf("unpublished submodule commit: err = %v", err)
 	}
@@ -310,5 +314,62 @@ func TestCaptureSpaceCountsWhatWouldBeStored(t *testing.T) {
 	}
 	if before.TempBytes == 0 || after.Repo != filepath.Join(f.src, ".git") {
 		t.Fatalf("space = %+v", after)
+	}
+}
+
+func TestTemporaryCaptureLeavesNothing(t *testing.T) {
+	f := newFixture(t)
+	session := filepath.Join(filepath.Dir(f.src), "a: session")
+	g(t, f.src, "worktree", "add", "-q", "-b", "feat/session", session)
+	writeFile(t, filepath.Join(session, "a.txt"), "new work\n", 0o644)
+	stored := func() string {
+		t.Helper()
+		out, err := exec.Command("find", filepath.Join(f.src, ".git", "objects")).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return string(out)
+	}
+	before := stored()
+
+	c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: session, Temporary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Changes) != 1 || c.Changes[0].Path != "a.txt" || c.Changes[0].Size != 9 {
+		t.Fatalf("changes = %+v", c.Changes)
+	}
+	var tooBig *FileTooLargeError
+	if err := CheckPush(t.Context(), session, c, 5); !errors.As(err, &tooBig) {
+		t.Fatalf("check = %v, want the captured file seen as too large", err)
+	}
+	if err := CheckPushAccess(t.Context(), session, c); err != nil {
+		t.Fatal(err)
+	}
+	c.Discard()
+	if got := stored(); got != before {
+		t.Fatalf("objects after a discarded capture:\n%s\nwant\n%s", got, before)
+	}
+
+	g(t, session, "init", "-q", "z-empty-repo")
+	if _, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: session, Temporary: true}); err == nil {
+		t.Fatal("captured a nested repository without commits")
+	}
+	if got := stored(); got != before {
+		t.Fatalf("objects after a failed capture:\n%s\nwant\n%s", got, before)
+	}
+}
+
+func TestStoredPathsAreFilesGitAlreadyHas(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, filepath.Join(f.src, "kept file"), "kept\n", 0o644)
+	if _, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.src, "new\nfile"), "new\n", 0o644)
+	writeFile(t, filepath.Join(f.src, "other"), "other\n", 0o644)
+	got, err := StoredPaths(t.Context(), CaptureOptions{Worktree: f.src})
+	if err != nil || !slices.Equal(got, []string{"kept file"}) {
+		t.Fatalf("stored = %q, %v", got, err)
 	}
 }

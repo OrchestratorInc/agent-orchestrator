@@ -44,6 +44,9 @@ const (
 	recoverDivisor = 20
 )
 
+// tellAgain is how long to wait after each failed message to an orchestrator before the next; after the last it is left.
+var tellAgain = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
 // Stop is one agent that stopped because the computer ran out of something.
 type Stop struct {
 	SessionID domain.SessionID   `json:"sessionId"`
@@ -55,12 +58,16 @@ type Stop struct {
 	// LowPath and FreeAtStop name the volume that was low, so freeing space on it ends the notice.
 	LowPath    string `json:"lowPath,omitempty"`
 	FreeAtStop uint64 `json:"freeAtStop,omitempty"`
-	// Told says the project's orchestrator knows.
+	// Told says the project's orchestrator knows, or could not be reached.
 	Told bool `json:"told,omitempty"`
 	// Cleared keeps a stop whose notice is gone only until the orchestrator has been told.
 	Cleared bool `json:"cleared,omitempty"`
+	// Recovered says the volume has room again, which a notice the person closed does not.
+	Recovered bool `json:"recovered,omitempty"`
 
 	recoveredSince time.Time
+	failedTells    int
+	tellAt         time.Time
 }
 
 // Disk is the volume with the least room among those local agents use.
@@ -103,6 +110,14 @@ type history struct {
 	low, critical time.Time
 }
 
+// volumeRead is one question to a volume, shared by everyone who asks before it answers.
+type volumeRead struct {
+	since time.Time
+	done  chan struct{}
+	v     diskspace.Volume
+	err   error
+}
+
 type reclaimed struct {
 	at   time.Time
 	free uint64
@@ -117,6 +132,7 @@ type Tracker struct {
 	stops     map[domain.SessionID]*Stop
 	volumes   map[string]*history
 	reclaim   map[string]reclaimed
+	reads     map[string]*volumeRead
 	memoryAt  time.Time
 	oomAt     time.Time
 	oomKills  uint64
@@ -156,7 +172,7 @@ func New(deps Deps) *Tracker {
 			deps.Paths = append(deps.Paths, home)
 		}
 	}
-	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}}
+	t := &Tracker{deps: deps, stops: map[domain.SessionID]*Stop{}, volumes: map[string]*history{}, reclaim: map[string]reclaimed{}, reads: map[string]*volumeRead{}}
 	t.load()
 	return t
 }
@@ -289,21 +305,27 @@ func (t *Tracker) read(paths []string, reclaimableAge time.Duration) []reading {
 	return out
 }
 
-// readVolume gives up on a volume that does not answer, such as a network share that went away.
+// readVolume gives up on a volume that does not answer, such as a network share that went away, and does not ask it
+// again before it has.
 func (t *Tracker) readVolume(path string) (diskspace.Volume, bool) {
-	type answer struct {
-		v   diskspace.Volume
-		err error
+	t.mu.Lock()
+	r := t.reads[path]
+	if r == nil {
+		r = &volumeRead{since: time.Now(), done: make(chan struct{})}
+		t.reads[path] = r
+		go func() {
+			r.v, r.err = t.deps.ReadVolume(path)
+			t.mu.Lock()
+			delete(t.reads, path)
+			t.mu.Unlock()
+			close(r.done)
+		}()
 	}
-	got := make(chan answer, 1)
-	go func() {
-		v, err := t.deps.ReadVolume(path)
-		got <- answer{v, err}
-	}()
+	t.mu.Unlock()
 	select {
-	case a := <-got:
-		return a.v, a.err == nil
-	case <-time.After(readWithin):
+	case <-r.done:
+		return r.v, r.err == nil
+	case <-time.After(readWithin - time.Since(r.since)):
 		return diskspace.Volume{}, false
 	}
 }
@@ -383,6 +405,10 @@ func (t *Tracker) ObserveExit(ctx context.Context, r agentexit.Report) {
 			}
 		}
 		m, blamed := t.machine(rec)
+		if t.deps.Now().Sub(r.At) > criticalFor {
+			// What is short now says nothing about then: only the agent's own words and the helper's reading do.
+			m.DiskCritical, m.MemoryCritical, m.OOMKill = false, false, false
+		}
 		m.MemoryCritical = m.MemoryCritical || r.MemoryCritical
 		cause := ClassifyExit(r, output, m)
 		t.deps.Logger.Debug("local agent ended by itself", "session", rec.ID, "code", r.ExitCode, "signal", r.Signal, "cause", cause,
@@ -487,7 +513,7 @@ func (t *Tracker) settle(ctx context.Context) {
 			t.drop(stop)
 			continue
 		}
-		if stop.Cleared || stop.Cause != CauseDisk || stop.LowPath == "" {
+		if stop.Recovered || stop.Cause != CauseDisk || stop.LowPath == "" {
 			continue
 		}
 		v, read := t.readVolume(stop.LowPath)
@@ -523,6 +549,7 @@ func (t *Tracker) recovered(stop Stop, room bool) {
 	case cur.recoveredSince.IsZero():
 		cur.recoveredSince = now
 	case now.Sub(cur.recoveredSince) >= recoveredFor:
+		cur.Recovered = true
 		t.clearLocked(cur)
 	}
 }
@@ -570,17 +597,18 @@ func (t *Tracker) List() ([]Stop, Disk) {
 	return stops, t.disk
 }
 
-// tell sends each project's orchestrator one message about the workers that stopped together. A failed send is tried
-// again on the next tick. While a disk is full it waits: the turn the message starts would stop the orchestrator too.
+// tell sends each project's orchestrator one message about the workers that stopped together, and tries a failed one
+// again after each of tellAgain. While a disk is full it waits: the turn the message starts would stop the orchestrator
+// too.
 func (t *Tracker) tell(ctx context.Context) {
 	if t.deps.Tell == nil {
 		return
 	}
 	now := t.deps.Now()
 	type group struct {
-		project domain.ProjectID
-		cause   Cause
-		cleared bool
+		project   domain.ProjectID
+		cause     Cause
+		recovered bool
 	}
 	groups := map[group][]Stop{}
 	waiting := map[group]bool{}
@@ -592,9 +620,9 @@ func (t *Tracker) tell(ctx context.Context) {
 		if stop.Told || stop.Kind != domain.KindWorker || stop.ProjectID == "" {
 			continue
 		}
-		g := group{stop.ProjectID, stop.Cause, stop.Cleared}
+		g := group{stop.ProjectID, stop.Cause, stop.Recovered}
 		groups[g] = append(groups[g], stop)
-		waiting[g] = waiting[g] || now.Sub(stop.At) < tellAfter
+		waiting[g] = waiting[g] || now.Sub(stop.At) < tellAfter || now.Before(stop.tellAt)
 	}
 	for _, g := range slices.SortedFunc(maps.Keys(groups), func(a, b group) int {
 		return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
@@ -603,14 +631,19 @@ func (t *Tracker) tell(ctx context.Context) {
 			continue
 		}
 		offload := t.deps.Offload != nil && t.deps.Offload(ctx)
-		if err := t.deps.Tell(ctx, g.project, stopped, orchestratorMessage(groups[g], g.cause, g.cleared, offload)); err != nil {
-			t.deps.Logger.Debug("tell the orchestrator about a stopped agent", "project", g.project, "err", err)
-			continue
+		err := t.deps.Tell(ctx, g.project, stopped, orchestratorMessage(groups[g], g.cause, g.recovered, offload))
+		if err != nil {
+			t.deps.Logger.Warn("tell the orchestrator about a stopped agent", "project", g.project, "err", err)
 		}
 		t.mu.Lock()
 		for _, stop := range groups[g] {
 			cur := t.stops[stop.SessionID]
 			if cur == nil || !cur.At.Equal(stop.At) {
+				continue
+			}
+			if err != nil && cur.failedTells < len(tellAgain) {
+				cur.tellAt = now.Add(tellAgain[cur.failedTells])
+				cur.failedTells++
 				continue
 			}
 			cur.Told = true
@@ -633,7 +666,7 @@ func (t *Tracker) diskFull(stops []Stop) bool {
 	return slices.ContainsFunc(t.read(paths, reclaimableFor), func(r reading) bool { return r.v.Critical() })
 }
 
-func orchestratorMessage(stops []Stop, cause Cause, cleared, offload bool) string {
+func orchestratorMessage(stops []Stop, cause Cause, recovered, offload bool) string {
 	ids := make([]string, 0, len(stops))
 	for _, stop := range stops {
 		ids = append(ids, string(stop.SessionID))
@@ -649,11 +682,11 @@ func orchestratorMessage(stops []Stop, cause Cause, cleared, offload bool) strin
 	if len(ids) > 1 {
 		wait = strings.NewReplacer("restart it", "restart them", "it would", "they would", "it could", "they could").Replace(wait)
 	}
-	if cleared {
+	if recovered {
 		wait = "There is room again, so you can restart what you still need."
 	}
 	message := fmt.Sprintf("%s stopped because this computer ran out of %s. %s work so far is kept in the worktree. %s", who, what, its, wait)
-	if offload && !cleared {
+	if offload && !recovered {
 		message += " Before you start other work, run `ao cloud advise --json`: when offload.canOffload is true you may start it in Orchestrator Cloud."
 	}
 	return message
