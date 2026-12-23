@@ -70,7 +70,7 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
-import { useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
 import { askOrchestrator, type AskTarget } from "../lib/orchestrator/askOrchestrator";
 import { machineOrchestrators, useCloudOrchestrators } from "../lib/orchestrator/backend";
 import { sendCloudShare } from "../lib/share/sendCloudShare";
@@ -235,6 +235,7 @@ function SpawnPage() {
 	// With Orchestrator V2 a project is its orchestrator: New task asks it by default,
 	// and it decides who does the work. Starting a worker directly stays one tap away.
 	const pickedProject = projectId ? projects.find((item) => item.id === projectId) : undefined;
+	const nameOf = useOrchestratorNames();
 	const askTarget = useOrchestratorPresentation(selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
 	const [startWorker, setStartWorker] = useState(false);
 	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
@@ -1438,10 +1439,10 @@ function SpawnPage() {
 						// A cloud project is created from here; a standalone agent, where
 						// offered, needs none.
 						? cloudSpawnProjectOptions(
-							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const }))],
+							[...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const }))],
 							cloudStandaloneOffered,
 						)
-						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
+						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
 					projectId={projectId}
 					onSelectProject={edited(changeProject)}
 					agents={agents.filter((item) => item.selectable).map((item) => ({ id: item.id, label: item.label }))}

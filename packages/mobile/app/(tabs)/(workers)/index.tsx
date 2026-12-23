@@ -51,6 +51,7 @@ import {
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
+import { useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
 import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
@@ -188,7 +189,9 @@ export default function FleetScreen() {
 	}, [archiveSourcesKey]);
 	const boardIdentityKey = `${workerEnvironmentId}|${workerProjectId}`;
 	const rowWidths = useMenuRowWidths();
-	const selectedProjectLabel = workerProjectLabel(allProjects, workerProjectId, workerEnvironmentId);
+	const nameOf = useOrchestratorNames();
+	const namedProjects = useMemo(() => allProjects.map((project) => ({ ...project, name: nameOf(project) })), [allProjects, nameOf]);
+	const selectedProjectLabel = workerProjectLabel(namedProjects, workerProjectId, workerEnvironmentId);
 	const selectedEnvironmentLabel = environments.find((environment) => environment.id === workerEnvironmentId)?.name;
 	const selectedHost = hostStates.find((host) => host.hostId === workerEnvironmentId);
 	// The only machine there is, on a board with nothing else on it: when it is
@@ -229,12 +232,12 @@ export default function FleetScreen() {
 	const endSearch = search.end;
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
-		projects: allProjects,
+		projects: namedProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
 		onSearch: startSearch,
 		badgeColor: t.accent,
-	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
+	}), [namedProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (

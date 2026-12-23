@@ -86,7 +86,7 @@ import { onlyGreetingNote } from "../chat/orchestratorChat";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -298,6 +298,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
 	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
+	const nameOf = useOrchestratorNames();
+	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
 	const { scheme } = useThemeState();
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
@@ -641,7 +643,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// and the dot its state (the sandbox's own steps are banners below).
 					// A shared session also says what this person may do in it, as the
 					// desktop's access tag does ("Can watch · via Platform").
-					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : project?.displayName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
+					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : projectName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
 					face={orchestratorFace?.look}
@@ -649,7 +651,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				/>
 			),
 		});
-	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, projectName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -689,11 +691,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		canShowAgentTerminal: tui && current === "chat",
 		interfaceSwitch: canSwitch ? { to: switchTo, switching } : undefined,
 		pullRequest: prNumber === undefined ? undefined : { number: prNumber },
-		projectName: project?.displayName,
+		projectName,
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
 		canShare,
-	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, project?.displayName, switchTo, switching, terminated, tui]);
+	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {

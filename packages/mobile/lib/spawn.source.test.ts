@@ -54,7 +54,7 @@ describe("spawn composer", () => {
 	});
 
 	it("puts Standalone agent after projects with a section break", () => {
-		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
+		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: nameOf({ ...item, hostId: selectedHostId ?? undefined }), icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
 		expect(spawn).not.toContain('label: "Standalone worker"');
 	});
 
