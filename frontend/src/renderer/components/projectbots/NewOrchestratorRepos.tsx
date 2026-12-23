@@ -674,6 +674,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			onClose={onClose}
 			// Once made, it is finished with Continue or Add later rather than left without repos.
 			closeDisabled={busy || Boolean(made)}
+			keepOverSettings={Boolean(toSetUp)}
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />

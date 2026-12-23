@@ -46,7 +46,7 @@ function usePreviewGlide() {
  * ✕, the step's question as its heading, the step and its footer. It keeps one
  * size on every step, and its preview glides when a step moves it.
  */
-export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, children }: {
+export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, children }: {
 	step: OnboardingStep;
 	preview: ReactNode;
 	heading: string;
@@ -55,6 +55,8 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	onClose: () => void;
 	/** While it is being made: ✕ and Escape wait, so closing never leaves one made behind it. */
 	closeDisabled?: boolean;
+	/** While the step holds work a remount would lose: it stays up instead of stepping aside for Settings. */
+	keepOverSettings?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -63,7 +65,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	const continued = step === "repos";
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	return (
-		<Dialog open={!settingsOpen} onOpenChange={(open) => !open && !closeDisabled && onClose()}>
+		<Dialog open={!settingsOpen || Boolean(keepOverSettings)} onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}
