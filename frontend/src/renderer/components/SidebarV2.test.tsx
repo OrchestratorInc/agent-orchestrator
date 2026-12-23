@@ -31,6 +31,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
 import type { BotMessagePreview } from "../lib/bot-message-preview";
 import { useUiStore } from "../stores/ui-store";
+import { buildSidebarSessionOrder } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -541,11 +542,21 @@ describe("Sessions view menu (group by, density)", () => {
 		const parent: WorkspaceSession = { ...session, id: "owner", kind: "orchestrator", title: "Plan" };
 		const worker = { ...session, id: "delegated", title: "Build release", parentSessionId: parent.id };
 		useSidebarViewStore.setState({ groupBy: "none", orchestratorProjectIds: null });
-		renderSidebar({ workspaces: [{ ...botProject("Nova"), sessions: [parent, worker, ...project.sessions] }, adhoc] });
+		const workspaces = [{ ...botProject("Nova"), sessions: [parent, worker, ...project.sessions] }, adhoc];
+		renderSidebar({ workspaces });
+
+		const sessionIds = (includeCollapsed: boolean) => buildSidebarSessionOrder({
+			workspaces,
+			includeCollapsed,
+			sessionOrders: useSidebarOrderStore.getState().sessionOrders,
+		}).map((entry) => entry.sessionId);
+		expect(sessionIds(false)).not.toContain(worker.id);
+		expect(sessionIds(true)).toContain(worker.id);
 
 		expect(flatTitles()).toEqual(["Open baby", "Open fix login"]);
 		const toggle = screen.getByRole("button", { name: /Workers · Nova/ });
 		await user.click(toggle);
+		expect(sessionIds(false)).toContain(worker.id);
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
 		expect(navigateMock).toHaveBeenCalledWith({

@@ -10,7 +10,7 @@ import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebar
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
 /**
  * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
@@ -48,22 +48,24 @@ export function useProjectOrchestratorBot(workspace: WorkspaceSummary): Workspac
 }
 
 export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
-	const parents = new Map<string, string>();
+	const parents = new Map<string, WorkspaceSummary>();
+	const cloudParents = new Map<string, WorkspaceSummary>();
+	const parentsFor = (project: WorkspaceSummary) => project.kind === CLOUD_PROJECT_KIND ? cloudParents : parents;
 	for (const project of projects) {
 		if (!isProjectBotWorkspace(project)) continue;
 		for (const session of project.sessions) {
 			if (isOrchestratorSession(session)) {
-				parents.set(sessionUiKey(session.id, project.hostId), sessionUiKey(project.id, project.hostId));
+				parentsFor(project).set(sessionUiKey(session.id, session.hostId ?? project.hostId), project);
 			}
 		}
 	}
-	const owners = new Map<string, string>();
+	const owners = new Map<string, WorkspaceSummary>();
 	for (const project of projects) {
 		if (isScratchpadWorkspace(project)) continue;
 		for (const session of project.sessions) {
 			if (!session.parentSessionId || isOrchestratorSession(session) || isArchivedSession(session)) continue;
 			const hostId = session.hostId ?? project.hostId;
-			const owner = parents.get(sessionUiKey(session.parentSessionId, hostId));
+			const owner = parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId));
 			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
 		}
 	}
@@ -95,10 +97,10 @@ export function sidebarOrchestrators(
 	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
-	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
+	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = orchestratorProjectIds ?? [...new Set([...recentOrchestratorProjectIds(bots, orchestratorActivityAt), ...workerOwners.values()])];
+	const projectIds = orchestratorProjectIds ?? [...new Set([...recentOrchestratorProjectIds(bots, orchestratorActivityAt), ...Array.from(workerOwners.values(), key)])];
 	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
 	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];

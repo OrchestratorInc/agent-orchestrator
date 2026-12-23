@@ -187,7 +187,7 @@ import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStor
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
-import { FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, splitGroupOrder } from "../lib/sidebar-order";
+import { FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
@@ -1118,9 +1118,10 @@ export const SidebarV2 = memo(function SidebarV2({
 		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
-	const { listEntries, workersByProject } = useMemo(() => {
+	const { listEntries, nestedOwners, workersByProject } = useMemo(() => {
 		const workersByProject = new Map<string, SidebarListEntry[]>();
-		const listedOwners = new Set(listedBots.map((project) => sessionUiKey(project.id, project.hostId)));
+		const listedOwners = new Map<WorkspaceSummary, string>(listedBots.map((project) => [project, sessionUiKey(project.id, project.hostId)]));
+		const nestedOwners = new Map<string, string>();
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		const scratchpads = new Set(ownScratchpadWorkspaces(workspaces));
 		const entries: SidebarListEntry[] = [];
@@ -1132,7 +1133,8 @@ export const SidebarV2 = memo(function SidebarV2({
 				const key = sessionUiKey(session.id, hostId);
 				if (seen.has(key)) continue;
 				seen.add(key);
-				const owner = workerOwners.get(key);
+				const project = workerOwners.get(key);
+				const owner = project && listedOwners.get(project);
 				const entry: SidebarListEntry = {
 					key,
 					session,
@@ -1141,8 +1143,9 @@ export const SidebarV2 = memo(function SidebarV2({
 					hostLabel: hostId ? (hostLabels.get(hostId) ?? hostId) : undefined,
 					cloud: Boolean(session.cloud),
 				};
-				if (!owner || groupBy === "projects" || !listedOwners.has(owner)) entries.push(entry);
+				if (!owner || groupBy === "projects") entries.push(entry);
 				else {
+					nestedOwners.set(key, owner);
 					const workers = workersByProject.get(owner);
 					if (workers) workers.push(entry);
 					else workersByProject.set(owner, [entry]);
@@ -1157,7 +1160,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		}
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
 		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
-		return { listEntries: entries.sort(compareListEntries), workersByProject };
+		return { listEntries: entries.sort(compareListEntries), nestedOwners, workersByProject };
 	}, [groupBy, listedBots, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
@@ -1171,18 +1174,29 @@ export const SidebarV2 = memo(function SidebarV2({
 			return next;
 		});
 	}, []);
-	const activeOwner = activeListKey ? workerOwners.get(activeListKey) : undefined;
+	const activeOwner = activeListKey ? nestedOwners.get(activeListKey) : undefined;
 	useEffect(() => {
 		if (activeOwner) setExpandedBots((current) => current.has(activeOwner) ? current : new Set(current).add(activeOwner));
 	}, [activeOwner, activeListKey]);
 	useEffect(() => {
 		if (groupBy === "projects") return;
-		const order = listedBots.flatMap((project) => {
+		const visible: string[] = [];
+		const all: string[] = [];
+		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			return expandedBots.has(key) ? workersByProject.get(key)?.map((entry) => entry.key) ?? [] : [];
-		});
-		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, order.concat(listEntries.map((entry) => entry.key)));
-		return () => useSidebarOrderStore.getState().clearSessionOrder(FLAT_SESSION_ORDER_KEY);
+			for (const worker of workersByProject.get(key) ?? []) {
+				all.push(worker.key);
+				if (expandedBots.has(key)) visible.push(worker.key);
+			}
+		}
+		const sessions = listEntries.map((entry) => entry.key);
+		const { setSessionOrder, clearSessionOrder } = useSidebarOrderStore.getState();
+		setSessionOrder(FLAT_SESSION_ORDER_KEY, visible.concat(sessions));
+		setSessionOrder(FLAT_ATTENTION_ORDER_KEY, all.concat(sessions));
+		return () => {
+			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
+			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
+		};
 	}, [expandedBots, groupBy, listedBots, listEntries, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
