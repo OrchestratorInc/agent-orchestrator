@@ -3,11 +3,14 @@ package controllers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -24,6 +27,7 @@ type concurrencyLAN struct {
 	startEntered chan struct{}
 	startRelease chan struct{}
 	stopEntered  chan struct{}
+	stopRelease  chan struct{}
 	startOnce    sync.Once
 	stopOnce     sync.Once
 }
@@ -47,6 +51,9 @@ func (f *concurrencyLAN) StartLoopback(port int) (int, error) { return f.Start(p
 func (f *concurrencyLAN) Stop(context.Context) error {
 	if f.stopEntered != nil {
 		f.stopOnce.Do(func() { close(f.stopEntered) })
+	}
+	if f.stopRelease != nil {
+		<-f.stopRelease
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -298,5 +305,58 @@ func awaitResult(t *testing.T, ch <-chan error, operation string) error {
 	case <-time.After(time.Second):
 		t.Fatalf("timed out waiting for %s", operation)
 		return nil
+	}
+}
+
+func TestBridgeDrainsPairingOnDisable(t *testing.T) {
+	dir := t.TempDir()
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mobilebridge.State{Enabled: true, Password: "old-test"}
+	lan := &concurrencyLAN{running: true, hash: mobilebridge.HashPassword(st.Password), stopEntered: make(chan struct{}), stopRelease: make(chan struct{})}
+	bridge := &BridgeService{ConfigPath: mobilebridge.Path(dir), LAN: lan, Devices: devices, Codes: mobilebridge.NewPairingCodes(nil)}
+	if err := mobilebridge.Save(bridge.ConfigPath, st); err != nil {
+		t.Fatal(err)
+	}
+	code, err := bridge.NewPairingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &MobileController{Bridge: bridge}
+	pair := func(kind requestscope.CredentialKind, secret string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/remote-host/devices", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		rec := httptest.NewRecorder()
+		controller.PairDevice(rec, req.WithContext(requestscope.WithCredential(req.Context(), requestscope.Credential{Kind: kind})))
+		return rec.Code
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- bridge.Disable() }()
+	awaitSignal(t, lan.stopEntered, "listener drain")
+	drained := make(chan [2]int, 1)
+	go func() {
+		drained <- [2]int{pair(requestscope.CredentialPairingCode, code.Code), pair(requestscope.CredentialPassword, st.Password)}
+	}()
+	select {
+	case statuses := <-drained:
+		if statuses != [2]int{http.StatusConflict, http.StatusConflict} {
+			t.Errorf("pairing during shutdown returned %v", statuses)
+		}
+	case <-time.After(time.Second):
+		t.Error("pairing handlers blocked on shutdown")
+		close(lan.stopRelease)
+		<-drained
+		<-stopped
+		return
+	}
+	close(lan.stopRelease)
+	if err := awaitResult(t, stopped, "Disable"); err != nil {
+		t.Fatal(err)
+	}
+	if pair(requestscope.CredentialPairingCode, code.Code) != http.StatusConflict || !bridge.Codes.Valid(code.Code) || len(devices.List()) != 0 {
+		t.Fatal("shutdown must leave the code unused and the device registry unchanged")
 	}
 }

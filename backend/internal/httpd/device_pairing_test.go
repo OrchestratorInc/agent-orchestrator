@@ -309,6 +309,7 @@ func TestDeviceRevocationEnrollmentPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			lan.srv = &http.Server{}
 			lan.ln = &lanListener{conns: make(map[*lanConn]struct{})}
 			track := func(hashes ...string) net.Conn {
 				client, server := net.Pipe()
