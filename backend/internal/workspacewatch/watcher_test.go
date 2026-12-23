@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -274,6 +275,47 @@ func TestAddInitialDirectoriesSkipsMissingGitListedDirectories(t *testing.T) {
 	limiter := newDirWatchLimiter(watcher, maxWatchedDirectories)
 	if err := addInitialDirectories(context.Background(), limiter, root, git); err != nil {
 		t.Fatalf("addInitialDirectories with a stale git-listed directory: %v", err)
+	}
+}
+
+func TestDirectoryWalkKeepsLaterSiblingWhenChildVanishes(t *testing.T) {
+	for _, stage := range []string{"initial", "created"} {
+		t.Run(stage, func(t *testing.T) {
+			root := t.TempDir()
+			tree := filepath.Join(root, "tree")
+			gone := filepath.Join(tree, "b-gone")
+			later := filepath.Join(tree, "z-last")
+			for _, dir := range []string{gone, later} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			watcher, err := fsnotify.NewWatcher()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = watcher.Close() }()
+			limiter := newDirWatchLimiter(watcher, 3)
+			git := gitWorkspace{skip: func(rel string) bool {
+				if rel == "tree/b-gone" {
+					if err := os.Remove(gone); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return false
+			}}
+			if stage == "initial" {
+				err = addInitialDirectories(t.Context(), limiter, root, git)
+			} else {
+				err = addCreatedTree(t.Context(), limiter, root, git, tree)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if watched := watcher.WatchList(); !slices.Contains(watched, later) || slices.Contains(watched, gone) {
+				t.Fatalf("watch list = %v, want z-last and no b-gone", watched)
+			}
+		})
 	}
 }
 
