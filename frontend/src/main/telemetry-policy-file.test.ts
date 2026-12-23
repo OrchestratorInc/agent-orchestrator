@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { chmod, lstat, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TelemetryPolicyAuthority, nodeTelemetryPolicyFileSystem, resolveDesktopDataDir } from "./telemetry-policy-file";
+import { canSymlink } from "./test-fixtures/can-symlink";
 
 const dirs: string[] = [];
 const makeDir = async () => {
@@ -16,21 +16,6 @@ const makeDir = async () => {
 // system. Windows cannot sync a directory handle and has no POSIX permission
 // bits, so they run only on Linux and macOS.
 const itPosixFs = it.skipIf(process.platform === "win32");
-
-// Windows lets a user make a symbolic link only with Developer Mode or an admin
-// shell. Every other system can.
-const canSymlink = (() => {
-	const dir = mkdtempSync(path.join(os.tmpdir(), "ao-policy-link-"));
-	try {
-		writeFileSync(path.join(dir, "target"), "");
-		symlinkSync(path.join(dir, "target"), path.join(dir, "link"));
-		return true;
-	} catch {
-		return false;
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-})();
 
 afterEach(async () => {
 	const { rm } = await import("node:fs/promises");

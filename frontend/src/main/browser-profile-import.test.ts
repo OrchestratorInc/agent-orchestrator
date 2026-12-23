@@ -8,9 +8,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserHistoryStore } from "./browser-history-store";
 import { BrowserProfileImportService, decryptWindowsChromiumCookie, readMacChromiumPassword } from "./browser-profile-import";
 import { BrowserProfileStore } from "./browser-profile-store";
+import { canSymlink } from "./test-fixtures/can-symlink";
 import { BROWSER_PROFILE_MAX_COUNT } from "../shared/browser-profiles";
 
 const temporaryDirectories: string[] = [];
+
+
+// The user may not make symbolic links on Windows; see can-symlink.ts.
+const itSymlink = canSymlink ? it : it.skip;
 
 describe("macOS import credentials", () => {
 	it("allows time for the prompt and only falls back for a missing item", async () => {
@@ -292,7 +297,7 @@ describe("BrowserProfileImportService", () => {
 		expect(await Promise.all([directory, path.relative(browserRoot, absolute)].map((dir) => readFile(path.join(browserRoot, dir, "places.sqlite"))))).toEqual(before);
 	});
 
-	it.each(["relative", "absolute", "escape", "symlink"])("validates %s Firefox install defaults and deduplicates registered aliases", async (kind) => {
+	itSymlink.each(["relative", "absolute", "escape", "symlink"])("validates %s Firefox install defaults and deduplicates registered aliases", async (kind) => {
 		const root = await fixtureRoot();
 		const browserRoot = path.join(root, ".mozilla", "firefox");
 		const profileRoot = path.join(browserRoot, "Profiles", "abc.default-release");
@@ -315,7 +320,7 @@ describe("BrowserProfileImportService", () => {
 		]);
 	});
 
-	it("accepts absolute Firefox registry paths through a canonical parent alias without changing source files", async () => {
+	itSymlink("accepts absolute Firefox registry paths through a canonical parent alias without changing source files", async () => {
 		const root = await fixtureRoot();
 		const canonicalHome = path.join(root, "canonical-home");
 		const aliasHome = path.join(root, "alias-home");
@@ -376,7 +381,7 @@ describe("BrowserProfileImportService", () => {
 		expect(JSON.stringify(discovery)).not.toContain(root);
 	});
 
-	it.each(["outside", "symlink"])("retains Firefox legacy defaults when the install default is %s", async (kind) => {
+	const retainsLegacyDefaults = async (kind: string) => {
 		const root = await fixtureRoot();
 		const browserRoot = path.join(root, ".mozilla", "firefox");
 		for (const directory of ["legacy.Legacy", "work.Work", "orphan.default-release"]) {
@@ -402,9 +407,11 @@ describe("BrowserProfileImportService", () => {
 			{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "Work", default: false },
 		]);
 		expect(JSON.stringify(discovery)).not.toContain(root);
-	});
+	};
+	it.each(["outside"])("retains Firefox legacy defaults when the install default is %s", retainsLegacyDefaults);
+	itSymlink.each(["symlink"])("retains Firefox legacy defaults when the install default is %s", retainsLegacyDefaults);
 
-	it.each(["missing", "malformed", "oversized", "symlink", "escape", "profile-symlink"])("safely falls back from a %s Firefox registry", async (kind) => {
+	const fallsBackFromRegistry = async (kind: string) => {
 		const root = await fixtureRoot();
 		const browserRoot = path.join(root, ".mozilla", "firefox");
 		for (const profile of [path.join(browserRoot, "abc.Work"), path.join(root, "outside")]) {
@@ -433,7 +440,9 @@ describe("BrowserProfileImportService", () => {
 		expect((await service.discover()).sources[0]?.profiles).toEqual([
 			{ id: expect.stringMatching(/^[a-f0-9]{32}$/), name: "Work", default: false },
 		]);
-	});
+	};
+	it.each(["missing", "malformed", "oversized", "escape"])("safely falls back from a %s Firefox registry", fallsBackFromRegistry);
+	itSymlink.each(["symlink", "profile-symlink"])("safely falls back from a %s Firefox registry", fallsBackFromRegistry);
 
 	it("does not probe Safari protected data during general discovery or another browser import", async () => {
 		const root = await fixtureRoot();
