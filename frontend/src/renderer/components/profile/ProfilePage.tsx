@@ -41,6 +41,8 @@ export function profileError(error: unknown, t: TFunction): string {
 			return t("profile.displayNameInvalid");
 		case "account_changed":
 			return t("profile.accountChanged");
+		case undefined:
+			break;
 	}
 	return t("profile.saveFailed");
 }
