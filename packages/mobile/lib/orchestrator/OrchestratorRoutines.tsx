@@ -1,5 +1,5 @@
 import { Switch } from "@expo/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { listProjectRoutines, setRoutinePaused, type OrchestratorRoutine } from "../api";
 import { switchModifiers } from "../chat/elicitation-native-controls";
@@ -26,13 +26,15 @@ export function OrchestratorRoutines({ config, projectId }: { config: ServerConf
 	const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
 	const [error, setError] = useState<string>();
 	const [readError, setReadError] = useState<string>();
+	const latestRead = useRef(0);
 	const read = useCallback(() => {
-		let cancelled = false;
+		const id = ++latestRead.current;
+		const isLatest = () => id === latestRead.current;
 		setReadError(undefined);
 		listProjectRoutines(config, projectId)
-			.then((next) => { if (!cancelled) setRoutines(next); })
-			.catch((cause) => { if (!cancelled) setReadError(userFacingError(cause)); });
-		return () => { cancelled = true; };
+			.then((next) => { if (isLatest()) setRoutines(next); })
+			.catch((cause) => { if (isLatest()) setReadError(userFacingError(cause)); });
+		return () => { latestRead.current += 1; };
 	}, [config, projectId]);
 	useEffect(() => read(), [read]);
 	if (routines.length === 0) {

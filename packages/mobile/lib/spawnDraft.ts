@@ -325,10 +325,12 @@ export function clearSpawnDraft(): Promise<void> {
  * Clears the draft a Start began a task with, `requestId` the id it was saved
  * with before the request left: only while the phone still holds it. A draft
  * another open New task page saved meanwhile is someone's next task, and stays.
+ * So does one restored with this id and then reworded, where `prompt` is given.
  */
-export function clearStartedSpawnDraft(requestId: string): Promise<void> {
+export function clearStartedSpawnDraft(requestId: string, prompt?: string): Promise<void> {
 	return inDraftQueue(async () => {
-		if (readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY))?.request?.id === requestId) await removeDraft();
+		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		if (stored?.request?.id === requestId && (prompt === undefined || stored.prompt === prompt)) await removeDraft();
 	});
 }
 

@@ -1323,7 +1323,8 @@ function SpawnPage() {
 		setError(null);
 		try {
 			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
-			// Sent again unchanged it keeps its id, so a lost answer never sends it twice.
+			// Sent again unchanged it keeps its id, so a lost answer never sends it twice. A
+			// refusal keeps it too: it says nothing of an earlier try whose answer was lost.
 			const payload = JSON.stringify({ ask: true, hostId: selectedHostId, projectId, prompt: prompt.trim() });
 			let sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
 				? requestRef.current
@@ -1352,7 +1353,7 @@ function SpawnPage() {
 				return;
 			}
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});
+			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id, prompt)).catch(() => {});
 			rememberLastProject(selectedHostId, projectId);
 			if (!navigation.isFocused()) {
 				setBusy(false);
@@ -1363,7 +1364,6 @@ function SpawnPage() {
 		} catch (e) {
 			holding.current = false;
 			haptics.error();
-			if (startRefused(e)) requestRef.current = undefined;
 			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
 			setBusy(false);
 		}

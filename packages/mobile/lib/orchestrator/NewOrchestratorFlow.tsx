@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
-import { addProjectRepo, createOrchestratorProject, ensureOrchestratorChat } from "../api";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, setOrchestratorIdentity } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -25,6 +25,20 @@ import { OrchestratorFace } from "./OrchestratorFace";
 import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 
 type Step = "objective" | "meet" | "repos" | "creating";
+type Made = { name: string; look: string; objective: string };
+/** A Create whose answer never came: the machine may have made it all the same. */
+type LostCreate = Made & { known: ReadonlySet<string> };
+
+/** The orchestrator a lost Create made, brought up to what is entered now; undefined when it made none. */
+async function recoverCreated(config: ServerConfig, lost: LostCreate, wanted: Made): Promise<string | undefined> {
+	const made = (await getProjects(config)).find((project) => project.rootManaged && !lost.known.has(project.id) &&
+		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective);
+	if (!made) return undefined;
+	if (wanted.name !== lost.name || wanted.look !== lost.look || wanted.objective !== lost.objective) {
+		await setOrchestratorIdentity(config, made.id, { name: wanted.name, color: wanted.look, objective: wanted.objective });
+	}
+	return made.id;
+}
 
 export function NewOrchestratorFlow({ config, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
 	config: ServerConfig;
@@ -54,7 +68,9 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	const look = botLookToken(color, character);
 	const trimmedName = name.trim();
 	const tooLong = objectiveTooLong(objectiveText);
-	const nameTaken = taken.some((item) => item.trim().toLowerCase() === trimmedName.toLowerCase());
+	const [lost, setLost] = useState<LostCreate>();
+	// The name a lost Create may have taken is its own.
+	const nameTaken = trimmedName !== lost?.name && taken.some((item) => item.trim().toLowerCase() === trimmedName.toLowerCase());
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const start = startingIdentity(picked, taken, usedLooks);
@@ -90,7 +106,17 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 		let projectId = made.current;
 		try {
 			if (!projectId) {
-				projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });
+				const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
+				projectId = lost ? await recoverCreated(config, lost, wanted) : undefined;
+				if (!projectId) {
+					try {
+						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });
+					} catch (cause) {
+						const refused = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
+						setLost(refused ? undefined : { ...wanted, known: new Set(projects.map((project) => project.id)) });
+						throw cause;
+					}
+				}
 				made.current = projectId;
 			}
 			for (const path of picked) await addProjectRepo(config, projectId, path);

@@ -314,6 +314,8 @@ describe("the New task draft", () => {
 		expect((await loadSpawnDraft())?.prompt).toBe("Next task");
 		expect(draftFiles()).toHaveLength(1);
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [log], request });
+		await clearStartedSpawnDraft("req-1", "Ship it now");
+		expect((await loadSpawnDraft())?.prompt).toBe("Ship it");
 		await clearStartedSpawnDraft("req-1");
 		expect(await loadSpawnDraft()).toBeNull();
 		expect(draftFiles()).toEqual([]);
