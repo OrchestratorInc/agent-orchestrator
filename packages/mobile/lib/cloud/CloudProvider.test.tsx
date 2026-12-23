@@ -13,6 +13,7 @@ const fixtures = vi.hoisted(() => ({
 	forgetAccountState: undefined as unknown as Fn,
 	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
 	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
+	loadFails: false,
 	signOutOfAccount: undefined as unknown as Fn,
 	permissionGranted: undefined as (() => void) | undefined,
 	savedBoard: null as unknown,
@@ -25,7 +26,7 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccountState: async () => fixtures.accountState,
+	loadAccountState: async () => { if (fixtures.loadFails) throw new Error("Keystore unavailable"); return fixtures.accountState; },
 	getAccountState: () => fixtures.accountState,
 	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
@@ -81,6 +82,7 @@ beforeEach(() => {
 	fixtures.forgetDrafts = vi.fn(async () => {});
 	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.loadFails = false;
 	fixtures.savedBoard = null;
 	fixtures.saveBoard = vi.fn();
 	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
@@ -101,6 +103,12 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("adopts the account another load found when its own startup read fails", async () => {
+		fixtures.loadFails = true;
+		await mount();
+		expect(latest).toMatchObject({ status: "ready", account: { id: "u1" } });
+	});
+
 	it.each(["expired", "signing-in", "sign-in-failed"])("forgets a %s account's drafts when someone else signs in", async (kind) => {
 		fixtures.accountState = { kind, account: { id: "u1", email: "u@example.com" } };
 		await mount();

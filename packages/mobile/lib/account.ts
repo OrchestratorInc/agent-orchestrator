@@ -66,6 +66,7 @@ let accountGeneration = 0;
 let credentialWrite: Promise<unknown> = Promise.resolve();
 let state: AccountState = { kind: "loading" };
 let stateLoad: Promise<AccountState> | null = null;
+let stateLoadFailed = false;
 
 // Serialize only credential storage, never the browser or network request.
 function mutateCredentials<T>(operation: () => Promise<T>): Promise<T> {
@@ -218,16 +219,23 @@ export function subscribeAccountState(listener: () => void): () => void {
 export function loadAccountState(): Promise<AccountState> {
 	const load = (async () => {
 		const generation = accountGeneration;
-		const stored = await readStored();
+		const stored = await readStored().catch((error: unknown) => { stateLoadFailed = true; throw error; });
 		// A sign-in still open in the browser when the app was closed or
 		// reclaimed: its callback can still arrive, so it is still signing in.
 		// Android only: an iOS auth session can't outlive the app.
 		const waiting = Platform.OS === "android" && (!stored || stored.expired) && (await liveAttempts()).length > 0;
 		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
 		if (generation === accountGeneration && state.kind !== "signing-in") {
+			const before = state.kind;
 			if (state.kind !== "sign-in-failed") setState(next);
 			// A failure published before the stored account was known gives way to it.
 			else if (stored && !state.account) setState(stored.expired ? { ...state, account: person(stored) } : next);
+			// Whoever's load failed took the phone as signed out. Not on every load: listeners sync the account's machines.
+			const now = getAccountState();
+			if (stateLoadFailed && before !== "signed-in" && before !== "refreshing" && now.kind === "signed-in") {
+				stateLoadFailed = false;
+				notifyAccountChange(now.account);
+			}
 		}
 		return state;
 	})();

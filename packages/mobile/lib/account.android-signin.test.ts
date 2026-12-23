@@ -603,6 +603,26 @@ it("keeps a session startup loaded while a cold callback's own reads fail", asyn
 	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
 });
 
+it.each([true, false])("tells listeners about a session found at startup only after another load failed (failed: %s)", async (failed) => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	const changed = vi.fn();
+	account.onAccountChange(changed);
+	const read = deferred<void>();
+	vi.mocked(getItemAsync).mockImplementationOnce(async (key: string) => { await read.promise; return secure.get(key) ?? null; });
+	const first = account.loadAccountState();
+	if (failed) {
+		vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+		await expect(account.loadAccountState()).rejects.toThrow("Keystore unavailable");
+	}
+	read.resolve();
+	expect(await first).toEqual({ kind: "signed-in", account: PERSON });
+	expect(changed.mock.calls).toEqual(failed ? [[PERSON, undefined]] : []);
+	await account.loadAccountState();
+	expect(changed).toHaveBeenCalledTimes(failed ? 1 : 0);
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its

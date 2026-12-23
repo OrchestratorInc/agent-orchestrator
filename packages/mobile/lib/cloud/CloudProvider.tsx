@@ -497,11 +497,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		let mounted = true;
-		void loadAccountState().then((value) => {
+		// A failed read still takes what another load already found.
+		void loadAccountState().catch(() => getAccountState()).then((value) => {
 			if (!mounted) return;
 			if (value.kind === "signed-in" || value.kind === "refreshing") adopt(value.account);
 			else adopt(null, "account" in value ? value.account : undefined);
-		}).catch(() => { if (mounted) adopt(null); });
+		});
 		const off = onAccountChange((value, change) => {
 			if (!mounted) return;
 			adopt(value, change?.expired ? adopted.current ?? undefined : undefined);
