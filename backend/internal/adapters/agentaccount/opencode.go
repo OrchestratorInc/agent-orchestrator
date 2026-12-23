@@ -6,24 +6,28 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // opencodeNow is the clock OpenCode limit readings stamp, replaced in tests.
 var opencodeNow = time.Now
 
 const (
-	opencodeUsageTimeout = 30 * time.Second
-	opencodeUsagePath    = "/api/experimental/usage/limits"
-	opencodeStderrBytes  = 300
-	opencodePlanName     = "OpenCode Go"
+	opencodeUsageTimeout   = 30 * time.Second
+	opencodeUsagePath      = "/api/experimental/usage/limits"
+	opencodeStderrBytes    = 300
+	opencodePlanName       = "OpenCode Go"
+	opencodeUsageWaitDelay = time.Second
 )
 
 // Opencode reads the computer's own OpenCode Go or Go Plus subscription
@@ -104,23 +108,30 @@ func (o *Opencode) ReadAccount(ctx context.Context, home string) ports.AgentAcco
 		}
 		return ports.AgentAccountProbe{IdentityErr: err}
 	}
+	dataHome, err := opencodev2.DataHome(ctx)
+	if err != nil {
+		return opencodeReadProblem(errors.Errorf("opencode usage: resolve OpenCode 2 data home: %w", err))
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, opencodeUsageTimeout)
 	defer cancel()
-	stdout, stderr, runErr := runOpencodeUsage(runCtx, bin)
+	stdout, stderr, runErr := runOpencodeUsage(runCtx, bin, dataHome)
 	if runErr != nil && runCtx.Err() != nil {
-		return opencodeLimitsProblem(runCtx.Err())
+		return opencodeReadProblem(runCtx.Err())
 	}
 	if runErr != nil {
-		if detail := opencodeStderrDetail(stderr); detail != "" {
-			return opencodeLimitsProblem(errors.Errorf("opencode usage: %s", detail))
+		if detail := opencodeErrorDetail(stderr); detail != "" {
+			return opencodeReadProblem(errors.Errorf("opencode usage: %s", detail))
 		}
-		return opencodeLimitsProblem(errors.Errorf("opencode usage: %w", runErr))
+		return opencodeReadProblem(errors.Errorf("opencode usage: %w", runErr))
 	}
 
 	var payload opencodeUsagePayload
 	if err := json.Unmarshal(bytes.TrimSpace(stdout), &payload); err != nil {
-		return opencodeLimitsProblem(errors.Errorf("read opencode usage: %w", err))
+		if detail := opencodeErrorDetail(stderr); detail != "" {
+			return opencodeReadProblem(errors.Errorf("read opencode usage: %s", detail))
+		}
+		return opencodeReadProblem(errors.Errorf("read opencode usage: %w", err))
 	}
 	if payload.Data == nil {
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{}}
@@ -134,41 +145,111 @@ func (o *Opencode) ReadAccount(ctx context.Context, home string) ports.AgentAcco
 	return ports.AgentAccountProbe{Identity: identity, Limits: &limits}
 }
 
-// opencodeLimitsProblem keeps the login signed in when a failure happens after
-// the OpenCode 2 binary resolved, so an upstream fault keeps the last good
-// limits instead of reading as signed out.
-func opencodeLimitsProblem(err error) ports.AgentAccountProbe {
-	return ports.AgentAccountProbe{
-		Identity:  domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Plan: opencodePlanName},
-		LimitsErr: err,
-	}
+// opencodeReadProblem reports a failed read as an unknown account, never as a
+// signed-in OpenCode Go plan: without a usage answer AO cannot tell whether
+// the computer is signed in or which plan it has. The account service keeps a
+// previous good reading across a failed check.
+func opencodeReadProblem(err error) ports.AgentAccountProbe {
+	return ports.AgentAccountProbe{IdentityErr: err}
 }
 
-func runOpencodeUsage(ctx context.Context, bin string) ([]byte, []byte, error) {
-	cmd := aoprocess.CommandContext(ctx, bin, "api", "GET", opencodeUsagePath)
+func runOpencodeUsage(ctx context.Context, bin, dataHome string) ([]byte, []byte, error) {
+	// --standalone runs a private server instead of starting or using the
+	// user's managed `opencode serve --service`, which would outlive this read.
+	cmd := aoprocess.CommandContext(ctx, bin, "api", "--standalone", "GET", opencodeUsagePath)
 	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = opencodeUsageWaitDelay
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = bytes.NewReader(nil)
+	// Read the same isolated store AO's OpenCode 2 sign-in and sessions use.
+	overrides := map[string]string{}
+	opencodev2.SetDataHome(overrides, dataHome)
+	cmd.Env = providerkeys.EnvList(os.Environ(), overrides)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	// The CLI may leave a helper behind in its process group even when it
+	// exits successfully; kill whatever remains after the command returns.
+	aoprocess.CleanupTree(cmd)
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-func opencodeStderrDetail(stderr []byte) string {
-	lines := strings.Split(strings.TrimSpace(string(stderr)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		detail := strings.TrimSpace(lines[i])
-		if detail == "" {
+// opencodeErrorDetail extracts the CLI's own error message from stderr,
+// skipping Bun/JavaScript stack frames and nested cause dumps. Taking the last
+// non-frame line would return a frame such as
+// "at cli.api (definition) (...)" instead of the error it belongs to.
+func opencodeErrorDetail(stderr []byte) string {
+	normalized := strings.ReplaceAll(strings.TrimSpace(string(stderr)), "\r\n", "\n")
+	if normalized == "" {
+		return ""
+	}
+	lines := strings.Split(normalized, "\n")
+	var detail string
+	for i, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || opencodeStackLine(trimmed) {
 			continue
 		}
-		if len(detail) > opencodeStderrBytes {
-			detail = detail[:opencodeStderrBytes]
+		indented := len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t')
+		if strings.EqualFold(trimmed, "error") {
+			if !indented {
+				for _, next := range lines[i+1:] {
+					next = strings.TrimSpace(next)
+					if next != "" && !opencodeStackLine(next) && next != "{" && next != "}" {
+						detail = next
+						break
+					}
+				}
+			}
+			continue
 		}
-		return detail
+		if indented {
+			continue
+		}
+		if rest, ok := cutErrorPrefix(trimmed); ok {
+			if rest = strings.TrimSpace(rest); rest != "" {
+				detail = rest
+			}
+			continue
+		}
+		if detail == "" && !strings.HasPrefix(trimmed, "[cause]:") && trimmed != "{" && trimmed != "}" && trimmed != "};" && trimmed != ")" && trimmed != ");" {
+			detail = trimmed
+		}
 	}
-	return ""
+	if detail == "" {
+		for i := len(lines) - 1; i >= 0; i-- {
+			trimmed := strings.TrimSpace(lines[i])
+			if trimmed == "" || opencodeStackLine(trimmed) || trimmed == "{" || trimmed == "}" || trimmed == "};" || trimmed == ")" || trimmed == ");" || strings.HasPrefix(trimmed, "[cause]:") {
+				continue
+			}
+			detail = trimmed
+			break
+		}
+	}
+	if detail == "" {
+		return ""
+	}
+	if runes := []rune(detail); len(runes) > opencodeStderrBytes {
+		detail = string(runes[:opencodeStderrBytes])
+	}
+	return detail
+}
+
+func opencodeStackLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "at ") || strings.HasPrefix(trimmed, "node:")
+}
+
+func cutErrorPrefix(line string) (string, bool) {
+	for _, prefix := range []string{"Error:", "error:"} {
+		if strings.HasPrefix(line, prefix) {
+			return line[len(prefix):], true
+		}
+	}
+	return "", false
 }
 
 type opencodeUsagePayload struct {

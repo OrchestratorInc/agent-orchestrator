@@ -210,6 +210,8 @@ func TestOpencodeReadAccountCLIExecution(t *testing.T) {
 	previous := opencodeNow
 	opencodeNow = func() time.Time { return now }
 	t.Cleanup(func() { opencodeNow = previous })
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_DB", "")
 
 	t.Run("signed in returns the workspace, plan and three windows", func(t *testing.T) {
 		bin := writeStub(t, `printf '%s\n' '`+opencodeEvidence+`'`)
@@ -285,48 +287,157 @@ func TestOpencodeReadAccountCLIExecution(t *testing.T) {
 		}
 	})
 
-	t.Run("a CLI failure is a limits problem that quotes its stderr", func(t *testing.T) {
+	t.Run("a CLI failure is an unknown account that quotes its stderr", func(t *testing.T) {
 		bin := writeStub(t, `echo "error: not signed in to a Console workspace" >&2; exit 1`)
 		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
 		probe := o.ReadAccount(context.Background(), "")
-		if probe.IdentityErr != nil {
-			t.Fatalf("IdentityErr = %v, want none: the binary resolved", probe.IdentityErr)
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "not signed in to a Console workspace") {
+			t.Fatalf("IdentityErr = %v, want the CLI's error message", probe.IdentityErr)
 		}
-		if probe.LimitsErr == nil || !strings.Contains(probe.LimitsErr.Error(), "not signed in to a Console workspace") {
-			t.Fatalf("LimitsErr = %v, want the CLI's stderr quoted", probe.LimitsErr)
+		if probe.LimitsErr != nil {
+			t.Fatalf("LimitsErr = %v, want the failure reported as an unknown account", probe.LimitsErr)
+		}
+		if probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Identity.Plan != "" {
+			t.Fatalf("Identity = %+v, want an unknown account, not a signed-in plan", probe.Identity)
 		}
 		if probe.Limits != nil {
 			t.Fatalf("Limits = %+v, want nil after a failed read", probe.Limits)
 		}
 	})
 
-	t.Run("an upstream fault is a limits problem and keeps the account signed in", func(t *testing.T) {
-		bin := writeStub(t, `echo "error: HTTP 503 Service Unavailable" >&2; exit 1`)
+	t.Run("a port-in-use stack trace quotes the CLI error, not a stack frame", func(t *testing.T) {
+		bin := writeStub(t, `cat >&2 <<'EOF'
+Error: Server process exited with code 1
+Error: Managed service port 49374 on 127.0.0.1 is already in use by PID 30649 (/tmp/opencode serve --service). Configure another port with `+"`opencode service set port <port>`"+` and start the service again.
+    at <anonymous> (/$bunfs/root/chunk-7c5wdenw.js:3:9418) {
+  [cause]: ServeError: 
+      at Q (/$bunfs/root/chunk-dvwwxs8h.js:2:16739)
+      at applyHandlers (node:events:64:20)
+      at emitError (node:events:44:27)
+  }
+}
+    at map (native:1:11)
+    at reap (/$bunfs/root/chunk-em6knhpz.js:2:1469)
+    at service.ensure (/$bunfs/root/chunk-ezadqhb8.js:3:884)
+    at cli.api (/$bunfs/root/chunk-fp2wxxdm.js:7:24446)
+    at cli.api (definition) (/$bunfs/root/chunk-t2tzfdt8.js:2:1026)
+EOF
+exit 1`)
 		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
 		probe := o.ReadAccount(context.Background(), "")
-		if probe.IdentityErr != nil {
-			t.Fatalf("IdentityErr = %v, want none: a transient upstream fault says nothing about the login", probe.IdentityErr)
+		if probe.IdentityErr == nil {
+			t.Fatal("IdentityErr = nil, want the CLI error")
 		}
-		if probe.LimitsErr == nil || !strings.Contains(probe.LimitsErr.Error(), "503") {
-			t.Fatalf("LimitsErr = %v, want the upstream status", probe.LimitsErr)
+		msg := probe.IdentityErr.Error()
+		if !strings.Contains(msg, "Managed service port 49374 on 127.0.0.1 is already in use") {
+			t.Fatalf("IdentityErr = %q, want the port-in-use message", msg)
 		}
-		if !probe.Identity.SignedIn || !probe.Identity.LoggedIn {
-			t.Fatalf("Identity = %+v, want signed in so the account stays launchable", probe.Identity)
+		if strings.Contains(msg, "at cli.api") || strings.Contains(msg, "at <anonymous>") || strings.Contains(msg, "$bunfs") {
+			t.Fatalf("IdentityErr = %q, want JavaScript stack frames stripped", msg)
+		}
+		if probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Identity.Plan != "" {
+			t.Fatalf("Identity = %+v, want an unknown account, not OpenCode Go", probe.Identity)
+		}
+		if probe.Limits != nil || probe.LimitsErr != nil {
+			t.Fatalf("Limits/LimitsErr = %+v/%v, want nil and the identity error only", probe.Limits, probe.LimitsErr)
 		}
 	})
 
-	t.Run("unparseable output is a limits problem, not a signed-out account", func(t *testing.T) {
+	t.Run("a CLI error followed by stack frames quotes its first message", func(t *testing.T) {
+		bin := writeStub(t, `cat >&2 <<'EOF'
+Error: Invalid header, expected name:value: bad
+    at <anonymous> (/$bunfs/root/chunk-t2tzfdt8.js:2:1246)
+    at cli.api (/$bunfs/root/chunk-fp2wxxdm.js:7:24446)
+    at cli.api (definition) (/$bunfs/root/chunk-t2tzfdt8.js:2:1026)
+EOF
+exit 1`)
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := o.ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || probe.IdentityErr.Error() != "opencode usage: Invalid header, expected name:value: bad" {
+			t.Fatalf("IdentityErr = %v, want only the CLI message", probe.IdentityErr)
+		}
+	})
+
+	t.Run("an ERROR line followed by its message is read", func(t *testing.T) {
+		bin := writeStub(t, `printf 'ERROR\n  Missing required argument: operation | method path\n' >&2; exit 1`)
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := o.ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "Missing required argument: operation | method path") {
+			t.Fatalf("IdentityErr = %v, want the missing-argument message", probe.IdentityErr)
+		}
+	})
+
+	t.Run("an upstream fault is an unknown account, not a signed-in plan", func(t *testing.T) {
+		bin := writeStub(t, `echo "error: HTTP 503 Service Unavailable" >&2; exit 1`)
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := o.ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "503") {
+			t.Fatalf("IdentityErr = %v, want the upstream status", probe.IdentityErr)
+		}
+		if probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Identity.Plan != "" {
+			t.Fatalf("Identity = %+v, want an unknown account without a claimed plan", probe.Identity)
+		}
+		if probe.LimitsErr != nil || probe.Limits != nil {
+			t.Fatalf("Limits/LimitsErr = %+v/%v, want the failure on IdentityErr", probe.Limits, probe.LimitsErr)
+		}
+	})
+
+	t.Run("unparseable output is an unknown account, not a signed-in Go plan", func(t *testing.T) {
 		bin := writeStub(t, `printf '%s\n' 'not json'`)
 		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
 		probe := o.ReadAccount(context.Background(), "")
-		if probe.IdentityErr != nil {
-			t.Fatalf("IdentityErr = %v, want none", probe.IdentityErr)
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "read opencode usage") {
+			t.Fatalf("IdentityErr = %v, want a parse error", probe.IdentityErr)
 		}
-		if probe.LimitsErr == nil {
-			t.Fatal("LimitsErr = nil, want a parse error")
+		if probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Identity.Plan != "" {
+			t.Fatalf("Identity = %+v, want an unknown account without a claimed plan", probe.Identity)
 		}
-		if !probe.Identity.SignedIn {
-			t.Fatalf("Identity = %+v, want signed in", probe.Identity)
+		if probe.Limits != nil || probe.LimitsErr != nil {
+			t.Fatalf("Limits/LimitsErr = %+v/%v, want nil", probe.Limits, probe.LimitsErr)
+		}
+	})
+
+	t.Run("reads with the OpenCode 2 data home and a private standalone server", func(t *testing.T) {
+		dir := t.TempDir()
+		argsFile := filepath.Join(dir, "args")
+		envFile := filepath.Join(dir, "env")
+		bin := writeStub(t, "printf '%s\\n' \"$@\" > "+argsFile+"\nenv | grep -E '^(XDG_DATA_HOME|OPENCODE_DB)=' | sort > "+envFile+"\nprintf '%s\\n' '{\"data\":null}'")
+		parent := filepath.Join(dir, "xdg")
+		t.Setenv("XDG_DATA_HOME", parent)
+		t.Setenv("OPENCODE_DB", "stale.db")
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := o.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || probe.Identity.SignedIn {
+			t.Fatalf("probe = %+v, want a signed-out answer", probe)
+		}
+		args, err := os.ReadFile(argsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := strings.Join(strings.Split(strings.TrimSpace(string(args)), "\n"), " "), "api --standalone GET /api/experimental/usage/limits"; got != want {
+			t.Fatalf("args = %q, want %q", got, want)
+		}
+		env, err := os.ReadFile(envFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantHome := "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home")
+		if !strings.Contains(string(env), wantHome+"\n") || !strings.Contains(string(env), "OPENCODE_DB=opencode.db\n") {
+			t.Fatalf("CLI env = %q, want %q and OPENCODE_DB=opencode.db", env, wantHome)
+		}
+	})
+
+	t.Run("a timed out read is unknown and kills the CLI", func(t *testing.T) {
+		bin := writeStub(t, `sleep 30`)
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		probe := o.ReadAccount(ctx, "")
+		if !errors.Is(probe.IdentityErr, context.DeadlineExceeded) {
+			t.Fatalf("IdentityErr = %v, want context.DeadlineExceeded", probe.IdentityErr)
+		}
+		if probe.Identity.SignedIn || probe.Identity.Plan != "" || probe.Limits != nil {
+			t.Fatalf("probe = %+v, want an unknown account with no limits", probe)
 		}
 	})
 

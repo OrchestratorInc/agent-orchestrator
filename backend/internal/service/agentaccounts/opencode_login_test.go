@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -74,6 +75,42 @@ type fakeSignedOutOpencode struct{ fakeDeviceOnly }
 
 func (fakeSignedOutOpencode) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
 	return domain.AgentAccountIdentityCheck{}, nil
+}
+
+// fakeFailedOpencode is device-only like fakeDeviceOnly, but its usage probe
+// fails before it can report a login or plan.
+type fakeFailedOpencode struct{ fakeDeviceOnly }
+
+func (fakeFailedOpencode) ReadAccount(context.Context, string) ports.AgentAccountProbe {
+	return ports.AgentAccountProbe{IdentityErr: errors.New("opencode usage: Managed service port 49374 is already in use")}
+}
+
+// TestOpencodeFailedReadingIsUnknownNotSignedInPlan: a failed usage probe
+// must not list the account as a signed-in OpenCode Go plan.
+func TestOpencodeFailedReadingIsUnknownNotSignedInPlan(t *testing.T) {
+	ctx := context.Background()
+	store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+	svc := New(store, []ports.AgentAccountProviderCLI{fakeFailedOpencode{}}, t.TempDir(), fakeTerminals{}, nil)
+	views, err := svc.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *AccountView
+	for i := range views {
+		if views[i].Account.Provider == domain.AgentAccountProviderOpencode {
+			found = &views[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("views = %+v, want the OpenCode account", views)
+	}
+	if found.SignedIn || found.LoggedIn || found.Account.Plan != "" || found.Limits != nil {
+		t.Fatalf("view = %+v, want an unknown account with no claimed plan or limits", found)
+	}
+	if !strings.Contains(found.IdentityErr, "Managed service port 49374 is already in use") {
+		t.Fatalf("IdentityErr = %q, want the CLI's error", found.IdentityErr)
+	}
 }
 
 // TestOpencodeBindsWithoutAGoLogin: OpenCode runs free models without a
