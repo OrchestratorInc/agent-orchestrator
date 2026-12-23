@@ -494,6 +494,7 @@ jobs:
         working-directory: packages/product-ui
 
       - name: Run renderer smoke suite
+        shell: bash
         run: |
           mapfile -t specs < <(node ../.github/scripts/ci-shard.mjs renderer-smoke ${{ matrix.shard }} ${{ strategy.job-total }})
           test "${#specs[@]}" -gt 0
