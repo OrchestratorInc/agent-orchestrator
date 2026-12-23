@@ -88,8 +88,9 @@ jobs:
           if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
+      # Release builds run in main's cache scope but can build any ref, so they never use this cache.
       - name: Cache bundled tmux
-        if: steps.tmux-cache-support.outputs.enabled == 'true'
+        if: github.event_name == 'pull_request' && steps.tmux-cache-support.outputs.enabled == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |

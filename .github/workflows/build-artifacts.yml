@@ -134,33 +134,6 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Check bundled tmux cache support
-        id: tmux-cache-support
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Cache bundled tmux
-        if: steps.tmux-cache-support.outputs.enabled == 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            .cache/bundled-tmux/*/tmux
-            .cache/bundled-tmux/*/complete.json
-            .cache/bundled-tmux/*/licenses
-          key: bundled-tmux-v1-${{ matrix.os }}-${{ matrix.platform }}-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
-      - name: Cache macOS Swift helpers
-        id: swift-helpers-cache
-        if: runner.os == 'macOS'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            frontend/update-helper
-            frontend/wake-helper
-            frontend/dictation-helper
-          key: macos-swift-helpers-v1-${{ matrix.os }}-${{ matrix.platform }}-${{ hashFiles('frontend/native/**', 'frontend/assets/icon.icns', 'frontend/scripts/build-*-helper.mjs') }}
       - run: npm ci
       - name: Install product UI dependencies
         run: npm ci
@@ -243,7 +216,6 @@ jobs:
           # Vite emits hidden source maps with Sentry debug IDs (vite.sentry.ts).
           # The maps are left out of the package and uploaded below.
           AO_PUBLISHED_BUILD: "1"
-          AO_MAC_HELPERS_CACHED: ${{ steps.swift-helpers-cache.outputs.cache-hit == 'true' && '1' || '' }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           if [[ "$PLATFORM" == darwin-* ]]; then
