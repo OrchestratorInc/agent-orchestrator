@@ -484,7 +484,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 	cloudOrgId?: string;
 	enabled: boolean;
 	disabled?: boolean;
-}): { menu: (trigger: ReactNode) => ReactNode; element: ReactNode } {
+}): { menu: (trigger: ReactNode, menuClassName?: string) => ReactNode; element: ReactNode } {
 	const { t } = useTranslation();
 	const existing = bot.repos.map((repo) => repo.path);
 	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
@@ -497,13 +497,13 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 		existing,
 		onRepos: (urls) => saveRepos([...latest.current, ...urls]),
 	});
-	const menu = (trigger: ReactNode) => (
+	const menu = (trigger: ReactNode, menuClassName?: string) => (
 		<>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild disabled={disabled || sources.busy}>
 					{trigger}
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start">
+				<DropdownMenuContent align="start" className={menuClassName}>
 					<DropdownMenuItem onSelect={() => setPickerOpen(true)}>
 						<GitHubIcon className="size-icon-sm" />
 						{sources.needsAuthorization ? t("createProject.authorizeGitHub") : t("projectBots.cloudRepos.addRepositories")}
@@ -531,7 +531,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 }
 
 /** The cloud "+ Repo" as one row of a repo list: the menu on `trigger`, then a folder's card under it. */
-export function CloudRepoAddRow({ bot, saveRepos, cloudOrgId, disabled, trigger, cardClassName }: {
+export function CloudRepoAddRow({ bot, saveRepos, cloudOrgId, disabled, trigger, cardClassName, menuClassName }: {
 	bot: BotView;
 	saveRepos: (paths: string[]) => Promise<unknown>;
 	cloudOrgId?: string;
@@ -539,11 +539,12 @@ export function CloudRepoAddRow({ bot, saveRepos, cloudOrgId, disabled, trigger,
 	trigger: ReactNode;
 	/** Wraps the card, such as the tray's full-width row. */
 	cardClassName?: string;
+	menuClassName?: string;
 }) {
 	const adder = useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled: true, disabled });
 	return (
 		<>
-			{adder.menu(trigger)}
+			{adder.menu(trigger, menuClassName)}
 			{adder.element ? <div className={cardClassName}>{adder.element}</div> : null}
 		</>
 	);

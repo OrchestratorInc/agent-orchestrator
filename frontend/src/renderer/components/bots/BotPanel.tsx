@@ -129,7 +129,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 				{capped && bot.repos.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 				<li>
 					{ops.repoKind === "github" ? (
-						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
+						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" menuClassName="w-(--radix-dropdown-menu-trigger-width)" />
 					) : (
 						<BotRepoAdder
 							disabled={ops.savingRepos || adding.settingUp}
