@@ -78,8 +78,12 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 		t.Fatalf("setup left the -wal file at %d bytes; it must exceed the %d byte cap", grown.Size(), walSizeLimit)
 	}
 
-	if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
-		t.Fatalf("write after burst: %v", err)
+	// A background checkpoint running during the burst leaves the log for the
+	// first write to checkpoint and the second to reset.
+	for range 2 {
+		if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
+			t.Fatalf("write after burst: %v", err)
+		}
 	}
 	trimmed, err := os.Stat(wal)
 	if err != nil {
@@ -87,5 +91,50 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 	}
 	if trimmed.Size() > walSizeLimit {
 		t.Fatalf("-wal file is %d bytes after the next reset, want at most %d", trimmed.Size(), walSizeLimit)
+	}
+}
+
+func TestOpenCheckpointsTheWALAwayFromTheWriter(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	writer, err := sql.Open("ao-sqlite", databaseURI(dir)+pragmas)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	writer.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = writer.Close() })
+	if _, err := writer.Exec(`CREATE TABLE wal_backlog (payload BLOB)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	const pages = 2000
+	var writerPages int
+	if err := writer.QueryRow(`PRAGMA wal_autocheckpoint`).Scan(&writerPages); err != nil {
+		t.Fatalf("read wal_autocheckpoint: %v", err)
+	}
+	if writerPages <= pages {
+		t.Fatalf("the writer checkpoints at %d pages, so its commits still wait for the disk", writerPages)
+	}
+	if _, err := writer.Exec(`INSERT INTO wal_backlog VALUES (zeroblob(?))`, pages*4096); err != nil {
+		t.Fatalf("write backlog: %v", err)
+	}
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var busy, logged, copied int
+		if err := writer.QueryRow(`PRAGMA wal_checkpoint(NOOP)`).Scan(&busy, &logged, &copied); err != nil {
+			t.Fatalf("read backlog: %v", err)
+		}
+		if copied >= pages {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the background worker copied %d of %d logged pages", copied, logged)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
