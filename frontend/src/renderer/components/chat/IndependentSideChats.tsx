@@ -1439,21 +1439,20 @@ export function useIndependentSideChats(
 			const load = draftLoads.current.get(activeId);
 			if (!load?.ready || load.scope !== creationScopeRef.current) return;
 			const currentDraft = draftsRef.current[activeId] ?? draft;
-			void backend.saveDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
+			return backend.saveDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
 				.then(({ error: requestError }) => {
 					if (requestError) throw requestError;
 					if (available() && draftsRef.current[activeId] === currentDraft) clearSideError(activeId, "draft-save");
+					return true;
 				})
 				.catch((cause) => {
 					if (available())
 						setSideError({ id: activeId, message: apiErrorMessage(cause), kind: "draft-save" });
+					return !available();
 				});
 		};
 		const unregister = registerChatDraftFlusher(save);
-		const timer = window.setTimeout(() => {
-			unregister();
-			save();
-		}, 350);
+		const timer = window.setTimeout(() => void save(), 350);
 		return () => {
 			unregister();
 			window.clearTimeout(timer);
@@ -1461,7 +1460,7 @@ export function useIndependentSideChats(
 				!closedSidesRef.current.has(activeId) &&
 				(activeIdRef.current !== activeId || sessionRef.current !== sessionId)
 			)
-				save();
+				void save();
 		};
 	}, [sessionId, activeId, drafts, sendingRevision, closeRevision, operationCurrent, clearSideError, backend]);
 

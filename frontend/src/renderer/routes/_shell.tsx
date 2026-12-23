@@ -37,7 +37,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
-import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
+import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks, settleWindowChatDraftRisks } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
@@ -1548,8 +1548,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
-				const risks = flushAndGetWindowChatDraftRisks();
-				aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+				void settleWindowChatDraftRisks().then((risks) =>
+					aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks)));
 			}),
 		[],
 	);

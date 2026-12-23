@@ -18,7 +18,9 @@ const boundaries = new Map<
 >();
 const boundarySnapshots = new Map<string, readonly ChatDraftBoundaryKind[]>();
 const windowDraftRisks = new Set<ChatDraftBoundaryKind>();
-const draftFlushers = new Set<() => void>();
+/** Returns whether an asynchronous write was saved. */
+type ChatDraftFlusher = () => void | Promise<boolean>;
+const draftFlushers = new Set<ChatDraftFlusher>();
 const retainedDraftFlushers = new Set<() => void>();
 const listeners = new Set<() => void>();
 
@@ -95,7 +97,7 @@ export function subscribeChatDraftBoundaries(listener: () => void): () => void {
 	return () => listeners.delete(listener);
 }
 
-export function registerChatDraftFlusher(flush: () => void): () => void {
+export function registerChatDraftFlusher(flush: ChatDraftFlusher): () => void {
 	draftFlushers.add(flush);
 	return () => {
 		draftFlushers.delete(flush);
@@ -109,9 +111,10 @@ export function registerRetainedChatDraftFlusher(flush: () => void): () => void 
 	};
 }
 
-export function flushPendingChatDrafts(): void {
-	for (const flush of Array.from(draftFlushers)) flush();
+export function flushPendingChatDrafts(): (void | Promise<boolean>)[] {
+	const writes = Array.from(draftFlushers, (flush) => flush());
 	for (const flush of Array.from(retainedDraftFlushers)) flush();
+	return writes;
 }
 
 export function pendingChatDraftFlusherCountForTest(): number {
@@ -136,6 +139,12 @@ export function getWindowChatDraftRisks(excludeSessionId?: string): readonly Cha
 export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKind[] {
 	flushPendingChatDrafts();
 	return getWindowChatDraftRisks();
+}
+
+export async function settleWindowChatDraftRisks(): Promise<readonly ChatDraftBoundaryKind[]> {
+	const saved = await Promise.all(flushPendingChatDrafts());
+	const risks = getWindowChatDraftRisks();
+	return saved.includes(false) && !risks.includes("persistence-failed") ? [...risks, "persistence-failed"] : risks;
 }
 
 export function confirmDiscardChatDraft(

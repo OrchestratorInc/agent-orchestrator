@@ -13,8 +13,10 @@ import {
 	getChatDraftBoundaries,
 	getWindowChatDraftRisks,
 	pendingChatDraftFlusherCountForTest,
+	registerChatDraftFlusher,
 	registerRetainedChatDraftFlusher,
 	setChatDraftBoundary,
+	settleWindowChatDraftRisks,
 	setWindowChatDraftRisk,
 	subscribeChatDraftBoundaries,
 } from "./chat-draft-boundary";
@@ -116,6 +118,26 @@ describe("Chat draft destructive-boundary state", () => {
 		).toBe(
 			`${chatDraftBoundaryCopy("persistence-failed")}\n\nLeave this chat anyway?`,
 		);
+	});
+
+	it("waits for an asynchronous draft save before it reports the window risks", async () => {
+		let finish!: (saved: boolean) => void;
+		const unregister = registerChatDraftFlusher(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+		try {
+			const settled = vi.fn();
+			const saving = settleWindowChatDraftRisks().then(settled);
+			await Promise.resolve();
+			expect(settled).not.toHaveBeenCalled();
+			finish(true);
+			await saving;
+			expect(settled).toHaveBeenCalledWith([]);
+
+			const failing = settleWindowChatDraftRisks();
+			finish(false);
+			expect(await failing).toEqual(["persistence-failed"]);
+		} finally {
+			unregister();
+		}
 	});
 
 	it("keeps retained window risks in the close snapshot until a retained flusher clears them", () => {
