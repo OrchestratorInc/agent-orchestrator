@@ -215,6 +215,8 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Kiki");
 		await next();
 		expect(screen.getByRole("checkbox", { name: "web-app" })).not.toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: "Kiki" }));
 	});
 
 	it("picks a character from the grid and makes it in that look", async () => {
