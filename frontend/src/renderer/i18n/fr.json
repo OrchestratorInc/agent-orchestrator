@@ -7832,6 +7832,7 @@
 	"bots.repoSetup.secretsUseGitignore": "Cochez Ajouter un .gitignore pour les exclure.",
 	"bots.repoSetup.secretsMove": "Pour les exclure, sortez-les du dossier ou ajoutez-les à son .gitignore, puis revenez.",
 	"bots.repoSetup.secretsConfirm": "Pousser ces fichiers quand même",
+	"quickDetails.label": "Détails",
 	"quickDetails.open": "Ouvrir les détails de la session",
 	"quickDetails.close": "Fermer les détails de la session",
 	"quickDetails.aria": "Détails rapides de la session",

@@ -7581,6 +7581,7 @@
 	"bots.repoSetup.secretsUseGitignore": "「.gitignore を追加」をオンにすると除外できます。",
 	"bots.repoSetup.secretsMove": "除外するには、フォルダーの外に移動するか .gitignore に追加してから戻ってください。",
 	"bots.repoSetup.secretsConfirm": "それでもこれらのファイルをプッシュする",
+	"quickDetails.label": "詳細",
 	"quickDetails.open": "セッションの詳細を開く",
 	"quickDetails.close": "セッションの詳細を閉じる",
 	"quickDetails.aria": "セッションのクイック詳細",

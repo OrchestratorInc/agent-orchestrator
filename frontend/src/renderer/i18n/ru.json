@@ -8072,6 +8072,7 @@
 	"bots.repoSetup.secretsUseGitignore": "Отметьте «Добавить .gitignore», чтобы исключить их.",
 	"bots.repoSetup.secretsMove": "Чтобы исключить их, уберите их из папки или добавьте в её .gitignore, затем вернитесь.",
 	"bots.repoSetup.secretsConfirm": "Всё равно отправить эти файлы",
+	"quickDetails.label": "Подробности",
 	"quickDetails.open": "Открыть сведения о сессии",
 	"quickDetails.close": "Закрыть сведения о сессии",
 	"quickDetails.aria": "Краткие сведения о сессии",

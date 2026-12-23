@@ -7563,6 +7563,7 @@
 	"bots.repoSetup.secretsUseGitignore": "勾选“添加 .gitignore”即可排除它们。",
 	"bots.repoSetup.secretsMove": "要排除它们，请将其移出文件夹或加入 .gitignore，然后返回。",
 	"bots.repoSetup.secretsConfirm": "仍然推送这些文件",
+	"quickDetails.label": "详细信息",
 	"quickDetails.open": "打开会话详情",
 	"quickDetails.close": "关闭会话详情",
 	"quickDetails.aria": "会话快速详情",
