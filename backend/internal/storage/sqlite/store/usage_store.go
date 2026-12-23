@@ -1277,8 +1277,13 @@ func agyReplayMatches(existing gen.GetModelUsageEventByKeyRow, event domain.Mode
 		json.Unmarshal([]byte(event.ProviderUsageJSON), &replay) != nil {
 		return false
 	}
-	var enum uint64
-	if json.Unmarshal(stored["modelEnum"], &enum) != nil || enum == 0 {
+	var enum *uint64
+	if json.Unmarshal(stored["modelEnum"], &enum) != nil || enum == nil {
+		return false
+	}
+	if *enum == 0 && (existing.BillingProviderSource.String != string(domain.UsageBillingProviderObserved) ||
+		existing.ModelID == "agy-model-0" || event.ModelID != "agy-model-0" || event.BillingProviderID != "" ||
+		string(replay["model"]) != `""`) {
 		return false
 	}
 	delete(stored, "model")

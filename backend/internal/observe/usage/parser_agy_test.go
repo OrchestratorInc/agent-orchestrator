@@ -477,3 +477,40 @@ FROM model_usage_events`, replacement.ID).Scan(&total, &priced))
 		}
 	}
 }
+
+func TestAgyReplayKeepsLegacyAttributionForUnnamedZeroEnum(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, insert := agyFixtureDB(t)
+	store, _, source := seedAgySource(t, dir, path, agyTestStepAt)
+	ingestor := NewIngestor(store, IngestorConfig{Pricing: pricing.NewManager(testPricingSnapshot(t, "0.000001"))})
+	insert(0, agyGeneration(0, 100, 10, 20, 0, "old", "gpt-test-high"))
+	_, err := ingestor.Ingest(ctx, source.ID)
+	mustNoError(t, err)
+
+	replacementPath, replay := agyFixtureDB(t)
+	replay(0, agyGeneration(0, 100, 10, 20, 0, "old", ""))
+	replay(1, agyGeneration(4242, 100, 10, 20, 0, "later", "gpt-test-high"))
+	replacement := replaceAgySource(t, store, source, replacementPath)
+	_, err = ingestor.Ingest(ctx, replacement.ID)
+	mustNoError(t, err)
+	raw := openUsageRawDB(t, dir)
+	var total, kept, later int
+	mustNoError(t, raw.QueryRow(`SELECT count(*),
+    count(*) FILTER (WHERE provider_message_id = 'old' AND usage_source_id = ?
+      AND model_id = 'gpt-test' AND billing_provider_id = 'openai' AND estimated_cost_nanos = 122000),
+    count(*) FILTER (WHERE provider_message_id = 'later' AND usage_source_id = ?)
+FROM model_usage_events`, source.ID, replacement.ID).Scan(&total, &kept, &later))
+	if total != 2 || kept != 1 || later != 1 {
+		t.Fatalf("got %d events, %d preserved, %d later, want 2, 1, 1", total, kept, later)
+	}
+
+	replay(2, agyGeneration(0, 100, 10, 20, 0, "old", "claude-test"))
+	_, err = ingestor.Ingest(ctx, replacement.ID)
+	mustNoError(t, err)
+	got, ok, err := store.GetUsageSourceForIngestion(ctx, replacement.ID)
+	mustNoError(t, err)
+	if !ok || got.Source.ByteOffset != 2 || got.Source.LastErrorCode != domain.UsageErrorSourceEventConflict {
+		t.Fatal("a conflicting explicit model on an enum-less event must stop replay")
+	}
+}
