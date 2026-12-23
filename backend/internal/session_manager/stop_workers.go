@@ -1,0 +1,203 @@
+package sessionmanager
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+const terminationReceiptsDirName = "terminations"
+
+type TerminationReceipt struct {
+	SessionID      domain.SessionID `json:"sessionId"`
+	Reason         string           `json:"reason"`
+	TerminatedPIDs []int            `json:"terminatedPids"`
+	TerminatedAt   time.Time        `json:"terminatedAt"`
+}
+
+func TerminationReceiptPath(dataDir string, sessionID domain.SessionID) string {
+	return filepath.Join(dataDir, terminationReceiptsDirName, string(sessionID)+".json")
+}
+
+func WriteTerminationReceipt(dataDir string, receipt TerminationReceipt) error {
+	if dataDir == "" || receipt.SessionID == "" {
+		return nil
+	}
+	dir := filepath.Join(dataDir, terminationReceiptsDirName)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return errors.Errorf("create terminations dir: %w", err)
+	}
+	if receipt.TerminatedPIDs == nil {
+		receipt.TerminatedPIDs = []int{}
+	}
+	payload, err := json.MarshalIndent(receipt, "", "  ")
+	if err != nil {
+		return errors.Errorf("marshal termination receipt for %s: %w", receipt.SessionID, err)
+	}
+	payload = append(payload, '\n')
+
+	tmp, err := os.CreateTemp(dir, string(receipt.SessionID)+".*.tmp")
+	if err != nil {
+		return errors.Errorf("create temp termination receipt for %s: %w", receipt.SessionID, err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(payload); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return errors.Errorf("write temp termination receipt for %s: %w", receipt.SessionID, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return errors.Errorf("close temp termination receipt for %s: %w", receipt.SessionID, err)
+	}
+	target := TerminationReceiptPath(dataDir, receipt.SessionID)
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return errors.Errorf("install termination receipt for %s: %w", receipt.SessionID, err)
+	}
+	return nil
+}
+
+func (m *Manager) ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error) {
+	records, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list active workers: %w", err)
+	}
+	var active []domain.SessionID
+	for _, rec := range records {
+		if rec.IsTerminated || rec.IsTaskPreparation || rec.HibernatedAt != nil {
+			continue
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			continue
+		}
+		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked {
+			active = append(active, rec.ID)
+		}
+	}
+	slices.Sort(active)
+	return active, nil
+}
+
+func (m *Manager) ForceStopWorkersForShutdown(
+	ctx context.Context,
+	dataDir string,
+	hostPID func(domain.SessionID) (int, bool),
+) ([]TerminationReceipt, error) {
+	records, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("force stop workers for shutdown: %w", err)
+	}
+	type target struct {
+		rec  domain.SessionRecord
+		pids []int
+	}
+	var targets []target
+	for _, rec := range records {
+		if rec.IsTerminated || rec.IsTaskPreparation {
+			continue
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			continue
+		}
+		isActive := rec.HibernatedAt == nil &&
+			(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked)
+		var pids []int
+		if hostPID != nil {
+			if pid, ok := hostPID(rec.ID); ok && pid > 0 {
+				pids = aoprocess.Descendants(pid)
+				if len(pids) == 0 {
+					pids = []int{pid}
+				}
+			}
+		}
+		if !isActive && len(pids) == 0 {
+			continue
+		}
+		targets = append(targets, target{rec: rec, pids: pids})
+	}
+
+	var mu sync.Mutex
+	receipts := make([]TerminationReceipt, 0, len(targets))
+	errs := make(chan error, len(targets))
+	var workers sync.WaitGroup
+
+	for _, t := range targets {
+		workers.Go(func() {
+			rec := t.rec
+			release, shellErr := m.suspendShellTerminals(ctx, rec.ID)
+			if release != nil {
+				defer release()
+			}
+			reviewErr := m.teardownReviewerTerminal(ctx, rec.ID)
+			m.clearResumeAfterQuit(rec.ID)
+
+			var stopErr error
+			if rec.Activity.State == domain.ActivityExited {
+				if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.RuntimeHandleID != "" {
+					stopErr = m.releaseTerminalRuntime(ctx, rec)
+					if stopErr == nil {
+						stopErr = m.stopAgentController(ctx, rec)
+					}
+				}
+			} else {
+				_, stopErr = m.exitAgent(ctx, rec.ID, true, true)
+				if errors.Is(stopErr, ErrAgentExited) {
+					stopErr = nil
+				}
+			}
+
+			receipt := TerminationReceipt{
+				SessionID:      rec.ID,
+				Reason:         "daemon_force_stop",
+				TerminatedPIDs: t.pids,
+				TerminatedAt:   time.Now().UTC(),
+			}
+			if receipt.TerminatedPIDs == nil {
+				receipt.TerminatedPIDs = []int{}
+			}
+			receiptErr := WriteTerminationReceipt(dataDir, receipt)
+			if m.logger != nil {
+				m.logger.Info("session_terminated",
+					"session_id", rec.ID,
+					"reason", receipt.Reason,
+					"terminated_pids", receipt.TerminatedPIDs,
+				)
+			}
+
+			mu.Lock()
+			receipts = append(receipts, receipt)
+			mu.Unlock()
+
+			if err := errors.Join(shellErr, reviewErr, stopErr, receiptErr); err != nil {
+				errs <- errors.Errorf("force stop worker %s: %w", rec.ID, err)
+			}
+		})
+	}
+	workers.Wait()
+	close(errs)
+
+	slices.SortFunc(receipts, func(a, b TerminationReceipt) int {
+		if a.SessionID < b.SessionID {
+			return -1
+		}
+		if a.SessionID > b.SessionID {
+			return 1
+		}
+		return 0
+	})
+
+	var failures []error
+	for err := range errs {
+		failures = append(failures, err)
+	}
+	return receipts, errors.Join(failures...)
+}
