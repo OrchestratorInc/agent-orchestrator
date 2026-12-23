@@ -89,6 +89,8 @@ import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { atTail, beforeOlderRowsMounted, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, OLDER_LANDING_STALE_MS, type OlderLanding, personSettles, releaseAfterLanding, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
+import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { questionInChat, questionSuperseded } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -623,6 +625,10 @@ function Timeline({
 		const eras = orchestratorEras(items, true);
 		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
 	}, [items, orchestrator.face]);
+	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
+	const askedId = asked?.id;
+	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
+	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -1111,6 +1117,7 @@ function Timeline({
 				<ReplyPacingContext.Provider value={pacing}>
 				<LiveRepliesContext.Provider value={liveReplies ?? null}>
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
+						<OrchestratorQuestionContext.Provider value={openQuestion}>
 						<RevealFocusedField.Provider value={revealField}>
 						<FlatList<ConversationGroup>
 							ref={listRef}
@@ -1228,6 +1235,7 @@ function Timeline({
 							/>}
 						/>
 						</RevealFocusedField.Provider>
+						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
 						    Abandon controls here, apart from the list, as the desktop does. */}
 						{detached && editDraft ? <View style={styles.detachedEditor}>
@@ -1511,6 +1519,8 @@ const TimelineItem = memo(function TimelineItem({
 	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
 	const { on: orchestratorOn, tint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
+	const question = useContext(OrchestratorQuestionContext);
+	const harness = useContext(ConversationHarness);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
 	const tintedText = tint ? TINTED_TEXT : undefined;
 	if (item.kind === "message") {
@@ -1561,6 +1571,8 @@ const TimelineItem = memo(function TimelineItem({
 		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
+		if (question?.id === item.id) return <View style={styles.assistantRow}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
+		if (inOrchestratorTurn && item.status !== "pending") return <View style={styles.assistantRow}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {

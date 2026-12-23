@@ -22,6 +22,7 @@ import type {
 	DecisionOption,
 	TurnSettings,
 } from "./types";
+import { readInputResponse } from "./inputResponse";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import { parseSseFrame, readSseFrameSeq, takeSseFrames, type ConversationEvent } from "./sse";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
@@ -714,6 +715,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			status: activity.status as ActivityStatus,
 			detail,
 			decisions: readDecisions(detail),
+			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		};
 	});
 	return {

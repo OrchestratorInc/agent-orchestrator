@@ -21,9 +21,10 @@ import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conv
 import { ConversationTitle } from "../chat/ConversationTitle";
 import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
+import { questionInChat } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
-import type { ChatConfigOption, ChatImage, ChatResource, MessageFile, TurnSettings } from "../chat/types";
+import type { ChatConfigOption, ChatImage, ChatResource, InputResponse, MessageFile, TurnSettings } from "../chat/types";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
@@ -617,12 +618,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		catch (error) { Alert.alert("Couldn't answer", cloudErrorMessage(error)); }
 		finally { setDeciding(false); }
 	}, [conversation, readOnly]);
-	const resolveInput = useCallback(async () => {
-		Alert.alert("Answer on the desktop", "Orchestrator Cloud doesn't take answers to this kind of question from the phone yet.");
-	}, []);
+	const { resolveInput: sendAnswer } = conversation;
+	const resolveInput = useCallback(async (requestId: string, action: InputResponse["action"], content?: Record<string, unknown>) => {
+		if (readOnly) throw new AoError("CLOUD_CHAT_INPUT_READ_ONLY", "Only people who can write here answer.");
+		await sendAnswer(requestId, action, content);
+	}, [readOnly, sendAnswer]);
 
 	// The blocking request takes the composer's place until it is answered.
-	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false });
+	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
+	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
 	const cardShowing = Boolean(request && !requestDismissed);
@@ -632,7 +636,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, [cardShowing, navigation]);
 
 	// "41 free min left", the desktop's chip beside the title, short enough for the bar.
-	const faceWorking = Boolean(orchestratorFace) && focused && agentWorking && !request;
+	const faceWorking = Boolean(orchestratorFace) && focused && agentWorking && !request && !chatQuestion;
 	const freeHourLeft = freeHour && !freeHourPaused ? freeHourShortLabel(freeHour.minutesLeft) : undefined;
 	useLayoutEffect(() => {
 		navigation.setOptions({

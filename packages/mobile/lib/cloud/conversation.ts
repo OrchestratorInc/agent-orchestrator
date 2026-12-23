@@ -18,6 +18,7 @@ import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readInputResponse } from "../chat/inputResponse";
 import { ORCHESTRATOR_MESSAGE_EVENT } from "../chat/orchestratorChat";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
 import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
@@ -271,7 +272,7 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * The conversation a cloud session's events describe.
  *
  * Turns come from the turn events; assistant text is concatenated per
- * turn and item; activities are merged by id; approvals settle on their
+ * turn and item; activities are merged by id; requests settle on their
  * decision or when their turn ends. The first queued turn is shown as running
  * when nothing else is, because the worker may take a moment to claim it.
  */
@@ -286,7 +287,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const assistant = new Map<string, ConversationMessage>();
 	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
 	const steers = new Map<string, number>();
-	const approvals = new Map<string, ConversationActivity>();
+	const requests = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
@@ -414,16 +415,42 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				},
 				createdAt: event.createdAt,
 			};
-			approvals.set(requestId, activity);
+			requests.set(requestId, activity);
 			items.push(activity);
 			continue;
 		}
 		if (event.type === "chat.approval_decided") {
-			const activity = approvals.get(str(payload.requestId) ?? "");
+			const activity = requests.get(str(payload.requestId) ?? "");
 			if (activity) {
 				activity.status = "resolved";
 				activity.revision++;
 				activity.detail = { ...activity.detail, decision: str(payload.decision) };
+			}
+			continue;
+		}
+		if (event.type === "chat.input_requested") {
+			const requestId = str(payload.requestId);
+			const inputMode = payload.mode === "form" || payload.mode === "url" ? payload.mode : undefined;
+			const schema = inputMode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as ActivityDetail["schema"] : undefined;
+			if (!requestId || !inputMode || requests.has(requestId) || (inputMode === "form" && !schema)) continue;
+			const message = str(payload.message);
+			const activity: ConversationActivity = {
+				kind: "activity", id: `cloud-input-${requestId}`, turnId, sequence: event.sequence, revision: 1,
+				activityKind: "user_input", status: "pending", summary: message || "Agent question",
+				requestId, detail: { inputMode, message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
+				createdAt: event.createdAt,
+			};
+			requests.set(requestId, activity);
+			items.push(activity);
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const activity = requests.get(str(payload.requestId) ?? "");
+			const inputResponse = readInputResponse(payload);
+			if (activity && inputResponse) {
+				activity.status = "resolved";
+				activity.revision++;
+				activity.inputResponse = inputResponse;
 			}
 			continue;
 		}
@@ -669,10 +696,10 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
 	}
 	for (const message of assistant.values()) if (!message.turnId || !running.has(message.turnId)) message.streaming = false;
-	for (const approval of approvals.values()) {
-		if (approval.status === "pending" && approval.turnId && !running.has(approval.turnId) && turns.get(approval.turnId)?.state !== "queued") {
-			approval.status = "cancelled";
-			approval.revision++;
+	for (const request of requests.values()) {
+		if (request.status === "pending" && request.turnId && !running.has(request.turnId) && turns.get(request.turnId)?.state !== "queued") {
+			request.status = "cancelled";
+			request.revision++;
 		}
 	}
 	const active = ordered.find((turn) => turn.state === "running");

@@ -1,4 +1,5 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
+import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
@@ -603,6 +604,9 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
+		/** Answers a question the agent asked in its turn; chat.input_resolved follows. */
+		resolveChatInput: (orgId: string, sessionId: string, requestId: string, answer: InputResponse) =>
+			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/inputs/${seg(requestId)}/resolve`, { body: answer }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */

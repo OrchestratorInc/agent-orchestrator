@@ -32,6 +32,7 @@ import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
+import { questionInChat } from "./orchestratorQuestion";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
@@ -679,7 +680,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// and cannot sit after this screen's early returns.
 	// Kept by identity while its data is the same, so the composer (which shows
 	// it) is not re-rendered by every snapshot.
+	const chatQuestion = questionInChat(conversation.snapshot, Boolean(orchestratorFace));
 	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
+		inputInChat: Boolean(chatQuestion),
 		approval: conversation.pendingActions.includes("approval"),
 		input: conversation.pendingActions.includes("input"),
 	}));
@@ -722,7 +725,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
-	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request;
+	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {

@@ -135,6 +135,19 @@ describe("cloud conversation projection", () => {
 		expect(cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]).controller.state).toBe("ready");
 	});
 
+	it("keeps a question open until it is answered or its turn ends", () => {
+		const schema = { type: "object", properties: { question_0: { type: "string", enum: ["a", "b"] } } };
+		const asked = [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.input_requested", { turnId: "t1", requestId: "q1", mode: "form", message: "Which?", schema }),
+		];
+		const question = (...more: CloudClientEvent[]) => cloudConversationSnapshot(session(), [...asked, ...more]).items.find((item) => item.kind === "activity" && item.activityKind === "user_input");
+		expect(question()).toMatchObject({ id: "cloud-input-q1", status: "pending", requestId: "q1", detail: { inputMode: "form", message: "Which?", schema } });
+		expect(question(event("chat.input_resolved", { turnId: "t1", requestId: "q1", action: "accept", content: { question_0: "a" } }))).toMatchObject({ status: "resolved", inputResponse: { action: "accept", content: { question_0: "a" } } });
+		expect(question(event("chat.turn_completed", { turnId: "t1" }))).toMatchObject({ status: "cancelled" });
+	});
+
 	it("tracks approvals until they are decided, and cancels them with their turn", () => {
 		sequence = 0;
 		const requested = [
