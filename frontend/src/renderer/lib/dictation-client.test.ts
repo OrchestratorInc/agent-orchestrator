@@ -79,7 +79,9 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	Socket.instances = [];
 	Worklet.instances = [];
-	mocks.get.mockResolvedValue({ data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true }] } });
+	mocks.get.mockResolvedValue({
+		data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
+	});
 	microphone.mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
 	vi.stubGlobal("WebSocket", Socket);
 	vi.stubGlobal("AudioContext", Context);
@@ -95,12 +97,22 @@ afterEach(async () => {
 
 it("carries a forced language to the local stream and to native dictation", async () => {
 	localStorage.setItem("ao.dictation.language", "de-DE");
+	mocks.get.mockResolvedValue({
+		data: { selected: "whisper-tiny", models: [{ id: "whisper-tiny", installed: true, languageControl: true }] },
+	});
 	await dictationClient.start();
 	expect(Socket.instances[0].url).toContain("language=de-DE");
 	await dictationClient.cancel();
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
 	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	await dictationClient.cancel();
+});
+
+it("leaves the saved language out when the selected engine detects it automatically", async () => {
+	localStorage.setItem("ao.dictation.language", "de-DE");
+	await dictationClient.start();
+	expect(Socket.instances[0].url).not.toContain("language=");
 	await dictationClient.cancel();
 });
 

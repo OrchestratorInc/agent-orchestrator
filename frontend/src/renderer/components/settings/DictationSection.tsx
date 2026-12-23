@@ -203,7 +203,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					}}
 				>
 					<SelectTrigger size="sm" className="w-56" aria-label={t("dictation.language")}>
-						<SelectValue />
+						{/* Shows the automatic choice without changing the value, so selecting it still clears the saved language. */}
+						<SelectValue>{canForceLanguage ? undefined : t("dictation.systemLanguage")}</SelectValue>
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						<SelectItem value="system">{t("dictation.systemLanguage")}</SelectItem>
