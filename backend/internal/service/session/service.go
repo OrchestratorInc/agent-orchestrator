@@ -43,7 +43,6 @@ type Store interface {
 	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
 	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 	RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error
-	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
 	RenameSession(ctx context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
@@ -1672,7 +1671,7 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 }
 
 // DeleteArtifacts deletes a terminated session's artifact files, version
-// history included, and its version rows, then reconciles its OutputType. The
+// history included, and its artifact rows, then reconciles its OutputType. The
 // directory itself is kept, so a restored session starts with an empty one.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
@@ -1697,11 +1696,8 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) erro
 		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	err = s.artifactDeleter.DeleteSession(ctx, id)
-	if err == nil {
-		err = s.store.ClearSessionArtifacts(ctx, id)
-	}
 	// Reconcile even after a failure: the files may already be gone while the
-	// version rows were not dropped, and OutputType must follow what is on disk.
+	// artifact rows were not dropped, and OutputType must follow what is on disk.
 	if s.outputTypeReconciler != nil {
 		if reconcileErr := s.outputTypeReconciler.ReconcileSessionOutputType(ctx, id); reconcileErr != nil && s.logger != nil {
 			s.logger.Warn("reconcile output type after deleting artifacts", "session", id, "err", reconcileErr)

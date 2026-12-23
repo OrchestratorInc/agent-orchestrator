@@ -1,0 +1,220 @@
+package artifactversions
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+)
+
+func (h *harness) needsFileIdentity() {
+	h.t.Helper()
+	h.write("probe", "x")
+	observation, err := sessionartifacts.Observe(h.ctx, h.dir, nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, row := range observation.Changes(nil, time.Now(), func() string { return "probe" }).Insert {
+		if !row.File.SameFile(row.File) {
+			h.t.Skip("this file system does not report stable file identity")
+		}
+	}
+	if err := os.Remove(filepath.Join(h.dir, "probe")); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) rename(from, to string) {
+	h.t.Helper()
+	if err := os.Rename(filepath.Join(h.dir, from), filepath.Join(h.dir, to)); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) register(rel string) domain.SessionArtifactRecord {
+	h.t.Helper()
+	row := h.row(rel)
+	at := h.sess.CreatedAt
+	if _, _, err := h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{{Path: rel, File: row.File}}, at); err != nil {
+		h.t.Fatal(err)
+	}
+	return h.row(rel)
+}
+
+func (h *harness) row(rel string) domain.SessionArtifactRecord {
+	h.t.Helper()
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Path == rel {
+			return row
+		}
+	}
+	return domain.SessionArtifactRecord{}
+}
+
+func (h *harness) bodies(rel string) []string {
+	h.t.Helper()
+	var out []string
+	for _, v := range h.versions(rel) {
+		body, ok := h.blob(v.SHA256)
+		if !ok {
+			h.t.Fatalf("%s version %d lost its content", rel, v.Version)
+		}
+		out = append(out, body)
+	}
+	return out
+}
+
+func savesWithoutAScan(h *harness) map[string]func(rel string) error {
+	return map[string]func(rel string) error{
+		"save":     func(rel string) error { return h.cap.RecordSave(h.ctx, h.sess, rel) },
+		"restore":  func(rel string) error { return h.cap.RecordRestore(h.ctx, h.sess, rel, 1) },
+		"history":  func(rel string) error { return h.cap.Sync(h.ctx, h.sess, rel) },
+		"snapshot": func(rel string) error { _, err := h.cap.Snapshot(h.ctx, h.sess, rel); return err },
+		"session":  func(string) error { return h.cap.SnapshotSession(h.ctx, h.sess) },
+		"turn":     func(string) error { return h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-1"}) },
+	}
+}
+
+// A file renamed since the last scan keeps its artifact when a save reaches it
+// before the next scan does.
+func TestRenameJustBeforeASaveKeepsTheArtifact(t *testing.T) {
+	for name := range savesWithoutAScan(nil) {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write("draft.html", "one")
+			h.tick()
+			h.tick()
+			before := h.register("draft.html")
+			h.rename("draft.html", "report.html")
+
+			if err := savesWithoutAScan(h)[name]("report.html"); err != nil {
+				t.Fatal(err)
+			}
+			after := h.row("report.html")
+			if after.ID != before.ID || after.RegisteredAt == nil || !after.RegisteredAt.Equal(*before.RegisteredAt) {
+				t.Fatalf("artifact after the save = %+v, want %+v", after, before)
+			}
+			if !slices.Equal(after.PreviousPaths, []string{"draft.html"}) {
+				t.Fatalf("previous paths = %v", after.PreviousPaths)
+			}
+			if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
+				t.Fatalf("history = %q", got)
+			}
+			h.write("report.html", "two")
+			h.tick()
+			h.tick()
+			if got := h.bodies("report.html"); !slices.Equal(got, []string{"two", "one"}) || h.row("report.html").ID != before.ID {
+				t.Fatalf("history after an edit = %q", got)
+			}
+		})
+	}
+}
+
+func TestSwappedNamesJustBeforeASaveKeepTheirArtifacts(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("a.html", "a")
+	h.write("b.html", "b")
+	h.tick()
+	h.tick()
+	a, b := h.row("a.html"), h.row("b.html")
+	h.rename("a.html", "tmp")
+	h.rename("b.html", "a.html")
+	h.rename("tmp", "b.html")
+	if err := h.cap.SnapshotSession(h.ctx, h.sess); err != nil {
+		t.Fatal(err)
+	}
+	if h.row("b.html").ID != a.ID || h.row("a.html").ID != b.ID {
+		t.Fatalf("a.html = %+v, b.html = %+v", h.row("a.html"), h.row("b.html"))
+	}
+	if gotA, gotB := h.bodies("a.html"), h.bodies("b.html"); !slices.Equal(gotA, []string{"b"}) || !slices.Equal(gotB, []string{"a"}) {
+		t.Fatalf("history at a.html = %q, at b.html = %q", gotA, gotB)
+	}
+}
+
+func TestMoveOverAnArtifactJustBeforeASaveKeepsTheOneThere(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("report.html", "old")
+	h.write("report.tmp", "new")
+	h.tick()
+	h.tick()
+	report := h.register("report.html")
+	h.rename("report.tmp", "report.html")
+	if err := h.cap.RecordSave(h.ctx, h.sess, "report.html"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.row("report.html"); got.ID != report.ID || got.RegisteredAt == nil {
+		t.Fatalf("report.html = %+v, want %+v", got, report)
+	}
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"new", "old"}) {
+		t.Fatalf("history = %q", got)
+	}
+}
+
+type busyStore struct {
+	versionStore
+	conflicts int
+}
+
+func (s *busyStore) ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error {
+	if s.conflicts > 0 {
+		s.conflicts--
+		return domain.ErrSessionArtifactsChanged
+	}
+	return s.versionStore.ApplySessionArtifactChanges(ctx, id, changes)
+}
+
+func TestSaveScansAgainWhenTheRowsChangedAndSavesNothingUnscanned(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: maxScans}
+	if err := h.cap.RecordSave(h.ctx, h.sess, "report.html"); !errors.Is(err, ErrScanFailed) || !errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		t.Fatalf("save without a scan err = %v", err)
+	}
+	if h.row("report.html").ID != "" || len(h.versions("report.html")) != 0 {
+		t.Fatal("a save without a scan started an artifact")
+	}
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: maxScans - 1}
+	if err := h.cap.RecordSave(h.ctx, h.sess, "report.html"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("history = %q", got)
+	}
+}
+
+// A capture whose scan fails records nothing and leaves the edit for the next.
+func TestCaptureRecordsNothingWhenTheScanFails(t *testing.T) {
+	h := newHarness(t)
+	h.write("report.html", "one")
+	h.tick()
+	h.tick()
+	h.write("report.html", "two")
+	h.write("notes.md", "new")
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: 2 * maxScans}
+	for range 2 {
+		if err := h.cap.CaptureSession(h.ctx, h.sess); !errors.Is(err, ErrScanFailed) {
+			t.Fatalf("capture err = %v, want ErrScanFailed", err)
+		}
+	}
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) || len(h.versions("notes.md")) != 0 {
+		t.Fatalf("history after failed scans = %q, notes = %+v", got, h.versions("notes.md"))
+	}
+	h.tick()
+	h.tick()
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"two", "one"}) || !slices.Equal(h.bodies("notes.md"), []string{"new"}) {
+		t.Fatalf("history once a scan works = %q, notes = %q", got, h.bodies("notes.md"))
+	}
+}
