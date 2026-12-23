@@ -5023,6 +5023,7 @@
 	"chat.unsent.attachmentsOnly": "添付ファイルのみ",
 	"chat.unsent.attachments": "添付ファイル: {{count}}",
 	"chat.unsent.copy": "コピー",
+	"chat.bubbleMenu.more": "その他の操作",
 	"chat.bubbleMenu.copy": "コピー",
 	"chat.draft.unsentRetryFailed": "再試行に応答がありませんでした。メッセージはまだ送信されていません。",
 	"chat.draft.unsentSaveFailed": "未送信のメッセージをローカルで更新できませんでした。もう一度お試しください。",

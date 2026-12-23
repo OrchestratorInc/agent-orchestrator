@@ -5005,6 +5005,7 @@
 	"chat.unsent.attachmentsOnly": "仅附件",
 	"chat.unsent.attachments": "附件：{{count}}",
 	"chat.unsent.copy": "复制",
+	"chat.bubbleMenu.more": "更多操作",
 	"chat.bubbleMenu.copy": "复制",
 	"chat.draft.unsentRetryFailed": "重试没有收到回应。消息仍未发送。",
 	"chat.draft.unsentSaveFailed": "无法在本地更新未发送的消息。请重试。",

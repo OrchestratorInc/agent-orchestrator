@@ -134,8 +134,7 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
-	Reply as LucideReply,
-	SmilePlus as LucideSmilePlus,
+	Smile as LucideSmile,
 	RotateCcw as LucideRotateCcw,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
@@ -424,8 +423,7 @@ export const QrCode = fromLucide(LucideQrCode, "qr-code");
 export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
-export const Reply = fromLucide(LucideReply, "reply");
-export const SmilePlus = fromLucide(LucideSmilePlus, "smile-plus");
+export const Smile = fromLucide(LucideSmile, "smile");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");

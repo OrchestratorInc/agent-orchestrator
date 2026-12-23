@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Reply, SmilePlus } from "@/components/app-icons";
+import { Smile, Undo2 } from "@/components/app-icons";
 import type { ConversationItem, ConversationMessage } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -44,19 +44,11 @@ export function BotMessageActions(target: BotMessageTarget) {
 	if (!action || !target.text.trim() || target.message.streaming) return null;
 	return (
 		<>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)}>
-						<Reply aria-hidden="true" className="size-icon-sm" />
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent>{t("chat.botReply")}</TooltipContent>
-			</Tooltip>
 			{target.message.role === "assistant" ? (
 				<Popover open={open} onOpenChange={setOpen}>
 					<PopoverTrigger asChild>
 						<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReact")} title={t("chat.botReact")}>
-							<SmilePlus aria-hidden="true" className="size-icon-sm" />
+							<Smile aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</PopoverTrigger>
 					<PopoverContent side="top" className="flex gap-0.5 p-1" aria-label={t("chat.botReact")}>
@@ -71,6 +63,14 @@ export function BotMessageActions(target: BotMessageTarget) {
 					</PopoverContent>
 				</Popover>
 			) : null}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)}>
+						<Undo2 aria-hidden="true" className="size-icon-md" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("chat.botReply")}</TooltipContent>
+			</Tooltip>
 		</>
 	);
 }

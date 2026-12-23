@@ -5023,6 +5023,7 @@
 	"chat.unsent.attachmentsOnly": "Nur Anhänge",
 	"chat.unsent.attachments": "Anhänge: {{count}}",
 	"chat.unsent.copy": "Kopieren",
+	"chat.bubbleMenu.more": "Weitere Aktionen",
 	"chat.bubbleMenu.copy": "Kopieren",
 	"chat.draft.unsentRetryFailed": "Keine Antwort auf den erneuten Versuch. Die Nachricht ist weiterhin nicht gesendet.",
 	"chat.draft.unsentSaveFailed": "Die nicht gesendete Nachricht konnte lokal nicht aktualisiert werden. Versuche es erneut.",

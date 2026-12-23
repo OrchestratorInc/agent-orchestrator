@@ -4965,6 +4965,7 @@
 	"chat.unsent.attachmentsOnly": "Yalnızca ekler",
 	"chat.unsent.attachments": "Ekler: {{count}}",
 	"chat.unsent.copy": "Kopyala",
+	"chat.bubbleMenu.more": "Diğer işlemler",
 	"chat.bubbleMenu.copy": "Kopyala",
 	"chat.draft.unsentRetryFailed": "Yeniden deneme yanıt almadı. Mesaj hâlâ gönderilmedi.",
 	"chat.draft.unsentSaveFailed": "Gönderilmemiş mesaj yerel olarak güncellenemedi. Yeniden deneyin.",

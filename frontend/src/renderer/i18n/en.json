@@ -5077,6 +5077,7 @@
 	"chat.unsent.attachmentsOnly": "Attachments only",
 	"chat.unsent.attachments": "Attachments: {{count}}",
 	"chat.unsent.copy": "Copy",
+	"chat.bubbleMenu.more": "More actions",
 	"chat.bubbleMenu.copy": "Copy",
 	"chat.draft.unsentRetryFailed": "Retry got no answer. The message is still unsent.",
 	"chat.draft.unsentSaveFailed": "The unsent message couldn’t be updated locally. Try again.",

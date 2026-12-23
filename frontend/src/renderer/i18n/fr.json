@@ -5163,6 +5163,7 @@
 	"chat.unsent.attachmentsOnly": "Pièces jointes uniquement",
 	"chat.unsent.attachments": "Pièces jointes : {{count}}",
 	"chat.unsent.copy": "Copier",
+	"chat.bubbleMenu.more": "Plus d’actions",
 	"chat.bubbleMenu.copy": "Copier",
 	"chat.draft.unsentRetryFailed": "La nouvelle tentative n’a reçu aucune réponse. Le message n’est toujours pas envoyé.",
 	"chat.draft.unsentSaveFailed": "Impossible de mettre à jour localement le message non envoyé. Réessayez.",

@@ -5023,6 +5023,7 @@
 	"chat.unsent.attachmentsOnly": "첨부 파일만",
 	"chat.unsent.attachments": "첨부 파일: {{count}}",
 	"chat.unsent.copy": "복사",
+	"chat.bubbleMenu.more": "추가 작업",
 	"chat.bubbleMenu.copy": "복사",
 	"chat.draft.unsentRetryFailed": "다시 시도에 응답이 없습니다. 메시지는 아직 보내지지 않았습니다.",
 	"chat.draft.unsentSaveFailed": "보내지 않은 메시지를 로컬에서 업데이트할 수 없습니다. 다시 시도하세요.",
