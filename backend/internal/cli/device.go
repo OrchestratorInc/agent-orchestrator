@@ -397,8 +397,7 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 		return writeJSON(w, s)
 	}
 	state := s.State
-	switch {
-	case !s.Enabled:
+	if !s.Enabled {
 		state = "off (run `ao device setup` to turn it on)"
 	}
 	if _, err := fmt.Fprintf(w, "Device support: %s\n", state); err != nil {
