@@ -495,16 +495,16 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 	// that could both take the same `*` backtrack exponentially on an unclosed `**`.
 	// Emphasis cannot open before or close after whitespace. Skip an unmatched
 	// delimiter run whole so a shorter delimiter cannot start inside it.
-	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?!\s)(?<strong>\*(?![*\s])[^*\n]*[^*\s]\*(?!\*)(?:[^*]|\*(?!\*))*|(?!\*)(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?!\s)(?<underStrong>_(?![_\s])[^_\n]*[^_\s]_(?!_)(?:[^_]|_(?!_))*|(?!_)(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
+	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|___(?![_\s])(?<underStrongEm>[^_\n]+)(?<!\s)___|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?!\s)(?<strong>\*(?![*\s])[^*\n]*[^*\s]\*(?!\*)(?:[^*]|\*(?!\*))*|(?!\*)(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?!\s)(?<underStrong>_(?![_\s])[^_\n]*[^_\s]_(?!_)(?:[^_]|_(?!_))*|(?!_)(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
 	const nodes: ReactNode[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;
 	while ((match = pattern.exec(text))) {
 		const g = match.groups!;
 		if (g.literalMarks) continue;
-		if ((g.underStrong || g.underEm) && !allowsUnderscoreEmphasis(text, match.index, pattern.lastIndex)) {
+		if ((g.underStrongEm || g.underStrong || g.underEm) && !allowsUnderscoreEmphasis(text, match.index, pattern.lastIndex)) {
 			// Leave the opener in plain text and reconsider everything after it.
-			pattern.lastIndex = match.index + (g.underStrong ? 2 : 1);
+			pattern.lastIndex = match.index + (g.underStrongEm ? 3 : g.underStrong ? 2 : 1);
 			continue;
 		}
 		if (match.index > at) nodes.push(text.slice(at, match.index));
@@ -529,8 +529,8 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <Text key={`${match.index}-link`} style={styles.link}>{label}</Text>);
 		} else if (g.code) {
 			nodes.push(<Text key={`${match.index}-code`} style={codeStyle ? [styles.inlineCode, codeStyle] : styles.inlineCode}>{g.code}</Text>);
-		} else if (g.strongEm) {
-			nodes.push(<Text key={`${match.index}-strong-em`} style={[styles.strong, styles.em]}>{inline(g.strongEm, styles, linksPressable, codeStyle, openFiles)}</Text>);
+		} else if (g.strongEm || g.underStrongEm) {
+			nodes.push(<Text key={`${match.index}-strong-em`} style={[styles.strong, styles.em]}>{inline(g.strongEm ?? g.underStrongEm, styles, linksPressable, codeStyle, openFiles)}</Text>);
 		} else if (g.strongTail) {
 			nodes.push(<Text key={`${match.index}-strong`} style={styles.strong}>{inline(g.strongLead, styles, linksPressable, codeStyle, openFiles)}<Text style={styles.em}>{inline(g.strongTail, styles, linksPressable, codeStyle, openFiles)}</Text></Text>);
 		} else if (g.strong || g.underStrong) {

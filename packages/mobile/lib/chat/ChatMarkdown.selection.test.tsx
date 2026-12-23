@@ -558,6 +558,8 @@ it.each([
 	["_hello _world_", "_hello world"],
 	["***italic* bold**", "italic bold"],
 	["___italic_ bold__", "italic bold"],
+	["___both___ and __bold__", "both and bold"],
+	["a___both___b and ___", "a___both___b and ___"],
 ])("preserves literal delimiter runs and still reads valid emphasis in %s", (source, expected) => {
 	let renderer!: ReactTestRenderer;
 	act(() => { renderer = create(<ChatMarkdown text={source} />); });
