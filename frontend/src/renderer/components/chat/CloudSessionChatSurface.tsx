@@ -29,7 +29,7 @@ import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileRefe
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
-import { sessionArtifactPath } from "../../lib/session-links";
+import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
@@ -3494,6 +3494,13 @@ export function CloudSessionChatSurface({
 	] : [];
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const openArtifactFromChat = useCallback((path: string) => {
+		if (!artifactAtPath(session.artifactFiles, path)) {
+			void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+		}
+		if (onOpenArtifact) onOpenArtifact({ path });
+		else requestWorkspaceFileOpen(session.id, path, undefined, "artifact");
+	}, [cloud?.shared, onOpenArtifact, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// A file link in the transcript opens the file it names in the workspace, as
 	// the same file from the Files tab does (one tab for both). A file the agent
 	// wrote to this session's artifact directory opens in Artifacts instead, since
@@ -3501,15 +3508,10 @@ export function CloudSessionChatSurface({
 	// it once the session lists it, so one written moments ago opens too; the list
 	// is read again now rather than at its next poll.
 	const openFileFromChat = useCallback((path: string) => {
-		if (!onOpenFile) return;
+		if (!onOpenFile && !onOpenArtifact) return;
 		const artifact = sessionArtifactPath(path, session.id);
-		if (artifact) {
-			if (!artifactAtPath(session.artifactFiles, artifact)) {
-				void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
-			}
-			requestWorkspaceFileOpen(session.id, artifact, undefined, "artifact");
-			return;
-		}
+		if (artifact) return openArtifactFromChat(artifact);
+		if (!onOpenFile) return;
 		if (!path.startsWith("/") || !cloud) {
 			onOpenFile(path);
 			return;
@@ -3517,7 +3519,15 @@ export function CloudSessionChatSurface({
 		void cloudWorkspaceFilePath(path, async (query) =>
 			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
-	}, [client, cloud, onOpenFile, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
+	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
+	const openChatSessionLink = useCallback((url: string) => {
+		const target = parseArtifactLink(url);
+		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
+			openArtifactFromChat(target.path);
+			return;
+		}
+		openSessionLink(url);
+	}, [onOpenArtifact, openArtifactFromChat, openSessionLink, session.id, session.workspaceId]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
 	// (shortly after typing stops). An empty query lists the folder the `@` menu
@@ -3965,7 +3975,7 @@ export function CloudSessionChatSurface({
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}
-			onSessionLinkOpen={openSessionLink}
+			onSessionLinkOpen={openChatSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
 			subagentPanel={subagentPanel}

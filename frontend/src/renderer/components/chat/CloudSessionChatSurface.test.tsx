@@ -4833,6 +4833,17 @@ AssertionError: expected refusal telemetry to match
 		// A checkout file still opens in the workspace.
 		openFile("/workspace/repository/src/app.ts");
 		await waitFor(() => expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("src/app.ts"));
+
+		const onOpenArtifact = vi.fn();
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" }, artifactFiles: [listed] }} onOpenArtifact={onOpenArtifact} />
+			</QueryClientProvider>,
+		);
+		openFile("/workspace/.ao/worker/artifacts/session-1/plan.md");
+		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "plan.md" });
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].onSessionLinkOpen("ao://sessions/project-1/session-1/artifacts/Migration%20Guide.md"));
+		expect(onOpenArtifact).toHaveBeenLastCalledWith({ path: "Migration Guide.md" });
 	});
 
 	it("merges streamed and polled events in order without dropping either side's", () => {
