@@ -42,6 +42,10 @@ const priorityRank = new Map([
 	["codex", 1],
 ]);
 
+function displayedAfter(agentOrder: readonly string[], displayedIds: readonly string[]): string[] {
+	return sortedByAgentOrder(displayedIds.map((id) => ({ id })), agentOrder).map(({ id }) => id);
+}
+
 describe("buildRankedAgentOptions", () => {
 	it("ranks selectable agents by frequency before the static cold-start priority", () => {
 		const agents = [
@@ -251,6 +255,43 @@ describe("a saved agent order", () => {
 		// Edges stay put.
 		expect(moveAgentOrder(["a", "b"], ["a", "b"], "a", -1)).toEqual(["a", "b"]);
 		expect(moveAgentOrder(["a", "b"], ["a", "b"], "b", 1)).toEqual(["a", "b"]);
+	});
+
+	it("moves an unsaved agent one displayed step in the middle without pulling it to the top", () => {
+		const displayed = ["opencode-v2", "agy", "continue", "claude-code", "cursor"];
+		const down = moveAgentOrder([], displayed, "continue", 1);
+		expect(down).toEqual(["opencode-v2", "agy", "claude-code", "continue"]);
+		expect(displayedAfter(down, displayed)).toEqual(["opencode-v2", "agy", "claude-code", "continue", "cursor"]);
+		const up = moveAgentOrder([], displayed, "continue", -1);
+		expect(up).toEqual(["opencode-v2", "continue", "agy"]);
+		expect(displayedAfter(up, displayed)).toEqual(["opencode-v2", "continue", "agy", "claude-code", "cursor"]);
+	});
+
+	it("swaps across the boundary between a listed and an unlisted agent", () => {
+		const displayed = ["a", "b", "x", "y"];
+		const listedDown = moveAgentOrder(["a", "b"], displayed, "b", 1);
+		expect(listedDown).toEqual(["a", "x", "b"]);
+		expect(displayedAfter(listedDown, displayed)).toEqual(["a", "x", "b", "y"]);
+		const unlistedUp = moveAgentOrder(["a", "b"], displayed, "x", -1);
+		expect(unlistedUp).toEqual(["a", "x", "b"]);
+		expect(displayedAfter(unlistedUp, displayed)).toEqual(["a", "x", "b", "y"]);
+	});
+
+	it("swaps adjacent listed agents in the saved order and keeps ids the display does not show", () => {
+		const displayed = ["a", "b", "c", "x"];
+		const down = moveAgentOrder(["a", "hidden", "b", "c"], displayed, "b", 1);
+		expect(down).toEqual(["a", "hidden", "c", "b"]);
+		expect(displayedAfter(down, displayed)).toEqual(["a", "c", "b", "x"]);
+		const acrossUnlisted = moveAgentOrder(["a", "hidden", "b"], ["a", "b", "x"], "b", 1);
+		expect(acrossUnlisted).toEqual(["a", "hidden", "x", "b"]);
+		expect(displayedAfter(acrossUnlisted, ["a", "b", "x"])).toEqual(["a", "x", "b"]);
+	});
+
+	it("restores the automatic list when the saved order is reset", () => {
+		const automatic = ["opencode-v2", "agy", "continue", "claude-code", "cursor"];
+		const moved = moveAgentOrder([], automatic, "continue", 1);
+		expect(displayedAfter(moved, automatic)).not.toEqual(automatic);
+		expect(displayedAfter([], automatic)).toEqual(automatic);
 	});
 });
 

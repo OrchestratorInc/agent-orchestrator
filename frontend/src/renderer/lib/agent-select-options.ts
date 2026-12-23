@@ -54,10 +54,13 @@ export function sortedByAgentOrder<T extends { id: string }>(items: readonly T[]
 /**
  * The saved order after moving one agent one displayed step. Only listed
  * agents are pinned: an unlisted agent crossing the listed block joins the
- * order next to the neighbour it passed, and ids the display does not show
- * keep their saved places. The automatic order of the rest is never frozen.
- * A saved id naming the OpenCode entry the display hides stands for the listed
- * one, and either spelling takes one place.
+ * order next to the neighbour it passed. When neither agent is listed yet,
+ * the displayed prefix through the pair is pinned in its displayed order,
+ * with the pair swapped, so the move swaps in place instead of sorting above
+ * every unsaved agent. Agents below keep their automatic order, and ids the
+ * display does not show keep their saved places. A saved id naming the
+ * OpenCode entry the display hides stands for the listed one, and either
+ * spelling takes one place.
  */
 export function moveAgentOrder(
 	savedOrder: readonly string[],
@@ -73,7 +76,8 @@ export function moveAgentOrder(
 		if (!saved.includes(canonical)) saved.push(canonical);
 	}
 	const displayedIndex = displayedIds.indexOf(agentId);
-	const neighborId = displayedIndex >= 0 ? displayedIds[displayedIndex + direction] : undefined;
+	const neighborIndex = displayedIndex + direction;
+	const neighborId = displayedIndex >= 0 ? displayedIds[neighborIndex] : undefined;
 	if (neighborId === undefined) return saved;
 	const pair = direction < 0 ? [agentId, neighborId] : [neighborId, agentId];
 	const savedIndex = saved.indexOf(agentId);
@@ -89,7 +93,15 @@ export function moveAgentOrder(
 		without.splice(savedIndex, 0, ...pair);
 		return without;
 	}
-	return [...saved, ...pair];
+	// Neither agent is listed yet. Listing only the pair would sort it ahead of
+	// every unsaved agent above it, so pin the displayed prefix through the
+	// pair as well; the swapped pair stays in place and the rest below keeps
+	// its automatic order.
+	const result = [...saved];
+	for (const id of [...displayedIds.slice(0, Math.min(displayedIndex, neighborIndex)), ...pair]) {
+		if (!result.includes(id)) result.push(id);
+	}
+	return result;
 }
 
 export type AgentStatusTone = "success" | "warning" | "muted";
