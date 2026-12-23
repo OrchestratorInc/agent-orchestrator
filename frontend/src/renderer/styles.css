@@ -4999,8 +4999,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	height: 30px;
 	border-radius: 50%;
 	background: var(--color-raised);
-	border: 1px solid var(--color-border);
-	box-shadow: 0 0 0 2px var(--background);
 	font-size: var(--text-sm);
 	line-height: 1;
 	user-select: none;
@@ -5008,12 +5006,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 [data-bubble-row] > .chat-bot-reaction > span {
 	position: absolute;
-	top: -19px;
-	right: -11px;
+	top: 0;
+	left: 0;
+	translate: -50% -50%;
 }
 
 [data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
-	padding-bottom: 14px;
+	padding-bottom: 18px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
