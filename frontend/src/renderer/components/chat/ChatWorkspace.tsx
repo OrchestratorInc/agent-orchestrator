@@ -3290,8 +3290,8 @@ function ChatWorkspaceContent({
 										queuedDraftScope={queueEdit ? draftScope : undefined}
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
-										// A bot's chat has no Stop: a message sent while it works steers it instead.
-										onInterrupt={turn && !bubbleChat && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										// A bot's chat can stop the running turn; a message sent while it works still steers it.
+										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}

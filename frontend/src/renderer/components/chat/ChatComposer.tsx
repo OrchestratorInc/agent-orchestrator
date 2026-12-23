@@ -3170,7 +3170,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0);
+		const sideCommand = skills.some((skill) => skill.name === "btw" && skill.source === "AO") && /^\/btw(?:\s|$)/i.test(body);
+		const shouldSteer = Boolean(forceSteer && !sideCommand && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0);
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
 		// A cloud file is kept under its reference, which its message's tile looks up.

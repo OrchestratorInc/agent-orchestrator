@@ -2112,6 +2112,30 @@ describe("steering", () => {
 		expect(onSteer).not.toHaveBeenCalled();
 	});
 
+	it("sends an AO /btw command instead of steering while a turn is running", async () => {
+		const { onSend, onSteer, field } = renderSteerable({
+			skills: [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }],
+		});
+
+		await typeInComposer(field, "/btw explain this");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+
+		await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.stringContaining("/btw explain this")));
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("keeps steering a provider-owned /btw command", async () => {
+		const { onSend, onSteer, field } = renderSteerable({
+			skills: [{ name: "btw", displayName: "btw", description: "Provider command", source: "provider" }],
+		});
+
+		await typeInComposer(field, "/btw explain this");
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+
+		await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/btw explain this"));
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it("sends straight to the agent in a chat that sends directly, with no queue on offer", async () => {
 		const onSend = vi.fn();
 		const onSteer = vi.fn().mockResolvedValue(undefined);
