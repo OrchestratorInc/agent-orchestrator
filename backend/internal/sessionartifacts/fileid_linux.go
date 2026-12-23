@@ -19,7 +19,7 @@ const fsIOCGetVersion = 2<<30 | uint(unsafe.Sizeof(int(0)))<<16 | 'v'<<8 | 1
 
 // quickIdentity is the device, inode and modification time in info. The
 // birth time and generation take a statx and an open, which fullIdentity adds.
-func quickIdentity(info fs.FileInfo) domain.FileIdentity {
+func quickIdentity(_ string, info fs.FileInfo) domain.FileIdentity {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return domain.FileIdentity{}
@@ -34,7 +34,7 @@ func quickIdentity(info fs.FileInfo) domain.FileIdentity {
 // is no generation, the modification time stays in the identity instead, so a
 // file renamed and then modified before the next scan is a new file.
 func fullIdentity(path string, info fs.FileInfo) domain.FileIdentity {
-	id := quickIdentity(info)
+	id := quickIdentity(path, info)
 	if id.Ino == 0 {
 		return id
 	}
