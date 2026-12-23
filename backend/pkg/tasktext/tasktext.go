@@ -70,18 +70,11 @@ func SanitizeCommand(text string) string {
 func redactTaskCredentials(text string, strict bool) string {
 	redacted := func(match string) string {
 		if strict {
-			return "[redacted]" + taskValueEnd(match)
+			return "[redacted]" + markTaskValueEnd(match)
 		}
 		return "[redacted]"
 	}
-	text = taskWindowsSetCredential.ReplaceAllStringFunc(text, func(match string) string {
-		parts := taskWindowsSetCredential.FindStringSubmatch(match)
-		shown := parts[1] + parts[2] + "=[redacted]" + parts[3]
-		if strict && taskValueEnd(match) == taskUnsureEnd {
-			return shown + taskUnsureEnd
-		}
-		return shown
-	})
+	text = taskWindowsSetCredential.ReplaceAllString(text, "$1$2=[redacted]$3")
 	text = taskCredentialFlag.ReplaceAllStringFunc(text, func(match string) string {
 		parts := taskCredentialFlag.FindStringSubmatch(match)
 		switch strings.ToLower(parts[1]) {
@@ -105,34 +98,49 @@ func redactTaskCredentials(text string, strict bool) string {
 	text = taskUserCredential.ReplaceAllStringFunc(text, func(match string) string {
 		return taskUserCredential.FindStringSubmatch(match)[1] + redacted(match)
 	})
-	if shown, rest, unsure := strings.Cut(text, taskUnsureEnd); unsure && strings.Contains(rest, `"`) {
-		text = shown
-	}
-	return taskAttachedText.ReplaceAllString(strings.ReplaceAll(text, taskUnsureEnd, ""), "")
+	return dropRestOfTaskValues(text)
 }
 
-// Strict redaction marks how a hidden value ended and removes text only after
-// every pass has run, so it never shows more. The callers strip control
-// characters, so no input holds a mark.
-const (
-	// taskUnsureEnd: at an escaped quote, so the value may go on. All text
-	// after it is dropped if another quote follows.
-	taskUnsureEnd = "\x00"
-	// taskQuotedEnd: at its closing quote. Text attached to it is the same
-	// shell word, so it is dropped.
-	taskQuotedEnd = "\x01"
-)
+// taskValueEnd marks where a hidden value ended. Strict redaction then drops
+// what else belongs to the value, only after every pass has run, so it never
+// shows more. The callers strip control characters, so no input holds a mark.
+const taskValueEnd = "\x00"
 
-var taskAttachedText = regexp.MustCompile(taskQuotedEnd + `[^\s;&|"']*`)
-
-func taskValueEnd(match string) string {
+// markTaskValueEnd also keeps a last backslash that escapes what follows.
+func markTaskValueEnd(match string) string {
 	value := strings.TrimSuffix(match, `"`)
 	backslashes := len(value) - len(strings.TrimRight(value, `\`))
-	if backslashes%2 == 1 || strings.Contains(match, taskUnsureEnd) {
-		return taskUnsureEnd
+	if backslashes%2 == 1 || strings.Contains(match, taskValueEnd+`\`) {
+		return taskValueEnd + `\`
 	}
-	if strings.HasSuffix(match, `"`) || strings.HasSuffix(match, "'") {
-		return taskQuotedEnd
+	return taskValueEnd
+}
+
+// dropRestOfTaskValues drops the text attached to each hidden value: it is the
+// same shell word. All text goes once that word holds an escape or a quote,
+// unless the quote closes one opened before the value.
+func dropRestOfTaskValues(text string) string {
+	var shown strings.Builder
+	for {
+		before, rest, marked := strings.Cut(text, taskValueEnd)
+		shown.WriteString(before)
+		if !marked {
+			return shown.String()
+		}
+		end := strings.IndexAny(rest, " ;&|\"'")
+		if end < 0 {
+			end = len(rest)
+		}
+		if strings.Contains(rest[:end], `\`) {
+			return shown.String()
+		}
+		text = rest[end:]
+		if text == "" || !strings.ContainsAny(text[:1], `"'`) {
+			continue
+		}
+		closes := strings.Count(shown.String(), text[:1])%2 == 1
+		if !closes || (len(text) > 1 && !strings.ContainsAny(text[1:2], " ;&|\"'")) {
+			return shown.String()
+		}
 	}
-	return ""
 }
