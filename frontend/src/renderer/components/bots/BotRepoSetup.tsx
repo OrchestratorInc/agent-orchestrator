@@ -395,8 +395,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 			tabIndex={-1}
 			role="group"
 			aria-label={t("bots.repoSetup.reviewQuestion", { name: check.name })}
-			// Only as wide as what it holds: no empty space at the right.
-			className={cn(SETUP_CARD_CLASS, "w-fit max-w-full min-w-80")}
+			className={cn(SETUP_CARD_CLASS, "w-full max-w-[35rem]")}
 			data-setup-question=""
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && !busy) {
@@ -405,13 +404,12 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				}
 			}}
 		>
-			<p className="px-1 text-sm font-medium text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
-			{/* The three controls share one column, as wide as the widest, so the name field matches the two pickers. */}
-			<div className="grid w-fit max-w-full grid-cols-[auto_minmax(10rem,max-content)] items-center gap-x-3 gap-y-2 px-1">
+			<p className="px-1 text-sm font-medium wrap-anywhere text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
+			<div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-1">
 				<Label htmlFor="bot-repo-setup-owner" className="text-sm text-muted-foreground">{t("bots.repoSetup.owner")}</Label>
 				{owners.length ? (
 					<Select value={owner} onValueChange={setOwner} disabled={busy}>
-						<SelectTrigger id="bot-repo-setup-owner" className="w-full min-w-40">
+						<SelectTrigger id="bot-repo-setup-owner" className="w-full min-w-0">
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
@@ -443,7 +441,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				/>
 				<Label htmlFor="bot-repo-setup-visibility" className="text-sm text-muted-foreground">{t("bots.repoSetup.visibility")}</Label>
 				<Select value={visibility} onValueChange={(value) => setVisibility(value === "public" ? "public" : "private")} disabled={busy}>
-					<SelectTrigger id="bot-repo-setup-visibility" className="w-full min-w-40">
+					<SelectTrigger id="bot-repo-setup-visibility" className="w-full min-w-0">
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
@@ -537,7 +535,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 			</div>
 
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
-			<div className="flex justify-end gap-2 px-1">
+			<div className="flex flex-wrap justify-end gap-2 px-1">
 				<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
 				<Button type="button"
 					variant="primary"

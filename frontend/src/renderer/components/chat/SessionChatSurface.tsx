@@ -140,6 +140,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
 	browserHandoff,
+	pullRequestPanelSessions,
 	headerActions,
 	sessionTabAction,
 	tabStripAction,
@@ -237,6 +238,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The browser handoff tab, shown at the composer's top-right beside background work. */
 	browserHandoff?: ReactNode;
+	/** A bot's chat: the sessions whose PRs open in this chat's own right sidebar. */
+	pullRequestPanelSessions?: readonly WorkspaceSession[];
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
 	tabStripAction?: ReactNode;
@@ -339,7 +342,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		snapshot?.controller?.state === "busy" || commands.busy || acceptedLocalWorkPending;
 	const hasRunningTurn = Boolean(snapshot?.turns.some((turn) => turn.state === "running"));
 	const queuedTurnCount = snapshot?.turns.filter((turn) => turn.state === "queued").length ?? 0;
-	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const [sentSwitch, setSentSwitch] = useState<{
@@ -354,8 +356,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
 	// typed on coming back could otherwise go to an agent no longer meant.
 	useEffect(() => {
-		if (!chatInFront) setChosenSwitch(undefined);
-	}, [chatInFront]);
+		if (!chatInFront && !queuedTurnCount) setChosenSwitch(undefined);
+	}, [chatInFront, queuedTurnCount]);
 	// After a daemon restart the daemon reattaches surviving Chats on its own, and
 	// that reattach emits no change event. The session's recovery check settling
 	// on "ready" is the signal to refresh the controller state this view shows.
@@ -374,7 +376,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
-	// Where the queue leaves the chat: the agent the last message waiting on a switch was sent to.
 	const queueEndHarness = useMemo(
 		() => snapshot?.turns.findLast((turn) => turn.state === "queued" && turn.switchTo)?.switchTo,
 		[snapshot?.turns],
@@ -511,13 +512,28 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// and the daemon switches when that message's turn comes.
 	const switchWaitsForAgent = agentBusy && !queueHeldByFailure;
 	const switchBlocked = providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
-	// A new pick for the same agent keeps the permission mode picked for it.
-	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
+	const queueSelection = useRef<(() => void) | undefined>(undefined);
+	const choosePendingSwitch = useLatestCallback((next: PendingAgentSwitch | undefined) => {
 		if (switchAwaitingSnapshot) return;
-		setChosenSwitch((current) => next && current?.approvalMode && current.harness === next.harness && !next.approvalMode
-			? { ...next, approvalMode: current.approvalMode }
-			: next);
-	}, [switchAwaitingSnapshot]);
+		const pick = next && chosenSwitch?.approvalMode && chosenSwitch.harness === next.harness && !next.approvalMode
+			? { ...next, approvalMode: chosenSwitch.approvalMode }
+			: next;
+		setChosenSwitch(pick);
+		if (!currentHarness) return;
+		const apply = () => void providerSwitch.mutateAsync({
+			targetHarness: pick?.harness ?? currentHarness,
+			model: pick?.model,
+			effort: pick && switchEffort(pick),
+			fastMode: pick?.fastMode,
+			permissionMode: pick?.approvalMode,
+			autoCompactWindow: pick?.autoCompactWindow,
+			queueWhenBusy: true,
+		}).catch(() => {
+			if (queueSelection.current === apply) setChosenSwitch(chosenSwitch);
+		});
+		queueSelection.current = apply;
+		if (queuedTurnCount) apply();
+	});
 	// While the agent runs in a mode it needed (Pi only bypassed), a switch away goes back
 	// to the chat's own, which its switch marker keeps.
 	const chatPermissionMode = useMemo(() => {
@@ -729,7 +745,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
-	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId, pullRequestPanelSessions);
 	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
 		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&
@@ -768,9 +784,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
 	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
-	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
-		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
-		: commands.send(input);
+	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
+		const selection = queueSelection.current;
+		const sent = await (startupHold
+			? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
+			: commands.send(input));
+		if (sent?.state === "queued" && selection !== queueSelection.current) queueSelection.current?.();
+		return sent;
+	};
 	// Sends a message on the agent picked in the composer: the daemon switches the chat and
 	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
 	// usage-limited turn being resumed, so the daemon hands its request to the new agent.

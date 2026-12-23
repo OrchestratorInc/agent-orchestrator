@@ -56,7 +56,7 @@ import { Sidebar } from "../components/Sidebar";
 import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -428,14 +428,14 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
-	const onBrandHome = orchestratorV2 ? () => {
+	const onBrandHome = sidebarV2 ? () => {
 		const goHome = () => void navigate({ to: "/" });
 		if (settingsPage) settingsPage.closeForHome(goHome);
 		else goHome();
 	} : undefined;
-	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
+	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
@@ -1469,7 +1469,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
 		if (index === undefined) return;
-		if (orchestratorV2) {
+		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
@@ -1929,7 +1929,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
-					orchestratorV2={orchestratorV2}
+					orchestratorV2={sidebarV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}

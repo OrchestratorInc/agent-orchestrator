@@ -2974,7 +2974,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	mode, err := m.savedApprovalMode(ctx, conversation)
+	mode, err := m.savedApprovalMode(ctx, parent.Kind, conversation)
 	if err != nil {
 		return "", "", false, false, err
 	}

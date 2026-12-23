@@ -819,6 +819,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? withOptimisticSessionTitle(toCloudWorkspaceSession(cloudRouteSession.data, {
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
+			orchestratorMode: cloudSessionWorkspace?.cloudOrchestratorMode,
 		}, routeCloudOrgId))
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId

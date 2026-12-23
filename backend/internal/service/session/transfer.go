@@ -44,7 +44,7 @@ func (s *Service) transfers() (transferCommander, error) {
 	return tc, nil
 }
 
-// PrepareTransfer stops the session's agent, pushes its branch and uncommitted
+// PrepareTransfer stops the session's agent, bundles its branch and uncommitted
 // work, exports its conversation, and returns what the destination needs.
 // sourceLabel names this machine as the user sees it; empty uses MachineName.
 // dest names the machine the session is moving to, for the pending marker.
