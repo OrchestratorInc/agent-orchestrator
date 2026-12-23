@@ -1,20 +1,41 @@
-import { hashKey, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { beginOrgSessionsRead, followOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
 import { useCloudCp } from "./useCloudCp";
 
-/** By query hash: the hub clock tick at which a followed query's newest read began. */
+/** By query hash: the hub clock tick at which the newest read of a query that can be followed began. */
 const readStarts = new Map<string, number>();
 /** By query hash: how many mounted views follow it. */
 const followed = new Map<string, number>();
 
 /**
- * Call as a followed query's read begins (first thing in its queryFn), so a
- * change the stream announced before then does not read it again.
+ * Call as the read of a query that can be followed begins (first thing in its
+ * queryFn), so a change the stream announced before then does not read it
+ * again. A view's first read begins before the view follows it.
  */
 export function noteFollowedReadStart(queryKey: QueryKey): void {
+	readStarts.set(hashKey(queryKey), beginOrgSessionsRead());
+}
+
+/**
+ * Reads a shown query (one whose queryFn calls noteFollowedReadStart) again,
+ * unless its newest read began after the change at hub clock tick `changedBy`.
+ * A read from before the change is replaced. TanStack only joins the first
+ * read, which has no data yet, so that one is followed by one more.
+ */
+export async function readSinceChange(queryClient: QueryClient, queryKey: QueryKey, changedBy: number): Promise<void> {
 	const hash = hashKey(queryKey);
-	if (followed.has(hash)) readStarts.set(hash, beginOrgSessionsRead());
+	const covered = () => (readStarts.get(hash) ?? 0) > changedBy;
+	if (covered()) return;
+	const shown = { queryKey, exact: true, type: "active" } as const;
+	const state = queryClient.getQueryState(queryKey);
+	if (state?.fetchStatus === "fetching" && state.data === undefined) {
+		await queryClient.refetchQueries(shown, { cancelRefetch: false });
+		if (covered() || queryClient.getQueryState(queryKey)?.status === "error") return;
+	}
+	// Marked before the read starts, so another view of this query keeps it.
+	readStarts.set(hash, beginOrgSessionsRead());
+	await queryClient.refetchQueries(shown);
 }
 
 /**
@@ -39,10 +60,7 @@ export function useFollowOrgSessions(baseUrl: string, orgId: string | undefined,
 		const unfollow = followOrgSessions({ baseUrl, orgId, userId }, {
 			read: (changedBy, announced) => {
 				if (announcedOnly && !announced) return Promise.resolve();
-				if ((readStarts.get(hash) ?? 0) > changedBy) return Promise.resolve();
-				// Marked before the read starts, so another view following this query keeps it.
-				readStarts.set(hash, beginOrgSessionsRead());
-				return queryClient.refetchQueries({ queryKey: key.current, exact: true });
+				return readSinceChange(queryClient, key.current, changedBy);
 			},
 		});
 		return () => {

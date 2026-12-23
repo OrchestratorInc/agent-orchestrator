@@ -1683,6 +1683,22 @@ describe("SessionQuickDetailsPanel Cloud changes", () => {
 		expect(row()).toHaveAccessibleName(/^Changes\s*2 files\s*12 lines added, 3 lines deleted$/);
 	});
 
+	it("goes on aging a kept summary while no other answer comes", async () => {
+		vi.useFakeTimers();
+		const totals = { files: 2, additions: 12, deletions: 3 };
+		// The next reads never answer.
+		const getWorkspaceReview = vi.fn(() => (getWorkspaceReview.mock.calls.length === 1 ? Promise.resolve(review(totals, { resultAgeSeconds: 30 })) : new Promise<never>(() => undefined)));
+		cloudCp.value = { client: { getWorkspaceReview }, ready: true, baseUrl };
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={cloudSession()} subagentsAvailable={false} />);
+		await advance(0);
+		await advance(29_000);
+		expect(screen.queryByTestId("quick-details-changes-age")).not.toBeInTheDocument();
+		await advance(2_000);
+		expect(screen.getByTestId("quick-details-changes-age")).toHaveTextContent("1 min. ago");
+		await advance(3 * 60_000);
+		expect(screen.getByTestId("quick-details-changes-age")).toHaveTextContent("4 min. ago");
+	});
+
 	// Quick details and the Changes panel read one cache entry. Each reader's
 	// own poll timer used to keep its own pace, so a quick-details poll kept a
 	// failing summary asked after the panel's backoff had stopped.

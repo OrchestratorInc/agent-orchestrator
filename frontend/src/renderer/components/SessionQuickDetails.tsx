@@ -167,6 +167,17 @@ function keptChangesAge(readAt: number | undefined, locale: string, now = Date.n
 	return formatRelativeTime(new Date(readAt).toISOString(), new Date(now), locale, "short");
 }
 
+/** Draws again as a kept summary's age reaches each next minute: no answer may come to do it. */
+function useKeptAgeTick(readAt: number | undefined): void {
+	const [tick, setTick] = useState(0);
+	useEffect(() => {
+		if (readAt === undefined) return;
+		const age = Math.max(0, Date.now() - readAt);
+		const timer = setTimeout(() => setTick((count) => count + 1), CHANGES_AGE_SHOWN_MS - (age % CHANGES_AGE_SHOWN_MS));
+		return () => clearTimeout(timer);
+	}, [readAt, tick]);
+}
+
 /**
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
@@ -273,6 +284,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	// Every PR merged or closed: what the branch holds has shipped or been dropped.
 	const shipped = prs.length > 0 && prs.every((p) => p.state === "merged" || p.state === "closed");
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
+	useKeptAgeTick(diff.readAt);
 	const changesAge = keptChangesAge(diff.readAt, i18n.language);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;

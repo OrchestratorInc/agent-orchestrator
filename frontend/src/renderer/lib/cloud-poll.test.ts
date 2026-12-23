@@ -55,6 +55,12 @@ describe("cloudPollMs", () => {
 		expect(cloudPollMs("away", 5_000, { lease: true })).toBeUndefined();
 	});
 
+	it("goes on while away, at the idle pace, only for what someone has to hear of then", () => {
+		expect(cloudPollMs("away", 60_000, { whileAway: true }, 0)).toBe(CLOUD_POLL_IDLE_MIN_MS);
+		expect(cloudPollMs("away", 60_000, { whileAway: true }, 1)).toBe(CLOUD_POLL_IDLE_MIN_MS * 1.2);
+		expect(cloudPollMs("away", 60_000, { whileAway: false })).toBeUndefined();
+	});
+
 	it("spreads each wait +-20% and never under the floor", () => {
 		expect(cloudPollMs("active", 60_000, {}, 0)).toBe(48_000);
 		expect(cloudPollMs("active", 60_000, {}, 1)).toBe(72_000);
@@ -173,6 +179,67 @@ describe("cloud pacer", () => {
 		await vi.advanceTimersByTimeAsync(MINUTES_10);
 		expect(reads).toBeGreaterThanOrEqual(2 + 8);
 		expect(reads).toBeLessThanOrEqual(2 + 13);
+	});
+
+	it.each([
+		["shorter", (wait: number) => wait < 54_000, -2_000, 0],
+		["shorter", (wait: number) => wait < 54_000, 2_000, 1],
+		["longer", (wait: number) => wait > 66_000, -2_000, 0],
+	] as const)("reads on coming back only once the wait it drew has passed: %s than its interval", async (_which, fits, offset, more) => {
+		const presence = fakePresence();
+		let wait = Number.NaN;
+		let reads = 0;
+		// Apps draw different waits: one whose first wait is far from the interval.
+		for (let app = 0; app < 100 && !fits(wait); app++) {
+			const pacer = createCloudPacer({ presence: presence.source, random: () => app / 100 });
+			reads = 0;
+			const observer = new QueryObserver(client, {
+				queryKey: ["drawn", app],
+				queryFn: async () => ++reads,
+				refetchInterval: (query) => {
+					const next = pacer.poll(query, 60_000);
+					if (next !== false) wait = next;
+					return next;
+				},
+			});
+			const stop = observer.subscribe(() => undefined);
+			await vi.advanceTimersByTimeAsync(0);
+			if (fits(wait)) stops.push(stop);
+			else stop();
+		}
+		expect(fits(wait)).toBe(true);
+		presence.set("away");
+		await vi.advanceTimersByTimeAsync(wait + offset);
+		expect(reads).toBe(1);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toBe(1 + more);
+	});
+
+	it("reads on coming back what was marked as changed while away, however recent, but not a read that failed", async () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source });
+		const counts = { changed: 0, failed: 0 };
+		for (const key of ["changed", "failed"] as const) {
+			const observer = new QueryObserver(client, {
+				queryKey: [key],
+				queryFn: async () => {
+					counts[key]++;
+					if (key === "failed") throw new Error("down");
+					return counts[key];
+				},
+				refetchInterval: (query) => pacer.poll(query, 60_000),
+			});
+			stops.push(observer.subscribe(() => undefined));
+		}
+		await vi.advanceTimersByTimeAsync(0);
+		presence.set("away");
+		await client.invalidateQueries({ refetchType: "none" });
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(counts).toEqual({ changed: 1, failed: 1 });
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(counts).toEqual({ changed: 2, failed: 1 });
 	});
 
 	it("reads nothing on coming back for a query whose views all stopped polling", async () => {

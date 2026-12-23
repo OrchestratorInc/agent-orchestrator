@@ -1188,6 +1188,16 @@ describe("cloud projects made elsewhere", () => {
 			vi.useRealTimers();
 		});
 
+		/** Lets the next read come, checking that it takes from `earliest` to `latest` ms. */
+		async function nextReadBetween(earliest: number, latest: number) {
+			const reads = getSessionMock.mock.calls.length;
+			await pollFor(earliest - 100);
+			expect(getSessionMock).toHaveBeenCalledTimes(reads);
+			// Stops at the read, so the next wait is measured from it.
+			for (let waited = earliest - 100; waited <= latest && getSessionMock.mock.calls.length === reads; waited += 50) await pollFor(50);
+			expect(getSessionMock).toHaveBeenCalledTimes(reads + 1);
+		}
+
 		// A live session is read every 30 s, 24 to 36 s with the jitter. One
 		// that is starting, which the person waits on, every 5 s (4 to 6 s).
 		it("keeps polling a live session every 30 s", async () => {
@@ -1196,12 +1206,8 @@ describe("cloud projects made elsewhere", () => {
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(23_900);
-			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(12_200);
-			expect(getSessionMock).toHaveBeenCalledTimes(2);
-			await pollFor(36_000);
-			expect(getSessionMock).toHaveBeenCalledTimes(3);
+			await nextReadBetween(24_000, 36_000);
+			await nextReadBetween(24_000, 36_000);
 			unmount();
 		});
 
@@ -1211,12 +1217,8 @@ describe("cloud projects made elsewhere", () => {
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(3_900);
-			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(2_200);
-			expect(getSessionMock).toHaveBeenCalledTimes(2);
-			await pollFor(6_000);
-			expect(getSessionMock).toHaveBeenCalledTimes(3);
+			await nextReadBetween(4_000, 6_000);
+			await nextReadBetween(4_000, 6_000);
 			unmount();
 		});
 

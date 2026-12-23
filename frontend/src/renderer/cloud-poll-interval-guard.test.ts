@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
  * no read while nobody can see the app, at most one every 2 minutes while
  * idle, and at most one every 30 s otherwise, +-20%. Its interval is at least
  * 30 s, unless the person waits on what it reads (userDriven) or it renews
- * something that lapses (lease): those say why in ALLOWED. Prefer a stream, or
+ * something that lapses (lease): those say why in ALLOWED, as does one that
+ * goes on while nobody can see the app (whileAway). Prefer a stream, or
  * a slower timer with a refetch after the action.
  *
  * A cloud query is a query object with a refetchInterval whose queryKey names
@@ -232,7 +233,7 @@ function merge(...parts: Pacing[]): Pacing {
 	return { unpaced: parts.some((part) => part.unpaced), calls: parts.flatMap((part) => part.calls) };
 }
 
-/** Whether options passed to cloudPoll relax its floor (userDriven, lease), or cannot be read. */
+/** Whether options passed to cloudPoll relax its pace (userDriven, lease, whileAway), or cannot be read. */
 function relaxes(node: ts.Expression | undefined, source: ts.SourceFile): boolean {
 	if (!node) return false;
 	let options: ts.Node = node;
@@ -242,7 +243,7 @@ function relaxes(node: ts.Expression | undefined, source: ts.SourceFile): boolea
 	return options.properties.some((item) => {
 		if (ts.isSpreadAssignment(item)) return true;
 		const name = item.name?.getText();
-		if (name !== "userDriven" && name !== "lease") return false;
+		if (name !== "userDriven" && name !== "lease" && name !== "whileAway") return false;
 		return !(ts.isPropertyAssignment(item) && item.initializer.kind === ts.SyntaxKind.FalseKeyword);
 	});
 }
@@ -438,7 +439,7 @@ describe("cloud query poll intervals", () => {
 		const relaxed = pollers
 			.filter((poller) => poller.calls.some((call) => call.relaxed) && !Object.hasOwn(ALLOWED, poller.id))
 			.map((poller) => `${poller.id} (line ${poller.line})`);
-		expect(relaxed, "userDriven or lease needs an ALLOWED entry that says why").toEqual([]);
+		expect(relaxed, "userDriven, lease or whileAway needs an ALLOWED entry that says why").toEqual([]);
 	});
 
 	it("lists only cloud queries that still need their reason", () => {
@@ -487,6 +488,7 @@ describe("cloud query poll intervals", () => {
 			"const f = (query: Q) => compute(query);",
 			"const g = (query: Q) => cloudPoll(query, 5_000, { userDriven: false });",
 			"const h = (query: Q) => { if (stopped) return false; return cloudPoll(query, SLOW_MS, { lease: true }); };",
+			"const i = (query: Q) => cloudPoll(query, SLOW_MS, { whileAway: true });",
 		].join("\n"), ts.ScriptTarget.Latest, true);
 		const of = (name: string) => pacing(definition(source, name)!.node, source);
 		expect(of("a")).toEqual({ unpaced: false, calls: [{ base: [60000], relaxed: false }] });
@@ -497,6 +499,7 @@ describe("cloud query poll intervals", () => {
 		expect(of("f").unpaced).toBe(true);
 		expect(of("g")).toEqual({ unpaced: false, calls: [{ base: [5000], relaxed: false }] });
 		expect(of("h")).toEqual({ unpaced: false, calls: [{ base: [60000], relaxed: true }] });
+		expect(of("i")).toEqual({ unpaced: false, calls: [{ base: [60000], relaxed: true }] });
 	});
 
 	it("finds a timer's pause in the function it names", () => {

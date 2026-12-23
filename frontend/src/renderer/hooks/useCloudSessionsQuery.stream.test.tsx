@@ -29,6 +29,9 @@ const cp = vi.hoisted(() => ({
 	readAt: [] as number[],
 	lookupAt: [] as number[],
 	childrenAt: [] as number[],
+	/** The session of each one session's read, and how long such a read takes. */
+	lookups: [] as string[],
+	slowMs: 100,
 	/** When each read of a session's chat events began, and what they answer. */
 	chatAt: [] as number[],
 	chatEvents: [] as Record<string, unknown>[],
@@ -52,11 +55,12 @@ vi.mock("./useCloudCp", async () => {
 		const one = /\/sessions\/([^/]+)(\/children)?$/.exec(path);
 		if (one) {
 			(one[2] ? cp.childrenAt : cp.lookupAt).push(Date.now());
+			if (!one[2]) cp.lookups.push(one[1]!);
 			const at = new Date(Date.now()).toISOString();
 			const body = one[2]
 				? { items: [], page: { hasMore: false } }
 				: { session: { id: one[1], orgId: cp.orgId, projectId: "p-1", kind: "worker", status: "working", runtimeConnected: true, observedState: "running", desiredState: "running", isTerminated: false, createdAt: at, updatedAt: at } };
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			await new Promise((resolve) => setTimeout(resolve, cp.slowMs));
 			return json(body);
 		}
 		if (!path.endsWith("/sessions")) return json({ items: [], page: { hasMore: false } });
@@ -175,6 +179,8 @@ beforeEach(() => {
 	cp.readAt = [];
 	cp.lookupAt = [];
 	cp.childrenAt = [];
+	cp.lookups = [];
+	cp.slowMs = 100;
 	cp.chatAt = [];
 	cp.chatEvents = [];
 	stream.mode = "up";
@@ -394,6 +400,42 @@ describe("the cloud session list follows the organization's stream", () => {
 		await advance(10 * SECOND);
 		expect(view.result.current.data?.map((item) => item.id)).toEqual(["s-of-u-2"]);
 		expect([stream.opens, stream.closes]).toEqual([2, 1]);
+	});
+
+	it("reads a change that came after the last view closed, once another opens while the stream still lingers", async () => {
+		const view = await mount();
+		view.unmount();
+		await advance(200);
+		cp.version = 2;
+		cp.items = [session("s-2")];
+		send("v2");
+		await advance(200);
+		const reads = cp.reads.length;
+		const again = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await advance(SECOND);
+		expect(again.result.current.data?.map((item) => item.id)).toEqual(["s-2"]);
+		expect(cp.reads.length - reads).toBe(1);
+		expect(stream.opens).toBe(1);
+		// Nothing changed: closing and opening a view reads nothing.
+		again.unmount();
+		await advance(200);
+		renderHook(() => useCloudSessionsQuery(), { wrapper });
+		expect(await readsDuring(MINUTE)).toBe(0);
+	});
+
+	it("reads a change by time alone that came due after the last view closed", async () => {
+		cp.changesIn = "10";
+		const view = await mount();
+		cp.changesIn = undefined;
+		// Due 10 to 12 s after the read 3 s in was answered.
+		await advance(3_600);
+		view.unmount();
+		cp.version = 2;
+		cp.items = [session("s-2")];
+		await advance(800);
+		const again = renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await advance(SECOND);
+		expect(again.result.current.data?.map((item) => item.id)).toEqual(["s-2"]);
 	});
 
 	it("closes the stream and reads nothing more once no view of the list is left, as after signing out", async () => {
@@ -847,6 +889,43 @@ describe("reads that follow the list", () => {
 		setHidden(false);
 		await advance(SECOND);
 		expect(counts(at)).toEqual([1, 1, 1]);
+	});
+
+	it("starts no read of them for a list read that ends after everyone left, and reads each once when someone is back", async () => {
+		await mountFollowers();
+		const at = Date.now();
+		cp.version = 2;
+		send("v2");
+		await advance(50);
+		setHidden(true);
+		await advance(2 * MINUTE);
+		expect(counts(at)).toEqual([1, 0, 0]);
+		setHidden(false);
+		await advance(SECOND);
+		expect(counts(at)).toEqual([2, 1, 1]);
+	});
+
+	it("reads them once more when the list takes in a change while their first read is still under way", async () => {
+		await mount();
+		const at = Date.now();
+		cp.version = 2;
+		send("v2");
+		await advance(50);
+		renderHook(() => ({
+			lookup: useCloudSessionQuery(cp.orgId, "s-9", true, true),
+			children: useOrchestratorChildren(orchestrator()),
+		}), { wrapper });
+		await advance(2 * SECOND);
+		// Those began after the stream said so: one each is enough.
+		expect(counts(at)).toEqual([1, 1, 1]);
+		cp.slowMs = 5 * SECOND;
+		renderHook(() => useCloudSessionQuery(cp.orgId, "s-10", true, true), { wrapper });
+		await advance(3 * SECOND);
+		const before = cp.lookups.filter((id) => id === "s-10").length;
+		cp.version = 3;
+		send("v3");
+		await advance(20 * SECOND);
+		expect([before, cp.lookups.filter((id) => id === "s-10").length]).toEqual([1, 2]);
 	});
 
 	it("reads them after the stream comes back when the list changed while it was down", async () => {

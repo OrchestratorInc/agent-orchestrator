@@ -30,7 +30,7 @@ import {
 	type WorkspaceHistoryResponse,
 	type WorkspaceViewParams,
 } from "./useSessionWorkspaceFiles";
-import { type PacedQuery, cloudPoll } from "../lib/cloud-poll";
+import { type PacedQuery, cloudPoll, cloudReadsPaused } from "../lib/cloud-poll";
 
 export const cloudWorkspaceReviewQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-workspace-review", baseUrl, orgId, sessionId] as const;
@@ -596,6 +596,8 @@ export async function invalidateCloudWorkspaceReviewEvent(
  * when its event stream says they may have changed, once per event however
  * many views listen. The session list's stream does not carry these: a
  * workspace change moves the organization's list version at most once a minute.
+ * While nobody can see the app they are only marked as changed, and read once
+ * when someone is back (cloudPoll).
  */
 export async function refreshCloudWorkspaceSummaryEvent(
 	queryClient: QueryClient,
@@ -604,7 +606,7 @@ export async function refreshCloudWorkspaceSummaryEvent(
 ): Promise<void> {
 	if (!SUMMARY_EVENTS.has(event.type) || summaryEventsRead.has(event)) return;
 	summaryEventsRead.add(event);
-	await queryClient.invalidateQueries({ queryKey, predicate: (query) => query.queryKey.at(-1) === "summary" });
+	await queryClient.invalidateQueries({ queryKey, predicate: (query) => query.queryKey.at(-1) === "summary", refetchType: cloudReadsPaused() ? "none" : "active" });
 }
 
 /**

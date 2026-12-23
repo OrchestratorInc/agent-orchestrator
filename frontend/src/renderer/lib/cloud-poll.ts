@@ -5,7 +5,9 @@
 // something they started (a checkout, a connection being prepared). Each wait
 // is the interval +-20%, never under the floor, so apps that came back at the
 // same moment drift apart. Coming back (from away, or from idle to active)
-// reads what is due at once.
+// reads what is due at once, and what changed while nobody was there.
+// One read goes on while away, at the idle pace: what desktop alerts come from
+// while their stream is refused (whileAway).
 //
 // A query paces its refetchInterval with cloudPoll(); a timer that reads the
 // control plane shares a ticker (useCloudTicker). A lease or heartbeat keeps
@@ -36,6 +38,11 @@ export interface CloudPollOptions {
 	 * Away still applies: coming back renews what lapsed.
 	 */
 	lease?: boolean;
+	/**
+	 * Someone has to hear of what it reads while nobody can see the app (a
+	 * desktop alert), so it goes on while away, at the idle pace.
+	 */
+	whileAway?: boolean;
 }
 
 /** An interval in milliseconds; anything but a positive finite number means no timed read. */
@@ -43,14 +50,14 @@ export type CloudPollBase = number | false | null | undefined;
 
 /**
  * Milliseconds until the next timed read, or undefined for none: none while
- * away; a lease's own interval; otherwise the interval raised to the level's
- * floor, times a factor in [0.8, 1.2] from `unit` in [0, 1], and never under
- * the floor.
+ * away, unless it goes on then (whileAway); a lease's own interval; otherwise
+ * the interval raised to the level's floor, times a factor in [0.8, 1.2] from
+ * `unit` in [0, 1], and never under the floor.
  */
 export function cloudPollMs(level: PresenceLevel, base: CloudPollBase, options: CloudPollOptions = {}, unit = 0.5): number | undefined {
-	if (level === "away" || typeof base !== "number" || !Number.isFinite(base) || base <= 0) return undefined;
+	if ((level === "away" && !options.whileAway) || typeof base !== "number" || !Number.isFinite(base) || base <= 0) return undefined;
 	if (options.lease) return base;
-	const floor = level === "idle" ? CLOUD_POLL_IDLE_MIN_MS : options.userDriven ? 0 : CLOUD_POLL_MIN_MS;
+	const floor = level !== "active" ? CLOUD_POLL_IDLE_MIN_MS : options.userDriven ? 0 : CLOUD_POLL_MIN_MS;
 	return Math.max(jitteredMs(Math.max(base, floor), unit), floor);
 }
 
@@ -62,7 +69,7 @@ export function jitteredMs(ms: number, unit: number = Math.random()): number {
 /** What pacing reads from, and does with, a TanStack query. */
 export interface PacedQuery {
 	readonly queryHash: string;
-	readonly state: { readonly dataUpdatedAt: number; readonly errorUpdatedAt: number };
+	readonly state: { readonly dataUpdatedAt: number; readonly errorUpdatedAt: number; readonly isInvalidated?: boolean; readonly status?: string };
 	readonly observers: ReadonlyArray<{ readonly options: unknown; setOptions(options: unknown): void }>;
 	isActive(): boolean;
 	fetch(): Promise<unknown>;
@@ -81,9 +88,6 @@ type Timer = ReturnType<typeof setTimeout>;
 
 /** How many paced queries are remembered before those nothing observes are let go. */
 const SWEEP_AT = 32;
-
-/** One view's pace for a query: none for a view that shows it without polling. */
-type Pace = { base: CloudPollBase; options: CloudPollOptions };
 
 interface Ticker {
 	baseMs: number;
@@ -114,8 +118,8 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 	// Every query some view asked a pace for, even if that view does not poll it:
 	// another view of the same query may, and each computes its own timer.
 	const paced = new Set<PacedQuery>();
-	/** While a query's views compute their timers again (onPresence), the pace each asks for. */
-	let asked: { query: PacedQuery; paces: Pace[] } | undefined;
+	/** While a query's views compute their timers again (onPresence), the wait of each that polls it. */
+	let asked: { query: PacedQuery; waits: number[] } | undefined;
 	const tickers = new Map<string, Ticker>();
 	let seen: PresenceLevel | undefined;
 
@@ -160,15 +164,16 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 				continue;
 			}
 			// Each observer computes its timer again for the new level; this starts no read.
-			const paces: Pace[] = [];
-			asked = { query, paces };
+			const waits: number[] = [];
+			asked = { query, waits };
 			try {
 				for (const observer of [...query.observers]) observer.setOptions(observer.options);
 			} finally {
 				asked = undefined;
 			}
-			const waits = paces.map(({ base, options }) => cloudPollMs(next, base, options)).filter((ms) => ms !== undefined);
-			if (back && waits.length > 0 && query.isActive() && now - lastReadAt(query) >= Math.min(...waits)) void query.fetch().catch(() => undefined);
+			// Marked as changed while away, it is read whatever its age. A failed read sets the same mark, and keeps its backoff.
+			const changed = query.state.isInvalidated === true && query.state.status !== "error";
+			if (back && waits.length > 0 && query.isActive() && (changed || now - lastReadAt(query) >= Math.min(...waits))) void query.fetch().catch(() => undefined);
 		}
 		for (const ticker of tickers.values()) {
 			const due = cloudPollMs(next, ticker.baseMs, ticker.options);
@@ -191,10 +196,11 @@ export function createCloudPacer({ presence = appPresence, random = Math.random 
 			// A query nothing observes any more is let go, so the cache can drop it.
 			if (paced.size >= SWEEP_AT) for (const known of [...paced]) if (known.observers.length === 0) paced.delete(known);
 			paced.add(query);
-			if (asked?.query === query) asked.paces.push({ base, options });
 			// The same until the query is read again, so the observers' re-arming while a read runs keeps the wait.
 			const unit = unitOf(`${salt}|${query.queryHash}|${query.state.dataUpdatedAt}|${query.state.errorUpdatedAt}`);
-			return cloudPollMs(presence.level(), base, options, unit) ?? false;
+			const wait = cloudPollMs(presence.level(), base, options, unit);
+			if (wait !== undefined && asked?.query === query) asked.waits.push(wait);
+			return wait ?? false;
 		},
 		subscribeTicker(key, baseMs, run, options = {}) {
 			listen();

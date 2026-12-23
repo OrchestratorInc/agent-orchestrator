@@ -6,7 +6,8 @@ import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessag
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { cloudPoll } from "../lib/cloud-poll";
-import { noteFollowedReadStart, useFollowOrgSessions } from "./useFollowOrgSessions";
+import { beginOrgSessionsRead } from "../lib/cloud-cp/org-sessions-hub";
+import { noteFollowedReadStart, readSinceChange, useFollowOrgSessions } from "./useFollowOrgSessions";
 import { toSnapshot } from "./useConversation";
 import { useOrchestratorMode } from "./useOrchestratorMode";
 
@@ -60,6 +61,9 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	// In V2, no reply on a page with older history says nothing: the session's own unread mark stands.
 	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
+
+/** The updatedAt each chat's preview was last read again for, so two views of one chat share the read. */
+const readForUpdate = new WeakMap<object, string>();
 
 /**
  * The newest message a bot's chat shows (a standalone bot's or a project
@@ -122,9 +126,11 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 	useEffect(() => {
 		const previous = seen.current;
 		seen.current = { hash, updatedAt };
-		if (!cloudOrgId || previous.hash !== hash || previous.updatedAt === undefined || previous.updatedAt === updatedAt) return;
-		// Two views of one chat share the read.
-		void queryClient.invalidateQueries({ predicate: (query) => query.queryHash === hash }, { cancelRefetch: false });
+		if (!cloudOrgId || updatedAt === undefined || previous.hash !== hash || previous.updatedAt === undefined || previous.updatedAt === updatedAt) return;
+		const query = queryClient.getQueryCache().get(hash);
+		if (!query || readForUpdate.get(query) === updatedAt) return;
+		readForUpdate.set(query, updatedAt);
+		void readSinceChange(queryClient, query.queryKey, beginOrgSessionsRead());
 	}, [cloudOrgId, hash, queryClient, updatedAt]);
 	return lastMessage;
 }

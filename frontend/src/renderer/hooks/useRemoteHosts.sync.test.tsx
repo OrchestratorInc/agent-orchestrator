@@ -60,6 +60,9 @@ it("reads the account's machines once per tick for every mounted list, not while
 	mocks.remotes.syncAccountHosts.mockClear();
 	mocks.remotes.list.mockClear();
 	await elapse(5 * 60_000);
+	// No more ticks, and a read that began in the last moments ends.
+	setHidden(true);
+	await elapse(100);
 	// Every 30 s +20% at most, never sooner: 8 to 10 ticks in five minutes,
 	// one read each however many lists are mounted.
 	const ticks = mocks.remotes.syncAccountHosts.mock.calls.length;
@@ -69,7 +72,6 @@ it("reads the account's machines once per tick for every mounted list, not while
 	expect(mocks.remotes.list).toHaveBeenCalledTimes(ticks * 4);
 
 	mocks.remotes.syncAccountHosts.mockClear();
-	setHidden(true);
 	await elapse(10 * 60_000);
 	expect(mocks.remotes.syncAccountHosts).not.toHaveBeenCalled();
 	setHidden(false);

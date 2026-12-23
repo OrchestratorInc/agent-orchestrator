@@ -276,6 +276,19 @@ describe("a page that goes away", () => {
 		proxy.closeStreams(fakeSender(9));
 	});
 
+	it("opens none for a page that left while the control plane's address was still being read", async () => {
+		const fetchImpl = vi.fn();
+		let resolveUrl!: () => void;
+		const waiting = new Promise<void>((resolve) => { resolveUrl = resolve; });
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl: async () => { await waiting; return events.baseUrl; }, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const page = fakeSender(7);
+		const opening = proxy.openStream(page, events);
+		proxy.closeStreams(page);
+		resolveUrl();
+		await expect(opening).rejects.toMatchObject({ code: "EXPECTED_IPC_ERROR" });
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
 	it("closes them when the page crashes, each time", async () => {
 		const { proxy, aborted } = setup();
 		const page = fakeSender(7);

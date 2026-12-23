@@ -217,9 +217,11 @@ function streamOpen(hub: Hub): boolean {
  * Offers every follower of the organization a read for the newest change,
  * made by clock tick `changedBy`. Offered only after a read of the list, so
  * the stream's changes reach followers at the list's pace: at most one read
- * per gap, none while away.
+ * per gap, none while away (a read of the list may still end then): coming back
+ * reads the list, which offers the change again.
  */
 function readFollowers(hub: Hub, changedBy: number, announced = true): void {
+	if (hub.level === "away") return;
 	for (const follower of [...(followers.get(hub.key) ?? [])]) void follower.read(changedBy, announced).catch(() => undefined);
 }
 
@@ -508,8 +510,11 @@ export function subscribeOrgSessions(
 	}
 	const current = hub;
 	current.lingerTimer = clear(current.lingerTimer);
+	const unread = current.readers.size === 0;
 	current.readers.add(reader);
 	connect(current);
+	// A change that came after the last view closed had nobody to read it.
+	if (unread) follow(current);
 	// A change by time alone an earlier read named, if it is still ahead.
 	if (current.clockTimer === undefined && (lastReads.get(key)?.changesAt ?? 0) > Date.now()) armClock(current);
 	let subscribed = true;

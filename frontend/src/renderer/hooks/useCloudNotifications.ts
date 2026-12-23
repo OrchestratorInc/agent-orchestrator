@@ -341,8 +341,8 @@ interface RefusalReads {
  * Waits `ms` for a refused stream. Meanwhile it reads the events the stream
  * would have carried, as JSON after the cursor (an indexed read, unlike the
  * list), on a paced timer: about REFUSED_EVENTS_READ_MS while someone uses the
- * app, 2 minutes while idle, none while away, and at once on coming back when a
- * read is due. The list is read only when that read returns events. A control
+ * app, 2 minutes while idle and while away (desktop alerts come from these
+ * events), and at once on coming back when a read is due. The list is read only when that read returns events. A control
  * plane without the JSON read (404 without an error code, 405, 501) has its
  * list read on the same timer instead. Resolves true when it fell back so.
  */
@@ -369,7 +369,7 @@ async function waitOutRefusal(ms: number, signal: AbortSignal, reads: RefusalRea
 		if (reading || signal.aborted) return;
 		reading = true;
 		void read().finally(() => { reading = false; });
-	});
+	}, { whileAway: true });
 	try {
 		await pause(ms, signal);
 	} finally {

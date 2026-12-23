@@ -530,6 +530,22 @@ describe("Cloud workspace change totals after the session's events", () => {
 		queryClient.clear();
 	});
 
+	it("only marks the totals as changed while nobody can see the app", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		try {
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 2));
+			expect(summary).toHaveBeenCalledOnce();
+			expect(queryClient.getQueryState([...key, "summary"])?.isInvalidated).toBe(true);
+		} finally {
+			Reflect.deleteProperty(document, "visibilityState");
+		}
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 3));
+		expect(summary).toHaveBeenCalledTimes(2);
+		queryClient.clear();
+	});
+
 	it("does not read the totals twice when the files explorer hears the same change", async () => {
 		const queryClient = new QueryClient();
 		const summary = await watch(queryClient, [...key, "summary"]);

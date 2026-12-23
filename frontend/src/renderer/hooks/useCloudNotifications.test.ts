@@ -381,14 +381,40 @@ describe("a notification stream the control plane refuses", () => {
 		hook.unmount();
 	});
 
-	it("reads nothing while nobody can see the app, and at once on coming back when a read is due", async () => {
+	it("goes on reading the events every 2 minutes while nobody can see the app, so alerts still come, and waits out the Retry-After", async () => {
+		const event = created(8);
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => (listMyNotificationEvents.mock.calls.length === 1 ? { items: [event], hasMore: false } : noEvents));
+		const heard = vi.fn();
+		const stop = subscribeLiveCloudNotificationEvents(heard);
+		const { at, impl } = refuseFirst(meCalls, refused(1_800_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications: vi.fn(async () => listPage(7)), listMyNotificationEvents });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		setPageHidden(true);
+		await advanceTo(at.refused + 120_000 - 1);
+		expect(listMyNotificationEvents).not.toHaveBeenCalled();
+		await advanceTo(at.refused + 145_000);
+		expect(listMyNotificationEvents).toHaveBeenCalledOnce();
+		expect(heard).toHaveBeenCalledWith(event);
+		await advanceTo(at.refused + 20 * 60_000);
+		expect(listMyNotificationEvents.mock.calls.length).toBeGreaterThanOrEqual(8);
+		expect(listMyNotificationEvents.mock.calls.length).toBeLessThanOrEqual(10);
+		await advanceTo(at.refused + 1_980_000 - 1);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledTimes(2);
+		stop();
+		hook.unmount();
+	});
+
+	it("reads the events at once on coming back when a read is due", async () => {
 		const listMyNotificationEvents = vi.fn(async (_after?: number) => noEvents);
 		const { at, impl } = refuseFirst(meCalls, refused(1_800_000));
 		subscribeMyNotificationsMock.mockImplementation(impl);
 		const hook = render({ listMyNotifications: vi.fn(async () => listPage(7)), listMyNotificationEvents });
 		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
 		setPageHidden(true);
-		await advanceTo(at.refused + 10 * 60_000);
+		await advanceTo(at.refused + 100_000);
 		expect(listMyNotificationEvents).not.toHaveBeenCalled();
 		setPageHidden(false);
 		await vi.advanceTimersByTimeAsync(0);

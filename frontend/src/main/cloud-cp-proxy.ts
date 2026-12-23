@@ -619,20 +619,22 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 	async function openStream(sender: CloudCpStreamSender, init: unknown): Promise<{ streamId: string }> {
 		const valid = validateInit(init);
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
+		// Tracked before the first wait: the page can go away during any of them.
 		const { ids, opening } = trackSender(sender);
-		if (ids.size >= MAX_STREAMS_PER_WEBCONTENTS) {
-			throw streamError(429, `This window already has ${MAX_STREAMS_PER_WEBCONTENTS} open cloud streams.`);
-		}
 		const controller = new AbortController();
 		opening.add(controller);
 		let response: Response;
 		try {
+			const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+			if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
+			if (ids.size >= MAX_STREAMS_PER_WEBCONTENTS) {
+				throw streamError(429, `This window already has ${MAX_STREAMS_PER_WEBCONTENTS} open cloud streams.`);
+			}
 			const token = await getCloudAccessToken(getDataDir());
 			if (token === null || token === "") {
 				throw streamError(401, "No Orchestrator Cloud session is available. Sign in and try again.");
 			}
+			controller.signal.throwIfAborted();
 			response = await doFetch(url, {
 				method: valid.method.toUpperCase(),
 				headers: buildHeaders(valid.headers, token),

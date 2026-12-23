@@ -32,6 +32,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
 import { useChatRemoteHost, useChatRemoteSession } from "./chat-image-source";
 import { useChatBrowserOpen } from "./ChatMarkdown";
+import { appPresence } from "../../lib/app-presence";
 import { cloudReadsPaused } from "../../lib/cloud-poll";
 
 type RenderImage = { src: string; alt: string };
@@ -313,7 +314,9 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 	useEffect(() => {
 		if (!hasAccess) return;
 		const renewIfStale = () => {
-			// Not while nobody can see the app; coming back renews it (focus, visibility).
+			// Not while nobody can see the app; coming back renews it. The window's
+			// focus can be heard before the main process says someone is back, so
+			// that is listened to as well (an unlock brings no focus at all).
 			if (cloudReadsPaused()) return;
 			const state = queryClient.getQueryState<CloudRenderAccess>(queryKey);
 			if (state?.fetchStatus === "idle" && cloudRenderAccessFreshFor(state.data) === 0) void refetch();
@@ -322,11 +325,13 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 			if (document.visibilityState === "visible") renewIfStale();
 		};
 		const timer = setInterval(renewIfStale, CLOUD_RENDER_RENEW_CHECK_MS);
+		const stopPresence = appPresence.subscribe(renewIfStale);
 		window.addEventListener("focus", renewIfStale);
 		window.addEventListener("online", renewIfStale);
 		document.addEventListener("visibilitychange", onVisible);
 		return () => {
 			clearInterval(timer);
+			stopPresence();
 			window.removeEventListener("focus", renewIfStale);
 			window.removeEventListener("online", renewIfStale);
 			document.removeEventListener("visibilitychange", onVisible);
