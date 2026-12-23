@@ -1028,6 +1028,18 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	display: block;
 }
 
+/* The band drags even while a page draws no header yet (loading, a notice). */
+.panel-topbar-drag-band {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: -1;
+	height: var(--size-toolbar);
+}
+
+.center-panel-shell--bare .panel-topbar-drag-band {
+	display: none;
+}
+
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
