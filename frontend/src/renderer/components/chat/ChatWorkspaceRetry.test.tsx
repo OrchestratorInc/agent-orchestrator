@@ -226,6 +226,39 @@ describe("ChatWorkspace retry", () => {
 		expect(screen.queryByText(/The turn that was in progress can be lost/)).not.toBeInTheDocument();
 	});
 
+	it("shows the new-session action next to a failed resume that no stop can fix", () => {
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				resumeError="Orchestrator cannot confirm that the old chat process of this session stopped."
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Start a new session here" })).toBeVisible();
+	});
+
+	it("shows no new-session action without a failed resume, or while the chat is open elsewhere", () => {
+		const { rerender } = render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Start a new session here" })).not.toBeInTheDocument();
+		rerender(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, controller: { state: "stopped" } }}
+				onResumeAgent={vi.fn()}
+				resumeError="open elsewhere"
+				resumeOpenElsewhere
+				replaceAction={<button type="button">Start a new session here</button>}
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Start a new session here" })).not.toBeInTheDocument();
+	});
+
 	it("reads open elsewhere from the flag, not the message text", () => {
 		render(
 			<ChatWorkspace

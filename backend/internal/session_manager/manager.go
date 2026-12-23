@@ -1525,7 +1525,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		// worktree is created afresh below, which records its own outcome.
 		prepared(nil)
 	}
-	if ws.Path == "" {
+	adopted := false
+	if ws.Path == "" && cfg.AdoptWorkspace != nil {
+		ws, err = m.adoptSessionWorkspace(ctx, project, cfg.AdoptWorkspace, id)
+		if err == nil {
+			adopted = true
+			// A failed spawn must never remove a worktree it did not make.
+			ctx = context.WithValue(ctx, adoptedWorkspaceKey{}, ws.Path)
+		}
+	} else if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project)
 		fetched(nil)
@@ -1546,7 +1554,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Per-project workspace provisioning: symlink shared files, then run any
 	// post-create commands (e.g. `pnpm install`) before the agent launches.
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-	err = m.provisionWorkspace(ctx, project, ws.Path)
+	if !adopted {
+		// An adopted worktree was set up when its first session started.
+		err = m.provisionWorkspace(ctx, project, ws.Path)
+	}
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
@@ -2448,6 +2459,10 @@ func spawnGitSingleLine(ctx context.Context, root string, args ...string) (strin
 }
 
 func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo) bool {
+	if adopted, ok := ctx.Value(adoptedWorkspaceKey{}).(string); ok && adopted == ws.Path {
+		m.logger.Warn("spawn rollback: workspace belongs to another session; preserving workspace", "sessionID", ws.SessionID, "workspacePath", ws.Path)
+		return false
+	}
 	if release, ok := ctx.Value(spawnWorkspaceGateKey{}).(func()); ok {
 		release()
 	}

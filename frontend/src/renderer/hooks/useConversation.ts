@@ -36,6 +36,7 @@ import {
 	resumeOpenElsewhere,
 	type ResumeAgentRequestOptions,
 } from "./useCanResumeAgent";
+import { resumeCanReplace } from "./useSessionReplacement";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -1363,6 +1364,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 		resumeError: resume.error ? apiErrorMessage(resume.error) : undefined,
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
 		resumeCanStopHost: resumeCanStopHost(resume.error),
+		resumeCanReplace: resumeCanReplace(resume.error),
 		compact: () => compact.mutateAsync(),
 		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
 		chooseSettings: (settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }),

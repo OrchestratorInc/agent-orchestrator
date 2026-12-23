@@ -12779,6 +12779,92 @@ paths:
       summary: Screenshot an agent's HTML page in the desktop app before it is published
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/replace:
+    post:
+      operationId: replaceSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersReplaceSessionRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersReplaceSessionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Start a new session in the worktree and branch of a session that cannot
+        resume
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/replacement:
+    get:
+      operationId: getSessionReplacement
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionReplacementResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Report whether a session can be replaced in its worktree, with the
+        handoff note
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/restore:
     post:
       operationId: restoreSession
@@ -18852,6 +18938,28 @@ components:
       - token
       - hostKey
       type: object
+    ControllersReplaceSessionRequest:
+      properties:
+        clientRequestId:
+          minLength: 1
+          type: string
+        note:
+          minLength: 1
+          type: string
+      required:
+      - clientRequestId
+      - note
+      type: object
+    ControllersReplaceSessionResponse:
+      properties:
+        displayName:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - displayName
+      type: object
     ControllersRequestRereviewRequest:
       properties:
         pullRequestUrl:
@@ -19008,6 +19116,69 @@ components:
       - sessionId
       - title
       - exists
+      type: object
+    ControllersSessionReplacementClaim:
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+        title:
+          type: string
+      required:
+      - id
+      - title
+      - state
+      type: object
+    ControllersSessionReplacementLink:
+      properties:
+        exists:
+          type: boolean
+        sessionId:
+          type: string
+        title:
+          type: string
+      required:
+      - sessionId
+      - title
+      - exists
+      type: object
+    ControllersSessionReplacementRefusal:
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      required:
+      - code
+      - message
+      type: object
+    ControllersSessionReplacementResponse:
+      properties:
+        allowed:
+          type: boolean
+        branch:
+          type: string
+        claims:
+          items:
+            $ref: '#/components/schemas/ControllersSessionReplacementClaim'
+          type: array
+        claimsUnknown:
+          type: boolean
+        note:
+          type: string
+        refusal:
+          $ref: '#/components/schemas/ControllersSessionReplacementRefusal'
+        replacedBy:
+          items:
+            $ref: '#/components/schemas/ControllersSessionReplacementLink'
+          type: array
+        replaces:
+          $ref: '#/components/schemas/ControllersSessionReplacementLink'
+        workspacePath:
+          type: string
+      required:
+      - allowed
       type: object
     ControllersSessionView:
       properties:

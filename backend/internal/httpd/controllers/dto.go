@@ -4721,3 +4721,55 @@ type ForkSessionResponse struct {
 	SessionID   domain.SessionID `json:"sessionId"`
 	DisplayName string           `json:"displayName"`
 }
+
+// SessionReplacementRefusal is a reason a session cannot be replaced now.
+type SessionReplacementRefusal struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// SessionReplacementClaim is a task claim the earlier session holds.
+type SessionReplacementClaim struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// SessionReplacementLink names a session on the other side of a replacement.
+type SessionReplacementLink struct {
+	SessionID domain.SessionID `json:"sessionId"`
+	Title     string           `json:"title"`
+	// Exists is false once that session is deleted.
+	Exists bool `json:"exists"`
+}
+
+// SessionReplacementResponse is the body of GET /sessions/{sessionId}/replacement.
+type SessionReplacementResponse struct {
+	Allowed       bool                       `json:"allowed"`
+	Refusal       *SessionReplacementRefusal `json:"refusal,omitempty"`
+	Branch        string                     `json:"branch,omitempty"`
+	WorkspacePath string                     `json:"workspacePath,omitempty"`
+	// Note is the first message of the new session. The user can edit it.
+	Note   string                    `json:"note,omitempty"`
+	Claims []SessionReplacementClaim `json:"claims,omitempty"`
+	// ClaimsUnknown is true when the task queue could not be read.
+	ClaimsUnknown bool `json:"claimsUnknown,omitempty"`
+	// Replaces is the earlier session, when this session replaced one.
+	Replaces *SessionReplacementLink `json:"replaces,omitempty"`
+	// ReplacedBy are the sessions that took over this one.
+	ReplacedBy []SessionReplacementLink `json:"replacedBy,omitempty"`
+}
+
+// ReplaceSessionRequest is the body of POST /sessions/{sessionId}/replace.
+type ReplaceSessionRequest struct {
+	// ClientRequestID makes a retried click return the same new session.
+	ClientRequestID string `json:"clientRequestId" minLength:"1"`
+	// Note is the first message of the new session, as the user confirmed it.
+	Note string `json:"note" minLength:"1"`
+}
+
+// ReplaceSessionResponse is the body of POST /sessions/{sessionId}/replace.
+type ReplaceSessionResponse struct {
+	SessionID   domain.SessionID `json:"sessionId"`
+	DisplayName string           `json:"displayName"`
+}

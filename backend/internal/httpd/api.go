@@ -29,7 +29,10 @@ import (
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
 	// SessionForks serves the experimental fork routes. Nil refuses them.
-	SessionForks       controllers.SessionForkService
+	SessionForks controllers.SessionForkService
+	// SessionReplace serves the routes that start a new session in the
+	// worktree of a session that cannot resume. Nil refuses them.
+	SessionReplace     controllers.SessionReplaceService
 	UsageFlush         func(context.Context)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
@@ -157,44 +160,45 @@ func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
 // API owns one controller per resource and is the single Register call the
 // router invokes to mount the /api/v1 surface.
 type API struct {
-	cfg           config.Config
-	deps          APIDeps
-	agents        *controllers.AgentsController
-	codexAccounts *controllers.CodexAccountsController
-	agentAccounts *controllers.AgentAccountsController
-	projects      *controllers.ProjectsController
-	sessions      *controllers.SessionsController
-	sessionForks  *controllers.SessionForksController
-	automations   *controllers.AutomationsController
-	desktop       *controllers.DesktopWorkspaceController
-	usage         *controllers.UsageController
-	prs           *controllers.PRsController
-	reviews       *controllers.ReviewsController
-	notifications *controllers.NotificationsController
-	reports       *controllers.ReportsController
-	team          *controllers.TeamController
-	push          *controllers.PushController
-	imports       *controllers.ImportController
-	sessionImport *controllers.SessionImportController
-	fs            *controllers.FSController
-	shellTerms    *controllers.ShellTerminalsController
-	cues          *controllers.CuesController
-	conversations *controllers.ConversationsController
-	settings      *controllers.SettingsController
-	dev           *controllers.DevController
-	browser       *controllers.BrowserController
-	panes         *controllers.PanesController
-	system        *controllers.SystemController
-	identity      *controllers.IdentityController
-	endpoints     *controllers.EndpointsController
-	telemetryID   *controllers.TelemetryIdentityController
-	systemInstall *controllers.SystemInstallController
-	computerUse   *controllers.ComputerUseController
-	agentAuth     *controllers.AgentAuthController
-	linkPreview   *controllers.LinkPreviewController
-	sessionSearch *controllers.SessionSearchController
-	github        *controllers.GitHubController
-	events        *EventsController
+	cfg            config.Config
+	deps           APIDeps
+	agents         *controllers.AgentsController
+	codexAccounts  *controllers.CodexAccountsController
+	agentAccounts  *controllers.AgentAccountsController
+	projects       *controllers.ProjectsController
+	sessions       *controllers.SessionsController
+	sessionForks   *controllers.SessionForksController
+	sessionReplace *controllers.SessionReplaceController
+	automations    *controllers.AutomationsController
+	desktop        *controllers.DesktopWorkspaceController
+	usage          *controllers.UsageController
+	prs            *controllers.PRsController
+	reviews        *controllers.ReviewsController
+	notifications  *controllers.NotificationsController
+	reports        *controllers.ReportsController
+	team           *controllers.TeamController
+	push           *controllers.PushController
+	imports        *controllers.ImportController
+	sessionImport  *controllers.SessionImportController
+	fs             *controllers.FSController
+	shellTerms     *controllers.ShellTerminalsController
+	cues           *controllers.CuesController
+	conversations  *controllers.ConversationsController
+	settings       *controllers.SettingsController
+	dev            *controllers.DevController
+	browser        *controllers.BrowserController
+	panes          *controllers.PanesController
+	system         *controllers.SystemController
+	identity       *controllers.IdentityController
+	endpoints      *controllers.EndpointsController
+	telemetryID    *controllers.TelemetryIdentityController
+	systemInstall  *controllers.SystemInstallController
+	computerUse    *controllers.ComputerUseController
+	agentAuth      *controllers.AgentAuthController
+	linkPreview    *controllers.LinkPreviewController
+	sessionSearch  *controllers.SessionSearchController
+	github         *controllers.GitHubController
+	events         *EventsController
 }
 
 // NewAPI constructs the API surface from its dependencies. cfg carries the
@@ -218,7 +222,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks:   &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionReplace: &controllers.SessionReplaceController{Svc: deps.SessionReplace},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
@@ -387,6 +392,7 @@ func (a *API) Register(root chi.Router) {
 			a.projects.Register(r)
 			a.sessions.Register(r)
 			a.sessionForks.Register(r)
+			a.sessionReplace.Register(r)
 			a.automations.Register(r)
 			a.desktop.Register(r)
 			a.usage.Register(r)
