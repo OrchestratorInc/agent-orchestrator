@@ -1,4 +1,9 @@
 {
+	"wrapped.title": "Wrapped 2026",
+	"wrapped.empty": "Пока нечего подытожить",
+	"wrapped.start": "Начните сеанс в установленном приложении Orchestrator и вернитесь сюда.",
+	"wrapped.error": "Не удалось прочитать сеансы",
+	"wrapped.check": "Убедитесь, что вы уже открывали установленное приложение Orchestrator на этом компьютере.",
 	"issueArtifact.add": "Добавить в задачу GitHub",
 	"issueArtifact.addLatest": "Добавить последнюю версию в задачу GitHub",
 	"issueArtifact.unconfirmed": "Загрузка не подтверждена",
