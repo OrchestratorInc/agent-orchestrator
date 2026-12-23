@@ -196,12 +196,14 @@ import {
 	type TurnOutcomeRetryControl,
 	TurnCommandRuns,
 	BotEraLook,
+	ChatBotIdentity,
 	BubbleReplies,
 	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
+import { BotMessageAction, BotReactions, botReactionOf, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -1023,7 +1025,7 @@ function ChatWorkspaceContent({
 	onAnnotationNavigationHandled,
 	findRequest,
 	onFindRequestHandled,
-	snapshot,
+	snapshot: sourceSnapshot,
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
@@ -1172,7 +1174,7 @@ function ChatWorkspaceContent({
 	filePathsLoading,
 	onFileQuery,
 	composerStarting = false,
-	localEchos,
+	localEchos: sourceEchos,
 	sendAwaitingTurn = false,
 	onStageAttachments,
 	onUpdateAttachmentLeases,
@@ -1219,6 +1221,18 @@ function ChatWorkspaceContent({
 	onRetryDraftPersistence?: () => void;
 	welcomeHeadingSeed: number;
 }) {
+	const bot = Boolean(useContext(ChatBotIdentity));
+	const { snapshot, localEchos, reactionEntries } = useMemo(() => {
+		if (!bot) return { snapshot: sourceSnapshot, localEchos: sourceEchos, reactionEntries: [] };
+		let batched: BatchedReports | undefined;
+		return botTranscript(sourceSnapshot, sourceEchos, item => {
+			if (sessionRole !== "orchestrator") return false;
+			if (piggybackedUpdates(item).length) return true;
+			if (!sourceSnapshot.batchedDeliveries?.length) return false;
+			batched ??= placeBatchedReports(sourceSnapshot.batchedDeliveries, sourceSnapshot.items);
+			return batched.under.has(item.id);
+		});
+	}, [bot, sourceSnapshot, sourceEchos, sessionRole]);
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
 	// The session's own chat is here for as long as it is mounted, so its artifacts bring no chat box of their own.
@@ -2921,7 +2935,87 @@ function ChatWorkspaceContent({
 		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
 	);
 
+	const [botActionError, setBotActionError] = useState<string>();
+	const [pendingReaction, setPendingReaction] = useState<BotReaction & { key: string }>();
+	const removedReactionKey = "ao.chat.removedReactions." + draftScopeKey;
+	const [removedReactions, setRemovedReactions] = useState(() => bot ? readRemovedReactions(removedReactionKey) : new Set<string>());
+	const stableReactions = useStableList(reactionEntries, entry => entry[0], sameContent);
+	const visibleReactions = useMemo(() => {
+		if (!pendingReaction && !stableReactions.length) return undefined;
+		const entries = new Map(stableReactions);
+		if (pendingReaction) entries.set(pendingReaction.key, pendingReaction);
+		for (const [key, reaction] of entries) {
+			if (removedReactions.has(reaction.id)) entries.delete(key);
+		}
+		return {
+			entries,
+			remove(id: string) {
+				const next = new Set(removedReactions).add(id);
+				setRemovedReactions(next);
+				try {
+					localStorage.setItem(removedReactionKey, JSON.stringify([...next]));
+				} catch {
+					setBotActionError("chat.draft.saveFailed");
+				}
+			},
+		};
+	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
+	const translateBotError = useChatDraftTranslation();
+	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
+	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
+		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
+		const source = snapshot.items.find(item => item.kind === "message" && item.id === message.id);
+		if (source?.kind !== "message" || source.revision !== message.revision || source.text !== message.text) return;
+		setBotActionError(undefined);
+		const excerpt: ChatDraftExcerptReference = {
+			id: (emoji ? REACTION_PREFIX : REPLY_PREFIX + message.role + ":") + crypto.randomUUID(),
+			order: Date.now(),
+			conversationId: snapshot.conversationId,
+			messageId: message.id,
+			revision: message.revision,
+			role: message.role,
+			text,
+			snapshot: {
+				version: 1,
+				referenceFormat: "numbered-v1",
+				captureMode: "exact",
+				rawText: text,
+				sourceTurnId: message.turnId,
+				...(start >= 0 ? { sourceRange: { start, end: start + text.length, offsetUnit: "utf-16" } } : {}),
+			},
+		};
+		const composer = readChatSessionDraft(draftScope).composer;
+		const excerpts = emoji ? [excerpt] : [
+			...(composer.excerpts ?? []).filter(ref => !ref.id.startsWith(REPLY_PREFIX) || ref.comment),
+			excerpt,
+		];
+		const sizeError = excerptSizeError(excerpts);
+		if (sizeError) return setBotActionError(sizeError);
+		if (emoji) {
+			const key = reactionKey(message.id, message.revision, start);
+			if (pendingReaction || message.role !== "assistant" || visibleReactions?.entries.get(key)?.emoji === emoji) return;
+			setPendingReaction({ key, emoji, id: excerpt.id });
+			try {
+				await onSend(emoji, undefined, crypto.randomUUID(), excerpts);
+			} catch {
+				setBotActionError(t("chat.login.sendFailed"));
+			} finally {
+				setPendingReaction(undefined);
+			}
+			return;
+		}
+		if (getChatComposerMutation(draftScope).pending || composer.delivery) {
+			return setBotActionError("chat.draft.excerptPendingDelivery");
+		}
+		const result = writeChatExcerptReferences(draftScope, excerpts);
+		if (!result.ok) return setBotActionError("chat.draft.excerptSaveFailed");
+		composerFocusRef.current?.focus();
+	});
+
 	return (
+ <BotReactions.Provider value={visibleReactions}>
+ <BotMessageAction.Provider value={botActionsEnabled ? actOnBotMessage : undefined}>
  <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
 			ref={surfaceRef}
@@ -3181,6 +3275,7 @@ function ChatWorkspaceContent({
 								data-chat-column="composer"
 								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-slow ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
+								{botActionError ? <p role="alert" className="text-xs text-destructive">{translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice
@@ -3429,6 +3524,8 @@ function ChatWorkspaceContent({
 			/>
 		</section>
  </FileAnnotationContext.Provider>
+ </BotMessageAction.Provider>
+ </BotReactions.Provider>
 	);
 }
 
@@ -8305,6 +8402,7 @@ const TurnGroup = memo(function TurnGroup({
 		const waiting = (item.kind === "message" ? item.role === "user" : isSteer(item))
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
+		if (botReactionOf(item)) return waiting.length ? reportsLine(`${run.key}:waiting`, waiting) : [];
 		if (waiting.length === 0) return renderRun(run);
 		return [renderRun(run), reportsLine(`${run.key}:waiting`, waiting)];
 	};
@@ -8341,7 +8439,9 @@ const TurnGroup = memo(function TurnGroup({
 	};
 	const body: ReactNode[] = renderWorkerRuns(humanRuns);
 	const tail = workedRuns.at(-1);
-	const tailIsReply = group.live && tail?.kind === "single" && tail.items[0].kind === "message" && tail.items[0].role === "assistant";
+	const tailIsReply = group.live && tail !== undefined && isReplyRun(tail);
+	const replyReplacesStatus = bubbleReplies && tailIsReply && !rendersNothing(tail) &&
+		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
 	// retry shows in the same row. The setup checklist shares it too, so the handoff
@@ -8478,19 +8578,21 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			<AnimatePresence initial={false} mode="popLayout">
-				{workingRow ? (
-					<LiveRowPresence
-						key="turn-working"
-						reducedMotion={Boolean(reducedMotion)}
-						// Under a reply, sit where that reply's action row will (its 4px
-						// gap, not the turn's 10px).
-						className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
-					>
-						{workingRow}
-					</LiveRowPresence>
-				) : null}
-			</AnimatePresence>
+			{!replyReplacesStatus ? (
+				<AnimatePresence initial={false} mode="popLayout">
+					{workingRow ? (
+						<LiveRowPresence
+							key="turn-working"
+							reducedMotion={Boolean(reducedMotion)}
+							// Under a reply, sit where that reply's action row will (its 4px
+							// gap, not the turn's 10px).
+							className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
+						>
+							{workingRow}
+						</LiveRowPresence>
+					) : null}
+				</AnimatePresence>
+			) : null}
 			{/* Both of these are current state of the turn rather than steps in it, which
 			    is why they sit at its end, under the live row: a checklist that ticks
 			    itself off and a file list that grows both change while the reader
@@ -9416,7 +9518,7 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	if (!above) return { gap: 0, joined: false };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
-	const first = group.items.map(bubbleSide).find(Boolean);
+	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
 	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
 	if (first === "user" && last === "user") return { gap: 4, joined: true };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };
