@@ -20,8 +20,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// An Orchestrator V2 orchestrator never edits files: edit-kind tool calls and
-// shell commands that could write are refused even when the permission policy
+// An Orchestrator V2 orchestrator never edits its workspace: edit-kind tool calls
+// and shell commands that write there are refused even when the permission policy
 // would grant them automatically.
 func TestACPDriverRefusesFileEditsWhenLaunchedWithoutThem(t *testing.T) {
 	for _, tc := range []struct {
@@ -72,12 +72,16 @@ func TestACPDriverRefusesFileEditsWhenLaunchedWithoutThem(t *testing.T) {
 	}
 }
 
-func TestRefuseFileEditCancelsWithoutARejectOption(t *testing.T) {
-	response := refuseFileEdit(acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
+// The agent must learn that AO blocked the call and why, not that the user did.
+func TestRefusalSaysWhyAndCancelsWithoutARejectOption(t *testing.T) {
+	response := refuseWithReason(acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Kind: acpsdk.PermissionOptionKindAllowOnce},
-	}})
+	}}, "an orchestrator can't push")
 	if response.Outcome.Cancelled == nil {
 		t.Fatalf("response = %#v, want cancelled", response)
+	}
+	if got := response.Meta[denyReasonMeta]; got != "Blocked by Orchestrator, not by the user: an orchestrator can't push." {
+		t.Fatalf("reason = %v", got)
 	}
 }
 
@@ -149,11 +153,10 @@ func TestACPNoFileEditsAskFirstOptions(t *testing.T) {
 }
 
 // With the provider asking first, AO keeps the user's bypass for tools that
-// cannot change files, runs only shell commands an orchestrator may run, and
-// refuses edits, deletes and moves outside the artifacts folder.
+// cannot change files and for commands, and refuses what changes a repo.
 func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 	artifacts := "/nonexistent-ao/artifacts/ao-1"
-	conv := &conversation{noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions, writableDir: artifacts}
+	conv := &conversation{noFileEdits: true, permissionMode: ports.PermissionModeBypassPermissions, writableDir: artifacts, workDir: "/repo"}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "reject-once", Name: "Reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -170,6 +173,9 @@ func TestACPNoFileEditsKeepsBypassForOtherTools(t *testing.T) {
 		{"read-only git", acpsdk.ToolKindExecute, map[string]any{"command": "git status && gh pr view 4"}, "allow-once"},
 		{"argv command", acpsdk.ToolKindExecute, map[string]any{"command": []any{"git", "log", "-1"}}, "allow-once"},
 		{"artifact write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > " + artifacts + "/a.md"}, "allow-once"},
+		{"script", acpsdk.ToolKindExecute, map[string]any{"command": "curl -s https://example.com | python3 -c 'print(1)'"}, "allow-once"},
+		{"browser tool", acpsdk.ToolKindOther, map[string]any{"url": "https://example.com"}, "allow-once"},
+		{"temp file", acpsdk.ToolKindEdit, map[string]any{"file_path": "/tmp/ao-note.md"}, "allow-once"},
 		{"code write", acpsdk.ToolKindExecute, map[string]any{"command": "echo hi > /repo/main.go"}, "reject-once"},
 		{"commit", acpsdk.ToolKindExecute, map[string]any{"command": "git commit -am wip"}, "reject-once"},
 		{"pr merge", acpsdk.ToolKindExecute, map[string]any{"command": "gh pr merge 4"}, "reject-once"},
@@ -236,9 +242,9 @@ func TestNoFileEditsIsPartOfTheHostIdentity(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator writes its own artifacts and nothing else: an edit inside
-// its artifacts folder follows the user's mode, any other edit is refused.
-func TestACPNoFileEditsAllowsOnlyArtifactEdits(t *testing.T) {
+// A V2 orchestrator's edit of its artifacts follows the user's mode; one in its
+// workspace, or whose target is unknown, is refused.
+func TestACPNoFileEditsRefusesWorkspaceEdits(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "artifacts", "ao-1")
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
@@ -264,7 +270,7 @@ func TestACPNoFileEditsAllowsOnlyArtifactEdits(t *testing.T) {
 		{"relative path", edit(nil, map[string]any{"path": "report.html"}), "reject-once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			conv := &conversation{noFileEdits: true, writableDir: dir, permissionMode: ports.PermissionModeBypassPermissions}
+			conv := &conversation{noFileEdits: true, writableDir: dir, workDir: filepath.Dir(outside), permissionMode: ports.PermissionModeBypassPermissions}
 			response, err := conv.RequestPermission(context.Background(), tc.req)
 			if err != nil || response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
 				t.Fatalf("response = %#v, %v, want %s", response, err, tc.want)
@@ -384,7 +390,7 @@ func TestACPNoFileEditsEnforcesStoredEditKindWhenOmitted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := newPermissionTestConversation()
 			conv.noFileEdits = true
-			conv.writableDir = dir
+			conv.writableDir, conv.workDir = dir, filepath.Dir(outside)
 			conv.permissionMode = tc.mode
 			if conv.permissionMode == "" {
 				conv.permissionMode = ports.PermissionModeBypassPermissions
@@ -448,15 +454,20 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 			want: "reject-once",
 		},
 		{
-			name: "git config in the artifacts folder refused",
-			req:  acpsdk.ToolCallUpdate{ToolCallId: "git-config", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit), RawInput: map[string]any{"file_path": filepath.Join(dir, ".git", "config")}},
-			want: "reject-once",
+			name: "shell command without kind allowed",
+			req:  acpsdk.ToolCallUpdate{ToolCallId: "unkinded-shell", RawInput: map[string]any{"command": "git status"}},
+			want: "allow-once",
+		},
+		{
+			name: "call without kind that names no file allowed",
+			req:  acpsdk.ToolCallUpdate{ToolCallId: "non-edit-target", RawInput: map[string]any{"to": "agent-orchestrator-1", "target": "staging"}},
+			want: "allow-once",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := newPermissionTestConversation()
 			conv.noFileEdits = true
-			conv.writableDir = dir
+			conv.writableDir, conv.workDir = dir, filepath.Dir(outside)
 			conv.permissionMode = ports.PermissionModeBypassPermissions
 			conv.permissionFor = StandardPermissionPolicy(ports.PermissionModeBypassPermissions)
 
@@ -475,26 +486,14 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 		req  acpsdk.ToolCallUpdate
 	}{
 		{
-			name: "shell command without kind parks for approval instead of refusing",
-			req: acpsdk.ToolCallUpdate{
-				ToolCallId: "unkinded-shell",
-				Title:      acpsdk.Ptr("Run git status"),
-				RawInput:   map[string]any{"command": "git status"},
-			},
-		},
-		{
 			name: "opaque call without kind or paths parks for approval instead of bypassing",
 			req:  acpsdk.ToolCallUpdate{ToolCallId: "raced-unknown"},
-		},
-		{
-			name: "relative target value without kind parks for approval",
-			req:  acpsdk.ToolCallUpdate{ToolCallId: "non-edit-target", RawInput: map[string]any{"to": "agent-orchestrator-1", "target": "staging"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := newPermissionTestConversation()
 			conv.noFileEdits = true
-			conv.writableDir = dir
+			conv.writableDir, conv.workDir = dir, filepath.Dir(outside)
 			conv.permissionMode = ports.PermissionModeBypassPermissions
 			conv.permissionFor = StandardPermissionPolicy(ports.PermissionModeBypassPermissions)
 
