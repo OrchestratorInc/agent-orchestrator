@@ -49,8 +49,10 @@ jobs:
       # Binary mode scans what users run, built with the Go version from go.mod.
       - name: Build shipped binaries
         run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          go build -o "$RUNNER_TEMP/bin/" ./cmd/ao ./cmd/ao-mcp ./cmd/ao-chat-host
+          for os in linux darwin windows; do
+            mkdir -p "$RUNNER_TEMP/bin/$os"
+            GOOS=$os go build -o "$RUNNER_TEMP/bin/$os/" ./cmd/ao ./cmd/ao-mcp ./cmd/ao-chat-host
+          done
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -58,9 +60,9 @@ jobs:
       - name: Scan
         run: |
           status=0
-          for bin in ao ao-mcp ao-chat-host; do
-            echo "::group::govulncheck $bin"
-            "$(go env GOPATH)/bin/govulncheck" -mode=binary "$RUNNER_TEMP/bin/$bin" || status=1
+          for bin in "$RUNNER_TEMP"/bin/*/*; do
+            echo "::group::govulncheck ${bin#"$RUNNER_TEMP/bin/"}"
+            "$(go env GOPATH)/bin/govulncheck" -mode=binary "$bin" || status=1
             echo "::endgroup::"
           done
           exit $status
