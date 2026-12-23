@@ -104,6 +104,44 @@ func TestGoalFollowsCodexNotifications(t *testing.T) {
 	}
 }
 
+// A notification that lands while the first read is in flight is newer than
+// that read's answer, so the answer must not replace it.
+func TestFirstGoalReadDoesNotOverwriteANewerNotification(t *testing.T) {
+	conv, srv := openConversation(t)
+	type result struct {
+		goal *ports.ChatGoal
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		goal, err := conv.Goal(context.Background())
+		done <- result{goal, err}
+	}()
+	get := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/goal/get" })
+
+	srv.push(`{"method":"thread/goal/updated","params":{"threadId":"thread-1","goal":` +
+		`{"threadId":"thread-1","objective":"Ship it","status":"active","tokensUsed":1,"timeUsedSeconds":1,"createdAt":1,"updatedAt":2}}}`)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, known := conv.goals.read(); known {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the goal update never reached the cache")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.push(`{"id":` + string(*get.ID) + `,"result":{"goal":null}}`)
+
+	got := <-done
+	if got.err != nil || got.goal == nil || got.goal.Objective != "Ship it" {
+		t.Fatalf("first read = %+v, %v; want the newer goal", got.goal, got.err)
+	}
+	if goal, err := conv.Goal(context.Background()); err != nil || goal == nil || goal.Objective != "Ship it" {
+		t.Fatalf("later read = %+v, %v; want the newer goal", goal, err)
+	}
+}
+
 // An older Codex without the goal methods is reported as unsupported, not as a
 // failure, so the UI can hide goals instead of showing an error.
 func TestGoalOnACodexWithoutGoalsIsUnsupported(t *testing.T) {

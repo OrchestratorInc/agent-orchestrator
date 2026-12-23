@@ -49,6 +49,22 @@ func (g *goalState) set(goal *ports.ChatGoal) {
 	g.goal = goal
 }
 
+// seed stores the first read unless a notification answered first, and
+// returns whichever is now cached.
+func (g *goalState) seed(goal *ports.ChatGoal) *ports.ChatGoal {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.known {
+		g.known = true
+		g.goal = goal
+	}
+	if g.goal == nil {
+		return nil
+	}
+	cached := *g.goal
+	return &cached
+}
+
 // observeGoal keeps the cached goal in step with Codex. Only the root thread
 // counts: a subagent's thread has goals of its own.
 func (c *conversation) observeGoal(n notification) {
@@ -79,12 +95,10 @@ func (c *conversation) Goal(ctx context.Context) (*ports.ChatGoal, error) {
 		return nil, goalError(codexproto.MethodThreadGoalGet, err)
 	}
 	if resp.Goal == nil {
-		c.goals.set(nil)
-		return nil, nil
+		return c.goals.seed(nil), nil
 	}
 	goal := chatGoal(*resp.Goal)
-	c.goals.set(&goal)
-	return &goal, nil
+	return c.goals.seed(&goal), nil
 }
 
 // StartGoal replaces the thread's goal with a new active one. Codex keeps a
