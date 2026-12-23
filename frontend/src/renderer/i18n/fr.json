@@ -7823,6 +7823,7 @@
 	"projectBots.chat.ownerStarts": "L'orchestrateur n'est pas en cours d'exécution. Il démarre quand le propriétaire du projet l'ouvre.",
 	"projectBots.create.cloudUpgrade": "Votre forfait Orchestrator Cloud n'inclut pas les orchestrateurs.",
 	"projectBots.create.cloudLoadFailed": "Impossible de joindre Orchestrator Cloud. Réessayez.",
+	"projectBots.create.cloudAgentNeeded": "Connectez un agent de programmation pour exécuter cet orchestrateur dans Orchestrator Cloud.",
 	"projectBots.objectives.writeOwn": "Écrire votre propre objectif",
 	"projectBots.objectives.scratch": "Partir de zéro",
 	"projectBots.objectives.tooLong": "Cet objectif est trop long. Raccourcissez-le pour continuer.",

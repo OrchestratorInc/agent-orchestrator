@@ -7555,6 +7555,7 @@
 	"projectBots.chat.ownerStarts": "오케스트레이터가 실행 중이 아닙니다. 프로젝트 소유자가 열면 시작됩니다.",
 	"projectBots.create.cloudUpgrade": "현재 Orchestrator Cloud 요금제에는 오케스트레이터가 포함되어 있지 않습니다.",
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud에 연결할 수 없습니다. 다시 시도해 주세요.",
+	"projectBots.create.cloudAgentNeeded": "이 오케스트레이터를 Orchestrator Cloud에서 실행하려면 코딩 에이전트를 연결하세요.",
 	"projectBots.objectives.writeOwn": "직접 목표 작성",
 	"projectBots.objectives.scratch": "처음부터 만들기",
 	"projectBots.objectives.tooLong": "목표가 너무 깁니다. 계속하려면 줄여 주세요.",

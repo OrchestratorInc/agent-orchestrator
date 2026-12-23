@@ -8083,6 +8083,7 @@
 	"projectBots.chat.ownerStarts": "Оркестратор не запущен. Он запустится, когда его откроет владелец проекта.",
 	"projectBots.create.cloudUpgrade": "Ваш тариф Orchestrator Cloud не включает оркестраторы.",
 	"projectBots.create.cloudLoadFailed": "Не удалось подключиться к Orchestrator Cloud. Попробуйте ещё раз.",
+	"projectBots.create.cloudAgentNeeded": "Подключите агента для программирования, чтобы запускать этот оркестратор в Orchestrator Cloud.",
 	"projectBots.objectives.writeOwn": "Напишите свою цель",
 	"projectBots.objectives.scratch": "Начать с нуля",
 	"projectBots.objectives.tooLong": "Цель слишком длинная. Сократите её, чтобы продолжить.",
