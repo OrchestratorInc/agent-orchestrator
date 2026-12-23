@@ -114,6 +114,32 @@ next page, pass its ID and returned `next_offset` to `tree` using `--offset`.
 Expansion stops at 500 descendants per response. Progress counts all executable
 descendants, including those outside the current page.
 
+### Task assessment
+
+Give each new task an assessment. Pass it as one JSON object with `--assessment` on `create` and `edit`, or as `assessment` in a `batch` task.
+
+```sh
+ao task create "Change the queue schema" --definition "$def" --ste-reviewed --assessment '{"judgement":"medium","risk":"high","scope":"small","reason":"The change touches a shared contract.","skills":["python","sqlite"],"allowed_agents":["claude-code"]}' --json
+```
+
+| Key | Value |
+|---|---|
+| `judgement` | `low`, `medium` or `high`. How much the task needs choices that are not in the definition. |
+| `risk` | `low`, `medium` or `high`. High is for security, data loss, shared contracts and migrations. |
+| `scope` | `small`, `medium` or `large`. Large is a signal to split the task. |
+| `skills` | Optional list of tags. Use up to 16 tags. A tag has lowercase letters, digits and hyphens. |
+| `allowed_agents` | Optional list. An entry is an agent ID, a provider, a model, `provider:model` or a model family. An empty list or `null` removes the limit. |
+| `reason` | One sentence of up to 25 words. |
+
+- The first assessment of a task needs `judgement`, `risk`, `scope` and `reason`.
+- An edit replaces only the keys that you give. `null` removes an optional key.
+- A group cannot have an assessment.
+- An old task has `assessment: null`. The desktop app shows "Not assessed".
+- `create` and `batch` return `suggestions` for a task with `scope: large`. Each suggestion has `task`, `action: "split"` and a `message`.
+- `allowed_agents` is a strict rule. `claim` and `next` refuse an agent that is not on the list. The error code is `TASK_AGENT_NOT_ALLOWED`.
+- A task with `risk: high` has a reviewer. If you give none, the reviewer is `principal`. Only the principal can select another reviewer. `submit` returns `TASK_REVIEW_REQUIRED` if a high-risk task has no reviewer.
+- The review records `review_outcome` and `review_returns` next to the assessment. The outcome is `approved_first`, `returned` or `approved_after_return`.
+
 ## Complete, release or review
 
 ```sh
