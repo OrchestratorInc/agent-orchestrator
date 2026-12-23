@@ -1,5 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+const npmRoot = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+const semver = createRequire(import.meta.url)(join(npmRoot, 'npm/node_modules/semver'));
 
 const BLOCKING = new Set(['moderate', 'high', 'critical']);
 
@@ -25,7 +31,13 @@ export const SHIPPED = [
   { dir: 'frontend/acp-runtime', args: ['--omit=dev'] },
 ];
 
-export function judge(report, { dir, only, accepted = ACCEPTED }) {
+// npm lists a package's affected copies together, not per advisory. An unreadable version or range counts as affected.
+function affects(range, version) {
+  if (!semver.valid(version, { loose: true }) || !semver.validRange(range, { loose: true })) return true;
+  return semver.satisfies(version, range, { includePrerelease: true, loose: true });
+}
+
+export function judge(report, { dir, only, packages, accepted = ACCEPTED }) {
   if (report.error || !report.vulnerabilities) {
     throw new Error(`npm audit returned no vulnerability report for ${dir}`);
   }
@@ -37,6 +49,7 @@ export function judge(report, { dir, only, accepted = ACCEPTED }) {
       if (typeof advisory === 'string' || !BLOCKING.has(advisory.severity)) continue;
       const id = advisory.url.split('/').pop();
       for (const node of nodes) {
+        if (!affects(advisory.range, packages[node]?.version)) continue;
         const waiver = accepted.find(entry => entry.dir === dir && entry.id === id && entry.node === node);
         (waiver ? waived : blocking).push({ dir, id, node, severity: advisory.severity, range: advisory.range, title: advisory.title, reason: waiver?.reason });
       }
@@ -58,7 +71,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let failed = false;
   const used = new Set();
   for (const target of SHIPPED) {
-    const { blocking, waived } = judge(audit(target), target);
+    const { packages } = JSON.parse(readFileSync(join(target.dir, 'package-lock.json'), 'utf8'));
+    const { blocking, waived } = judge(audit(target), { ...target, packages });
     for (const { dir, id, node, severity, reason } of waived) {
       used.add(`${dir} ${id} ${node}`);
       console.log(`accepted: ${dir} ${node} ${id} (${severity}): ${reason}`);

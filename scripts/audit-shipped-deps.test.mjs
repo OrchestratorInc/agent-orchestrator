@@ -7,7 +7,7 @@ const report = (...entries) => ({ vulnerabilities: Object.fromEntries(entries.ma
 
 test('an unusable npm audit report fails instead of passing', () => {
   for (const bad of [{}, { error: { code: 'E503' } }, { error: {}, vulnerabilities: {} }]) {
-    assert.throws(() => judge(bad, { dir: 'app' }), /no vulnerability report/);
+    assert.throws(() => judge(bad, { dir: 'app', packages: {} }), /no vulnerability report/);
   }
 });
 
@@ -16,15 +16,23 @@ test('blocks moderate and above, and only the named packages', () => {
     { name: 'a', nodes: ['node_modules/a'], via: [advisory('GHSA-1', 'moderate'), advisory('GHSA-2', 'low'), 'b'] },
     { name: 'electron', nodes: ['node_modules/electron'], via: [advisory('GHSA-3')] },
   );
-  assert.deepEqual(judge(found, { dir: 'app' }).blocking.map(item => item.id), ['GHSA-1', 'GHSA-3']);
-  assert.deepEqual(judge(found, { dir: 'app', only: ['electron'] }).blocking.map(item => item.id), ['GHSA-3']);
+  assert.deepEqual(judge(found, { dir: 'app', packages: {} }).blocking.map(item => item.id), ['GHSA-1', 'GHSA-3']);
+  assert.deepEqual(judge(found, { dir: 'app', packages: {}, only: ['electron'] }).blocking.map(item => item.id), ['GHSA-3']);
 });
 
 test('an accepted advisory covers one advisory in one installed copy', () => {
-  const accepted = [{ dir: 'app', id: 'GHSA-1', node: 'node_modules/p/node_modules/a', reason: 'no fix' }];
+  const accepted = [{ dir: 'app', packages: {}, id: 'GHSA-1', node: 'node_modules/p/node_modules/a', reason: 'no fix' }];
   const found = report({ name: 'a', nodes: ['node_modules/a', 'node_modules/p/node_modules/a'], via: [advisory('GHSA-1'), advisory('GHSA-2')] });
-  const { blocking, waived } = judge(found, { dir: 'app', accepted });
+  const { blocking, waived } = judge(found, { dir: 'app', packages: {}, accepted });
   assert.deepEqual(waived.map(item => `${item.id} ${item.node}`), ['GHSA-1 node_modules/p/node_modules/a']);
   assert.deepEqual(blocking.map(item => `${item.id} ${item.node}`), ['GHSA-1 node_modules/a', 'GHSA-2 node_modules/a', 'GHSA-2 node_modules/p/node_modules/a']);
-  assert.equal(judge(found, { dir: 'other', accepted }).waived.length, 0);
+  assert.equal(judge(found, { dir: 'other', packages: {}, accepted }).waived.length, 0);
+});
+
+test('an advisory blocks only the copies in its range, and any copy it cannot place', () => {
+  const nodes = ['node_modules/a', 'node_modules/p/node_modules/a', 'node_modules/q/node_modules/a'];
+  const packages = { [nodes[0]]: { version: '2.1.0' }, [nodes[1]]: { version: '1.9.0' } };
+  const blocked = range => judge(report({ name: 'a', nodes, via: [{ ...advisory('GHSA-1'), range }] }), { dir: 'app', packages }).blocking.map(item => item.node);
+  assert.deepEqual(blocked('<2'), [nodes[1], nodes[2]]);
+  assert.deepEqual(blocked('unreadable'), nodes);
 });
