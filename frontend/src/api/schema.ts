@@ -10202,6 +10202,10 @@ export interface components {
             summary: string;
             turnId?: string;
         };
+        ConversationBotMentionRequest: {
+            name?: string;
+            projectId: string;
+        };
         ConversationBranchMaterializationResponse: {
             replayTruncated: boolean;
             /** @enum {string} */
@@ -12223,10 +12227,12 @@ export interface components {
         RegisterPushDeviceRequest: {
             /** @description Human-friendly device label. */
             deviceName?: string;
-            /** @description This phone's label for the host; used in OS push notification titles. */
+            /** @description This phone's label for the host; shown in OS push notifications. */
             hostName?: string;
             /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
             installId?: string;
+            /** @description This phone is paired with no other host, so its push notifications leave the host's name out. */
+            onlyHost?: boolean;
             /**
              * @description Device platform.
              * @enum {string}
@@ -12654,6 +12660,7 @@ export interface components {
         };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
+            botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
             clientMessageId?: string;
             continuation?: boolean;
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];

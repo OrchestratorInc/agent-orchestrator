@@ -93,13 +93,13 @@ export function NewTaskNavigator() {
 		}
 		if (newTaskRequest.nonce === lastNonce.current) return;
 		const { projectId, hostId, report } = newTaskRequest;
-		const cloudProject = hostId ? undefined : cloudProjects?.find((project) => project.id === projectId);
+		const cloudProject = hostId || newTaskRequest.cloudProject === false ? undefined : cloudProjects?.find((project) => project.id === projectId);
 		// A request for a project the lists can't place yet waits for them, so it
 		// never opens a new task in an agent (the shortcut on an agent's session
 		// right after start-up); the effect runs again once they answer. A wait
 		// that runs out lets the request go as it is: the new chat page still
 		// moves off an agent once it knows one.
-		const localProject = !hostId && Boolean(queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.some((workspace) => workspace.id === projectId));
+		const localProject = !hostId && newTaskRequest.cloudProject !== true && Boolean(queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.some((workspace) => workspace.id === projectId));
 		if (!hostId && projectId !== STANDALONE_WORKSPACE_ID && !cloudProject && !localProject && classifying) {
 			const nonce = newTaskRequest.nonce;
 			if (waiting.current?.nonce !== nonce) {
@@ -119,7 +119,7 @@ export function NewTaskNavigator() {
 		// A Cloud standalone agent runs one session: a new task beside the person's
 		// own is another agent, and one beside an agent shared with them starts
 		// outside it (neither takes a new session).
-		const sharedAgent = !hostId && !cloudProject &&
+		const sharedAgent = !hostId && newTaskRequest.cloudProject !== false && !cloudProject &&
 			Boolean(sharedWorkspaces?.some((workspace) => workspace.id === projectId && workspace.standaloneAgent));
 		const target = cloudProject?.standaloneAgent ? CLOUD_STANDALONE_WORKSPACE_ID : sharedAgent ? STANDALONE_WORKSPACE_ID : projectId;
 		if (cloudProject && !cloudProject.standaloneAgent && projectSandboxProvider(cloudProject.config, cloudOffering) === CODER_PROVIDER) {

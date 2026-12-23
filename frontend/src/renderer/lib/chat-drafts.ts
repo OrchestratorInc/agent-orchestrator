@@ -892,7 +892,7 @@ function draftEditRevision(): string {
 function isMention(value: unknown): value is ComposerMention {
 	if (!value || typeof value !== "object") return false;
 	const mention = value as Partial<ComposerMention>;
-	return (mention.kind === "person" || mention.kind === "team") && typeof mention.id === "string" && typeof mention.name === "string";
+	return (mention.kind === "person" || mention.kind === "team" || mention.kind === "bot") && typeof mention.id === "string" && typeof mention.name === "string";
 }
 
 function isFileReference(value: unknown): value is ChatFileReference {
