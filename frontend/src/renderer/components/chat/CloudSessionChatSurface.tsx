@@ -10,7 +10,7 @@ import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -88,6 +88,7 @@ import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
+import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
@@ -4069,6 +4070,14 @@ export function CloudSessionChatSurface({
 			}))}
 		/>
 	) : undefined;
+	const commandRuns = useCommandRuns({
+		orgId: cloud?.orgId,
+		sessionId: session.id,
+		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
+		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning
+			? undefined
+			: (text) => send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId: crypto.randomUUID() }),
+	});
 	const failedCommand =
 		shareSettings.error instanceof Error
 			? shareSettings.error
@@ -4101,6 +4110,7 @@ export function CloudSessionChatSurface({
 		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
+		<CommandRunsContext.Provider value={commandRuns}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -4507,6 +4517,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</CommandRunsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
 		</PendingSteerDelete.Provider>
