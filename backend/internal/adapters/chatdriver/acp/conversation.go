@@ -31,7 +31,10 @@ const (
 	eventBuffer = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
-	approvalWait = 30 * time.Minute
+	approvalWait           = 30 * time.Minute
+	approvalTimedOutEvent  = "approval.timed_out"
+	approvalTimedOutNotice = "Approval timed out after 30 minutes. Send a message to continue."
+	approvalTimedOutDetail = "The unanswered approval request timed out after 30 minutes, so the pending action was cancelled. Send a message if you want the agent to continue."
 	// sessionCloseWait bounds the session/close sent before a provider is
 	// terminated (quickSessionCloseWait for a QuickStop provider).
 	sessionCloseWait      = 2 * time.Second
@@ -67,9 +70,11 @@ type interruptAttempt struct {
 }
 
 type parkedPermission struct {
-	options map[string]json.RawMessage
-	result  chan string
-	ready   chan struct{}
+	options   map[string]json.RawMessage
+	result    chan string
+	ready     chan struct{}
+	resolving chan struct{}
+	timedOut  bool
 }
 
 type parkedInput struct {
@@ -318,11 +323,16 @@ type conversation struct {
 	promptSending func(seq int)
 	legacyModel   bool
 	// The agent lists model among its own config options, as well as the older model list.
-	modelConfigOption  bool
-	legacyMode         bool
-	fixedAgentMode     bool
-	emptyTurnNotice    string
-	turnHadOutput      bool
+	modelConfigOption bool
+	legacyMode        bool
+	fixedAgentMode    bool
+	emptyTurnNotice   string
+	turnHadOutput     bool
+
+	approvalTimedOut           atomic.Bool
+	approvalTimedOutTurn       string
+	approvalTimedOutToolItemID string
+
 	liveState          *persistenthost.ACPState
 	hasDurableTurns    bool
 	detaching          bool
@@ -727,6 +737,7 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	if durableBusy {
 		c.activeTurn = providerTurnID
 		c.turnHadOutput = false
+		c.clearApprovalTimeoutLocked()
 		if c.liveState.ActivePrompt && c.liveState.PendingResultEventID == "" && !c.liveState.ActiveCompaction {
 			// The host still runs the turn's prompt, so a steer prompt can join
 			// it. Its answers reach this attachment as the host's notifications.
@@ -1346,6 +1357,7 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	turn.endedCycle = c.detachProviderCycleLocked()
 	c.activeTurn = turn.id
 	c.turnHadOutput = false
+	c.clearApprovalTimeoutLocked()
 	c.turnModelID = turn.id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.settlingTurn = ""
@@ -1547,6 +1559,10 @@ func (c *conversation) finishPrompt(
 	c.mu.Lock()
 	emptyTurn := c.emptyTurnNotice != "" && !c.turnHadOutput && !isCompaction &&
 		state == domain.TurnStateCompleted && turnErr == nil && !interruptedLocally
+	approvalTimedOut := c.approvalTimedOutTurn == turnID && !isCompaction && !c.closed &&
+		(err == nil || (!errors.Is(err, context.Canceled) && isACPRequestCancelled(err))) &&
+		turnErr == nil && !interruptedLocally &&
+		(state == domain.TurnStateCompleted || state == domain.TurnStateInterrupted)
 	c.mu.Unlock()
 	if emptyTurn {
 		detail, _ := json.Marshal(map[string]string{"text": c.emptyTurnNotice})
@@ -1555,6 +1571,17 @@ func (c *conversation) finishPrompt(
 			ProviderItemID: c.providerItemID("empty-turn:" + turnID),
 			ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
 			Summary: c.emptyTurnNotice, Detail: detail,
+		})
+	} else if approvalTimedOut {
+		detail, _ := json.Marshal(map[string]string{
+			"event": approvalTimedOutEvent,
+			"text":  approvalTimedOutDetail,
+		})
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+			ProviderItemID: c.providerItemID("approval-timeout:" + turnID),
+			ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+			Summary: approvalTimedOutNotice, Detail: detail,
 		})
 	}
 	var usageLimitResetsAt time.Time
@@ -1658,6 +1685,7 @@ func (c *conversation) finishPrompt(
 	if c.activeTurn == turnID {
 		c.activeTurn = ""
 		c.settlingTurn = ""
+		c.clearApprovalTimeoutLocked()
 		c.turnCancel = nil
 		c.turnCtx = nil
 		c.resetPromptSteeringLocked()
@@ -1710,6 +1738,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	cycle := c.detachProviderCycleLocked()
 	c.activeTurn = id
 	c.turnHadOutput = false
+	c.clearApprovalTimeoutLocked()
 	c.turnModelID = id
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
@@ -2338,6 +2367,8 @@ func (c *conversation) ResolveRequest(
 		}
 	}
 	delete(c.pending, requestID)
+	resolving := make(chan struct{})
+	request.resolving = resolving
 	c.mu.Unlock()
 	command := persistentInteractionCommand{
 		RequestID: requestID, Kind: persistentInteractionApproval,
@@ -2346,16 +2377,22 @@ func (c *conversation) ResolveRequest(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		request.resolving = nil
+		if !c.closed && !request.timedOut {
 			c.pending[requestID] = request
 		}
 		c.mu.Unlock()
+		close(resolving)
 		return err
 	}
 	command.EventID = eventID
 
 	c.emit(persistentInteractionEvent(command))
 	request.result <- decision.ID
+	c.mu.Lock()
+	request.resolving = nil
+	c.mu.Unlock()
+	close(resolving)
 	return nil
 }
 
@@ -2596,6 +2633,15 @@ func (c *conversation) emit(event ports.ChatEvent) {
 		}
 		c.mu.Unlock()
 	}
+	if c.approvalTimedOut.Load() && event.ProviderTurnID != "" && continuedAfterApprovalTimeout(event, "") {
+		c.mu.Lock()
+		if c.approvalTimedOutTurn != "" && event.ProviderTurnID == c.approvalTimedOutTurn &&
+			c.settlingTurn != c.approvalTimedOutTurn &&
+			continuedAfterApprovalTimeout(event, c.approvalTimedOutToolItemID) {
+			c.clearApprovalTimeoutLocked()
+		}
+		c.mu.Unlock()
+	}
 	c.eventMu.RLock()
 	defer c.eventMu.RUnlock()
 	if c.eventsClosed {
@@ -2635,6 +2681,38 @@ func visibleTurnOutput(event ports.ChatEvent) bool {
 		return strings.TrimSpace(event.Text) != ""
 	case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted,
 		ports.ChatEventApprovalRequested, ports.ChatEventInputRequested, ports.ChatEventError:
+		return true
+	case ports.ChatEventPlanUpdated:
+		return event.Plan != nil && len(event.Plan.Steps) > 0
+	default:
+		return false
+	}
+}
+
+func (c *conversation) clearApprovalTimeoutLocked() {
+	c.approvalTimedOutTurn = ""
+	c.approvalTimedOutToolItemID = ""
+	c.approvalTimedOut.Store(false)
+}
+
+func continuedAfterApprovalTimeout(event ports.ChatEvent, timedOutToolItemID string) bool {
+	switch event.Kind {
+	case ports.ChatEventMessageDelta:
+		return strings.TrimSpace(event.Delta) != ""
+	case ports.ChatEventActivityStarted:
+		if event.ActivityKind == domain.ActivityKindReasoning || event.ActivityKind == domain.ActivityKindSystem {
+			return false
+		}
+		return timedOutToolItemID == "" || event.ProviderItemID != timedOutToolItemID
+	case ports.ChatEventActivityCompleted:
+		if event.ActivityKind == domain.ActivityKindReasoning || event.ActivityKind == domain.ActivityKindSystem {
+			return false
+		}
+		if timedOutToolItemID != "" && event.ProviderItemID == timedOutToolItemID {
+			return false
+		}
+		return event.ActivityStatus == domain.ActivityStatusCompleted
+	case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested, ports.ChatEventError:
 		return true
 	case ports.ChatEventPlanUpdated:
 		return event.Plan != nil && len(event.Plan.Steps) > 0

@@ -131,7 +131,7 @@ func (c *conversation) RequestPermission(
 	if params.ToolCall.Title != nil && strings.TrimSpace(*params.ToolCall.Title) != "" {
 		summary = *params.ToolCall.Title
 	}
-	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), ClientApprovalRequest{
+	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), string(params.ToolCall.ToolCallId), ClientApprovalRequest{
 		Summary: summary, ActivityKind: activityKindFromTool(pointerValue(params.ToolCall.Kind)),
 		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind))),
 		Decisions: decisions,
@@ -302,12 +302,13 @@ func (c *conversation) RequestApproval(
 	ctx context.Context,
 	params ClientApprovalRequest,
 ) (string, error) {
-	return c.requestApproval(ctx, "", params)
+	return c.requestApproval(ctx, "", "", params)
 }
 
 func (c *conversation) requestApproval(
 	ctx context.Context,
 	requestID string,
+	toolCallID string,
 	params ClientApprovalRequest,
 ) (string, error) {
 	if len(params.Decisions) == 0 {
@@ -365,8 +366,55 @@ func (c *conversation) requestApproval(
 		}
 		return "", nil
 	case <-timer:
-		c.discardPermission(requestID)
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+		if ctx.Err() != nil || c.providerDetaching() {
+			c.discardPermission(requestID)
+			if !c.providerDetaching() {
+				c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+			}
+			return "", nil
+		}
+		state, resolving := c.expirePermission(requestID, request, turnID, toolCallID)
+		switch state {
+		case permissionResolving:
+			select {
+			case selected := <-request.result:
+				return selected, nil
+			case <-resolving:
+				select {
+				case selected := <-request.result:
+					return selected, nil
+				default:
+					if ctx.Err() != nil || c.providerDetaching() {
+						if !c.providerDetaching() {
+							c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+						}
+						return "", nil
+					}
+					if !c.recordApprovalTimeout(turnID, toolCallID) {
+						return "", nil
+					}
+				}
+			case <-ctx.Done():
+				if !c.providerDetaching() {
+					c.emit(ports.ChatEvent{Kind: ports.ChatEventApprovalResolved, RequestID: requestID})
+				}
+				return "", nil
+			}
+		case permissionHandled:
+			select {
+			case selected := <-request.result:
+				return selected, nil
+			default:
+				return "", nil
+			}
+		}
+		detail, _ := json.Marshal(map[string]string{"resolvedBy": "timeout"})
+		c.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventApprovalResolved,
+			ProviderTurnID: turnID,
+			RequestID:      requestID,
+			Detail:         detail,
+		})
 		return "", nil
 	}
 }
@@ -818,6 +866,55 @@ func (c *conversation) discardPermission(requestID string) {
 	c.mu.Lock()
 	delete(c.pending, requestID)
 	c.mu.Unlock()
+}
+
+type permissionExpiry uint8
+
+const (
+	permissionExpired permissionExpiry = iota
+	permissionResolving
+	permissionHandled
+)
+
+func (c *conversation) expirePermission(
+	requestID string,
+	request *parkedPermission,
+	turnID string,
+	toolCallID string,
+) (permissionExpiry, <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.detaching {
+		return permissionHandled, nil
+	}
+	if c.pending[requestID] == request {
+		delete(c.pending, requestID)
+		c.recordApprovalTimeoutLocked(turnID, toolCallID)
+		return permissionExpired, nil
+	}
+	if request.resolving != nil {
+		request.timedOut = true
+		return permissionResolving, request.resolving
+	}
+	return permissionHandled, nil
+}
+
+func (c *conversation) recordApprovalTimeout(turnID, toolCallID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.detaching {
+		return false
+	}
+	c.recordApprovalTimeoutLocked(turnID, toolCallID)
+	return true
+}
+
+func (c *conversation) recordApprovalTimeoutLocked(turnID, toolCallID string) {
+	if turnID != "" && turnID == c.activeTurn && !c.turnInterruptedLocked(turnID) {
+		c.approvalTimedOutTurn = turnID
+		c.approvalTimedOutToolItemID = c.providerItemID(toolCallID)
+		c.approvalTimedOut.Store(true)
+	}
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
