@@ -22,6 +22,7 @@ import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTar
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
 import { panelTabId } from "../../lib/dock-panels";
+import { useMainViewVisible } from "../../lib/main-view-visibility";
 import { usePRTabs } from "../../lib/pr-tabs";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
@@ -3681,7 +3682,8 @@ export function CloudSessionChatSurface({
 		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && state.inspectorSessions[sideUiSessionId]?.view === "sideChat");
 	const { open: dockedTabs, active: activeDockedTab } = usePRTabs(sideUiSessionId);
 	const sideChatTab = panelTabId("sideChat");
-	const sideChatShown = dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat;
+	const mainViewVisible = useMainViewVisible();
+	const sideChatShown = mainViewVisible && (dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat);
 	const openSideInspector = useCallback(() => {
 		const ui = useUiStore.getState();
 		ui.setInspectorView(sideUiSessionId, "sideChat");
