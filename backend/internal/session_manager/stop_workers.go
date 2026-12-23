@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 const terminationReceiptsDirName = "terminations"
@@ -115,15 +118,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		}
 		isActive := rec.HibernatedAt == nil &&
 			(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked)
-		var pids []int
-		if hostPID != nil {
-			if pid, ok := hostPID(rec.ID); ok && pid > 0 {
-				pids = aoprocess.Descendants(pid)
-				if len(pids) == 0 {
-					pids = []int{pid}
-				}
-			}
-		}
+		pids := m.collectWorkerPIDs(ctx, rec, hostPID)
 		if !isActive && len(pids) == 0 {
 			continue
 		}
@@ -160,16 +155,45 @@ func (m *Manager) ForceStopWorkersForShutdown(
 				}
 			}
 
+			terminatedPIDs := make([]int, 0, len(t.pids))
+			var survivingPIDs []int
+			for _, pid := range t.pids {
+				if processalive.Alive(pid) {
+					survivingPIDs = append(survivingPIDs, pid)
+				} else {
+					terminatedPIDs = append(terminatedPIDs, pid)
+				}
+			}
+
+			cleanupErr := errors.Join(shellErr, reviewErr, stopErr)
+			if cleanupErr != nil || len(survivingPIDs) > 0 {
+				if m.logger != nil {
+					m.logger.Warn("session_termination_incomplete",
+						"session_id", rec.ID,
+						"terminated_pids", terminatedPIDs,
+						"surviving_pids", survivingPIDs,
+						"error", cleanupErr,
+					)
+				}
+				if cleanupErr != nil {
+					errs <- errors.Errorf("force stop worker %s: %w", rec.ID, cleanupErr)
+				} else {
+					errs <- errors.Errorf("force stop worker %s: surviving pids %v", rec.ID, survivingPIDs)
+				}
+				return
+			}
+
 			receipt := TerminationReceipt{
 				SessionID:      rec.ID,
 				Reason:         "daemon_force_stop",
-				TerminatedPIDs: t.pids,
+				TerminatedPIDs: terminatedPIDs,
 				TerminatedAt:   time.Now().UTC(),
 			}
-			if receipt.TerminatedPIDs == nil {
-				receipt.TerminatedPIDs = []int{}
-			}
 			receiptErr := WriteTerminationReceipt(dataDir, receipt)
+			if receiptErr != nil {
+				errs <- errors.Errorf("force stop worker %s: %w", rec.ID, receiptErr)
+				return
+			}
 			if m.logger != nil {
 				m.logger.Info("session_terminated",
 					"session_id", rec.ID,
@@ -181,10 +205,6 @@ func (m *Manager) ForceStopWorkersForShutdown(
 			mu.Lock()
 			receipts = append(receipts, receipt)
 			mu.Unlock()
-
-			if err := errors.Join(shellErr, reviewErr, stopErr, receiptErr); err != nil {
-				errs <- errors.Errorf("force stop worker %s: %w", rec.ID, err)
-			}
 		})
 	}
 	workers.Wait()
@@ -205,4 +225,52 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		failures = append(failures, err)
 	}
 	return receipts, errors.Join(failures...)
+}
+
+func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecord, hostPID func(domain.SessionID) (int, bool)) []int {
+	seen := make(map[int]struct{})
+	addTree := func(rootPID int) {
+		if rootPID <= 0 {
+			return
+		}
+		tree := aoprocess.Descendants(rootPID)
+		if len(tree) == 0 {
+			tree = []int{rootPID}
+		}
+		for _, pid := range tree {
+			if pid > 0 {
+				seen[pid] = struct{}{}
+			}
+		}
+	}
+	if hostPID != nil {
+		if pid, ok := hostPID(rec.ID); ok && pid > 0 {
+			addTree(pid)
+		}
+	}
+	if handleID := strings.TrimSpace(rec.Metadata.RuntimeHandleID); handleID != "" && m.runtime != nil {
+		handle := ports.RuntimeHandle{ID: handleID}
+		if inspector, ok := m.runtime.(ports.RuntimeProcessRootBoundInspector); ok {
+			if roots, err := inspector.BoundedProcessRoots(ctx, handle); err == nil {
+				for _, root := range roots {
+					addTree(root.PID)
+				}
+			}
+		} else if inspector, ok := m.runtime.(ports.RuntimeProcessRootInspector); ok {
+			if roots, err := inspector.ProcessRootPIDs(ctx, handle); err == nil {
+				for _, pid := range roots {
+					addTree(pid)
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	pids := make([]int, 0, len(seen))
+	for pid := range seen {
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	return pids
 }
