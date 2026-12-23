@@ -4524,6 +4524,7 @@ type AskConversationQuestionsRequest struct {
 	Questions []AskConversationQuestion `json:"questions"`
 }
 
+// AskConversationQuestion is one question of an ask_user call.
 type AskConversationQuestion struct {
 	Question    string                          `json:"question"`
 	Header      string                          `json:"header,omitempty"`
@@ -4531,6 +4532,7 @@ type AskConversationQuestion struct {
 	MultiSelect bool                            `json:"multiSelect,omitempty"`
 }
 
+// AskConversationQuestionOption is one choice a question offers.
 type AskConversationQuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
@@ -4545,6 +4547,7 @@ type AskConversationQuestionsResponse struct {
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
 }
 
+// AskConversationQuestionAnswer is the user's answers to one question.
 type AskConversationQuestionAnswer struct {
 	Question string   `json:"question"`
 	Answers  []string `json:"answers"`

@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+// ToolName and the limits are the tool's name and how much one call may ask;
+// the Status values are a Response's outcomes.
 const (
 	ToolName     = "ask_user"
 	MaxQuestions = 4
@@ -22,16 +24,19 @@ const (
 	customAnswerMetaKey = "_askUserQuestionCustomAnswer"
 )
 
+// Description is the tool's description, which tells agents to prefer it.
 const Description = "Asks the user one to four questions in a question card in their chat and waits for the answers. " +
 	"Use it whenever you need the user to choose or decide, instead of asking in plain text and instead of any question tool of your own. " +
 	"Give each question 2 to 4 short options when you can; the user can always write their own answer. Leave options out for an open question. " +
 	"It returns the answers. If the user has not answered after a while, it says the question is still open: end your turn then, and the answer arrives as the user's next message."
 
+// Option is one choice a question offers.
 type Option struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
 }
 
+// Question is one question, with its options when it has any.
 type Question struct {
 	Question    string   `json:"question"`
 	Header      string   `json:"header,omitempty"`
@@ -39,15 +44,19 @@ type Question struct {
 	MultiSelect bool     `json:"multiSelect,omitempty"`
 }
 
+// Request is the tool's arguments.
 type Request struct {
 	Questions []Question `json:"questions"`
 }
 
+// Answer is the user's answers to one question.
 type Answer struct {
 	Question string   `json:"question"`
 	Answers  []string `json:"answers"`
 }
 
+// Response is a call's outcome: answered, skipped, or pending when the user
+// has not answered within the wait.
 type Response struct {
 	Status    string   `json:"status"`
 	RequestID string   `json:"requestId,omitempty"`
