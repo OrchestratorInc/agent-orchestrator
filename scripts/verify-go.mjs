@@ -6,7 +6,8 @@ import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { DEDICATED_STORAGE_PACKAGES, buildGoGraph, pickGoTargets } from './ci-go-affected.mjs';
+import { DEDICATED_STORAGE_PACKAGES, buildGoGraph } from './ci-go-affected.mjs';
+import { pickLanes } from './ci-lanes.mjs';
 
 const HELP = `Usage: node scripts/verify-go.mjs [options] [./internal/pkg ...]
 
@@ -68,13 +69,17 @@ function run(command, args, { cwd = backend, env, onLine } = {}) {
     createInterface({ input: child.stdout }).on('line', take);
     createInterface({ input: child.stderr }).on('line', line => output.push(line));
     child.on('error', error => output.push(String(error)));
-    child.on('close', code => { children.delete(child); done({ code: code ?? 1, output }); });
+    child.on('close', (code, signal) => {
+      children.delete(child);
+      if (code !== 0) output.push(`${basename(command)} stopped with ${signal ?? `exit ${code}`}`);
+      done({ code: code ?? 1, output });
+    });
   });
 }
 
 function changedFiles(base) {
-  const uncommitted = [...git('diff', '--name-only', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')];
-  return base ? [...new Set([...git('diff', '--name-only', `${base}...HEAD`), ...uncommitted])] : uncommitted;
+  const uncommitted = [...git('diff', '--name-only', '--no-renames', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')];
+  return base ? [...new Set([...git('diff', '--name-only', '--no-renames', `${base}...HEAD`), ...uncommitted])] : uncommitted;
 }
 
 function pickPackages(options, graph) {
@@ -83,9 +88,9 @@ function pickPackages(options, graph) {
   if (options.full) return all;
   if (options.push) {
     const files = changedFiles(options.base).map(filename => ({ filename }));
-    const pick = pickGoTargets({ lanes: ['go'], files, graph });
-    const core = pick.corePackages === 'all' ? all.filter(pkg => !DEDICATED_STORAGE_PACKAGES.includes(pkg)) : pick.corePackages.split(' ');
-    return [...core, ...pick.storagePackages.split(' ')].filter(Boolean);
+    const { goCore, goStorage } = pickLanes({ event: 'pull_request', files, goGraph: graph });
+    const core = goCore === 'all' ? all.filter(pkg => !DEDICATED_STORAGE_PACKAGES.includes(pkg)) : goCore.split(' ');
+    return [...core, ...goStorage.split(' ')].filter(Boolean);
   }
   const known = new Set(all);
   const picked = new Set();
@@ -113,7 +118,10 @@ function parseArgs(argv) {
     else if (arg === '--full') options.full = true;
     else if (arg === '--full-race') options.fullRace = true;
     else if (arg === '--dry-run') options.dryRun = true;
-    else if (arg === '--base') options.base = argv[++i];
+    else if (arg === '--base') {
+      options.base = argv[++i];
+      if (!options.base || options.base.startsWith('-')) throw new Error('--base needs a git ref');
+    }
     else if (arg === '--jobs') options.jobs = Number(argv[++i]);
     else if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg.startsWith('-')) throw new Error(`unknown option ${arg}\n\n${HELP}`);
@@ -181,7 +189,7 @@ async function main() {
   };
   const command = (name, bin, args, commandEnv = buildEnv(checkWidth)) => stage(name, async () => {
     const { code, output } = await run(bin, args, { env: commandEnv });
-    return code ? output.concat(`exit ${code}`) : null;
+    return code ? output : null;
   });
 
   let testSlots = testWidth;
@@ -210,13 +218,17 @@ async function main() {
     const results = new Map();
     const logs = new Map();
     const loose = [];
+    const silent = new Set();
+    const empty = new Set();
     const onLine = line => {
       let event;
       try { event = JSON.parse(line); } catch { return false; }
       if (!event?.Action) return false;
       const pkg = event.Package?.split('/backend/')[1];
       const key = `${pkg ?? ''} ${event.Test?.split('/')[0] ?? ''}`;
+      if (event.Action === 'pass' && !event.Test && ![...results.values()].some(result => result.pkg === `./${pkg}`)) silent.add(pkg);
       if (event.Action === 'output') {
+        if (event.Output.includes('no tests to run')) empty.add(pkg);
         if (event.Test) logs.set(key, [...(logs.get(key) ?? []), event.Output.trimEnd()]);
         else loose.push(event.Output.trimEnd());
       } else if (event.Action === 'build-output') loose.push(event.Output.trimEnd());
@@ -226,7 +238,9 @@ async function main() {
       }
       return true;
     };
-    return { results, logs, loose, onLine };
+    const failed = () => [...results.values()].filter(result => result.action === 'fail').map(result => result.name);
+    const untested = () => [...silent].filter(pkg => !empty.has(pkg)).map(pkg => `./${pkg}: passed without running any test`);
+    return { results, logs, loose, failed, untested, onLine };
   };
   const record = (pkg, name, elapsed) => { (fresh[pkg] ??= {})[name] = Math.max(0.01, elapsed); };
 
@@ -249,11 +263,11 @@ async function main() {
     const byName = new Map([...seen.results.values()].map(result => [result.name, result]));
     for (const { name, elapsed } of byName.values()) record(pkg, name, elapsed);
     const missing = unfinished(shard.tests, byName);
-    if (code === 0 && !missing.length) return { tests: byName.size, failed: [], log: [] };
-    const failed = [...byName.values()].filter(result => result.action === 'fail').map(result => result.name);
+    const failed = seen.failed();
+    if (code === 0 && !missing.length && !failed.length) return { failed, log: [] };
     const log = [...seen.logs.values()].flat().concat(output, seen.loose);
     if (missing.length) log.push(`${label}: ${missing.length} test(s) never finished: ${missing.slice(0, 5).join(', ')}`);
-    return { tests: byName.size, failed, log: log.concat(`${label}: exit ${code}`) };
+    return { failed, log: log.concat(`${label}: exit ${code}`) };
   });
 
   const listTests = async bin => {
@@ -298,7 +312,9 @@ async function main() {
       const { code, output } = await run('go', ['test', '-race', '-json', ...(options.push ? [] : ['-count=1']), '-vet=off', '-timeout=10m', '-p=1', ...group.tests], { env: { ...env, GOMAXPROCS: CI_CORES }, onLine: seen.onLine });
       for (const { pkg, name, elapsed } of seen.results.values()) if (pkg) record(pkg, name, elapsed);
       reused += seen.loose.filter(line => /^ok .*\(cached\)$/.test(line)).length;
-      return code ? [...seen.logs.values()].flat().concat(output, seen.loose.filter(line => /^(FAIL|panic|#)|\.go:\d+/.test(line))) : [];
+      const untested = seen.untested();
+      if (code === 0 && !seen.failed().length) return untested;
+      return [...seen.logs.values()].flat().concat(output, untested, seen.loose.filter(line => /^(FAIL|panic|#)|\.go:\d+/.test(line)));
     })));
     return ran.flat();
   });
