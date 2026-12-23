@@ -149,7 +149,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 				? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>
 				: <div className="flex flex-wrap items-center gap-3 px-(--settings-row-inset)">
 					<p role="alert" className="text-sm text-error">{t("settings.cloudProject.repositoriesUnavailable")}</p>
-					<Button size="sm" variant="secondary" onClick={() => { void projectList.refetch(); }}>{t("settings.compute.retry")}</Button>
+					<Button type="button" size="sm" variant="secondary" onClick={() => { void projectList.refetch(); }}>{t("settings.compute.retry")}</Button>
 				</div>}
 		modelScope={(agent) => agent === "opencode" && opencodeCredential ? credentialModelScope(opencodeCredential) : ""}
 		// The models offered are Cloud's for the account, so a saved model is one its sessions run.
