@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Play, SquareTerminal, X } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpCommandRun, CloudCpCommandRunList, CloudCpRunCommandRequest } from "../../lib/cloud-cp/types";
 import { describeCloudError } from "../../lib/cloud-error-copy";
@@ -26,6 +27,7 @@ export const CommandSourceContext = createContext<string | undefined>(undefined)
 
 const SHELL_LANGUAGES = new Set(["bash", "sh", "shell", "zsh"]);
 const RUN_POLL_MS = 1_500;
+const RUNS_REFRESH_MS = 60_000;
 const SENT_OUTPUT_CHARS = 16_000;
 const DANGERS = ["delete", "force_push", "deploy", "root", "download_and_run", "hidden"] as const;
 
@@ -38,38 +40,56 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	sendToAgent?: (text: string) => Promise<unknown>;
 }): CommandRunControls | undefined {
 	const { client, ready, baseUrl, userId } = useCloudCp();
+	const meUserId = useCloudMeUserId(enabled);
 	const queryClient = useQueryClient();
 	const queryKey = useMemo(() => ["cloud-command-runs", baseUrl, userId, orgId, sessionId], [baseUrl, orgId, sessionId, userId]);
 	const { data } = useQuery<CloudCpCommandRunList>({
 		queryKey,
 		enabled: enabled && ready && Boolean(orgId),
 		retry: 1,
-		refetchInterval: (query) => query.state.data?.runs.some(isActive) ? RUN_POLL_MS : false,
+		refetchInterval: RUNS_REFRESH_MS,
 		queryFn: ({ signal }) => client.listCommandRuns(orgId!, sessionId, { signal }),
+	});
+	const put = useCallback((run: CloudCpCommandRun) => queryClient.setQueryData<CloudCpCommandRunList>(queryKey, (current) =>
+		current && { ...current, runs: [run, ...current.runs.filter((other) => other.id !== run.id)] }), [queryClient, queryKey]);
+	const active = data?.runs.filter(isActive).map((run) => run.id) ?? [];
+	useQuery({
+		queryKey: [...queryKey, "active"],
+		enabled: enabled && ready && active.length > 0,
+		retry: false,
+		refetchInterval: RUN_POLL_MS,
+		queryFn: async ({ signal }) => {
+			const runs = await Promise.all(active.map((runId) => client.getCommandRun(orgId!, sessionId, runId, { signal })));
+			signal.throwIfAborted();
+			runs.forEach(put);
+			return active.length;
+		},
 	});
 	const send = useRef(sendToAgent);
 	useEffect(() => { send.current = sendToAgent; });
 	const canSend = sendToAgent !== undefined;
 	return useMemo(() => {
 		if (!enabled || !orgId || !data) return undefined;
-		const keep = (run: CloudCpCommandRun) => queryClient.setQueryData<CloudCpCommandRunList>(queryKey, (current) =>
-			current && { ...current, runs: [run, ...current.runs.filter((other) => other.id !== run.id)] });
+		const keep = async (run: CloudCpCommandRun) => {
+			await queryClient.cancelQueries({ queryKey });
+			put(run);
+		};
 		return {
 			runs: data.runs,
 			canRun: data.canRun,
-			userId,
-			start: async (input) => { keep(await client.runCommand(orgId, sessionId, input)); },
-			stop: async (runId) => { keep(await client.stopCommandRun(orgId, sessionId, runId)); },
+			userId: meUserId,
+			start: async (input) => { await keep(await client.runCommand(orgId, sessionId, input)); },
+			stop: async (runId) => { await keep(await client.stopCommandRun(orgId, sessionId, runId)); },
 			sendToAgent: canSend ? async (text) => send.current?.(text) : undefined,
 		};
-	}, [canSend, client, data, enabled, orgId, queryClient, queryKey, sessionId, userId]);
+	}, [canSend, client, data, enabled, meUserId, orgId, put, queryClient, queryKey, sessionId]);
 }
 
-export function useCommandSourceId(start: number | undefined, language: string | undefined, line?: number): string | undefined {
+export function useCommandSourceId(start: number | undefined, language: string | undefined): string | undefined {
 	const controls = useContext(CommandRunsContext);
 	const messageId = useContext(CommandSourceContext);
 	if (!controls || !messageId || start === undefined || !SHELL_LANGUAGES.has(language?.toLowerCase() ?? "")) return undefined;
-	return `${messageId}:${start}${line === undefined ? "" : `:${line}`}`;
+	return `${messageId}:${start}`;
 }
 
 export function RunCommandButton({ command, sourceId }: { command: string; sourceId: string }) {
@@ -172,6 +192,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const controls = useContext(CommandRunsContext);
 	const run = latestRun(controls, sourceId, command);
 	const pre = useRef<HTMLPreElement>(null);
+	const atEnd = useRef(true);
 	const [stopping, setStopping] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [sentRun, setSentRun] = useState<string>();
@@ -179,7 +200,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const output = run?.output ?? "";
 	useEffect(() => {
 		const node = pre.current;
-		if (node && node.scrollHeight - node.scrollTop - node.clientHeight < 48) node.scrollTop = node.scrollHeight;
+		if (node && atEnd.current) node.scrollTop = node.scrollHeight;
 	}, [output]);
 	if (!controls || !run) return null;
 
@@ -230,7 +251,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 				copyLabel={t("chat.commandRun.copyOutput")}
 			/>
 			{output ? (
-				<pre ref={pre} data-no-swipe-nav="" className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">{output}</pre>
+				<pre ref={pre} onScroll={({ currentTarget: node }) => { atEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }} data-no-swipe-nav="" className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">{output}</pre>
 			) : (
 				<p className="m-0 px-3 pb-3 text-xs text-muted-foreground">{run.message || t(active ? "chat.commandRun.waiting" : "chat.commandRun.noOutput")}</p>
 			)}

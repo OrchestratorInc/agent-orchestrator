@@ -3,30 +3,43 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpCommandRun } from "../../lib/cloud-cp/types";
+import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { AssistantMessage, BubbleReplies } from "./ChatTimelineItems";
 import { CommandRunsContext, CommandSourceContext, commandOutputMessage, useCommandRuns } from "./CommandRuns";
 
-const cloud = vi.hoisted(() => ({ listCommandRuns: vi.fn(), runCommand: vi.fn(), stopCommandRun: vi.fn() }));
+const cloud = vi.hoisted(() => ({ listCommandRuns: vi.fn(), runCommand: vi.fn(), getCommandRun: vi.fn(), stopCommandRun: vi.fn() }));
 vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ ready: true, client: cloud, baseUrl: "https://cloud.test", userId: "user-1" }),
+	useCloudCp: () => ({ ready: true, client: cloud, baseUrl: "https://cloud.test", userId: "account-1" }),
 }));
+vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "user-1" }));
 
 const COMMAND = "rm -rf build\nnpm run build";
 const REPLY = `Run this:\n\n\`\`\`bash\n${COMMAND}\n\`\`\`\n\nand read\n\n\`\`\`json\n{}\n\`\`\``;
+
+const BUBBLE: ConversationMessage = {
+	kind: "message", id: "m1", sequence: 1, revision: 1, role: "assistant", origin: "provider", text: REPLY, streaming: false, createdAt: "2026-12-23T10:00:00Z",
+};
 
 const run = (over: Partial<CloudCpCommandRun> = {}): CloudCpCommandRun => ({
 	id: "run-1", sessionId: "s", sourceId: "m1:11", command: COMMAND, directory: "/work", state: "running", output: "",
 	outputTruncated: false, startedBy: { userId: "user-1", name: "Me" }, createdAt: "2026-12-23T10:00:00Z", ...over,
 });
 
-function Chat({ source = "m1", enabled = true, sendToAgent }: { source?: string; enabled?: boolean; sendToAgent?: (text: string) => Promise<unknown> }) {
+function Chat({ source = "m1", enabled = true, bubbles = false, sendToAgent }: { source?: string; enabled?: boolean; bubbles?: boolean; sendToAgent?: (text: string) => Promise<unknown> }) {
 	const runs = useCommandRuns({ orgId: "org", sessionId: "s", enabled, sendToAgent });
 	return (
 		<CommandRunsContext.Provider value={runs}>
-			<CommandSourceContext.Provider value={source || undefined}>
-				<ChatMarkdown text={REPLY} />
-			</CommandSourceContext.Provider>
+			{bubbles ? (
+				<BubbleReplies.Provider value>
+					<AssistantMessage message={BUBBLE} />
+				</BubbleReplies.Provider>
+			) : (
+				<CommandSourceContext.Provider value={source || undefined}>
+					<ChatMarkdown text={REPLY} />
+				</CommandSourceContext.Provider>
+			)}
 		</CommandRunsContext.Provider>
 	);
 }
@@ -54,6 +67,27 @@ describe("running a command from chat", () => {
 		await waitFor(() => expect(cloud.runCommand).toHaveBeenCalledWith("org", "s", { command: COMMAND, sourceId: expect.stringMatching(/^m1:\d+$/) }));
 		expect(await screen.findByText("built")).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("runs a block whole in a bubbles chat, where each of its lines is a card", async () => {
+		mount({ bubbles: true });
+		fireEvent.click(await runButton());
+		expect(document.querySelectorAll("[data-reply-command]").length).toBeGreaterThan(1);
+		expect(within(await screen.findByRole("dialog")).getByTestId("command-to-run").textContent).toBe(COMMAND);
+	});
+
+	it("follows a running command by itself and names only someone else who started it", async () => {
+		const other = run({ id: "run-2", sourceId: "", createdAt: "2026-12-23T09:00:00Z", state: "exited", output: "long" });
+		cloud.runCommand.mockImplementation(async (_org, _session, body) => run({ sourceId: body.sourceId }));
+		cloud.listCommandRuns.mockResolvedValue({ runs: [other], canRun: true });
+		mount();
+		fireEvent.click(await runButton());
+		cloud.getCommandRun.mockImplementation(async () => run({ sourceId: cloud.runCommand.mock.calls[0]![2].sourceId, state: "exited", exitCode: 0, output: "built" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+		expect(await screen.findByText("built")).toBeInTheDocument();
+		expect(cloud.getCommandRun).toHaveBeenCalledWith("org", "s", "run-1", expect.anything());
+		expect(cloud.listCommandRuns).toHaveBeenCalledTimes(1);
+		expect(screen.queryByText(/Me/)).not.toBeInTheDocument();
 	});
 
 	it("asks again, saying why, before a serious command and before waking the computer", async () => {

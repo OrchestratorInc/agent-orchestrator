@@ -364,6 +364,7 @@ export interface CloudCpClient {
 	declineToolSignInRequest(orgId: string, sessionId: string, requestId: string, options?: CloudCpRequestOptions): Promise<void>;
 	listCommandRuns(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRunList>;
 	runCommand(orgId: string, sessionId: string, body: CloudCpRunCommandRequest, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
+	getCommandRun(orgId: string, sessionId: string, runId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
 	stopCommandRun(orgId: string, sessionId: string, runId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	getBrowserSignins(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserSignins>;
@@ -1466,6 +1467,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/command-runs`, { signal: o?.signal }),
 		runCommand: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/command-runs`, { body, signal: o?.signal }),
+		getCommandRun: (orgId, sessionId, runId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/command-runs/${seg(runId)}`, { signal: o?.signal }),
 		stopCommandRun: (orgId, sessionId, runId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/command-runs/${seg(runId)}`, { signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
