@@ -50,11 +50,13 @@ import {
 	ChevronRight,
 	ChevronUp,
 	CircleMinus,
+	Cloud,
 	Cookie,
 	Copy,
 	Download,
 	Eye,
 	ExternalLink,
+	Loader2,
 	Maximize2,
 	Minimize2,
 	RotateCcw,
@@ -78,6 +80,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
 import { useLendHosts } from "../hooks/useLendHosts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -487,9 +491,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationState = { count: 0, screenshotCount: 0, hasDraft: false },
 		setAnnotationMode,
 		annotationAction = async () => undefined,
+		cloudSession = false,
 	} = browserView;
 	const userBrowser = useUserBrowser();
-	const [urlInput, setUrlInput] = useState(navState.url);
+	const displayNavUrl = navState.url || navState.pendingUrl || "";
+	const [urlInput, setUrlInput] = useState(displayNavUrl);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
 	// case, so this one marks only a live page actively docked inside the shell.
 	// Inactive panels stay mounted while the inspector is closed or covered by
@@ -762,12 +768,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
+	const queryClient = useQueryClient();
+	const refreshSignins = useCallback(() => {
+		const queryKey = ["cloud-browser-signins"];
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+	}, [queryClient]);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			refreshSignins();
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
@@ -832,8 +844,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		return () => window.cancelAnimationFrame(frame);
 	}, [pendingNewTab, viewId]);
 	useEffect(() => {
-		if (urlEditingRef.current && !navState.url) return;
-		setUrlInput(navState.url);
+		if (urlEditingRef.current && !displayNavUrl) return;
+		setUrlInput(displayNavUrl);
 		setUrlCopied(false);
 		clearTimeout(copyFeedbackTimeoutRef.current);
 		setHistorySuggestions([]);
@@ -851,7 +863,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			window.cancelAnimationFrame(frame);
 			clearTimeout(copyFeedbackTimeoutRef.current);
 		};
-	}, [navState.url]);
+	}, [displayNavUrl]);
 
 	useEffect(() => {
 		const generation = ++historyRequestGenerationRef.current;
@@ -901,11 +913,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			historyRequestGenerationRef.current += 1;
 			urlInputRef.current?.blur();
 			setUrlEditing(false);
-			setUrlInput(navState.url);
+			setUrlInput(displayNavUrl);
 			setHistorySuggestions([]);
 			setActiveHistorySuggestion(-1);
 		});
-	}, [navState.url, viewId]);
+	}, [displayNavUrl, viewId]);
 
 	useEffect(() => {
 		const offSubmit = window.ao?.browser.onAnnotationSubmit((payload) => {
@@ -974,7 +986,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (event.relatedTarget instanceof Node && historyMenuRef.current?.contains(event.relatedTarget)) return;
 		historyRequestGenerationRef.current += 1;
 		setUrlEditing(false);
-		setUrlInput(navState.url);
+		setUrlInput(displayNavUrl);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
 	};
@@ -1029,12 +1041,25 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
+	const [openingTab, setOpeningTab] = useState(false);
 	const handleOpenTab = useCallback(async () => {
 		uiUsage.browserUsed("tab_new");
-		await openTab();
+		setOpeningTab(true);
+		try {
+			if ((await openTab()) === false) return;
+		} finally {
+			setOpeningTab(false);
+		}
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
 	}, [openTab]);
+	useEffect(
+		() =>
+			window.ao?.browser.onNewTab?.((targetViewId) => {
+				if (targetViewId === viewId) void handleOpenTab();
+			}),
+		[handleOpenTab, viewId],
+	);
 
 	const handleSelectTab = useCallback(
 		async (tabId: string) => {
@@ -1093,6 +1118,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, []);
 	const suggestionsOpen = urlEditing && historySuggestions.length > 0;
 	const currentURLIsWeb = isWebLink(navState.url);
+	const isLoading = navState.isLoading;
+	const isBlankTabLoading = isLoading && navState.url === "" && !navState.error;
+	const loadingTarget = displayNavUrl ? getDisplayUrl(displayNavUrl) : "";
 	const copyURLLabel = t(urlCopied ? "browser.urlCopied" : "browser.copyUrl");
 	const browserAddressBar = (
 		<form
@@ -1135,7 +1163,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							onKeyDown={handleURLKeyDown}
 							placeholder={t("browser.urlPlaceholder")}
 							ref={urlInputRef}
-							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(navState.url)}
+							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(displayNavUrl)}
 						/>
 						{navState.url ? (
 							<BrowserControlTooltip label={copyURLLabel}>
@@ -1257,10 +1285,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
 									onMute={handleMuteTab}
 									onSelect={handleSelectTab}
+									pendingUrl={tab.pendingUrl ?? (tab.id === activeTabId ? navState.pendingUrl : undefined)}
 									selected={tab.id === activeTabId}
 									tab={tab}
 								/>
@@ -1278,6 +1308,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<Button
 						aria-label={t("browser.openNewTab")}
 						className={cn(draggedTopTabId && "browser-panel__tab-new--dragging")}
+						loading={openingTab}
 						onClick={() => void handleOpenTab()}
 						size="icon-sm"
 						type="button"
@@ -1446,6 +1477,13 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const browserToolbarActions = (
 		<>
+			{cloudSession && tabs.length > 0 ? (
+				<CloudSessionTabLocation
+					onAgentTab={onAgentTab}
+					onSendSignins={signinsTarget ? () => setSigninsOpen(true) : undefined}
+					signinsTarget={signinsTarget}
+				/>
+			) : null}
 			{lentTo ? (
 				<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
 					{t("browser.lentTo", { name: lentTo })}
@@ -1800,6 +1838,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
 						onSent={(sites, failed) => {
+							refreshSignins();
 							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
 							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
 						}}
@@ -1812,7 +1851,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const unifiedBrowserToolbar = (
 		<div
-			className="browser-panel__unified-toolbar flex min-w-0 flex-1 items-center gap-1"
+			className="browser-panel__unified-toolbar @container/browser-toolbar flex min-w-0 flex-1 items-center gap-1"
 			data-testid="browser-toolbar"
 			onFocusCapture={() => {
 				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
@@ -1967,7 +2006,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</Pressable>
 				</div>
 			) : null}
-			<div className="browser-panel__body flex min-h-0 flex-1 overflow-hidden">
+			<div className="browser-panel__body relative flex min-h-0 flex-1 overflow-hidden">
+				{isLoading ? (
+					<div
+						aria-label={t("browser.loading")}
+						className="browser-panel__loading-bar"
+						data-testid="browser-loading-bar"
+						role="progressbar"
+					>
+						<span aria-hidden="true" className="browser-panel__loading-bar-indicator" />
+					</div>
+				) : null}
 				<div
 					className="browser-panel__viewport relative min-h-0 flex-1 overflow-hidden"
 					// The live page paints as a separate native WebContentsView, not inside
@@ -2000,7 +2049,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
 					<BrowserImportStart
-						blank={navState.url === ""}
+						blank={navState.url === "" && !isBlankTabLoading}
 						fallback={
 							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
 								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
@@ -2010,6 +2059,23 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						onUseProfile={switchToImportedProfile}
 						profileId={hasNativeBrowser ? profileState.profileId : null}
 					/>
+					{isBlankTabLoading ? (
+						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+							<div
+								className="flex max-w-xs items-center gap-2 text-muted-foreground"
+								data-testid="browser-viewport-loading"
+								role="status"
+							>
+								<Loader2
+									aria-hidden="true"
+									className="size-icon-sm shrink-0 animate-spin text-status-working motion-reduce:animate-none"
+								/>
+								<span className="truncate">
+									{loadingTarget ? t("browser.loadingUrl", { target: loadingTarget }) : t("browser.loading")}
+								</span>
+							</div>
+						</div>
+					) : null}
 					{navState.error ? (
 						<p
 							className={cn(
@@ -2044,6 +2110,58 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 });
 
+function CloudSessionTabLocation({
+	onAgentTab,
+	onSendSignins,
+	signinsTarget,
+}: {
+	onAgentTab: boolean;
+	onSendSignins?: () => void;
+	signinsTarget: { orgId: string; projectId: string } | null;
+}) {
+	const { t } = useTranslation();
+	const { client, ready, baseUrl, userId } = useCloudCp(onAgentTab && Boolean(signinsTarget));
+	const signins = useQuery({
+		queryKey: ["cloud-browser-signins", userId, baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
+		enabled: ready && onAgentTab && Boolean(signinsTarget),
+		retry: false,
+		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
+	});
+	if (!onAgentTab) {
+		return <BrowserLocationLabel icon={<Monitor aria-hidden="true" className="size-icon-sm shrink-0" />} label={t("browser.onThisComputer")} />;
+	}
+	const sites = signins.data?.saved ? signins.data.sites : 0;
+	return (
+		<span className="flex min-w-0 items-center gap-1.5">
+			<BrowserLocationLabel
+				icon={<Cloud aria-hidden="true" className="size-icon-sm shrink-0" />}
+				label={sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}
+			/>
+			{onSendSignins && signins.isSuccess ? (
+				<Button className="hidden shrink-0 @2xl/browser-toolbar:inline-flex" onClick={onSendSignins} type="button" variant="link">
+					{sites > 0 ? t("browser.signins.update") : t("browser.signins.menuSend")}
+				</Button>
+			) : null}
+		</span>
+	);
+}
+
+function BrowserLocationLabel({ icon, label }: { icon: ReactElement; label: string }) {
+	return (
+		<BrowserControlTooltip label={label}>
+			<span
+				aria-label={label}
+				className="flex min-w-0 items-center gap-1 px-1 text-caption text-muted-foreground"
+				data-testid="browser-location-label"
+				role="img"
+			>
+				{icon}
+				<span className="hidden truncate @2xl/browser-toolbar:inline">{label}</span>
+			</span>
+		</BrowserControlTooltip>
+	);
+}
+
 function BrowserControlTooltip({
 	children,
 	disabled = false,
@@ -2074,19 +2192,24 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	isLoading,
+	pendingUrl,
 	onSelect,
 	onClose,
 	onMute,
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	isLoading: boolean;
+	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
 	onClose: (tabId: string) => void;
 	onMute: (tabId: string, muted: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
-	const label = browserTabLabel(tab.title, tab.url);
+	const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+	const label = browserTabLabel(tab.title, tabUrl);
 	const close = useCallback(() => onClose(tab.id), [onClose, tab.id]);
 	// A quiet tab needs no mute control (nothing to mute), and an agent tab's
 	// page plays its audio on the remote host — muting the local viewer would
@@ -2142,7 +2265,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 					title: label.title,
 					type: "button",
 				}}
-				icon={<BrowserTabIcon favicon={tab.favicon} />}
+				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
 			/>
@@ -2150,7 +2273,16 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	);
 });
 
-export function BrowserTabIcon({ favicon }: { favicon?: string }) {
+export function BrowserTabIcon({ favicon, isLoading }: { favicon?: string; isLoading?: boolean }) {
+	if (isLoading) {
+		return (
+			<Loader2
+				aria-hidden="true"
+				className="size-icon-sm animate-spin text-status-working motion-reduce:animate-none"
+				data-testid="browser-tab-loading"
+			/>
+		);
+	}
 	return favicon ? (
 		<img alt="" className="size-icon-sm object-cover" src={favicon} />
 	) : (
@@ -2168,7 +2300,8 @@ export const BrowserTopTabDragOverlay = memo(function BrowserTopTabDragOverlay({
 	tab: BrowserViewModel["tabs"][number];
 }) {
 	const { t } = useTranslation();
-	const label = browserTabLabel(tab.title, tab.url);
+	const tabUrl = !tab.url || tab.url === "about:blank" ? (tab.pendingUrl ?? "") : tab.url;
+	const label = browserTabLabel(tab.title, tabUrl);
 	return (
 		<div
 			aria-hidden="true"
@@ -2182,7 +2315,7 @@ export const BrowserTopTabDragOverlay = memo(function BrowserTopTabDragOverlay({
 				actionPinned
 				active={tab.active}
 				buttonProps={{ tabIndex: -1, type: "button" }}
-				icon={<BrowserTabIcon favicon={tab.favicon} />}
+				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={Boolean(tab.isLoading)} />}
 				label={label.title}
 			/>
 		</div>

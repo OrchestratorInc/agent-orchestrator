@@ -573,6 +573,8 @@ let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
 let desktopAgentShutdownAccepted = false;
 let createWindowPromise: Promise<void> | null = null;
+// Every guarded request type waits for this process, so until the first frame loads only frame loads are guarded.
+let sessionLoadedFrame = false;
 const desktopQuit = createDesktopQuitController({
 	platform: process.platform,
 	hasTray: () => trayController !== null && !browserQuitRequested,
@@ -1075,6 +1077,7 @@ function showWhenRendererLoaded(
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible() || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
 		window.show();
+		contents.focus();
 		// Apply maximize/fullscreen only on first show: calling maximize() on a
 		// hidden BaseWindow shows it prematurely before the renderer has loaded.
 		if (restore?.maximized) window.maximize();
@@ -1569,7 +1572,7 @@ async function createWindowInternal(): Promise<void> {
 	// cannot start workers (their CSP has worker-src 'none'), whose requests
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
-	shellWebContents.session.webRequest.onBeforeRequest((details, callback) => {
+	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
 		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
 		// cloud render page: that route is matched on any origin, so a page
@@ -1596,6 +1599,13 @@ async function createWindowInternal(): Promise<void> {
 			},
 			() => callback({ cancel: true }),
 		);
+	};
+	const { webRequest } = shellWebContents.session;
+	if (sessionLoadedFrame) webRequest.onBeforeRequest(guardAgentPageRequest);
+	else webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["subFrame"] }, (details, callback) => {
+		sessionLoadedFrame = true;
+		webRequest.onBeforeRequest(guardAgentPageRequest);
+		guardAgentPageRequest(details, callback);
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
@@ -3782,13 +3792,9 @@ async function captureSideChatState(): Promise<void> {
 	if (generation !== daemonAttachmentGeneration || !sideLaunchRecovery.matches(attachment)) throw new Error("Side chat daemon attachment changed. Retry after reconnecting.");
 }
 
-ipcMain.handle("sideChats:capture", async (event, ...legacyCloseArguments: unknown[]) => {
+ipcMain.handle("sideChats:capture", async (event) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat capture request.");
-	if (legacyCloseArguments.length) throw new Error("Side chat close protocol changed. Reload the desktop app.");
 	return captureSideChatState();
-});
-ipcMain.handle("sideChats:confirmClose", () => {
-	throw new Error("Side chat close protocol changed. Reload the desktop app.");
 });
 ipcMain.handle("sideChats:requestClose", (event, input: SideCloseRequest) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat close request.");
@@ -5445,8 +5451,8 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 

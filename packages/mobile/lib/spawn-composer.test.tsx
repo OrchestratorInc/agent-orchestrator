@@ -16,7 +16,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
-	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
+	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss, addListener: () => ({ remove: () => {} }) }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: fixtures.fontScale }),
 }));
