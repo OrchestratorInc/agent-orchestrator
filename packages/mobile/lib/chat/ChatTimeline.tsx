@@ -1516,9 +1516,10 @@ const TimelineItem = memo(function TimelineItem({
 	const rowEstimate = windowWidth - 2 * space.xl;
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
-	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
-	const { on: orchestratorOn, tint } = useOrchestratorChat();
+	// In a V2 orchestrator's turns the person's bubbles take its colour, under white text.
+	const { on: orchestratorOn, tint: orchestratorTint } = useOrchestratorChat();
 	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
+	const tint = inOrchestratorTurn ? orchestratorTint : undefined;
 	const question = useContext(OrchestratorQuestionContext);
 	const harness = useContext(ConversationHarness);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;

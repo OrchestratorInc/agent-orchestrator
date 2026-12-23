@@ -4,7 +4,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { ensureOrchestratorChat, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -111,6 +111,7 @@ import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useExperiment } from "../experiments/store";
+import { isCloudHost } from "../cloud/mapping";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
@@ -860,6 +861,15 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	);
 	const startupShown = startupVisible(startupView, conversation.snapshot);
 	const settingUp = useOrchestratorSetup(conversation.snapshot, { orchestrator: Boolean(orchestratorFace), starting: startupShown, failed: terminated || Boolean(failedStart || startupView?.failed), justMade });
+	// A machine marks where its orchestrator's V2 stretch starts when asked for its chat, as the desktop asks on every open.
+	const linked = linkHealth === "ok" || linkHealth === "slow";
+	const markable = orchestratorFace && orchestratorV2 && !justMade && !terminated && linked && !isCloudHost(currentHostId) ? orchestratorLink?.projectId : undefined;
+	const marked = useRef("");
+	useEffect(() => {
+		if (!config || !markable || marked.current === session.id) return;
+		marked.current = session.id;
+		ensureOrchestratorChat(config, markable).catch(() => { marked.current = ""; });
+	}, [config, markable, session.id]);
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: Boolean(orchestratorLink) && orchestratorV2,

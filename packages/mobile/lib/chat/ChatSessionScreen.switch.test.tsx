@@ -55,6 +55,8 @@ const fixtures = vi.hoisted(() => {
 		refreshBoard: vi.fn(async () => {}),
 		boardRows: [] as unknown[],
 		presentation: undefined as Record<string, unknown> | undefined,
+		orchestratorMode: "v1",
+		ensureChat: vi.fn(async (_config: unknown, _projectId: string) => ({ state: "ready" })),
 		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
@@ -87,7 +89,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../api", () => ({ ensureOrchestratorChat: fixtures.ensureChat, ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
@@ -130,7 +132,7 @@ vi.mock("../ThemeProvider", () => {
 });
 vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
-vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => "v1" }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => fixtures.orchestratorMode }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -226,6 +228,8 @@ beforeEach(() => {
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.boardRows = [];
 	fixtures.presentation = undefined;
+	fixtures.orchestratorMode = "v1";
+	fixtures.ensureChat.mockClear();
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
@@ -712,6 +716,15 @@ describe("A new V2 orchestrator's chat", () => {
 		expect(locked()).toEqual(LOCKED);
 		await act(async () => { vi.advanceTimersByTime(4_000); });
 		expect(locked()).toEqual(OPEN);
+	});
+
+	it("asks its machine for its chat once per opening, so new replies are marked as an orchestrator's", async () => {
+		await show("ready", [], [greeting, hello]);
+		expect(fixtures.ensureChat).not.toHaveBeenCalled();
+		fixtures.orchestratorMode = "v2";
+		await show("ready", [], [greeting, hello]);
+		await show("ready", [], [greeting, hello]);
+		expect(fixtures.ensureChat.mock.calls.map(([, projectId]) => projectId)).toEqual(["project-1"]);
 	});
 });
 
