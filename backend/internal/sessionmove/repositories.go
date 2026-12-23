@@ -52,7 +52,10 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 	if c.Branch == "" {
 		return RepositoryState{}, ErrDetachedHead
 	}
-	if st.DefaultBranch, err = RefuseDefaultBranch(ctx, worktree, st.DefaultBranch); err != nil {
+	if c.Branch == st.DefaultBranch {
+		return RepositoryState{}, errors.Errorf("%w: %s", ErrDefaultBranch, c.Branch)
+	}
+	if _, err := RefuseDefaultBranch(ctx, worktree, ""); err != nil {
 		return RepositoryState{}, err
 	}
 	if err := CheckPush(ctx, worktree, c, GitHubFileLimit); err != nil {
