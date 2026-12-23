@@ -784,7 +784,10 @@ type WorkspaceProjectConfig struct {
 	Branch           string
 	FreshBranch      bool
 	RequireNewBranch bool
-	RootRepoPath     string
+	// ReuseBranch checks out Branch itself in every repository, as it is where
+	// it exists, for a session that moved here with its branches.
+	ReuseBranch  bool
+	RootRepoPath string
 	// BaseBranch applies only to RootRepoPath. Empty asks the workspace adapter
 	// to resolve that repository's default independently from every child.
 	BaseBranch string

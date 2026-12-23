@@ -17451,6 +17451,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: True when the caller carries every repository of the session.
+          Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
+        in: query
+        name: repositories
+        schema:
+          description: True when the caller carries every repository of the session.
+            Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
+          type: boolean
       responses:
         "200":
           content:
@@ -21606,13 +21614,19 @@ paths:
     get:
       operationId: listSessionMoveTargets
       parameters:
-      - description: The repository's key, lower-case github.com/<owner>/<name>.
+      - description: The repository's key, lower-case github.com/<owner>/<name>; repeated
+          for a session of several, which lists the workspace projects with exactly
+          those.
         in: query
         name: repoKey
         required: true
         schema:
-          description: The repository's key, lower-case github.com/<owner>/<name>.
-          type: string
+          description: The repository's key, lower-case github.com/<owner>/<name>;
+            repeated for a session of several, which lists the workspace projects
+            with exactly those.
+          items:
+            type: string
+          type: array
       - description: The branch the session continues on.
         in: query
         name: branch
@@ -26736,6 +26750,10 @@ components:
         remoteUrl:
           minLength: 1
           type: string
+        workspaceRemoteUrls:
+          items:
+            type: string
+          type: array
       required:
       - remoteUrl
       - destinationParent
@@ -28707,6 +28725,9 @@ components:
       type: object
     ControllersMoveTargetsResponse:
       properties:
+        repositories:
+          description: Every repoKey was taken into account.
+          type: boolean
         targets:
           items:
             $ref: '#/components/schemas/ControllersMoveTargetView'
@@ -33544,6 +33565,8 @@ components:
       properties:
         path:
           type: string
+        repository:
+          type: string
         status:
           enum:
           - added
@@ -33587,6 +33610,8 @@ components:
           minLength: 1
           pattern: ^[A-Za-z0-9._-]+$
           type: string
+        repositories:
+          type: boolean
         sourceLabel:
           maxLength: 100
           type: string
@@ -33681,6 +33706,10 @@ components:
           type: array
         repoKey:
           type: string
+        repositories:
+          items:
+            $ref: '#/components/schemas/MoveRepository'
+          type: array
         requestedOutput:
           type: string
         sourceLabel:
@@ -33706,6 +33735,30 @@ components:
       - autoInjectReview
       - autoInjectCI
       type: object
+    MovePreviewRepository:
+      properties:
+        changed:
+          description: The move pushes its branch. One with nothing its origin lacks
+            goes by its commit alone.
+          type: boolean
+        defaultBranch:
+          type: string
+        directory:
+          description: The folder the session has it in.
+          type: string
+        main:
+          type: boolean
+        repoKey:
+          description: Lower-case github.com/<owner>/<name>.
+          type: string
+        url:
+          type: string
+      required:
+      - repoKey
+      - url
+      - directory
+      - changed
+      type: object
     MovePreviewResponse:
       properties:
         artifacts:
@@ -33722,6 +33775,12 @@ components:
           description: 'The repository''s default branch: the project''s configured
             one, else origin''s. Absent when neither is known.'
           type: string
+        repositories:
+          description: Every repository the move carries, the main one first, for
+            a session of several.
+          items:
+            $ref: '#/components/schemas/MovePreviewRepository'
+          type: array
         transcript:
           $ref: '#/components/schemas/ControllersMoveTranscriptInfo'
         withheld:
@@ -33735,6 +33794,25 @@ components:
       - branch
       - changes
       - transcript
+      type: object
+    MoveRepository:
+      properties:
+        directory:
+          type: string
+        main:
+          type: boolean
+        repoKey:
+          type: string
+        tip:
+          type: string
+        url:
+          type: string
+        wip:
+          type: boolean
+      required:
+      - repoKey
+      - url
+      - directory
       type: object
     MoveRequest:
       properties:

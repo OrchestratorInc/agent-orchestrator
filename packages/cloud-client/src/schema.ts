@@ -2128,6 +2128,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the session's repositories are in place in its sandbox. A client moving a session here with CreateSessionInput.repositories keeps its own copy until this answers placed. Served when /me offering.features lists session.repositories. */
+        get: operations["getSessionStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview": {
         parameters: {
             query?: never;
@@ -5644,6 +5664,8 @@ export interface components {
                 issueId?: string;
                 /** @description URLs of the session's open pull requests (its own or claimed by it; not merged or closed); absent when it has none. */
                 pullRequests?: string[];
+                /** @description Every repository of a session of several, the main one first, whose commit is also tip. Absent for a session of one. The caller deletes the session only once it has all of them. */
+                repositories?: components["schemas"]["SessionMoveRepository"][];
             };
             handoffNote: string;
             /** @description The session's artifact files, which are not on the branch, when the request asked with copyArtifacts=true. The caller downloads them (createSessionArtifactAccess) before it deletes the session, and checks each against its size and sha256 (a file's ETag is its SHA-256). One that differs changed after the export, for example by an edit saved in the app: it did not arrive, and the caller keeps the session. Absent without copyArtifacts, from an older control plane, or from one that keeps no artifacts. */
@@ -5673,6 +5695,19 @@ export interface components {
                  */
                 sidecarGzip?: string;
             };
+        };
+        /** @description Where a moved session left one of its repositories. */
+        SessionMoveRepository: {
+            /** @description Lower-case github.com/<owner>/<name>. */
+            repoKey: string;
+            url: string;
+            /** @description The folder the session had it in. */
+            directory: string;
+            main?: boolean;
+            /** @description The commit its checkout is on, which its origin has. Absent when the session never had it checked out. */
+            tip?: string;
+            /** @description The tip is the commit of its uncommitted work. */
+            wip?: boolean;
         };
         /** @description An export AO Cloud's worker is still on. Ask again with its moveId (GET .../move/export/{moveId}, or POST .../move/export?moveId=) for its result; do not start another move. */
         SessionMoveExportRunning: {
@@ -6512,7 +6547,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -10172,6 +10207,11 @@ export interface components {
              * @description Files uploaded to artifact-imports/{importId}. They are the session's artifacts from its creation, and its worker puts them in its artifact folder. Every declared file must have arrived, else 409 artifact_import_incomplete; one that is not the caller's, or that expired or was used, is 422 artifact_import_not_found. A create uses it up; one that fails leaves it for another try. Send it only when /me offering.features lists session.artifactImport.
              */
             artifactImportId?: string;
+            /** @description Where each repository of a project of several starts, for a session moving here: every one the project has, each at a commit its origin has. Needs branch, which every one of them is put on. The agent does not start until all of them are placed (getSessionStart). A list that is not exactly the project's repositories is 422 session_repositories_mismatch. Send it only when /me offering.features lists session.repositories: an older control plane rejects the whole create. */
+            repositories?: {
+                url: string;
+                commit: string;
+            }[];
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
         CreateStandaloneAgentInput: {
@@ -16912,9 +16952,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    previewSessionMove: {
+    getSessionStart: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How far the session's start has got. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description placed once every repository is on its commit, and it stays so. failed when the start stopped before that; error says why. The agent has not started then, and the session's Retry goes on from there.
+                         * @enum {string}
+                         */
+                        state: "starting" | "placed" | "failed";
+                        error?: {
+                            code: string;
+                            message: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSessionMove: {
+        parameters: {
+            query?: {
+                /** @description true when the caller carries every repository of the session (repositories in the answer). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
+                repositories?: boolean;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -16938,6 +17015,19 @@ export interface operations {
                             status: "added" | "modified" | "deleted";
                             /** @description An added file git did not track in the sandbox, which the user may not expect the move to commit and push. */
                             untracked?: boolean;
+                            /** @description The directory of the repository the path is in, as repositories lists it; absent for a session of one repository. */
+                            repository?: string;
+                        }[];
+                        /** @description Every repository the move carries, the main one first, for a session of several. */
+                        repositories?: {
+                            /** @description Lower-case github.com/<owner>/<name>. */
+                            repoKey: string;
+                            url: string;
+                            /** @description The folder the session has it in. */
+                            directory: string;
+                            main?: boolean;
+                            /** @description The move pushes its branch. One with nothing its origin lacks goes by its commit alone. */
+                            changed?: boolean;
                         }[];
                         /** @description The agent's conversation the move would carry: a Claude Code, Codex, OpenCode or Cursor conversation. Absent for another agent or when there is none. */
                         transcript?: {
@@ -16976,6 +17066,8 @@ export interface operations {
                 moveId?: string;
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
+                /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
+                repositories?: boolean;
             };
             header?: never;
             path: {
@@ -17008,7 +17100,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionMoveExportRunning"];
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17043,6 +17135,8 @@ export interface operations {
             query?: {
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
+                /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
+                repositories?: boolean;
             };
             header?: never;
             path: {

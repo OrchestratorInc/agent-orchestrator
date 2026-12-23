@@ -31,6 +31,9 @@ type CloneInput struct {
 	ProjectID         *string               `json:"projectId,omitempty"`
 	Name              *string               `json:"name,omitempty"`
 	Config            *domain.ProjectConfig `json:"config,omitempty"`
+	// WorkspaceRemoteURLs, on projects/clone only, are cloned next to RemoteURL
+	// into one folder named after Name, which becomes a workspace project.
+	WorkspaceRemoteURLs []string `json:"workspaceRemoteUrls,omitempty"`
 }
 
 // ClonePreparationResult is the checkout returned before project registration.

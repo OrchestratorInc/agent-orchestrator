@@ -318,6 +318,47 @@ func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {
 	}
 }
 
+func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
+	configureCommitter(t)
+	ctx := context.Background()
+	m := newManager(t)
+	sources := t.TempDir()
+	remote := func(name string) string {
+		return (&url.URL{Scheme: "file", Path: filepath.Join(sources, name)}).String()
+	}
+	gitRepoWithCommit(t, filepath.Join(sources, "api"))
+	parent := t.TempDir()
+	in := project.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web")}, DestinationParent: parent, Name: ptr("shop")}
+
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "web: ") {
+		t.Fatalf("clone without web = %v, want an error naming it", err)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Fatalf("a failed clone left %v, %v", entries, err)
+	}
+
+	gitRepoWithCommit(t, filepath.Join(sources, "web"))
+	proj, err := m.Clone(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Path != filepath.Join(parent, "shop") || len(proj.WorkspaceRepos) != 2 || proj.WorkspaceRepos[0].Repo != remote("api") || proj.WorkspaceRepos[1].Repo != remote("web") {
+		t.Fatalf("project = %+v", proj)
+	}
+
+	other := filepath.Join(parent, "mine")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "keep.txt"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in.Name = ptr("mine")
+	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "already holds other files") {
+		t.Fatalf("clone into a folder in use = %v", err)
+	}
+}
+
 func TestManager_PrepareClonePreservesEmptyRepositoryForImportSetup(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)

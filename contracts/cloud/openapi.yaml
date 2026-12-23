@@ -4704,6 +4704,43 @@ paths:
                     description: Whether the worker started a checkout or agent start.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/start:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionStart
+      tags: [Sessions]
+      description: >-
+        Whether the session's repositories are in place in its sandbox. A
+        client moving a session here with CreateSessionInput.repositories
+        keeps its own copy until this answers placed. Served when /me
+        offering.features lists session.repositories.
+      responses:
+        "200":
+          description: How far the session's start has got.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state:
+                    type: string
+                    enum: [starting, placed, failed]
+                    description: >-
+                      placed once every repository is on its commit, and it
+                      stays so. failed when the start stopped before that;
+                      error says why. The agent has not started then, and
+                      the session's Retry goes on from there.
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code: { type: string }
+                      message: { type: string }
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/preview:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4714,6 +4751,18 @@ paths:
       description: >-
         What move/export would push now: the branch, the uncommitted paths it
         would commit and the conversation it would carry. Changes nothing.
+      parameters:
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (repositories in the answer). Without it a session of several
+            repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
+          schema: { type: boolean }
       responses:
         "200":
           description: The move as it stands.
@@ -4737,6 +4786,30 @@ paths:
                           description: >-
                             An added file git did not track in the sandbox, which
                             the user may not expect the move to commit and push.
+                        repository:
+                          type: string
+                          description: >-
+                            The directory of the repository the path is in, as
+                            repositories lists it; absent for a session of one
+                            repository.
+                  repositories:
+                    type: array
+                    description: >-
+                      Every repository the move carries, the main one first,
+                      for a session of several.
+                    items:
+                      type: object
+                      required: [repoKey, url, directory]
+                      properties:
+                        repoKey: { type: string, description: Lower-case github.com/<owner>/<name>. }
+                        url: { type: string }
+                        directory: { type: string, description: The folder the session has it in. }
+                        main: { type: boolean }
+                        changed:
+                          type: boolean
+                          description: >-
+                            The move pushes its branch. One with nothing its
+                            origin lacks goes by its commit alone.
                   transcript:
                     type: object
                     description: >-
@@ -4807,6 +4880,17 @@ paths:
             artifacts, as before they could move, and the files stay with the
             session.
           schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (SessionMoveExport.manifest.repositories). Without it a session
+            of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4852,8 +4936,13 @@ paths:
             remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an
             interface or agent switch is in progress for the session; try
             again once it finishes. These two are refused before the worker is
-            asked, so nothing stopped, committed or pushed. Other refusals of
-            the move
+            asked, so nothing stopped, committed or pushed.
+            MOVE_MULTI_REPOSITORY: the session has several repositories and
+            the request did not say it carries them.
+            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
+            work that cannot be pushed to its origin; the message names it.
+            Every repository is checked before any is committed or pushed.
+            Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -4899,6 +4988,17 @@ paths:
             (SessionMoveExport.artifacts). Without it the answer has no
             artifacts, as before they could move, and the files stay with the
             session.
+          schema: { type: boolean }
+        - name: repositories
+          in: query
+          required: false
+          description: >-
+            true when the caller carries every repository of the session
+            (SessionMoveExport.manifest.repositories). Without it a session
+            of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them
+            never moves only one. A session of one repository answers the
+            same either way. Send it only when /me offering.features lists
+            session.repositories.
           schema: { type: boolean }
       responses:
         "200":
@@ -11731,6 +11831,14 @@ components:
               description: >-
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
+            repositories:
+              type: array
+              description: >-
+                Every repository of a session of several, the main one first,
+                whose commit is also tip. Absent for a session of one. The
+                caller deletes the session only once it has all of them.
+              items:
+                $ref: "#/components/schemas/SessionMoveRepository"
         handoffNote: { type: string }
         artifacts:
           type: object
@@ -11783,6 +11891,23 @@ components:
               type: string
               format: byte
               description: The sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, when there is one.
+    SessionMoveRepository:
+      type: object
+      description: Where a moved session left one of its repositories.
+      required: [repoKey, url, directory]
+      properties:
+        repoKey: { type: string, description: Lower-case github.com/<owner>/<name>. }
+        url: { type: string }
+        directory: { type: string, description: The folder the session had it in. }
+        main: { type: boolean }
+        tip:
+          type: string
+          description: >-
+            The commit its checkout is on, which its origin has. Absent when
+            the session never had it checked out.
+        wip:
+          type: boolean
+          description: The tip is the commit of its uncommitted work.
     SessionMoveExportRunning:
       type: object
       description: >-
@@ -13492,7 +13617,11 @@ components:
             and the Cloud VM, and the organization may run Coder as its own
             (customCoder), session.branch, session.transcriptImport and
             session.artifactImport for sessions moving here from another
-            machine, session.nameFromPrompt
+            machine, session.repositories when a session of several
+            repositories can move both ways
+            (CreateSessionInput.repositories, getSessionStart, and
+            repositories=true on move/preview and move/export),
+            session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
@@ -21628,6 +21757,26 @@ components:
             that expired or was used, is 422 artifact_import_not_found. A
             create uses it up; one that fails leaves it for another try. Send
             it only when /me offering.features lists session.artifactImport.
+        repositories:
+          type: array
+          minItems: 2
+          maxItems: 11
+          description: >-
+            Where each repository of a project of several starts, for a
+            session moving here: every one the project has, each at a commit
+            its origin has. Needs branch, which every one of them is put on.
+            The agent does not start until all of them are placed
+            (getSessionStart). A list that is not exactly the project's
+            repositories is 422 session_repositories_mismatch. Send it only
+            when /me offering.features lists session.repositories: an older
+            control plane rejects the whole create.
+          items:
+            type: object
+            additionalProperties: false
+            required: [url, commit]
+            properties:
+              url: { type: string, maxLength: 2048 }
+              commit: { type: string, pattern: "^([0-9a-f]{40}|[0-9a-f]{64})$" }
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false

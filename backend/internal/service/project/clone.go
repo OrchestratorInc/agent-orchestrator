@@ -97,6 +97,9 @@ func (m *Service) CheckCloneDestination(ctx context.Context, in CloneInput) (Clo
 // The checkout is staged in a unique sibling directory so a failed or cancelled
 // clone can never leave a half-populated destination behind.
 func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
+	if len(in.WorkspaceRemoteURLs) > 0 {
+		return m.cloneWorkspace(ctx, in)
+	}
 	prepared, err := m.prepareClone(ctx, in, nil)
 	if err != nil {
 		return Project{}, err
@@ -118,6 +121,94 @@ func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
 		return Project{}, err
 	}
 	return project, nil
+}
+
+// cloneWorkspace clones several repositories next to each other into one new
+// folder and registers it as a workspace project. A failure removes what this
+// call cloned; a checkout an earlier call left is used again.
+func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project, retErr error) {
+	name := ""
+	if in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+	}
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\<>:"|?*`) {
+		return Project{}, apierr.Invalid("INVALID_WORKSPACE_NAME", "The workspace needs a name that can be a folder's.", nil)
+	}
+	parent, err := normalizePath(in.DestinationParent)
+	if err != nil {
+		return Project{}, err
+	}
+	root := filepath.Join(parent, name)
+	expected := map[string]bool{".git": true, ".gitignore": true}
+	destinations := make([]CloneDestination, 0, len(in.WorkspaceRemoteURLs)+1)
+	for _, remoteURL := range append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...) {
+		destination, err := m.CheckCloneDestination(ctx, CloneInput{RemoteURL: remoteURL, DestinationParent: root})
+		if err != nil {
+			return Project{}, err
+		}
+		folder := filepath.Base(destination.Path)
+		if expected[folder] {
+			return Project{}, apierr.Conflict("CLONE_DUPLICATE_NAME", "Two of the repositories are named "+folder+", so they cannot share a folder.", nil)
+		}
+		if destination.Exists && !destination.CanUseExisting {
+			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "Another folder is already at "+destination.Path+".", map[string]any{"path": destination.Path})
+		}
+		expected[folder] = true
+		destinations = append(destinations, destination)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Project{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", map[string]any{"path": root})
+	}
+	for _, entry := range entries {
+		if !expected[entry.Name()] {
+			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "The folder "+root+" already holds other files.", map[string]any{"path": root})
+		}
+	}
+
+	var prepared []ClonePreparationResult
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		for _, clone := range prepared {
+			m.cleanupPreparedCloneAfterFailure(ctx, clone)
+		}
+		_ = os.Remove(root)
+	}()
+	for _, destination := range destinations {
+		if destination.CanUseExisting {
+			continue
+		}
+		folder := filepath.Base(destination.Path)
+		clone, err := m.prepareClone(ctx, CloneInput{RemoteURL: destination.RemoteURL, DestinationParent: root}, nil)
+		if err != nil {
+			return Project{}, nameCloneError(folder, err)
+		}
+		prepared = append(prepared, clone)
+		if !repoHasCommit(ctx, clone.Path) {
+			return Project{}, nameCloneError(folder, apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil))
+		}
+	}
+	project, err := m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
+	if err != nil {
+		return Project{}, err
+	}
+	for _, clone := range prepared {
+		removeClonePreparationMarker(clone.Path)
+	}
+	return project, nil
+}
+
+// nameCloneError says which of several repositories failed.
+func nameCloneError(repository string, err error) error {
+	var refusal *apierr.Error
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	named := *refusal
+	named.Message = repository + ": " + refusal.Message
+	return &named
 }
 
 // PrepareClone checks out a repository without registering it as a project.

@@ -5961,10 +5961,26 @@ type MovePreviewResponse struct {
 	Branch        string             `json:"branch"`
 	DefaultBranch string             `json:"defaultBranch,omitempty" description:"The repository's default branch: the project's configured one, else origin's. Absent when neither is known."`
 	Changes       []MoveChange       `json:"changes"`
+	Repositories  []MovePreviewRepo  `json:"repositories,omitempty" description:"Every repository the move carries, the main one first, for a session of several."`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
 	// Artifacts are outside the worktree, so a move carries none of them.
 	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+}
+
+// MovePreviewQuery asks about a session of several repositories.
+type MovePreviewQuery struct {
+	Repositories bool `query:"repositories,omitempty" description:"True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT."`
+}
+
+// MovePreviewRepo is one repository a move of several would carry.
+type MovePreviewRepo struct {
+	RepoKey       string `json:"repoKey" description:"Lower-case github.com/<owner>/<name>."`
+	URL           string `json:"url"`
+	Directory     string `json:"directory" description:"The folder the session has it in."`
+	Main          bool   `json:"main,omitempty"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+	Changed       bool   `json:"changed" description:"The move pushes its branch. One with nothing its origin lacks goes by its commit alone."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5991,6 +6007,9 @@ type MoveChange struct {
 	// Untracked marks an added file git did not track, which the user may not
 	// expect the move to commit and push.
 	Untracked bool `json:"untracked,omitempty"`
+	// Repository is the folder of the repository the path is in, for a session
+	// of several.
+	Repository string `json:"repository,omitempty"`
 }
 
 // MoveExportRequest asks this machine to push a stopped session for a move to
@@ -6001,6 +6020,9 @@ type MoveExportRequest struct {
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
 	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
+	// Repositories says the caller carries every repository of the session.
+	// Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
+	Repositories bool `json:"repositories,omitempty"`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -6037,14 +6059,16 @@ type MoveImportTranscript struct {
 // MoveTargetsQuery names the repository and branch a session from
 // Orchestrator Cloud would move into.
 type MoveTargetsQuery struct {
-	RepoKey string `query:"repoKey" required:"true" description:"The repository's key, lower-case github.com/<owner>/<name>."`
-	Branch  string `query:"branch" required:"true" description:"The branch the session continues on."`
+	RepoKey []string `query:"repoKey" required:"true" description:"The repository's key, lower-case github.com/<owner>/<name>; repeated for a session of several, which lists the workspace projects with exactly those."`
+	Branch  string   `query:"branch" required:"true" description:"The branch the session continues on."`
 }
 
 // MoveTargetsResponse lists the projects here a session from Orchestrator
 // Cloud could move into.
 type MoveTargetsResponse struct {
 	Targets []MoveTargetView `json:"targets"`
+	// An older daemon reads only the first repoKey and leaves this out.
+	Repositories bool `json:"repositories,omitempty" description:"Every repoKey was taken into account."`
 }
 
 // MoveTargetView is one project; refusal says why the session cannot move into it.
