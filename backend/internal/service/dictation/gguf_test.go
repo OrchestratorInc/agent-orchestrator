@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -559,11 +560,15 @@ func TestTinyASRInstallRejectsOtherPlatforms(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
 	s.host = hostEnv{goos: "linux", goarch: "arm64", glibcMajor: 2, glibcMinor: 35}
-	if err := s.Install(context.Background(), "tinyasr/en-ru-uk"); err == nil {
+	err := s.Install(context.Background(), "tinyasr/en-ru-uk")
+	if err == nil {
 		t.Fatal("installed a TinyASR pack on Linux")
-	} else if _, conflict := err.(ConflictError); !conflict {
+	}
+	var conflict ConflictError
+	if !errors.As(err, &conflict) {
 		t.Fatalf("install error = %v, want ConflictError", err)
-	} else if !strings.Contains(err.Error(), "macOS") {
+	}
+	if !strings.Contains(err.Error(), "macOS") {
 		t.Fatalf("install error = %v, want the availability reason", err)
 	}
 }
@@ -624,11 +629,15 @@ func TestTinyASRSelectRequiresAvailability(t *testing.T) {
 		}
 	}
 	s.host = hostEnv{goos: "linux", goarch: "arm64", glibcMajor: 2, glibcMinor: 35}
-	if err := s.Select(context.Background(), m.id); err == nil {
+	err := s.Select(context.Background(), m.id)
+	if err == nil {
 		t.Fatal("selected an unavailable TinyASR pack")
-	} else if _, conflict := err.(ConflictError); !conflict {
+	}
+	var conflict ConflictError
+	if !errors.As(err, &conflict) {
 		t.Fatalf("select error = %v, want ConflictError", err)
-	} else if !strings.Contains(err.Error(), "macOS") {
+	}
+	if !strings.Contains(err.Error(), "macOS") {
 		t.Fatalf("select error = %v, want the availability reason", err)
 	}
 	// The separate runner program must also be installed (it is not shipped

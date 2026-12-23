@@ -117,8 +117,14 @@ func (s *Service) downloadTinyASRAsset(ctx context.Context, url, dest string, as
 		return err
 	}
 	archiveName := archive.Name()
-	defer os.Remove(archiveName)
-	defer archive.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = archive.Close()
+		}
+		_ = os.Remove(archiveName)
+		_ = os.Remove(archiveName + ".gz")
+	}()
 	if err := downloadVerified(ctx, url, archiveName+".gz", asset.Size, asset.SHA256, progress); err != nil {
 		return err
 	}
@@ -126,29 +132,23 @@ func (s *Service) downloadTinyASRAsset(ctx context.Context, url, dest string, as
 	if err != nil {
 		return err
 	}
-	defer compressed.Close()
-	defer os.Remove(archiveName + ".gz")
+	defer func() { _ = compressed.Close() }()
 	gz, err := gzip.NewReader(compressed)
 	if err != nil {
 		return errors.Errorf("unpack %s: %w", filepath.Base(dest), err)
 	}
-	defer gz.Close()
-	out, err := os.OpenFile(archiveName, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	defer func() { _ = gz.Close() }()
+	unpacked, err := io.Copy(archive, io.LimitReader(gz, 512*1024*1024+1))
 	if err != nil {
-		return err
-	}
-	unpacked, err := io.Copy(out, io.LimitReader(gz, 512*1024*1024+1))
-	if err != nil {
-		out.Close()
 		return errors.Errorf("unpack %s: %w", filepath.Base(dest), err)
 	}
 	if unpacked > 512*1024*1024 {
-		out.Close()
 		return errors.Errorf("unpack %s: archive expands past 512 MB", filepath.Base(dest))
 	}
-	if err := out.Close(); err != nil {
+	if err := archive.Close(); err != nil {
 		return err
 	}
+	closed = true
 	if err := ctx.Err(); err != nil {
 		return err
 	}
