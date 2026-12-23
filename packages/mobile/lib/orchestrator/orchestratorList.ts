@@ -81,14 +81,12 @@ export function orchestratorListState(link: HostedProjectRow["link"]): Orchestra
 	return "idle";
 }
 
-export const LIST_STATE_WORDS: Partial<Record<OrchestratorListState, string>> = { "needs-you": "Needs your input", working: "Working" };
-
 /** `latest` is null when its chat shows no message, undefined when that is not known. */
-function previewOf(row: HostedProjectRow, state: OrchestratorListState, latest: LatestMessage | null | undefined): string {
+function previewOf(row: HostedProjectRow, latest: LatestMessage | null | undefined): string {
 	if (!row.link?.id) return "Not started";
 	if (latest?.attachmentsOnly) return "Attachments only";
 	const said = latest === undefined ? row.link.latestMessage : latest?.text;
-	return (said && previewLine(said)) || LIST_STATE_WORDS[state] || (latest === null ? "No messages yet" : "");
+	return (said && previewLine(said)) || (latest === null ? "No messages yet" : "");
 }
 
 const timeOf = (at: string | null | undefined) => (at ? Date.parse(at) || 0 : 0);
@@ -122,7 +120,7 @@ export function orchestratorListSections(rows: readonly HostedProjectRow[], mode
 			name: presentation.name,
 			look: presentation.look,
 			character: presentation.character,
-			preview: previewOf(row, state, latest),
+			preview: previewOf(row, latest),
 			at: latest && timeOf(latest.at) > timeOf(activityAt) ? latest.at : activityAt,
 			unread: Boolean(row.link?.unread),
 			state,

@@ -17,7 +17,7 @@ const TAIL = 6;
 /** How much further back a tail of only hidden wakes is read. */
 const LOOKBACK = 40;
 const CLOUD_TAIL_EVENTS = 100;
-const CLOUD_TAIL_TYPES = "chat.user_message,chat.assistant_delta,chat.activity,chat.turn_interrupted";
+const CLOUD_TAIL_TYPES = "chat.user_message,chat.assistant_delta,chat.activity,chat.turn_interrupted,chat.input_requested,chat.input_resolved";
 
 /** A chat's newest shown message, null when it shows none; undefined when that is not known. */
 export type LatestMessages = ReadonlyMap<string, LatestMessage | null>;
@@ -51,7 +51,7 @@ export function useLatestMessages(rows: readonly HostedProjectRow[]): LatestMess
 		for (const { project, link } of rows) {
 			if (!link?.id || link.mode !== "chat") continue;
 			const key = hostedRowKey(project.hostId, link.id);
-			const stamp = JSON.stringify([link.status, link.activityAt ?? link.updatedAt, link.latestMessage]);
+			const stamp = JSON.stringify([link.status, link.activityAt, link.updatedAt, link.latestMessage]);
 			if (stamps.current.get(key) === stamp) continue;
 			let read: Promise<LatestMessage | null | undefined>;
 			if (isCloudHost(project.hostId)) {

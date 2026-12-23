@@ -10,13 +10,13 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, iconSize, space, type } from "../tokens";
 import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
-import { LIST_STATE_WORDS, type OrchestratorListRow as Entry } from "./orchestratorList";
+import type { OrchestratorListRow as Entry } from "./orchestratorList";
 
 const FACE = 40;
 
 /**
  * One orchestrator in the Projects tab, as a messaging app lists a contact:
- * its face, its name, the last thing said, and when.
+ * its face, its name, the last thing said, and when, or what it is doing.
  */
 export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, busy = false, freshness, onOpen, onLongPress }: {
 	entry: Entry;
@@ -32,10 +32,9 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const focused = useIsFocused();
 	const styles = useThemedStyles(makeStyles);
 	const time = entry.at ? relativeTime(entry.at) : "";
-	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
+	const doing = entry.state === "working" ? { word: "Working", color: t.green } : entry.state === "needs-you" ? { word: "Needs you", color: t.amber } : undefined;
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const state = LIST_STATE_WORDS[entry.state];
-	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, state !== entry.preview && state, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? "Unread" : undefined, doing?.word, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}
@@ -51,7 +50,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 		>
 			<View style={[styles.face, entry.state === "off" && styles.faceOff]}>
 				<WorkingOrchestratorFace look={entry.look} character={entry.character} size={FACE} working={focused && entry.state === "working"} />
-				{dot ? <View testID="orchestrator-row-dot" style={[styles.dot, { backgroundColor: dot }]} /> : null}
+				{doing ? <View testID="orchestrator-row-dot" style={[styles.dot, { backgroundColor: doing.color }]} /> : null}
 			</View>
 			<View style={styles.body}>
 				<View style={styles.line}>
@@ -59,7 +58,9 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
 					<View style={styles.trailing}>
 						{entry.unread ? <View testID="orchestrator-row-unread" style={styles.unreadDot} /> : null}
-						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> : time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
+						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> 
+							: doing ? <Text style={[styles.time, { color: doing.color }]}>{doing.word}</Text>
+							: time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
 					</View>
 				</View>
 				{entry.preview ? <Text style={[styles.preview, entry.unread && styles.previewUnread]} numberOfLines={1}>{entry.preview}</Text> : null}

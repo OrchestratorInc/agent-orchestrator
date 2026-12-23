@@ -39,6 +39,16 @@ describe("each orchestrator's newest message", () => {
 		expect(texts()).toEqual(["Two left."]);
 	});
 
+	it("is the question it waits on, until that is answered", async () => {
+		const asked = (status: string) => ({ kind: "activity", id: "q", sequence: 2, revision: 1, turnId: "t", activityKind: "user_input", status, summary: "Agent question", createdAt: "2026-12-23T10:00:02Z", detail: { inputMode: "form", message: "Pick one", schema: { type: "object", properties: { question_0: { type: "string", description: "What should I do first?", enum: ["Hunt for bugs"] } } } } }) as unknown as ConversationItem;
+		tail.mockResolvedValueOnce(page([said(1, "user", "Hi"), asked("pending")]));
+		await show(row({ status: "needs_input" }));
+		expect(texts()).toEqual(["What should I do first?"]);
+		tail.mockResolvedValueOnce(page([said(1, "user", "Hi"), asked("resolved"), said(3, "assistant", "Started the hunt.")]));
+		await show(row({ status: "needs_input", updatedAt: "2" }));
+		expect(texts()).toEqual(["Started the hunt."]);
+	});
+
 	it("looks further back past wakes its chat hides, and tries a failed read again", async () => {
 		tail.mockRejectedValueOnce(new Error("offline"));
 		await show(row({}));

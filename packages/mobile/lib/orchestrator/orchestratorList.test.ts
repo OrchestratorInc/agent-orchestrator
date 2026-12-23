@@ -32,7 +32,7 @@ describe("orchestratorListSections", () => {
 		]);
 		expect(projects).toEqual([linux]);
 	});
-	it("shows the newest message while it works or waits, and says its state when its chat has none", () => {
+	it("shows the newest message while it works or waits, and says when its chat has none", () => {
 		const { orchestrators } = orchestratorListSections([
 			row("a", "mac", { status: "working", latestMessage: "old", activityAt: "2026-12-21T12:00:00Z" }),
 			row("b", "mac", { status: "needs_input", latestMessage: "old", activityAt: "2026-12-21T11:00:00Z" }),
@@ -46,7 +46,7 @@ describe("orchestratorListSections", () => {
 		]));
 		expect(orchestrators.map((entry) => [entry.preview, entry.state, entry.at])).toEqual([
 			["Where are we?", "working", "2026-12-21T12:30:00Z"],
-			["Needs your input", "needs-you", "2026-12-21T11:00:00Z"],
+			["No messages yet", "needs-you", "2026-12-21T11:00:00Z"],
 			["No messages yet", "idle", "2026-12-21T10:00:00Z"],
 			["Hiii", "idle", "2026-12-21T09:00:00Z"],
 			["Not started", "off", null],
