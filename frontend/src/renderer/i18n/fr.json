@@ -3953,6 +3953,8 @@
 	"settings.harness.installFailure.permissionDenied": "npm n’a pas eu l’autorisation d’écrire un fichier. Les diagnostics indiquent le chemin ; réessayez ensuite.",
 	"settings.harness.installGuide": "Ouvrir le guide d’installation",
 	"settings.harness.installed": "Installed",
+	"settings.harness.builtIn": "Intégré",
+	"settings.harness.orchestratorVersion": "Version d’Orchestrator",
 	"settings.harness.configured": "Configuré",
 	"settings.harness.installationUnknown": "État d’installation inconnu",
 	"settings.harness.installing": "Installing…",

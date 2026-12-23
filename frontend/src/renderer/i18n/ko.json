@@ -3861,6 +3861,8 @@
 	"settings.harness.installFailure.permissionDenied": "npm이 파일 쓰기 권한을 거부당했습니다. 진단에서 경로를 확인한 후 다시 시도하세요.",
 	"settings.harness.installGuide": "설치 가이드 열기",
 	"settings.harness.installed": "Installed",
+	"settings.harness.builtIn": "기본 내장",
+	"settings.harness.orchestratorVersion": "Orchestrator 버전",
 	"settings.harness.configured": "구성됨",
 	"settings.harness.installationUnknown": "설치 상태를 알 수 없음",
 	"settings.harness.installing": "Installing…",

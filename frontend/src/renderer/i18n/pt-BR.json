@@ -3953,6 +3953,8 @@
 	"settings.harness.installFailure.permissionDenied": "O npm não teve permissão para gravar um arquivo. O diagnóstico mostra o caminho; depois, tente novamente.",
 	"settings.harness.installGuide": "Abrir guia de instalação",
 	"settings.harness.installed": "Installed",
+	"settings.harness.builtIn": "Integrado",
+	"settings.harness.orchestratorVersion": "Versão do Orchestrator",
 	"settings.harness.configured": "Configurado",
 	"settings.harness.installationUnknown": "Status de instalação desconhecido",
 	"settings.harness.installing": "Installing…",

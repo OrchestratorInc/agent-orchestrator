@@ -42,6 +42,7 @@ import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hook
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
+import { isUnusedBuiltInAgent } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -278,6 +279,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);
 			const rightAgent = readinessAgents.get(right);
+			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
+			if (unusedOrder !== 0) return unusedOrder;
 			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
 				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
 			if (authOrder !== 0) return authOrder;
@@ -1037,9 +1040,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							>
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
-								{/* Not-installed harnesses stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", (!details.isInstalled || details.isUnusedBuiltIn) && "opacity-45 grayscale")} decorative provider={agentId} />
+								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
 								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>

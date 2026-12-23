@@ -3861,6 +3861,8 @@
 	"settings.harness.installFailure.permissionDenied": "npm がファイルへの書き込みを拒否されました。診断で対象のパスを確認してから、もう一度お試しください。",
 	"settings.harness.installGuide": "インストールガイドを開く",
 	"settings.harness.installed": "Installed",
+	"settings.harness.builtIn": "内蔵",
+	"settings.harness.orchestratorVersion": "Orchestrator のバージョン",
 	"settings.harness.configured": "設定済み",
 	"settings.harness.installationUnknown": "インストール状態は不明です",
 	"settings.harness.installing": "Installing…",

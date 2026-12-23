@@ -83,6 +83,7 @@ const (
 	AgentReadinessReasonNotChecked              = "not_checked"
 	AgentReadinessReasonChecking                = "checking"
 	AgentReadinessReasonInstalled               = "installed"
+	AgentReadinessReasonBuiltIn                 = "built_in"
 	AgentReadinessReasonNotInstalled            = "not_installed"
 	AgentReadinessReasonInstallIdentityPending  = "install_identity_pending"
 	AgentReadinessReasonInstallCheckUnsupported = "install_check_unsupported"

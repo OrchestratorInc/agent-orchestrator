@@ -741,6 +741,9 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false
 	}
 	if err == nil && path != "" {
+		if item.Harness.BuiltIn() {
+			return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonBuiltIn, item.Manifest.Name+" is built into Orchestrator."), false
+		}
 		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false
 	}
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) {

@@ -10,6 +10,7 @@ export type AgentInfo = {
 	installation: {
 		state: "installed" | "not_installed" | "unknown";
 		freshness: "fresh" | "stale" | "checking";
+		reasonCode?: string;
 	};
 	label: string;
 	lastUsedAt?: string | null;
@@ -165,6 +166,16 @@ function agentStatus(agent: AgentInfo): Pick<RankedAgentOption, "status" | "stat
 export function isReadyAgent(agent: AgentInfo): boolean {
 	return agent.installation.state === "installed" &&
 		(agent.authentication.state === "authorized" || agent.authentication.state === "not_applicable");
+}
+
+/** Compiled into Orchestrator, so the user never installed it. */
+export function isBuiltInAgent(agent: Pick<AgentInfo, "installation"> | undefined): boolean {
+	return agent?.installation.reasonCode === "built_in";
+}
+
+/** A built-in agent the user has not given a provider: present, but nothing they set up. */
+export function isUnusedBuiltInAgent(agent: Pick<AgentInfo, "installation" | "authentication"> | undefined): boolean {
+	return isBuiltInAgent(agent) && agent?.authentication.state === "unauthorized";
 }
 
 /** Unknown readiness is not a rejection; only definite failures block launch. */
