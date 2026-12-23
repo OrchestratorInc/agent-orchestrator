@@ -6408,6 +6408,7 @@
 	"toolSignIn.agentSays": "エージェントの説明:「{{reason}}」",
 	"toolSignIn.cannotAnswer": "このセッションではあなた自身のサインインは使用されません。オーナーまたは管理者がプロジェクトとしてサインインできます。",
 	"toolSignIn.cannotAnswerPersonal": "このツールではあなた自身のサインインだけが使えますが、他の人が開始または作業したこのセッションでは使用されません。",
+	"toolSignIn.unknownTool": "このツールにサインインするには、Orchestrator を更新してください。",
 	"toolSignIn.notNow": "今はしない",
 	"orchestratorView.pageTitle": "このオーケストレーターに何を任せますか？",
 	"bots.repos.trayAdd": "リポジトリ",

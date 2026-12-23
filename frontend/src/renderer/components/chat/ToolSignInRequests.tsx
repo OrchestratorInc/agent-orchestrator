@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -21,11 +21,14 @@ export function ToolSignInRequests({ orgId, projectId, sessionId, version }: { o
 		refetchInterval: REQUESTS_REFRESH_MS,
 		queryFn: ({ signal }) => client.listToolSignInRequests(orgId, sessionId, { signal }),
 	});
+	const seenVersion = useRef(version);
 	useEffect(() => {
-		if (version !== undefined) void queryClient.invalidateQueries({ queryKey });
+		if (seenVersion.current === version) return;
+		seenVersion.current = version;
+		void queryClient.invalidateQueries({ queryKey });
 	}, [queryClient, queryKey, version]);
 	const refresh = () => queryClient.invalidateQueries({ queryKey });
-	return data?.requests.filter((request) => canSignInToTool(request.tool)).map((request) => (
+	return data?.requests.map((request) => (
 		<ToolSignInRequestRow key={request.id} orgId={orgId} projectId={projectId} sessionId={sessionId} request={request} onAnswered={() => void refresh()} />
 	)) ?? null;
 }
@@ -42,7 +45,9 @@ function ToolSignInRequestRow({ orgId, projectId, sessionId, request, onAnswered
 	const [open, setOpen] = useState(false);
 	const [declining, setDeclining] = useState(false);
 	const [error, setError] = useState("");
-	const canAnswer = request.canSignIn || request.canShareWithProject;
+	const known = canSignInToTool(request.tool);
+	const canShare = request.canShareWithProject && request.tool !== "aws";
+	const canAnswer = request.canSignIn || canShare;
 
 	const decline = async () => {
 		setDeclining(true);
@@ -63,12 +68,13 @@ function ToolSignInRequestRow({ orgId, projectId, sessionId, request, onAnswered
 				<p className="font-medium text-foreground">{t("toolSignIn.requested", { tool: toolLabel(request.tool) })}</p>
 				<p className="line-clamp-3 break-words text-muted-foreground">{t("toolSignIn.agentSays", { reason: request.reason })}</p>
 				{canAnswer ? null : <p className="text-muted-foreground">{t(request.tool === "aws" ? "toolSignIn.cannotAnswerPersonal" : "toolSignIn.cannotAnswer")}</p>}
+				{canAnswer && !known ? <p className="text-muted-foreground">{t("toolSignIn.unknownTool")}</p> : null}
 				{error ? <p className="text-destructive" role="alert">{error}</p> : null}
 			</div>
 			{canAnswer ? (
 				<div className="flex shrink-0 items-center gap-1">
 					<Button type="button" variant="ghost" size="sm" disabled={declining} onClick={() => void decline()}>{t("toolSignIn.notNow")}</Button>
-					<Button type="button" variant="secondary" size="sm" disabled={declining} onClick={() => setOpen(true)}>{t("toolSignIn.signIn")}</Button>
+					{known ? <Button type="button" variant="secondary" size="sm" disabled={declining} onClick={() => setOpen(true)}>{t("toolSignIn.signIn")}</Button> : null}
 				</div>
 			) : null}
 			{open ? (
@@ -76,7 +82,7 @@ function ToolSignInRequestRow({ orgId, projectId, sessionId, request, onAnswered
 					orgId={orgId}
 					tool={request.tool}
 					projectId={projectId}
-					audiences={[...(request.canSignIn ? ["personal" as const] : []), ...(request.canShareWithProject ? ["project" as const] : [])]}
+					audiences={[...(request.canSignIn ? ["personal" as const] : []), ...(canShare ? ["project" as const] : [])]}
 					onClose={() => setOpen(false)}
 					onSignedIn={onAnswered}
 				/>

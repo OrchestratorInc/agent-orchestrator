@@ -70,6 +70,25 @@ describe("an agent's request to sign in to a tool", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
+	it("shows a request for a tool it does not know, without a sign-in", async () => {
+		asks(request({ tool: "newtool" }));
+		mount();
+		expect(await screen.findByText("Update Orchestrator to sign in to this tool.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+	});
+
+	it("goes once someone else answers the last request", async () => {
+		asks(request());
+		const client = new QueryClient();
+		const at = (version?: string) => <QueryClientProvider client={client}><ToolSignInRequests orgId="org" projectId="project" sessionId="s" version={version} /></QueryClientProvider>;
+		const view = render(at("1"));
+		expect(await screen.findByTestId("tool-sign-in-request")).toBeInTheDocument();
+		asks();
+		view.rerender(at());
+		await waitFor(() => expect(screen.queryByTestId("tool-sign-in-request")).not.toBeInTheDocument());
+	});
+
 	it("declines", async () => {
 		asks(request());
 		mount();

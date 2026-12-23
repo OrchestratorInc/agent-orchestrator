@@ -6484,6 +6484,7 @@
 	"toolSignIn.agentSays": "It says: “{{reason}}”",
 	"toolSignIn.cannotAnswer": "Your own sign-in is not used in this session. An owner or admin can sign the project in.",
 	"toolSignIn.cannotAnswerPersonal": "Only your own sign-in works for this tool, and it is not used in this session: someone else started it or worked in it.",
+	"toolSignIn.unknownTool": "Update Orchestrator to sign in to this tool.",
 	"toolSignIn.notNow": "Not now",
 	"orchestratorView.pageTitle": "What should this orchestrator take on?",
 	"bots.repos.trayAdd": "Repo",

@@ -6408,6 +6408,7 @@
 	"toolSignIn.agentSays": "Er schreibt: „{{reason}}“",
 	"toolSignIn.cannotAnswer": "Ihre eigene Anmeldung wird in dieser Sitzung nicht verwendet. Ein Inhaber oder Administrator kann das Projekt anmelden.",
 	"toolSignIn.cannotAnswerPersonal": "Für dieses Tool gilt nur Ihre eigene Anmeldung, und sie wird in dieser Sitzung nicht verwendet: Jemand anderes hat sie gestartet oder darin gearbeitet.",
+	"toolSignIn.unknownTool": "Aktualisieren Sie Orchestrator, um sich bei diesem Tool anzumelden.",
 	"toolSignIn.notNow": "Nicht jetzt",
 	"orchestratorView.pageTitle": "Was soll dieser Orchestrator übernehmen?",
 	"bots.repos.trayAdd": "Repo",

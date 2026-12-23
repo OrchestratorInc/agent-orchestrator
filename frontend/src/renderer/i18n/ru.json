@@ -6733,6 +6733,7 @@
 	"toolSignIn.agentSays": "Он пишет: «{{reason}}»",
 	"toolSignIn.cannotAnswer": "Ваш вход в этой сессии не используется. Владелец или администратор может войти для проекта.",
 	"toolSignIn.cannotAnswerPersonal": "Для этого инструмента подходит только ваш собственный вход, но здесь он не используется: сессию запустил или в ней работал кто-то другой.",
+	"toolSignIn.unknownTool": "Обновите Orchestrator, чтобы войти в этот инструмент.",
 	"toolSignIn.notNow": "Не сейчас",
 	"orchestratorView.pageTitle": "Чем займётся этот оркестратор?",
 	"bots.repos.trayAdd": "Репозиторий",

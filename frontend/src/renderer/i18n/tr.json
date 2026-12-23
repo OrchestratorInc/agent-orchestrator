@@ -7137,6 +7137,7 @@
 	"toolSignIn.agentSays": "Diyor ki: “{{reason}}”",
 	"toolSignIn.cannotAnswer": "Kendi oturumunuz bu oturumda kullanılmaz. Bir sahip veya yönetici proje için oturum açabilir.",
 	"toolSignIn.cannotAnswerPersonal": "Bu araç yalnızca kendi oturumunuzla çalışır ve burada kullanılmaz: Bu oturumu başka biri başlattı veya içinde çalıştı.",
+	"toolSignIn.unknownTool": "Bu araçta oturum açmak için Orchestrator'ı güncelleyin.",
 	"toolSignIn.notNow": "Şimdi değil",
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",
 	"bots.repos.trayAdd": "Depo",

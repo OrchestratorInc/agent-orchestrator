@@ -6390,6 +6390,7 @@
 	"toolSignIn.agentSays": "它说：“{{reason}}”",
 	"toolSignIn.cannotAnswer": "此会话不会使用您自己的登录。所有者或管理员可以为项目登录。",
 	"toolSignIn.cannotAnswerPersonal": "此工具仅支持您自己的登录，但不会在此会话中使用：此会话由其他人启动或有其他人操作过。",
+	"toolSignIn.unknownTool": "请更新 Orchestrator 以登录此工具。",
 	"toolSignIn.notNow": "暂不",
 	"orchestratorView.pageTitle": "这个编排器要负责什么？",
 	"bots.repos.trayAdd": "仓库",

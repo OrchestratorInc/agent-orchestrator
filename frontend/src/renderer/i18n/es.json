@@ -6616,6 +6616,7 @@
 	"toolSignIn.agentSays": "Dice: «{{reason}}»",
 	"toolSignIn.cannotAnswer": "Tu propia sesión no se usa aquí. Un propietario o administrador puede iniciar sesión para el proyecto.",
 	"toolSignIn.cannotAnswerPersonal": "Esta herramienta solo admite tu propia sesión, y aquí no se usa: otra persona inició esta sesión o trabajó en ella.",
+	"toolSignIn.unknownTool": "Actualiza Orchestrator para iniciar sesión en esta herramienta.",
 	"toolSignIn.notNow": "Ahora no",
 	"orchestratorView.pageTitle": "¿De qué debería encargarse este orquestador?",
 	"bots.repos.trayAdd": "Repo",

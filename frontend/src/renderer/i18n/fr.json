@@ -6616,6 +6616,7 @@
 	"toolSignIn.agentSays": "Il indique : « {{reason}} »",
 	"toolSignIn.cannotAnswer": "Votre propre connexion n’est pas utilisée dans cette session. Un propriétaire ou un administrateur peut connecter le projet.",
 	"toolSignIn.cannotAnswerPersonal": "Cet outil n’accepte que votre propre connexion, et elle n’est pas utilisée ici : quelqu’un d’autre a démarré cette session ou y a travaillé.",
+	"toolSignIn.unknownTool": "Mettez à jour Orchestrator pour vous connecter à cet outil.",
 	"toolSignIn.notNow": "Pas maintenant",
 	"orchestratorView.pageTitle": "De quoi cet orchestrateur doit-il s'occuper ?",
 	"bots.repos.trayAdd": "Dépôt",

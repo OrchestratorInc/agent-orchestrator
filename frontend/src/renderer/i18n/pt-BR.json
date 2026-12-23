@@ -6616,6 +6616,7 @@
 	"toolSignIn.agentSays": "Ele diz: “{{reason}}”",
 	"toolSignIn.cannotAnswer": "Seu próprio login não é usado nesta sessão. Um proprietário ou administrador pode entrar pelo projeto.",
 	"toolSignIn.cannotAnswerPersonal": "Esta ferramenta só aceita seu próprio login, e ele não é usado aqui: outra pessoa iniciou esta sessão ou trabalhou nela.",
+	"toolSignIn.unknownTool": "Atualize o Orchestrator para entrar nesta ferramenta.",
 	"toolSignIn.notNow": "Agora não",
 	"orchestratorView.pageTitle": "Do que este orquestrador deve cuidar?",
 	"bots.repos.trayAdd": "Repo",
