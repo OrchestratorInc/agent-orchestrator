@@ -1882,6 +1882,26 @@ describe("startRemoteProxy when the upstream fails", () => {
 		expect(warned).toContainEqual(expect.stringContaining("on GET /api/v1/projects (upstream stopped answering pings); sending it again"));
 	});
 
+	it("reports a host as heard only while its own daemon answers through the tunnel", async () => {
+		const host = await startTunnelDaemon((_req, res) => res.end("{}"));
+		const relay = await startRelay(host.port);
+		const heard = vi.fn();
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${relay.port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		relay.silence();
+		heard.mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 4 * fast.pingMs));
+		expect(heard.mock.calls.length).toBeLessThanOrEqual(1);
+		await proxy.close();
+		heard.mockClear();
+		const port = await startH2Daemon((_req, res) => res.end("{}"));
+		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await new Promise((resolve) => setTimeout(resolve, 3 * fast.pingMs));
+		expect(heard).not.toHaveBeenCalled();
+	});
+
 	it("keeps HTTP/2 for a LAN host whose restart refused a GET's retry", async () => {
 		const sockets = new Set<Socket>();
 		const daemon = createHttp2Server((req, res) => {

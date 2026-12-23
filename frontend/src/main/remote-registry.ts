@@ -10,11 +10,11 @@ export type ConnectedHostView = {
 	base: string;
 };
 
-type StartProxy = (entry: RemoteEntry) => Promise<ActiveProxy>;
+type StartProxy = (entry: RemoteEntry, onHeard: () => void) => Promise<ActiveProxy>;
 
 /** One loopback proxy per connected host. */
 export class RemoteRegistry {
-	private readonly live = new Map<string, { view: ConnectedHostView; proxy: ActiveProxy; password: string }>();
+	private readonly live = new Map<string, { view: ConnectedHostView; proxy: ActiveProxy; password: string; heard: { at: number; missed: boolean } }>();
 	// ponytail: one queue serializes five-host startup; split by host if connect latency becomes measurable.
 	private tail: Promise<void> = Promise.resolve();
 	private closing = false;
@@ -24,6 +24,15 @@ export class RemoteRegistry {
 	connected(entry: RemoteEntry): ConnectedHostView | undefined {
 		const existing = this.live.get(entry.url);
 		return existing && existing.view.hostId === entry.hostId && existing.password === entry.password ? existing.view : undefined;
+	}
+
+	keepAfterFailedCheck(entry: RemoteEntry, silentMs: number): ConnectedHostView | undefined {
+		const view = this.connected(entry);
+		if (!view) return undefined;
+		const { heard } = this.live.get(entry.url)!;
+		if (!heard.missed && Date.now() - heard.at >= silentMs) heard.at = Date.now();
+		heard.missed = true;
+		return Date.now() - heard.at < silentMs ? view : undefined;
 	}
 
 	private enqueue<T>(action: () => Promise<T>): Promise<T> {
@@ -37,15 +46,19 @@ export class RemoteRegistry {
 		return this.enqueue(async () => {
 			if (!entry.hostId) throw new Error("remote host must be paired again to record its identity");
 			const existing = this.connected(entry);
-			if (existing) return existing;
+			if (existing) {
+				Object.assign(this.live.get(entry.url)!.heard, { at: Date.now(), missed: false });
+				return existing;
+			}
 			for (const [url, connected] of this.live) {
 				if (url !== entry.url && connected.view.hostId !== entry.hostId) continue;
 				this.live.delete(url);
 				await connected.proxy.close();
 			}
-			const proxy = await this.start(entry);
+			const heard = { at: Date.now(), missed: false };
+			const proxy = await this.start(entry, () => { Object.assign(heard, { at: Date.now(), missed: false }); });
 			const view = { hostId: entry.hostId, label: entry.label, url: entry.url, base: proxy.base };
-			this.live.set(entry.url, { view, proxy, password: entry.password });
+			this.live.set(entry.url, { view, proxy, password: entry.password, heard });
 			return view;
 		});
 	}

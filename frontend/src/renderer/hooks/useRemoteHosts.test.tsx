@@ -331,10 +331,10 @@ it("keeps the host list when a retry leaves every host as it was", () => {
 	expect(keepUnchangedHosts(previous, [{ ...offline }])).toEqual([offline]);
 });
 
-it("backs off reconnect attempts from 1 s to 10 s", () => {
-	expect([0, 1, 2, 3, 4, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 10_000, 10_000]);
+it("backs off reconnect attempts from 1 s to 5 min", () => {
+	expect([0, 1, 2, 3, 8, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 256_000, 300_000]);
 	expect(retryDelayMs(0, 0)).toBe(500);
-	expect(retryDelayMs(9, 0)).toBe(5_000);
+	expect(retryDelayMs(9, 0)).toBe(150_000);
 });
 
 it("checks only the host whose read failed, and leaves an offline host to its backoff", async () => {
@@ -353,6 +353,10 @@ it("checks only the host whose read failed, and leaves an offline host to its ba
 	await act(async () => { requestRemoteHostCheck("box-a"); await Promise.resolve(); });
 	expect(remotes.connect.mock.calls.map(([url]) => url)).toEqual(["http://box-a:3001"]);
 	expect(remotes.list).toHaveBeenCalledOnce();
+	remotes.connect.mockClear();
+	await act(async () => { await result.current.refresh({ quiet: true }); });
+	expect(remotes.connect.mock.calls.map(([url]) => url)).toEqual(["http://box-a:3001"]);
+	expect(result.current.hosts.map(({ status }) => status)).toEqual(["connected", "offline"]);
 });
 
 it("retries an offline host about a second after it drops, then less often", async () => {
@@ -418,6 +422,7 @@ it("keeps retrying an offline host when Retry cannot read the saved hosts", asyn
 	useUiStore.setState({ remoteHosts: true });
 	const { result } = renderHook(() => useRemoteHosts());
 	await act(async () => { await Promise.resolve(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 	expect(result.current.hosts[0]?.status).toBe("offline");
 	remotes.list.mockRejectedValue(new Error("account changed"));
 	await act(async () => { await expect(result.current.retryNow()).rejects.toThrow("account changed"); });

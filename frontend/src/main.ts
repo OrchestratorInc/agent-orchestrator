@@ -103,6 +103,7 @@ import { findArtifactIssues, publishIssueArtifact } from "./main/github-issue-ar
 import type { GitHubIssueArtifact } from "./shared/github-issue-artifact";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { pbkdf2, randomBytes, randomUUID } from "node:crypto";
+import { setDefaultResultOrder } from "node:dns";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -351,6 +352,8 @@ import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErro
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
 installIpcErrorCapture(ipcMain);
+
+setDefaultResultOrder("ipv4first");
 
 // Globals injected at compile time by @electron-forge/plugin-vite.
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
@@ -4538,11 +4541,11 @@ async function chooseDirectories(title: string): Promise<string[]> {
 	return result.filePaths;
 }
 
-const remoteRegistry = new RemoteRegistry((entry) => {
+const remoteRegistry = new RemoteRegistry((entry, onHeard) => {
 	// Node reports "null" for the custom app:// origin; only Vite's HTTP URL
 	// needs parsing. Never reflect an arbitrary request Origin here.
 	const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
-	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN);
+	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN, undefined, onHeard);
 });
 const routeLoopback = createLoopbackTunnels((hostId, port, host) => remoteRegistry.openLoopbackTunnel(hostId, port, host));
 setPasswordCipher(() => protectedStorageAvailable() ? {

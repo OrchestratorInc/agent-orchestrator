@@ -11,7 +11,7 @@ const HOSTS_CHANGED_EVENT = "ao:remote-hosts-changed";
 const HOST_CHECK_EVENT = "ao:remote-host-check";
 const RETRY_TICK_MS = 500;
 const RETRY_BASE_MS = 1_000;
-const RETRY_MAX_MS = 10_000;
+const RETRY_MAX_MS = 5 * 60_000;
 const HIDDEN_RETRY_MS = 30_000;
 const ACCOUNT_SYNC_MS = 30_000;
 const NO_HOSTS: RemoteHost[] = [];
@@ -42,7 +42,7 @@ function sameHost(a: RemoteHost, b: RemoteHost): boolean {
 
 /**
  * `next`, keeping each host and the list itself from `previous` where nothing
- * changed. An offline machine is retried every few seconds and every attempt
+ * changed. An offline machine is retried again and again and every attempt
  * rebuilt the list, so the shell, the sidebar and every reader of its context
  * re-rendered each time although the machine was still offline.
  */
@@ -66,7 +66,7 @@ type RetrySchedule = Map<string, { attempt: number; at: number }>;
 
 function scheduleRetry(retries: RetrySchedule, hostId: string): void {
 	const attempt = (retries.get(hostId)?.attempt ?? -1) + 1;
-	retries.set(hostId, { attempt, at: Date.now() + (document.hidden ? HIDDEN_RETRY_MS : retryDelayMs(attempt)) });
+	retries.set(hostId, { attempt, at: Date.now() + Math.max(retryDelayMs(attempt), document.hidden ? HIDDEN_RETRY_MS : 0) });
 }
 
 export function requestRemoteHostsRefresh(): void {
@@ -94,7 +94,7 @@ type SavedHost = Pick<RemoteHost, "hostId" | "url">;
 type RefreshOptions = {
 	/**
 	 * A background re-sync: a machine already known to be offline stays shown as
-	 * offline, with its reason, while it is checked again, instead of flickering
+	 * offline, with its reason, and keeps its retry time, instead of flickering
 	 * to "connecting" every sync. A refresh someone asked for shows "connecting".
 	 */
 	quiet?: boolean;
@@ -171,6 +171,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 
 	const refresh = useCallback(async ({ quiet = false }: RefreshOptions = {}) => {
 		if (!enabledRef.current) return;
+		if (!quiet) for (const retry of retries.current.values()) retry.at = 0;
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
 		let saved = await listRemoteHosts();
@@ -198,7 +199,9 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			}
 			return { ...host, status: "connecting" };
 		})));
-		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
+		const backingOff = (host: SavedHost) => quiet && retries.current.has(host.hostId)
+			&& hostsRef.current.some((known) => known.hostId === host.hostId && known.url === host.url && known.status === "offline");
+		await Promise.all(saved.filter((host) => !backingOff(host)).map((host) => attempt(host, generation, accountId)));
 	}, [attempt, cloudBaseUrl, accountId]);
 
 	const retryOfflineNow = useCallback(() => {

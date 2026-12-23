@@ -69,6 +69,8 @@ export type RemotesIpcDeps = {
 	hostUpdate?: { read: (entry: RemoteEntry) => Promise<HostUpdateView | null>; start: (entry: RemoteEntry, version?: string) => Promise<HostUpdateView | null>; check: (entry: RemoteEntry) => Promise<string> };
 };
 
+const OFFLINE_AFTER_SILENT_MS = 40_000;
+
 export type LendKind = "browser" | "screen";
 
 export type RemotesIpc = {
@@ -412,6 +414,10 @@ export function registerRemotesIpc(
 			const connected = registry.connected(entry);
 			if (error instanceof LocalIdentityUnavailableError && connected && await accountID() === account) return connected;
 			throw error;
+		}
+		if (health === "offline") {
+			const connected = registry.keepAfterFailedCheck(entry, OFFLINE_AFTER_SILENT_MS);
+			if (connected && await accountID() === account) return connected;
 		}
 		let current = entry;
 		// Only a release without device tokens, as after a rollback, refuses a token with

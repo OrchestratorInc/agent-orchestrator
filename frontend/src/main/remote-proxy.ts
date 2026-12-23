@@ -187,7 +187,7 @@ function equalsToken(candidate: string, token: string): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING): Promise<ActiveProxy> {
+export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING, onHeard: () => void = () => undefined): Promise<ActiveProxy> {
 	const token = randomBytes(16).toString("hex");
 	const corsHeaders: Record<string, string> = {
 		"access-control-allow-origin": rendererOrigin,
@@ -417,6 +417,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			if (session.destroyed) return;
 			const quiet = session.socket.bytesRead === received;
 			received = session.socket.bytesRead;
+			if (!quiet && tunneled.has(session)) onHeard();
 			if (awaitingPong && quiet) return void session.destroy(new Error("upstream stopped answering pings"));
 			if (!awaitingPong) awaitingPong = session.ping(() => { awaitingPong = false; });
 		}, timing.pingMs);
