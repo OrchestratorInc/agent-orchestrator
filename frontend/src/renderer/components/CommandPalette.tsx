@@ -97,6 +97,7 @@ import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
 	isWorkerTarget,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
@@ -1670,7 +1671,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				title={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 				description={removeTarget?.kind === CLOUD_PROJECT_KIND
 					? t("shell.deleteCloudProjectLead", { name: removeTarget.name })
-					: t("shell.removeProjectBody")}
+					: t(removeTarget && isProjectBotWorkspace(removeTarget) ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}
 				confirmLabel={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
 				destructive
 				onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}

@@ -3303,6 +3303,7 @@
 	"shell.restart": "Yeniden başlat",
 	"shell.remove": "Kaldır",
 	"shell.removeProjectBody": "Bu, canlı oturumlarını durdurur ve onu kenar çubuğundan kaldırır, ancak depo klasörünü ve saklanan geçmişi diskte tutar.",
+	"shell.removeOrchestratorBody": "Bu, çalışanlarını durdurur ve onu kenar çubuğundan kaldırır, ancak depo klasörünü ve saklanan geçmişi diskte tutar.",
 	"shell.removeProjectLead": "Bu işlem {{name}} projesini Orchestrator uygulamasından kaldıracak",
 	"shell.removeProjectOpenPrWarning_one": "Bu projeye ait {{count}} açık PR var. Projeyi kaldırmak bu PR'ı Orchestrator uygulamasında gizler, ancak kapatmaz.",
 	"shell.removeProjectOpenPrWarning_other": "Bu projeye ait {{count}} açık PR var. Projeyi kaldırmak bu PR'ları Orchestrator uygulamasında gizler, ancak kapatmaz.",

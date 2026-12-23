@@ -3348,6 +3348,7 @@
 	"shell.restart": "Перезапустить",
 	"shell.remove": "Удалить",
 	"shell.removeProjectBody": "Живые сессии проекта будут остановлены, а проект удалён с боковой панели, но папка репозитория и сохранённая история останутся на диске.",
+	"shell.removeOrchestratorBody": "Активные воркеры проекта будут остановлены, а проект удалён с боковой панели, но папка репозитория и сохранённая история останутся на диске.",
 	"shell.removeProjectLead": "{{name}} будет удалён из Orchestrator",
 	"shell.removeProjectOpenPrWarning_one": "У этого проекта {{count}} открытый pull request. После удаления проекта pull request исчезнет из Orchestrator, но не будет закрыт.",
 	"shell.removeProjectOpenPrWarning_few": "У этого проекта {{count}} открытых pull request. После удаления проекта они исчезнут из Orchestrator, но не будут закрыты.",
