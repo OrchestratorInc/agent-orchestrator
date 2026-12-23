@@ -1430,7 +1430,7 @@ function SpawnPage() {
 					</View> : null}
 				</View> : null}
 
-				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} look={askTarget.look} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
+				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
 				<SpawnComposerControls
 					hosts={hostOptions}
 					hostId={selectedHostId}

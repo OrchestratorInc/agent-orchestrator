@@ -17,6 +17,7 @@ const account = vi.hoisted(() => ({ signIn: vi.fn(), refresh: vi.fn(async () => 
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => account }));
 vi.mock("../useSignInAction", () => ({ useSignInAction: (signIn: () => void, title: string) => ({ title, loading: false, onPress: signIn }) }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../segmented-control", () => ({ SegmentedControl: "SegmentedControl" }));
 vi.mock("@expo/ui/community/menu", () => ({ MenuView: "MenuView" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
@@ -51,6 +52,7 @@ const fakeBackend = (cloud: boolean) => ({
 
 let tree: ReactTestRenderer;
 const press = (testID: string) => act(async () => { tree.root.find((node) => typeof node.type === "string" && node.props.testID === testID).props.onPress(); });
+const pickPlace = (place: string) => act(async () => { tree.root.find((node) => (node.type as unknown) === "SegmentedControl").props.onChange(place); });
 const button = (title: string | RegExp) => tree.root.find((node) => (node.type as unknown) === "Button" && (typeof title === "string" ? node.props.title === title : title.test(node.props.title)));
 const tap = (title: string | RegExp) => act(async () => { button(title).props.onPress(); });
 const texts = () => tree.root.findAll((node) => (node.type as unknown) === "Text").flatMap((node) => node.children).filter((child) => typeof child === "string");
@@ -100,7 +102,7 @@ describe("NewOrchestratorFlow", () => {
 
 	it("adds only the repos that failed when tried again, to the orchestrator already made", async () => {
 		await toRepos();
-		await press("new-orchestrator-place-cloud");
+		await pickPlace("cloud");
 		await press("github-repo-acme/api");
 		await press("github-repo-acme/web");
 		cloud.addRepo.mockRejectedValueOnce(new Error("Not granted"));
@@ -118,11 +120,11 @@ describe("NewOrchestratorFlow", () => {
 	it("takes Cloud repos from any account but not two of one name, and keeps each place's picks to itself", async () => {
 		await toRepos();
 		await press("repo-docs");
-		await press("new-orchestrator-place-cloud");
+		await pickPlace("cloud");
 		await press("github-repo-acme/api");
 		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/api").props.disabled).toBe(true);
 		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/docs").props.disabled).toBe(false);
-		await press("new-orchestrator-place-machines");
+		await pickPlace("machines");
 		await tap(/^Create/);
 		expect(mac.addRepo.mock.calls).toEqual([["p1", "/home/docs"]]);
 	});
@@ -130,7 +132,7 @@ describe("NewOrchestratorFlow", () => {
 	it("offers Cloud while signed out, and picks up with its repos once signed in", async () => {
 		await toRepos([places[0]], "signIn");
 		await press("repo-docs");
-		await press("new-orchestrator-place-cloud");
+		await pickPlace("cloud");
 		expect(button("Add repos later").props.disabled).toBe(true);
 		await tap("Sign in to Orchestrator");
 		expect(account.signIn).toHaveBeenCalled();
@@ -143,7 +145,7 @@ describe("NewOrchestratorFlow", () => {
 
 	it("says when the plan has no orchestrators, and asks again when Cloud couldn't be reached", async () => {
 		await toRepos([places[0]], "plan");
-		await press("new-orchestrator-place-cloud");
+		await pickPlace("cloud");
 		expect(texts().join(" ")).toContain("plan doesn't include orchestrators");
 		await act(async () => { tree.update(flow([places[0]], "failed")); });
 		await tap("Try again");
@@ -156,8 +158,8 @@ describe("NewOrchestratorFlow", () => {
 		const menu = () => tree.root.find((node) => (node.type as unknown) === "MenuView");
 		expect(menu().props.actions.map((item: { title: string; attributes: { disabled: boolean } }) => [item.title, item.attributes.disabled])).toEqual([["Mac", false], ["Studio", false], ["Mini", true]]);
 		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "studio" } }); });
-		await press("new-orchestrator-place-cloud");
-		await press("new-orchestrator-place-machines");
+		await pickPlace("cloud");
+		await pickPlace("machines");
 		await tap("Add repos later");
 		expect(studio.create).toHaveBeenCalled();
 		expect(mac.create).not.toHaveBeenCalled();
