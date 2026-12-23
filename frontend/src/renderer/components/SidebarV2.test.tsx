@@ -31,6 +31,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
 import type { BotMessagePreview } from "../lib/bot-message-preview";
 import { useUiStore } from "../stores/ui-store";
+import { buildSidebarSessionOrder } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -408,7 +409,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -498,7 +499,7 @@ afterEach(() => {
 });
 
 
-describe("Sessions view menu (group by, density)", () => {
+describe("Sessions and orchestrators", () => {
 	const adhoc: WorkspaceSummary = {
 		id: STANDALONE_WORKSPACE_ID,
 		name: "Sessions",
@@ -521,9 +522,8 @@ describe("Sessions view menu (group by, density)", () => {
 			(node) => node.getAttribute("aria-label"),
 		);
 
-	it("lists every session in one recency list with Group by None", async () => {
+	it("lists project and standalone sessions by recency", async () => {
 		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		expect(flatTitles()).toEqual(["Open baby", "Open fix login"]);
@@ -536,11 +536,48 @@ describe("Sessions view menu (group by, density)", () => {
 		});
 	});
 
+	it("lists delegated and manual sessions only under their orchestrator", async () => {
+		const user = userEvent.setup();
+		const parent: WorkspaceSession = { ...session, id: "owner", kind: "orchestrator", title: "Plan" };
+		const worker = { ...session, id: "delegated", title: "Build release", parentSessionId: parent.id };
+		useSidebarViewStore.setState({ orchestratorProjectIds: null });
+		const workspaces = [{ ...botProject("Nova"), sessions: [parent, worker, ...project.sessions] }, adhoc];
+		renderSidebar({ workspaces });
+
+		const sessionIds = (includeCollapsed: boolean) => buildSidebarSessionOrder({
+			workspaces,
+			includeCollapsed,
+			sessionOrders: useSidebarOrderStore.getState().sessionOrders,
+		}).map((entry) => entry.sessionId);
+		expect(sessionIds(false)).not.toContain(worker.id);
+		expect(sessionIds(true)).toContain(worker.id);
+
+		expect(flatTitles()).toEqual(["Open baby"]);
+		const toggle = screen.getByRole("button", { name: /Workers · Nova/ });
+		await user.click(toggle);
+		expect(sessionIds(false)).toContain(worker.id);
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		expect(within(section).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: worker.id },
+		});
+		await user.click(toggle);
+		expect(within(section).queryByRole("button", { name: "Open Build release" })).toBeNull();
+		await user.click(within(section).getByRole("button", { name: "Orchestrator actions for Nova" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Open board" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } });
+
+		act(() => useSidebarViewStore.setState({ orchestratorProjectIds: [] }));
+		expect(flatTitles()).toEqual(["Open baby"]);
+		expect(within(section).getByRole("button", { name: /Workers · Nova/ })).toBeInTheDocument();
+	});
+
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
 		const pin = { ...session, id: "pin", title: "pin", isPinned: true };
 		const busy = { ...session, id: "busy", title: "busy", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-05T00:00:00Z" };
 		const empty = { ...session, id: "new", title: "new", createdAt: "2026-06-03T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" };
-		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [busy, pin, empty] }, adhoc] });
 		expect(flatTitles()).toEqual(["Open pin", "Open new", "Open baby", "Open busy"]);
 	});
@@ -586,20 +623,13 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
-	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
+	it("changes density from the ⋯ menu without closing it", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
-		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Sessions options" }));
 		expect(await screen.findByRole("menu")).toHaveAttribute("data-side", "right");
-		await user.click(await screen.findByRole("menuitemradio", { name: "None" }));
-
-		// The menu stays open, so the next choice needs no reopening.
-		expect(screen.getByRole("menuitemradio", { name: "None" })).toHaveAttribute("aria-checked", "true");
-		// Each view choice is one segmented row: its options sit side by side in it.
-		const groupRow = screen.getByRole("menuitemradio", { name: "None" }).closest("[data-sessions-group-by]")!;
-		expect(within(groupRow as HTMLElement).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["None", "Projects"]);
+		expect(screen.queryByText("Group by")).toBeNull();
 		// Projects are made from the Orchestrators section, not this list.
 		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
 		expect(screen.getByRole("menuitemradio", { name: "Compact" }).closest("[data-sessions-density]")).not.toBeNull();
@@ -607,14 +637,11 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(useSidebarViewStore.getState().density).toBe("detailed");
 		expect(screen.getByRole("menu")).toBeInTheDocument();
 
-		expect(useSidebarViewStore.getState().groupBy).toBe("none");
-		expect(window.localStorage.getItem("ao.sidebar.group-by")).toBe(JSON.stringify("none"));
 		expect(await screen.findByTestId("session-list-flat")).toBeInTheDocument();
-		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
 	});
 
 	it("puts a detailed row's PRs where its branch or project would be", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		const facts = (number: number, overrides: Partial<WorkspaceSession["prs"][number]> = {}) => ({
 			url: `https://github.com/acme/app/pull/${number}`,
 			number,
@@ -635,7 +662,7 @@ describe("Sessions view menu (group by, density)", () => {
 	});
 
 	it("adds the project and agent on a second line in the Detailed density", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
@@ -643,48 +670,8 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
-	it("moves the highlight only on expansion and returns it to the session on selection", async () => {
-		const user = userEvent.setup();
-		mockParams.projectId = project.id;
-		mockParams.sessionId = session.id;
-		const other = { ...workspace, id: "proj-2", name: "Project Two" };
-		const third = { ...workspace, id: "proj-3", name: "Project Three" };
-		renderSidebar({ workspaces: [project, other, third], expandedProjectIds: [project.id] });
-		const active = () => Array.from(document.querySelectorAll("[data-active-project]"), (row) => row.getAttribute("data-project-id"));
-		const toggle = screen.getByRole("button", { name: "Toggle Project Two sessions" });
-		expect(active()).toEqual([project.id]);
-		await user.click(toggle);
-		expect(active()).toEqual([other.id]);
-		await user.click(toggle);
-		expect(active()).toEqual([other.id]);
-		await user.click(screen.getByRole("button", { name: "Toggle Project Three sessions" }));
-		expect(active()).toEqual([third.id]);
-		expect(navigateMock).not.toHaveBeenCalled();
-		await user.click(screen.getByRole("button", { name: "Open fix login" }));
-		expect(active()).toEqual([project.id]);
-	});
-
-	it("keeps a project's menu shown at rest only in the Detailed density", () => {
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
-		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;
-		const actions = () => item().querySelector<HTMLElement>("[data-project-actions]")!;
-
-		// Compact: the actions wait for hover, and the name has the whole row at rest.
-		expect(actions()).toHaveClass("opacity-0");
-		expect(actions()).not.toHaveAttribute("data-project-actions-visible");
-		expect(item().querySelector("[data-group-header]")).not.toHaveClass("pr-sidebar-project-header-actions");
-
-		act(() => useSidebarViewStore.setState({ density: "detailed" }));
-		expect(actions()).not.toHaveClass("opacity-0");
-		expect(actions()).toHaveAttribute("data-project-actions-visible");
-		expect(within(actions()).getByRole("button", { name: "Project actions for Project One" })).toBeInTheDocument();
-		expect(within(actions()).getAllByRole("button")).toHaveLength(1);
-		expect(item().querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
-		expect(item().querySelector("[data-group-header]")).toHaveClass("pr-sidebar-project-header-actions");
-	});
-
 	it("keeps a pinned detailed row's pin after its activity", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
 
@@ -694,7 +681,7 @@ describe("Sessions view menu (group by, density)", () => {
 	});
 
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		const activeProject: WorkspaceSummary = {
 			...workspace,
 			sessions: [
@@ -730,25 +717,13 @@ describe("Sessions view menu (group by, density)", () => {
 	});
 
 	it("shows the first Standalone send before the workspace arrives and clears it on failure", () => {
-		window.localStorage.setItem("ao.sidebar.noProjectCollapsed", "1");
 		renderSidebar({ workspaces: [project] });
-		expect(document.querySelector("[data-scratchpad-label]")).toBeNull();
 
 		act(() => useUiStore.getState().setNewChatSending(true, "Fix the build"));
-		expect(document.querySelector("[data-scratchpad-label] [data-group-header]")).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByText("Fix the build").closest('[role="status"]')).not.toBeNull();
 
 		act(() => useUiStore.getState().setNewChatSending(false));
-		expect(document.querySelector("[data-scratchpad-label]")).toBeNull();
-	});
-
-	it("leaves Standalone off a session's second line when the list is grouped by project", () => {
-		useSidebarViewStore.setState({ groupBy: "projects", density: "detailed" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		expect(document.querySelector("[data-scratchpad-label] [data-group-label]")).toHaveTextContent("Standalone");
-		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).not.toHaveTextContent("Standalone");
+		expect(screen.queryByText("Fix the build")).toBeNull();
 	});
 
 	it("shows a chat's latest reply on its second line when nothing else would fill it", () => {
@@ -756,19 +731,15 @@ describe("Sessions view menu (group by, density)", () => {
 			...adhoc,
 			sessions: adhoc.sessions.map((s) => ({ ...s, latestMessage: "The build is green now." })),
 		};
-		for (const groupBy of ["projects", "none"] as const) {
-			useSidebarViewStore.setState({ groupBy, density: "detailed" });
-			renderSidebar({ workspaces: [project, replied] });
-
-			const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-			expect(detail).toHaveTextContent("The build is green now.");
-			expect(detail).not.toHaveTextContent("Standalone");
-			cleanup();
-		}
+		useSidebarViewStore.setState({ density: "detailed" });
+		renderSidebar({ workspaces: [project, replied] });
+		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
+		expect(detail).toHaveTextContent("The build is green now.");
+		expect(detail).not.toHaveTextContent("Standalone");
 	});
 
 	it("shows Standalone on an ungrouped session without a project or reply", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
@@ -804,13 +775,13 @@ describe("Sessions view menu (group by, density)", () => {
 		});
 	});
 
-	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and removes rows via context menu", async () => {
+	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
-		const nova: WorkspaceSummary = { ...workspace, identity };
+		const nova: WorkspaceSummary = { ...workspace, identity, sessions: [{ ...session, isTerminated: true, status: "terminated" }] };
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "plain"] });
-		renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
+		const remove = renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
 		expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
@@ -828,9 +799,16 @@ describe("Sessions view menu (group by, density)", () => {
 
 		await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
 		expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
-		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
-		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["plain"]);
-		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();
+		for (const name of ["New task", "Open orchestrator", "Open board", "Archived sessions, 1", "Copy path", "Delete"]) {
+			expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
+		}
+		expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
+		await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
+		expect(dialog).toHaveTextContent("stops its live sessions");
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		expect(remove).not.toHaveBeenCalled();
+		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
 	});
 
 	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
@@ -978,7 +956,7 @@ describe("Sessions view menu (group by, density)", () => {
 		// The menu button shares the row's highlight host and sits on the name's line.
 		const menuButton = within(row).getByRole("button", { name: "Orchestrator actions for Project One" });
 		expect(menuButton.closest(".group\\/nav-row")).toBe(row);
-		expect(menuButton).toHaveClass("top-1");
+		expect(menuButton).toHaveClass("right-1.5");
 		expect(row.querySelector("[data-orchestrator-meta]")).toHaveClass("flex-col");
 
 		await user.hover(row.querySelector("[data-orchestrator-open]")!);
@@ -1039,7 +1017,7 @@ describe("Sessions view menu (group by, density)", () => {
 		}
 	});
 
-	it("renders latest message preview without static Idle, shows missed assistant count, and moves active orchestrators to the top immediately", () => {
+	it("shows the latest message or empty preview, counts missed replies, and moves active orchestrators to the top immediately", () => {
 		const olderOrch: WorkspaceSession = { ...session, id: "proj-0-orchestrator", workspaceId: "proj-0", kind: "orchestrator", status: "idle", updatedAt: "2026-06-01T10:00:00Z", lastInteractionAt: "2026-06-01T10:00:00Z" };
 		const newerOrch: WorkspaceSession = { ...session, id: "proj-1-orchestrator", workspaceId: "proj-1", kind: "orchestrator", status: "idle", updatedAt: "2026-06-02T12:00:00Z", lastInteractionAt: "2026-06-02T12:00:00Z" };
 		const proj0: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [olderOrch] };
@@ -1059,7 +1037,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("PR #42 is ready for review");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("2");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("text-foreground");
-		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-orchestrator-detail]')).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-orchestrator-detail]')).toHaveTextContent("No messages yet");
 		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-unread-count]')).toBeNull();
 		expect(document.querySelector('[data-orchestrator-row="proj-0"]')).toHaveClass("text-muted-foreground");
 
@@ -1069,7 +1047,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(rows()).toEqual(["proj-0", "proj-1"]);
 	});
 
-	it("preloads the recently used orchestrators until the list is edited", async () => {
+	it("preloads recent orchestrators and confirms deletion from the actions menu", async () => {
 		const user = userEvent.setup();
 		const messaged = (id: string, at: string): WorkspaceSummary => ({
 			...botProject(id),
@@ -1078,15 +1056,16 @@ describe("Sessions view menu (group by, density)", () => {
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
 		});
 		useSidebarViewStore.setState({ orchestratorProjectIds: null });
-		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		const remove = renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		expect(rows()).toEqual(["proj-a", "proj-b"]);
 
 		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Orchestrator actions for proj-a" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
-
-		expect(rows()).toEqual(["proj-b"]);
-		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
+		await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
+		expect(remove).not.toHaveBeenCalled();
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		expect(remove).toHaveBeenCalledWith("proj-a", false);
 	});
 
 	it("keeps the toolbar destinations in the collapsed rail", () => {

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type promptRestarter struct {
@@ -19,6 +21,23 @@ type promptRestarter struct {
 	refuse bool
 	// refuseOnce refuses one restart and runs while the refusal is in flight.
 	refuseOnce func()
+	// onRestart starts the provider again, as the wake after a real restart does.
+	onRestart func(domain.SessionID)
+	waking    chan domain.SessionID
+	finish    chan struct{}
+}
+
+func (r *promptRestarter) WaitForWake(ctx context.Context, id domain.SessionID) error {
+	if r.waking == nil {
+		return nil
+	}
+	r.waking <- id
+	select {
+	case <-r.finish:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *promptRestarter) RestartForNewPrompt(_ context.Context, id domain.SessionID) (bool, error) {
@@ -34,6 +53,9 @@ func (r *promptRestarter) RestartForNewPrompt(_ context.Context, id domain.Sessi
 		return false, nil
 	}
 	r.calls = append(r.calls, id)
+	if r.onRestart != nil {
+		r.onRestart(id)
+	}
 	return true, nil
 }
 
@@ -45,6 +67,147 @@ func (r *promptRestarter) restarted() []domain.SessionID {
 
 func modeSetting(mode *domain.OrchestratorMode) func(context.Context) (domain.OrchestratorMode, error) {
 	return func(context.Context) (domain.OrchestratorMode, error) { return *mode, nil }
+}
+
+type promptLaunches struct {
+	*fakeStore
+	saved map[domain.SessionID][2]string
+}
+
+func (s *promptLaunches) PutOrchestratorPromptLaunch(_ context.Context, id domain.SessionID, generation, key string) error {
+	s.saved[id] = [2]string{generation, key}
+	return nil
+}
+
+func (s *promptLaunches) OrchestratorPromptLaunch(_ context.Context, id domain.SessionID, generation string) (string, bool, error) {
+	saved, ok := s.saved[id]
+	return saved[1], ok && saved[0] == generation, nil
+}
+
+func startOrchestrator(t *testing.T, mgr *Manager, store *fakeStore) {
+	t.Helper()
+	rec := store.sessions["mer-orchestrator"]
+	if _, err := mgr.resumeChatController(context.Background(), "test", rec, store.projects["mer"],
+		ports.WorkspaceInfo{Path: t.TempDir(), SessionID: rec.ID}, false, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The fake lifecycle marks a started session active; keep the state the test seeded.
+	store.sessions[rec.ID] = rec
+}
+
+func shipPrompt(t *testing.T, version string) {
+	t.Helper()
+	previous := builtInV2PromptHash
+	builtInV2PromptHash = func() string { return version }
+	t.Cleanup(func() { builtInV2PromptHash = previous })
+}
+
+// startDaemonOn is a daemon start over an existing database that adopts the live orchestrator host.
+func startDaemonOn(t *testing.T, launches *promptLaunches, mode domain.OrchestratorMode) *promptRestarter {
+	t.Helper()
+	launcher := &recordingLauncher{live: true, liveReconnect: true}
+	restarter := &promptRestarter{recordingLauncher: launcher}
+	mgr, _, _ := newChatManager(t, restarter)
+	mgr.store = launches
+	mgr.lcm = &fakeLCM{store: launches.fakeStore}
+	mgr.SetOrchestratorMode(modeSetting(&mode))
+	startOrchestrator(t, mgr, launches.fakeStore)
+	restarter.onRestart = func(domain.SessionID) {
+		launcher.liveReconnect = false
+		startOrchestrator(t, mgr, launches.fakeStore)
+	}
+	if err := mgr.RefreshOrchestratorPromptsAfterStart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return restarter
+}
+
+func TestAppUpdateRestartsAnAdoptedOrchestratorOnce(t *testing.T) {
+	seeded := newFakeStore()
+	seeded.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	seedV2Orchestrator(seeded, domain.ActivityIdle)
+	seedChatResumeSession(seeded, domain.ActivityIdle)
+	launches := &promptLaunches{fakeStore: seeded, saved: map[domain.SessionID][2]string{}}
+
+	for _, boot := range []struct {
+		name, prompt string
+		mode         domain.OrchestratorMode
+		want         int
+	}{
+		{"V1 is untouched", "one", domain.OrchestratorModeV1, 0},
+		{"a prompt nobody recorded", "one", domain.OrchestratorModeV2, 1},
+		{"the same build again", "one", domain.OrchestratorModeV2, 0},
+		{"an update with a new prompt", "two", domain.OrchestratorModeV2, 1},
+		{"the updated build again", "two", domain.OrchestratorModeV2, 0},
+	} {
+		shipPrompt(t, boot.prompt)
+		if got := startDaemonOn(t, launches, boot.mode).restarted(); len(got) != boot.want ||
+			(boot.want == 1 && got[0] != "mer-orchestrator") {
+			t.Fatalf("%s: restarted %v, want %d", boot.name, got, boot.want)
+		}
+	}
+
+	shipPrompt(t, "three")
+	rec := seeded.sessions["mer-orchestrator"]
+	asleep := time.Now()
+	rec.HibernatedAt = &asleep
+	seeded.sessions[rec.ID] = rec
+	if got := startDaemonOn(t, launches, domain.OrchestratorModeV2).restarted(); len(got) != 0 {
+		t.Fatalf("restarted a sleeping orchestrator: %v", got)
+	}
+}
+
+func TestAppUpdateRestartsOrchestratorsOneAtATime(t *testing.T) {
+	previous := promptRetryDelay
+	promptRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() { promptRetryDelay = previous })
+	restarter := &promptRestarter{
+		recordingLauncher: &recordingLauncher{live: true},
+		waking:            make(chan domain.SessionID), finish: make(chan struct{}),
+	}
+	mgr, store, _ := newChatManager(t, restarter)
+	seedV2Orchestrator(store, domain.ActivityIdle)
+	second := store.sessions["mer-orchestrator"]
+	second.ID = "mer-second"
+	store.sessions[second.ID] = second
+	mode := domain.OrchestratorModeV2
+	mgr.SetOrchestratorMode(modeSetting(&mode))
+	restarter.onRestart = func(id domain.SessionID) {
+		key, err := mgr.currentOrchestratorPromptKey(context.Background(), chatTestProject)
+		if err != nil {
+			t.Error(err)
+		}
+		mgr.noteOrchestratorPrompt(id, key)
+	}
+
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { done <- mgr.RefreshOrchestratorPromptsAfterStart(ctx) }()
+	first := <-restarter.waking
+	cancel() // the slot is held even when the caller stops waiting
+	// A turn that ends now must wait for the first restart too.
+	other := domain.SessionID("mer-orchestrator")
+	if first == other {
+		other = "mer-second"
+	}
+	mgr.markPromptWaiting(other, true)
+	mgr.SessionTurnEnded(store.sessions[other])
+	time.Sleep(100 * time.Millisecond)
+	if got := restarter.restarted(); len(got) != 1 {
+		t.Fatalf("restarted %v while the first was still starting", got)
+	}
+	restarter.finish <- struct{}{}
+	if got := <-restarter.waking; got != other {
+		t.Fatalf("second restart = %s, want %s", got, other)
+	}
+	restarter.finish <- struct{}{}
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := restarter.restarted(); len(got) != 2 {
+		t.Fatalf("restarted %v, want each once", got)
+	}
 }
 
 func seedV2Orchestrator(store *fakeStore, state domain.ActivityState) {
@@ -199,9 +362,7 @@ func TestRefreshOrchestratorPromptsRestartsOnlyWhenThePromptChanged(t *testing.T
 	mode := domain.OrchestratorModeV2
 	mgr.SetOrchestratorMode(modeSetting(&mode))
 	ctx := context.Background()
-	if _, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true); err != nil {
-		t.Fatal(err)
-	}
+	startOrchestrator(t, mgr, store)
 
 	if err := mgr.RefreshOrchestratorPrompts(ctx, chatTestProject); err != nil {
 		t.Fatal(err)
@@ -228,9 +389,7 @@ func TestRefreshOrchestratorPromptsFollowsTheModeOnly(t *testing.T) {
 	mode := domain.OrchestratorModeV1
 	mgr.SetOrchestratorMode(modeSetting(&mode))
 	ctx := context.Background()
-	if _, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true); err != nil {
-		t.Fatal(err)
-	}
+	startOrchestrator(t, mgr, store)
 
 	// V1 is left as it is: an identity edit restarts nothing.
 	project := store.projects["mer"]
@@ -263,9 +422,7 @@ func TestRefreshOrchestratorPromptsWaitsForTheTurnToEnd(t *testing.T) {
 	mode := domain.OrchestratorModeV1
 	mgr.SetOrchestratorMode(modeSetting(&mode))
 	ctx := context.Background()
-	if _, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true); err != nil {
-		t.Fatal(err)
-	}
+	startOrchestrator(t, mgr, store)
 	mode = domain.OrchestratorModeV2
 
 	restarter.refuse = true // mid-turn: the chat service keeps the provider
@@ -304,9 +461,7 @@ func TestRefreshOrchestratorPromptsRetriesWhenTheTurnEndsDuringARefusedRestart(t
 	mode := domain.OrchestratorModeV1
 	mgr.SetOrchestratorMode(modeSetting(&mode))
 	ctx := context.Background()
-	if _, err := mgr.buildSystemPrompt(ctx, domain.KindOrchestrator, chatTestProject, "mer-orchestrator", "", true); err != nil {
-		t.Fatal(err)
-	}
+	startOrchestrator(t, mgr, store)
 	mode = domain.OrchestratorModeV2
 
 	// The refresh read an active session; its turn ends while the restart is being refused.

@@ -665,6 +665,17 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+export interface BotReplyDetail {
+	name: string;
+	projectId: string;
+	sessionId: string;
+	status: "answered" | "failed" | "needs_input" | "working";
+	text: string;
+	/** Ties the notices of one mention together. */
+	mention?: string;
+	reason?: "not_delivered" | "unconfirmed";
+}
+
 /** The daemon's longest tell (MaxTellCharacters). */
 const ORCHESTRATOR_TELL_LENGTH = 240;
 
@@ -714,7 +725,10 @@ export interface SystemEventDetail {
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable"
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
-		| "orchestrator_message";
+		| "orchestrator_message"
+		/** The answer of another orchestrator the user mentioned in this chat. */
+		| "bot_reply";
+	botReply?: BotReplyDetail;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */

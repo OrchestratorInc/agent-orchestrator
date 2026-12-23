@@ -1667,7 +1667,7 @@ describe("shell application shortcut subscriptions", () => {
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
-	it("numbers only listed V2 bots by bot name and opens the right host for duplicate project IDs", async () => {
+	it("numbers V2 bots with sessions even when omitted from the saved list and opens the right host for duplicate project IDs", async () => {
 		shellMocks.state.orchestratorMode = "v2";
 		const bot = (name: string) => ({ name, color: "blue", setUp: true, nameSet: true });
 		setWorkspaces([{ ...workspaces[0], identity: bot("Atlas") }, { ...workspaces[1], identity: bot("Beta") }]);
@@ -1678,6 +1678,10 @@ describe("shell application shortcut subscriptions", () => {
 		});
 		await renderShell();
 		emitAppShortcut({ id: "jump-to-session", index: 1 });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
+			to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-2" }, search: {},
+		});
+		emitAppShortcut({ id: "jump-to-session", index: 2 });
 		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
 			to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: { host: "box" },
 		});
