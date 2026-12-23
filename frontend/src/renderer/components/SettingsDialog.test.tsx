@@ -780,6 +780,19 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
 	});
 
+	it("keeps the page picked after opening Profile when signing out", async () => {
+		teamsGate.cloudEnabled = true;
+		cloudSession.status = "authenticated";
+		useUiStore.getState().openGlobalSettings("profile");
+		const { rerender } = renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("profile");
+		await userEvent.click(screen.getByRole("button", { name: "Shortcuts" }));
+
+		cloudSession.status = "unauthenticated";
+		rerender(settingsTree());
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("shortcuts");
+	});
+
 	it("lists Connectors only in Developer mode", () => {
 		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
 		expect(ids(false)).not.toContain("connectors");

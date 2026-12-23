@@ -161,6 +161,7 @@ describe("ProfilePage", () => {
 		renderPage();
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		mocks.navigate.mockClear();
 		const summary = await within(dialog).findByTestId("account-deletion-summary");
 		expect(summary).toHaveTextContent("The content of your 12 cloud sessions");
 		expect(summary).toHaveTextContent("Your 3 personal skills");
@@ -308,6 +309,17 @@ describe("ProfilePage", () => {
 		expect(screen.getByRole("button", { name: "Delete account" })).toBeVisible();
 	});
 
+	it("opens the delete dialog only once the page behind Settings was left", async () => {
+		let left = () => {};
+		mocks.navigate.mockReturnValueOnce(new Promise<void>((resolve) => { left = resolve; }));
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await act(async () => left());
+		expect(await screen.findByRole("dialog", { name: "Delete your account?" })).toBeVisible();
+	});
+
 	it.each([
 		["deleted", () => mocks.deleteAccount.mockResolvedValue({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" })],
 		["already deleted", () => mocks.deleteAccount.mockRejectedValue(new CloudCpError("gone", { status: 410, code: "account_deleted" }))],
@@ -315,6 +327,7 @@ describe("ProfilePage", () => {
 		renderPage();
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		mocks.navigate.mockClear();
 		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
 		answer();
 		mocks.signOut.mockRejectedValueOnce(new Error("Error invoking remote method 'cloud:signOut': Error: The saved sign-in could not be removed."));

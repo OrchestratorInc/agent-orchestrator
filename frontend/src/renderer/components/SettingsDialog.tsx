@@ -306,10 +306,10 @@ function useSettingsLayer(
 		if (settingsModal?.scope === "global") {
 			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
-			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
+			else if (globalRequestRef.current.section !== section && globalRequestRef.current.section === globalHistory.current) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, signedIn, teams, notifications, apiKeys, secrets, settingsModal, globalHistory.current, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {

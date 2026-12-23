@@ -1,5 +1,6 @@
 import { User } from "@/components/app-icons";
 import { useRef, useState, type ChangeEvent } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { paidPlanBadge, useCloudBilling } from "../../hooks/useCloudBilling";
@@ -103,12 +104,18 @@ export function ProfileBody({ className }: { className?: string }) {
 
 function DangerZoneSection() {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const [deleting, setDeleting] = useState(false);
+	const startDeleting = async () => {
+		// Leaves a session open behind Settings first, so it can ask to save edited files while the account still can.
+		await navigate({ to: "/" });
+		setDeleting(true);
+	};
 	return (
 		<>
 			<SettingsSection title={t("profile.dangerZone")} sectionId="dangerZone" grouped>
 				<SettingsRow label={t("profile.delete.label")} description={t("profile.delete.description")}>
-					<Button size="sm" variant="destructive-ghost" onClick={() => setDeleting(true)}>
+					<Button size="sm" variant="destructive-ghost" onClick={() => void startDeleting()}>
 						{t("profile.delete.action")}
 					</Button>
 				</SettingsRow>
