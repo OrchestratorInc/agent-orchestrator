@@ -178,55 +178,53 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	})
 }
 
-// Cancelling a move kills git, which can happen after it moved the branch but before it says so.
-func TestPlaceBranchCancelledLeavesTheBranch(t *testing.T) {
+// A move cancelled during the update still learns whether it moved the branch, and leaves what another move did.
+func TestPlaceBranchCancelledDuringTheUpdate(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, hangAfter string
-		at              func(f fixture) string
+		name    string
+		first   string
+		wantErr bool
 	}{
-		{"fast-forwarded", "update-ref", func(f fixture) string { return f.c1 }},
-		{"created", "update-ref", func(fixture) string { return "" }},
-		{"already there", "rev-parse", func(f fixture) string { return f.c2 }},
+		{"moves the branch", "", false},
+		{"another move got there first", `"` + realGit + `" "$@" || exit`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			before := tc.at(f)
-			if before != "" {
-				g(t, f.src, "branch", "moved", before)
-			}
+			g(t, f.src, "branch", "moved", f.c1)
 			bin := t.TempDir()
-			hung := filepath.Join(bin, "hung")
-			script := `#!/bin/sh
-case " $* " in *" ` + tc.hangAfter + ` "*)
-	if [ ! -e "` + hung + `" ]; then
-		"` + realGit + `" "$@" >/dev/null
-		: >"` + hung + `"
-		exec sleep 30
-	fi ;;
+			updating := filepath.Join(bin, "updating")
+			writeFile(t, filepath.Join(bin, "git"), `#!/bin/sh
+case " $* " in *" update-ref "*)
+	`+tc.first+`
+	"`+realGit+`" "$@"
+	code=$?
+	: >"`+updating+`"
+	sleep 0.3
+	exit $code ;;
 esac
-exec "` + realGit + `" "$@"
-`
-			writeFile(t, filepath.Join(bin, "git"), script, 0o755)
+exec "`+realGit+`" "$@"
+`, 0o755)
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			go func() {
 				for ctx.Err() == nil {
-					if _, err := os.Stat(hung); err == nil {
+					if _, err := os.Stat(updating); err == nil {
 						cancel()
 					}
 					time.Sleep(5 * time.Millisecond)
 				}
 			}()
-			if _, err := PlaceBranch(ctx, f.src, "moved", f.c2); err == nil {
-				t.Fatal("a cancelled PlaceBranch reported success")
+			_, err := PlaceBranch(ctx, f.src, "moved", f.c2)
+			if (err != nil) != tc.wantErr || ctx.Err() == nil {
+				t.Fatalf("err = %v, want an error: %v (cancelled: %v)", err, tc.wantErr, ctx.Err())
 			}
-			if got, _ := resolveRef(t.Context(), f.src, "refs/heads/moved"); got != before {
-				t.Fatalf("branch is at %q, want %q", got, before)
+			if got := g(t, f.src, "rev-parse", "moved"); got != f.c2 {
+				t.Fatalf("branch is at %s, want %s", got, f.c2)
 			}
 		})
 	}

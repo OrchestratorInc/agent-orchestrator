@@ -419,7 +419,8 @@ func notRestoredError(err error, branch string, left []string) error {
 	note := fmt.Sprintf("Orchestrator could not put %s back where it was in: %s. Check that branch there before you try again.", branch, strings.Join(left, ", "))
 	var refusal *apierr.Error
 	if !errors.As(err, &refusal) {
-		return errors.Errorf("%w. %s", err, note)
+		refusal = apierr.Unavailable("SERVICE_UNAVAILABLE", "The move was stopped before it finished.")
+		refusal.Cause = err
 	}
 	noted := *refusal
 	noted.Message = refusal.Message + " " + note

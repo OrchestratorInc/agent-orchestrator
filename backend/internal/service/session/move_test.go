@@ -1576,6 +1576,10 @@ exec "` + realGit + `" "$@"
 	if got := w.git("local/web", "branch", "--list", "feat/move"); got != "" {
 		t.Fatalf("web kept the branch: %q", got)
 	}
+	err = notRestoredError(w.svc.moveAPIError(context.Background(), context.DeadlineExceeded), "feat/move", []string{"api"})
+	if !errors.As(err, &failure) || failure.Kind != apierr.KindUnavailable || !strings.Contains(failure.Message, "in: api.") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a move out of time = %v, want a retryable error naming api", err)
+	}
 }
 
 // Two checkouts of one repository would push the same branch, and land on one checkout here.

@@ -111,26 +111,23 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 // PlaceBranch creates branch at tip, or fast-forwards it. It refuses a branch
 // with commits tip lacks, and one checked out in a worktree, whose files would
 // no longer match it. It returns the commit the branch was at, "" when new.
-// When it fails, the branch is where it was unless the error is ErrNotRestored.
+// When it fails, it changed nothing, unless the error is ErrNotRestored.
 func PlaceBranch(ctx context.Context, repo, branch, tip string) (string, error) {
 	cur, err := checkPlace(ctx, repo, branch, tip)
 	if err != nil || cur == tip {
 		return cur, err
 	}
-	ref := "refs/heads/" + branch
-	_, err = runGit(ctx, repo, nil, nil, "update-ref", ref, tip, cur)
+	// A cancelled git could have moved the branch without saying so.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateRefTimeout)
+	defer cancel()
+	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, cur)
 	if err != nil && ctx.Err() != nil {
-		// Cancelling kills git, which may have moved the branch already.
-		if now, _ := resolveRef(context.WithoutCancel(ctx), repo, ref); now == tip {
-			if undo := RestoreBranch(ctx, repo, branch, tip, cur); undo != nil {
-				err = errors.Join(err, errors.Errorf("%w: %v", ErrNotRestored, undo))
-			}
-		}
+		err = errors.Join(ErrNotRestored, err)
 	}
 	return cur, err
 }
 
-const restoreTimeout = 30 * time.Second
+const updateRefTimeout = 30 * time.Second
 
 // RestoreBranch puts branch back at before, where ImportBranch found it,
 // unless it has left tip or been checked out since. It runs even when ctx is
@@ -139,7 +136,7 @@ func RestoreBranch(ctx context.Context, repo, branch, tip, before string) error 
 	if before == tip {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateRefTimeout)
 	defer cancel()
 	if err := CheckBranchFree(ctx, repo, branch); err != nil {
 		return err
@@ -162,24 +159,16 @@ func checkPlace(ctx context.Context, repo, branch, tip string) (string, error) {
 	if err := CheckBranchFree(ctx, repo, branch); err != nil {
 		return "", err
 	}
-	cur, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", ref)
-	if ctx.Err() == nil && exitedWithOne(err) {
-		return "", nil
-	}
-	if err != nil || cur == tip {
-		return cur, err
+	cur, ok := resolveRef(ctx, repo, ref)
+	if !ok || cur == tip {
+		return cur, nil
 	}
 	if _, err := runGit(ctx, repo, nil, nil, "merge-base", "--is-ancestor", cur, tip); err != nil {
-		if exitedWithOne(err) {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return "", errors.Errorf("%w: %s", ErrDiverged, branch)
 		}
 		return "", err
 	}
 	return cur, nil
-}
-
-// exitedWithOne reports git's plain "no", as opposed to a failure to answer.
-func exitedWithOne(err error) bool {
-	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
