@@ -40,7 +40,7 @@ vi.mock("./hosts", () => ({ loadHosts: async () => store.hosts.map((id) => ({ id
 
 import { CloudTaskFilesUncertainError } from "./cloud/actions";
 import { CloudError } from "./cloud/errors";
-import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
+import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
 
 const image = { name: "screen shot.png", mimeType: "image/png", data: "aW1hZ2U=", bytes: 5, previewUri: "file:///cache/picked.png" };
 const log = { name: "build.log", mimeType: "text/plain", data: "bG9n", bytes: 3 };
@@ -310,7 +310,7 @@ describe("the New task draft", () => {
 		const request = { id: "req-1", payload: "{}", attachments: "" };
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [], request });
 		await saveSpawnDraft({ prompt: "Next task", attachments: [log] });
-		await clearStartedSpawnDraft("req-1");
+		await clearStartedSpawnDraft("req-1", { prompt: "Ship it" });
 		expect((await loadSpawnDraft())?.prompt).toBe("Next task");
 		expect(draftFiles()).toHaveLength(1);
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [log], request });
@@ -324,6 +324,20 @@ describe("the New task draft", () => {
 		await clearStartedSpawnDraft("req-1", sent);
 		expect(await loadSpawnDraft()).toBeNull();
 		expect(draftFiles()).toEqual([]);
+	});
+
+	it("keeps an edit made while the task was being sent", async () => {
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([log]) };
+		const sent = { prompt: "Ship it", attachments: [log], request };
+		const saver = createSpawnDraftSaver();
+		await saveBeforeStart(saver, sent);
+		saver.schedule({ ...sent, prompt: "Ship it tomorrow" });
+		await saver.flush();
+		await keepStagedFiles({ ...request, staged: { sessionId: "s1", paths: ["a.log"] } });
+		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it tomorrow", request: { staged: { sessionId: "s1", paths: ["a.log"] } } });
+		saver.schedule({ ...sent, prompt: "Ship it on Friday" });
+		await saver.flush().then(() => clearStartedSpawnDraft("req-1", sent));
+		expect((await loadSpawnDraft())?.prompt).toBe("Ship it on Friday");
 	});
 
 	it("reports a failed save from flush, without rejecting", async () => {

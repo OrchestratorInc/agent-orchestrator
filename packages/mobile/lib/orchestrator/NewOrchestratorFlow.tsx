@@ -124,6 +124,11 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 			for (const path of picked) await addProjectRepo(config, projectId, path);
 		} catch (cause) {
 			haptics.error();
+			if (cause instanceof ApiError && cause.code === "PROJECT_NOT_FOUND") {
+				// Removed since it was made: the next Create makes another.
+				made.current = undefined;
+				setLost(undefined);
+			}
 			setError(userFacingError(cause));
 			setStep(made.current ? "repos" : "meet");
 			return;

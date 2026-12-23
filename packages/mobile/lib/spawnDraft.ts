@@ -325,13 +325,21 @@ export function clearSpawnDraft(): Promise<void> {
  * Clears the draft a Start began a task with, `requestId` the id it was saved
  * with before the request left: only while the phone still holds it. A draft
  * another open New task page saved meanwhile is someone's next task, and stays.
- * So does one restored with this id and then changed, where `sent` is given: the
- * id says which request can be sent again, not which draft was saved.
+ * So does one saved with this id and then changed: the id says which request can
+ * be sent again, not which draft was saved.
  */
-export function clearStartedSpawnDraft(requestId: string, sent?: Pick<SpawnDraft, "prompt" | "owner" | "selections">): Promise<void> {
+export function clearStartedSpawnDraft(requestId: string, sent: Pick<SpawnDraft, "prompt" | "owner" | "selections">): Promise<void> {
 	return inDraftQueue(async () => {
 		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
-		if (stored?.request?.id === requestId && (!sent || draftKey(stored) === draftKey(sent))) await removeDraft();
+		if (stored?.request?.id === requestId && draftKey(stored) === draftKey(sent)) await removeDraft();
+	});
+}
+
+/** Adds the files a send staged to the saved draft it was saved with, leaving any edit made since as it is. */
+export function keepStagedFiles(request: SpawnDraftRequest): Promise<void> {
+	return inDraftQueue(async () => {
+		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
+		if (stored?.request?.id === request.id) await AsyncStorage.setItem(SPAWN_DRAFT_KEY, JSON.stringify({ ...stored, request }));
 	});
 }
 

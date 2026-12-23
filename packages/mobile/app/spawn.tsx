@@ -5,7 +5,7 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
@@ -1217,7 +1217,8 @@ function SpawnPage() {
 			// restored draft's Start reuses it, and the daemon answers with that
 			// task. A save that fails does not hold the task back; the draft is
 			// deleted instead, so none without this id can be restored and sent again.
-			const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });
+			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent };
+			const saved = await saveBeforeStart(draftSaver, draft);
 			// Dropped while it waited: the account changed or this machine was
 			// forgotten, which emptied the draft, and the task it held does not
 			// start. It says so, rather than Start seeming to do nothing.
@@ -1230,9 +1231,10 @@ function SpawnPage() {
 			}
 			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
-			// Start's: another open page's draft saved meanwhile stays.
+			// Start's: another open page's draft saved meanwhile stays, and so does
+			// an edit made here while it started.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});
+			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
 			if (projectId === STANDALONE_PROJECT) setActiveProject(ALL_PROJECTS);
 			else rememberLastProject(selectedHostId, projectId);
 			// The chat this task becomes keeps Ultracode on, as desktop's does:
@@ -1330,18 +1332,16 @@ function SpawnPage() {
 				? requestRef.current
 				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` };
 			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
-			const keepRequest = async (request: SpawnDraftRequest) => {
-				sent = request;
-				requestRef.current = request;
-				if (await saveBeforeStart(draftSaver, { ...draft, request }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-			};
-			await keepRequest(sent);
+			requestRef.current = sent;
+			if (await saveBeforeStart(draftSaver, { ...draft, request: sent }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
 			const result = await askOrchestrator(config, {
 				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
 				onStaged: async (staged) => {
 					// The account changed while the files went up: the draft is no longer this one's.
 					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
-					await keepRequest({ ...sent, staged });
+					sent = { ...sent, staged };
+					requestRef.current = sent;
+					await keepStagedFiles(sent).catch(() => {});
 				},
 			});
 			holding.current = false;
@@ -1353,7 +1353,7 @@ function SpawnPage() {
 				return;
 			}
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
+			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
 			rememberLastProject(selectedHostId, projectId);
 			if (!navigation.isFocused()) {
 				setBusy(false);
