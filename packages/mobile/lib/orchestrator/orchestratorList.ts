@@ -25,6 +25,7 @@ const PREVIEW_MAX = 140;
 
 /** The daemon's mark on a reply meant for the digest. */
 const DIGEST_MARKER = /^\s*\[digest\]\s*/i;
+const HTML_COMMENT = /<!--[\s\S]*?(?:--!?>|$)/g;
 const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
 // A sentence ends at . ! ? or … (and any closing quote or bracket) before the next one's capital or digit.
 const SENTENCE_END = /[.!?…]["'”’)\]]*(?=\s+["'“‘([]?[A-Z0-9\u00C0-\u00DE\u0400-\u042F])/;
@@ -40,7 +41,6 @@ function plainLine(line: string): string {
 		.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
 		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-		.replace(/<!--.*?(?:-->|$)/g, " ")
 		.replace(/<\/?[a-z][^>]*>/gi, (tag) => (/^<[a-z][a-z\d+.-]*:/i.test(tag) ? tag : " "))
 		.replace(URL_PATTERN, shortUrl)
 		.replace(/[<>]|\(\s*\)/g, " ")
@@ -62,7 +62,7 @@ function tableRowText(line: string): string {
  * shows, in plain words. A lead-in ending in ":" runs on into what follows it.
  */
 export function previewLine(text: string): string {
-	const lines = text.replace(DIGEST_MARKER, "").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(tableRowText).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
+	const lines = text.replace(DIGEST_MARKER, "").replace(HTML_COMMENT, " ").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(tableRowText).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
 	const start = lines[0] ?? "";
 	const said = start.endsWith(":") && lines[1] ? `${start} ${lines[1]}` : start;
 	const end = SENTENCE_END.exec(said);
