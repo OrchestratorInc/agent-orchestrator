@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -233,5 +235,83 @@ func TestForceStopWorkersDoesNotWriteReceiptWhenProcessSurvives(t *testing.T) {
 	}
 	if _, statErr := os.Stat(TerminationReceiptPath(dataDir, "demo-stuck")); !os.IsNotExist(statErr) {
 		t.Fatalf("expected no receipt file on incomplete termination, stat err = %v", statErr)
+	}
+}
+
+type boundedRootFakeRuntime struct {
+	fakeRuntime
+	roots []ports.ProcessRoot
+	err   error
+}
+
+func (r *boundedRootFakeRuntime) BoundedProcessRoots(context.Context, ports.RuntimeHandle) ([]ports.ProcessRoot, error) {
+	return r.roots, r.err
+}
+
+func TestForceStopWorkersIgnoresReusedBoundedRootPIDForInactiveWorker(t *testing.T) {
+	dataDir := t.TempDir()
+	replacement := exec.CommandContext(context.Background(), "sleep", "60")
+	replacement.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := replacement.Start(); err != nil {
+		t.Fatalf("start replacement process: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = aoprocess.TerminateGroup(replacement.Process.Pid, 500*time.Millisecond)
+		_ = replacement.Wait()
+	})
+
+	st := newFakeStore()
+	st.projects["demo"] = domain.ProjectRecord{ID: "demo", Config: testRoleAgents()}
+	st.sessions["demo-idle-tui"] = domain.SessionRecord{
+		ID: "demo-idle-tui", ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/demo-idle-tui", Branch: "ao/demo-idle-tui", RuntimeHandleID: "pty-1", RuntimeLaunchID: "launch-1"},
+	}
+
+	// StartedBy is far in the past, so replacement.Process.Pid is a reused PID.
+	rt := &boundedRootFakeRuntime{
+		roots: []ports.ProcessRoot{{PID: replacement.Process.Pid, StartedBy: time.Now().Add(-10 * time.Minute)}},
+	}
+	manager := New(Deps{
+		Runtime: rt, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: &recordingLauncher{},
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	receipts, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, nil)
+	if err != nil {
+		t.Fatalf("ForceStopWorkersForShutdown: %v", err)
+	}
+	if len(receipts) != 0 || rt.destroyed != 0 {
+		t.Fatalf("reused PID selected inactive worker: receipts=%d destroyed=%d", len(receipts), rt.destroyed)
+	}
+	if !processalive.Alive(replacement.Process.Pid) {
+		t.Fatalf("replacement process %d was unexpectedly terminated", replacement.Process.Pid)
+	}
+}
+
+func TestForceStopWorkersPropagatesRuntimeRootInspectionError(t *testing.T) {
+	dataDir := t.TempDir()
+	st := newFakeStore()
+	st.projects["demo"] = domain.ProjectRecord{ID: "demo", Config: testRoleAgents()}
+	st.sessions["demo-tui-err"] = domain.SessionRecord{
+		ID: "demo-tui-err", ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/demo-tui-err", Branch: "ao/demo-tui-err", RuntimeHandleID: "pty-err", RuntimeLaunchID: "launch-1"},
+	}
+
+	rt := &boundedRootFakeRuntime{
+		fakeRuntime: fakeRuntime{aliveByHandle: map[string]bool{"pty-err": true}},
+		err:         errors.New("runtime root lookup failed"),
+	}
+	manager := New(Deps{
+		Runtime: rt, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: &recordingLauncher{},
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+
+	_, err := manager.ForceStopWorkersForShutdown(context.Background(), dataDir, nil)
+	if err == nil || !strings.Contains(err.Error(), "runtime root lookup failed") {
+		t.Fatalf("err = %v, want runtime root lookup failed", err)
 	}
 }
