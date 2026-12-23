@@ -18,6 +18,8 @@ import (
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 )
 
 const v2DataHomeDirName = "opencode-v2-home"
@@ -359,6 +361,6 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 // so a "?", "#" or "%" in a data directory cannot end it early and drop
 // mode=ro, which would open the user's store writable.
 func ReadOnlyDSN(path string, busyTimeoutMillis int) string {
-	u := url.URL{Path: filepath.ToSlash(path)}
+	u := url.URL{Path: sqliteuri.Path(path)}
 	return fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(%d)", u.EscapedPath(), busyTimeoutMillis)
 }

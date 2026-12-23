@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 
 	_ "modernc.org/sqlite" // register sqlite driver for KiloCode auth database probes
 )
@@ -191,7 +192,7 @@ func kilocodeDBAuthStatus(ctx context.Context, path string) (authorized, known b
 		return false, false, err
 	}
 
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(1000)")
+	db, err := sql.Open("sqlite", "file:"+sqliteuri.Path(path)+"?mode=ro&_pragma=busy_timeout(1000)")
 	if err != nil {
 		return false, false, err
 	}

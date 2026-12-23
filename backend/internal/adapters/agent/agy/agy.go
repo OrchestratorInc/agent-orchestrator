@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 
 	// Registers the "sqlite" driver used to read Antigravity conversation databases.
 	_ "modernc.org/sqlite"
@@ -208,7 +209,7 @@ func (p *Plugin) NativeConversationExists(
 		path := filepath.Join(home, modeDir, "conversations", id+".db")
 		info, statErr := os.Stat(path)
 		if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
-			db, openErr := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+			db, openErr := sql.Open("sqlite", "file:"+sqliteuri.Path(path)+"?mode=ro")
 			if openErr != nil {
 				return false, openErr
 			}

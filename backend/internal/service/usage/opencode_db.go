@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite" // register sqlite driver
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/sqliteuri"
 )
 
 var openCodeChannelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._]*$`)
@@ -64,7 +66,7 @@ func discoverOpenCodeFamilyDB(ctx context.Context, root, app, nativeID string) (
 }
 
 func openCodeDBListsSession(ctx context.Context, path, nativeID string) bool {
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() +
+	dsn := "file:" + (&url.URL{Path: sqliteuri.Path(path)}).EscapedPath() +
 		"?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
