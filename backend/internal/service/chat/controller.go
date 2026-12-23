@@ -5092,6 +5092,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
+		} else if c.hasOpenAskQuestions() {
+			activityState = domain.ActivityWaitingInput
+			activityEvent = "chat.input.requested"
 		}
 		c.reportActivity(ctx, activityState, activityEvent, now)
 		// Only a completed turn releases queued work; a failed or recovered one holds

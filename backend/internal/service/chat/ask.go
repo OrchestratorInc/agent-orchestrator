@@ -162,3 +162,9 @@ func (c *Controller) cancelUnwaitedAskQuestions(ctx context.Context, msg ports.C
 		}
 	}
 }
+
+func (c *Controller) hasOpenAskQuestions() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.askQuestions) > 0
+}

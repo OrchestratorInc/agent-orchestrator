@@ -7970,6 +7970,17 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	if err != nil || late.Status != askuser.StatusPending || late.RequestID == "" {
 		t.Fatalf("unanswered ask = %+v, %v", late, err)
 	}
+	asked := countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn-1", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool {
+		return countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") == asked+1
+	})
+	if hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.turn.completed") {
+		t.Fatalf("the turn ended idle with the question open: %v", h.activity.snapshot())
+	}
 	if err := h.ctrl.ResolveInput(ctx, late.RequestID, ports.ChatInputResponse{
 		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Both"},
 	}); err != nil {
