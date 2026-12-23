@@ -210,9 +210,16 @@ func TestReportsAreLeftToTheParentElsewhereWhileNoOrchestratorRuns(t *testing.T)
 			}
 		}
 	}
+	fromCloud := a.session("web", func(rec *domain.SessionRecord) { rec.CloudOrigin = &domain.CloudOrigin{SessionID: "s-lead"} })
 	want("no orchestrator on either side", true)
+	if got, err := a.LeftElsewhere(ctx, fromCloud); err != nil || !got {
+		t.Errorf("no orchestrator anywhere: a Cloud orchestrator's worker is not left to it: %v, %v", got, err)
+	}
 	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
 	want("one here", false)
+	if got, err := a.LeftElsewhere(ctx, fromCloud); err != nil || got {
+		t.Errorf("only the one here runs: a Cloud orchestrator's worker is left elsewhere: %v, %v", got, err)
+	}
 	c.projects["P"].computer["h_b"].cards = []domain.SessionCard{{ID: "site-1", Kind: domain.KindOrchestrator, Place: "h_b"}}
 	a.mustSync()
 	want("one on each side", true)

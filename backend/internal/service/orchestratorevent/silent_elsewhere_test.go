@@ -182,6 +182,7 @@ func TestASilentNoteWaitsUntilTheLastReportWasFetched(t *testing.T) {
 		t.Fatalf("silent reports = %+v, want one once Studio has the report", got)
 	}
 	r.unfetched = true
+	r.now = r.now.Add(time.Minute)
 	if _, err := r.store.RecordSessionLatestUserPrompt(r.ctx, worker, "go on", r.now); err != nil {
 		t.Fatal(err)
 	}

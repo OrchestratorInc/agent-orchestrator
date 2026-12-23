@@ -118,7 +118,10 @@ func TestCoordinatorEarlyFlushWaitsForWorkingWorker(t *testing.T) {
 func TestCoordinatorEarlyFlushDoesNotWaitForAWorkerOfAnOrchestratorElsewhere(t *testing.T) {
 	start := time.Date(2026, 10, 12, 10, 0, 0, 0, time.UTC)
 	h := newEarlyFlushHarness(start)
-	h.store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start), earlyWorker("b", domain.ActivityActive, start.Add(-time.Hour)))
+	sessions := func(own domain.ActivityState) {
+		h.store.setSessions(earlyOrchestrator(), earlyWorker("a", domain.ActivityIdle, start), earlyWorker("b", domain.ActivityActive, start.Add(-time.Hour)), earlyWorker("c", own, start.Add(-time.Hour)))
+	}
+	sessions(domain.ActivityActive)
 	h.store.add(doneAt("done-a", "a", start, "a finished"))
 	h.now = start.Add(domain.ReportEarlyFlushDebounce)
 	failing := errors.New("no answer")
@@ -129,6 +132,11 @@ func TestCoordinatorEarlyFlushDoesNotWaitForAWorkerOfAnOrchestratorElsewhere(t *
 	h.c.SetReportsElsewhere(func(_ context.Context, worker domain.SessionRecord) (*domain.RemoteSession, error) {
 		return map[domain.SessionID]*domain.RemoteSession{"b": {}}[worker.ID], nil
 	})
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 0 {
+		t.Fatalf("submissions = %#v while its own worker c is at work", got)
+	}
+	sessions(domain.ActivityIdle)
 	h.run(t)
 	if got := h.delivery.submitted(); len(got) != 1 {
 		t.Fatalf("submissions = %#v, want one without waiting for b", got)
