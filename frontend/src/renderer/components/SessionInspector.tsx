@@ -627,7 +627,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
 		cloudDesktopAvailable && session?.isTerminated !== true,
-	).data?.running === true;
+	).data?.running === true && session?.isTerminated !== true;
 	// A device the session holds is running: the Device tab keeps its dot, so
 	// it shows from any tab (and on + while the tab is closed).
 	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
@@ -1166,7 +1166,7 @@ export const SessionInspector = memo(function SessionInspector({
 					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
 						<CloudDesktopPanel
 							baseUrl={cloudBaseUrl}
-							detectedRunning={cloudDesktopOn && session.isTerminated !== true}
+							detectedRunning={cloudDesktopOn}
 							ended={session.isTerminated === true}
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
