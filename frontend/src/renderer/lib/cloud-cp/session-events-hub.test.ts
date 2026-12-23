@@ -217,6 +217,43 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(bridge.openStream).toHaveBeenCalledTimes(1);
 	});
 
+	it("asks for only the event types its listeners need, and loses nothing when a chat joins", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated", "pull_request.created"] });
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated", "artifact.changed"] });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths()).toEqual([`${EVENTS_PATH}?types=artifact.changed,pull_request.created,scm.updated`]);
+
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		bridge.emit("stream-1", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=50&types=artifact.changed,pull_request.created,scm.updated`);
+
+		const leaveChat = subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 10 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+		bridge.emit("stream-3", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+
+		const opened = bridge.paths().length;
+		leaveChat();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths()).toHaveLength(opened);
+	});
+
+	it("reads from the start for a chat that never says what it holds, not from what a narrower stream delivered", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated"] });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => "loading" });
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(bridge.paths().at(-1)).toBe(EVENTS_PATH);
+	});
+
 	it("keeps sessions apart", async () => {
 		const bridge = fakeBridge();
 		subscribe(bridge, { onEvent: vi.fn() });
