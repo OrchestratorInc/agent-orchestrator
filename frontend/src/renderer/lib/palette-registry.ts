@@ -91,7 +91,7 @@ const SECTION_KEYWORDS: Partial<Record<GlobalSettingsSection, string[]>> = {
 	harness: ["agents", "agent cli", "install", "accounts", "codex", "claude", "subscriptions", "plan", "login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"],
 	notifications: ["alerts", "bell", "mentions"],
 	remoteHosts: ["ssh", "remote", "machine", "server"],
-	mobile: ["phone", "ios", "android", "pair", "qr code"],
+	mobile: ["phone", "ios", "android", "pair", "qr code", "lan", "tunnel", "cloudflared", "encryption"],
 	browserProfiles: ["browser", "profiles", "chrome"],
 	computerUse: ["cua", "desktop control", "screen", "automation"],
 	updates: ["upgrade", "release", "version"],

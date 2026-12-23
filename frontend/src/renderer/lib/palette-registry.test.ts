@@ -104,6 +104,9 @@ describe("palette registry", () => {
 		for (const query of ["api key", "agent login"]) expect(filterCommands(items, query)[0]?.id).toBe("setting:harness");
 		for (const query of ["tailnet", "tls"]) expect(filterCommands(items, query)[0]?.id).toBe("setting:use-tailscale");
 		expect(filterCommands(items, "pair phone")[0]?.id).toBe("setting:mobile");
+		for (const query of ["tunnel", "cloudflared", "encryption"]) expect(filterCommands(items, query)[0]?.id, query).toBe("setting:mobile");
+		// "lan" also starts "Language", which ranks first.
+		expect(filterCommands(items, "lan").slice(0, 2).map((item) => item.id)).toEqual(["setting:language", "setting:mobile"]);
 		expect(filterCommands(items, "color theme")[0]?.id).toBe("setting:color-theme");
 		expect(filterCommands(items, "dark mode")[0]?.id).toBe("setting:theme");
 		// Sound lives with the rest of this computer's notifications.
