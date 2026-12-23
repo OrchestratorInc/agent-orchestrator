@@ -245,6 +245,16 @@ function captureResizeObservers() {
 	};
 }
 
+function renderChatWithMinimap(snapshot: ConversationSnapshot, width = 1000) {
+	const observers = captureResizeObservers();
+	try {
+		render(<ChatWorkspace snapshot={snapshot} />);
+		act(() => observers.resize(screen.getByRole("log"), width, 800));
+	} finally {
+		observers.restore();
+	}
+}
+
 beforeEach(() => {
 	forgetReadingPositions();
 	writeText.mockClear();
@@ -3827,7 +3837,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {
 		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
-		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
+		renderChatWithMinimap(chatFixtureLongHistory(8));
 		const log = screen.getByRole("log");
 		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
 		const anchors = Array.from(log.querySelectorAll<HTMLElement>("[data-chat-scroll-anchor]"));
@@ -3855,7 +3865,7 @@ describe("ChatWorkspace timeline", () => {
 				"ao-long": { isOpen: false, view: "summary" },
 			},
 		});
-		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
+		renderChatWithMinimap(chatFixtureLongHistory(8));
 		const log = screen.getByRole("log");
 		const scrollbar = screen.getByRole("scrollbar", {
 			name: "Conversation scrollbar",
@@ -3893,7 +3903,7 @@ describe("ChatWorkspace timeline", () => {
 	it("disables the conversation minimap when the chat opens too narrow for it", () => {
 		const rects = stubMinimapRoom(() => 780);
 		try {
-			render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
+			renderChatWithMinimap(chatFixtureLongHistory(8), 780);
 			const log = screen.getByRole("log");
 			const scrollbar = screen.getByTestId("chat-conversation-minimap");
 			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
@@ -3917,7 +3927,7 @@ describe("ChatWorkspace timeline", () => {
 		});
 		const rects = stubMinimapRoom(() => 1000);
 		try {
-			render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
+			renderChatWithMinimap(chatFixtureLongHistory(8));
 			const log = screen.getByRole("log");
 			const scrollbar = screen.getByTestId("chat-conversation-minimap");
 			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
@@ -3948,10 +3958,11 @@ describe("ChatWorkspace timeline", () => {
 			expect(scrollbar).toHaveAttribute("tabindex", "-1");
 			act(() => observers.resize(log, width, 800));
 			expect(scrollbar).toHaveAttribute("tabindex", "0");
+			expect(rects.mock.contexts).toContain(scrollbar);
 
 			rects.mockClear();
 			act(() => observers.resize(log, width, 600));
-			expect(rects.mock.instances).not.toContain(scrollbar);
+			expect(rects.mock.contexts).not.toContain(scrollbar);
 
 			// At 840px only 8px separates the column from the track: the hovered dash would reach the text.
 			width = 840;
@@ -4056,7 +4067,7 @@ describe("ChatWorkspace timeline", () => {
 		prompts[0]!.text = "Oldest virtual prompt";
 		prompts[40]!.text = "Minimap target outside the viewport";
 		prompts.at(-1)!.text = "Latest virtual prompt";
-		render(<ChatWorkspace snapshot={snapshot} />);
+		renderChatWithMinimap(snapshot);
 		const log = screen.getByRole("log");
 		const markers = screen.getByTestId("chat-conversation-minimap").querySelectorAll("[data-chat-scroll-marker]");
 		expect(markers).toHaveLength(100);
@@ -4322,7 +4333,7 @@ describe("ChatWorkspace timeline", () => {
 		useUiStore.setState({
 			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
 		});
-		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+		renderChatWithMinimap(chatFixtureLongHistory(4));
 		const log = screen.getByRole("log");
 		const scrollbar = screen.getByTestId("chat-conversation-minimap");
 		// Closing the inspector widens chat; a short history can stop overflowing.
@@ -4349,7 +4360,7 @@ describe("ChatWorkspace timeline", () => {
 				"ao-long": { isOpen: false, view: "summary" },
 			},
 		});
-		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+		renderChatWithMinimap(chatFixtureLongHistory(4));
 		const log = screen.getByRole("log");
 		const scrollbar = screen.getByRole("scrollbar", {
 			name: "Conversation scrollbar",
@@ -4403,7 +4414,7 @@ describe("ChatWorkspace timeline", () => {
 				[snapshot.sessionId]: { isOpen: false, view: "summary" },
 			},
 		});
-		render(<ChatWorkspace snapshot={snapshot} />);
+		renderChatWithMinimap(snapshot);
 		const log = screen.getByRole("log");
 		const scrollbar = screen.getByRole("scrollbar", {
 			name: "Conversation scrollbar",
