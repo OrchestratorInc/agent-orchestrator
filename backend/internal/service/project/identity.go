@@ -18,7 +18,14 @@ type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
-	SetUp     *bool   `json:"setUp,omitempty"`
+	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
+	ObjectiveRules *string `json:"objectiveRules,omitempty"`
+	// MorningBrief changes only the objective-managed daily brief.
+	MorningBrief *bool `json:"morningBrief,omitempty"`
+	PRWatch      *bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs the orchestrator may watch at once, 1 to 50. Raise it only on the user's ask.
+	PRWatchLimit *int  `json:"prWatchLimit,omitempty"`
+	SetUp        *bool `json:"setUp,omitempty"`
 }
 
 // IdentityView is a project's orchestrator as V2 shows it. Name is never
@@ -31,7 +38,12 @@ type IdentityView struct {
 	Name           string `json:"name"`
 	Color          string `json:"color"`
 	Objective      string `json:"objective,omitempty"`
-	SetUp          bool   `json:"setUp"`
+	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// PRWatch is true when the orchestrator has the PR watch tool.
+	PRWatch bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs it may watch at once.
+	PRWatchLimit int  `json:"prWatchLimit,omitempty"`
+	SetUp        bool `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
@@ -62,7 +74,31 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 		identity.Color = strings.TrimSpace(*in.Color)
 	}
 	if in.Objective != nil {
-		identity.Objective = strings.TrimSpace(*in.Objective)
+		identity.SetObjective(strings.TrimSpace(*in.Objective))
+	}
+	if in.ObjectiveRules != nil {
+		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
+		if identity.ObjectiveRules != "" && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "Objective rules need an objective first", nil)
+		}
+	}
+	if in.PRWatch != nil {
+		if *in.PRWatch && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "PR watch needs an objective first", nil)
+		}
+		identity.PRWatch = *in.PRWatch
+	}
+	if in.PRWatchLimit != nil {
+		if *in.PRWatchLimit < 1 || *in.PRWatchLimit > domain.MaxWatchedPRs {
+			return Project{}, apierr.Invalid("INVALID_PR_WATCH_LIMIT", fmt.Sprintf("The PR watch limit must be between 1 and %d", domain.MaxWatchedPRs), nil)
+		}
+		if identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A PR watch limit needs an objective first", nil)
+		}
+		identity.PRWatchLimit = *in.PRWatchLimit
+	}
+	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
+		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 	}
 	if in.SetUp != nil {
 		identity.SetUp = *in.SetUp
@@ -70,7 +106,7 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	if err := identity.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
 	}
-	if identity.Name != "" {
+	if in.Name != nil && identity.Name != "" {
 		projects, err := m.store.ListProjects(ctx)
 		if err != nil {
 			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
@@ -79,13 +115,13 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 			return Project{}, err
 		}
 	}
-	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity); err != nil {
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity, in.MorningBrief); err != nil {
 		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
-	// The name and objective are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
-	if in.Name != nil || in.Objective != nil {
+	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
+	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
@@ -114,11 +150,12 @@ func configWriteError(err error, code, message string) error {
 // orchestrator is addressed by name. Callers hold addMu, so two creates or
 // edits can't both pass.
 func orchestratorNameTaken(projects []domain.ProjectRecord, exclude, name string) error {
+	names := domain.OrchestratorNames(projects)
 	for _, other := range projects {
 		if other.ID == exclude {
 			continue
 		}
-		if strings.EqualFold(explicitOrDefaultIdentityName(other), name) {
+		if strings.EqualFold(names[other.ID], name) {
 			return apierr.Conflict("ORCHESTRATOR_NAME_TAKEN", fmt.Sprintf("Another orchestrator on this computer is already called %q", name), map[string]any{
 				"projectId":    other.ID,
 				"suggestedFix": "Pick a different name.",
@@ -126,13 +163,6 @@ func orchestratorNameTaken(projects []domain.ProjectRecord, exclude, name string
 		}
 	}
 	return nil
-}
-
-func explicitOrDefaultIdentityName(row domain.ProjectRecord) string {
-	if row.Config.Identity != nil && row.Config.Identity.Name != "" {
-		return row.Config.Identity.Name
-	}
-	return projectDisplayName(row)
 }
 
 // defaultIdentityColors gives each orchestrator without a chosen color its own,
@@ -168,6 +198,16 @@ func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
 	return out
 }
 
+// Identity is one active project's orchestrator as List and Get report it.
+func (m *Service) Identity(ctx context.Context, id domain.ProjectID) (IdentityView, bool, error) {
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return IdentityView{}, false, errors.Errorf("list projects: %w", err)
+	}
+	view, ok := m.identities(projects)[string(id)]
+	return view, ok, nil
+}
+
 // identities is the package's identities, with each one marked when its
 // orchestrator's agent cannot run in Chat.
 func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityView {
@@ -185,39 +225,24 @@ func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityVie
 	return out
 }
 
-// identities resolves every project's orchestrator identity. Chosen names are
-// taken first; a project showing its own name gets a "-2", "-3" suffix when
-// that name is already taken, in registration order.
+// identities resolves every project's orchestrator identity.
 func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	ordered := append([]domain.ProjectRecord(nil), rows...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RegisteredAt.Before(ordered[j].RegisteredAt) })
-	taken := map[string]bool{}
+	names := domain.OrchestratorNames(rows)
 	out := make(map[string]IdentityView, len(rows))
-	for _, row := range ordered {
-		if row.Config.Identity != nil && row.Config.Identity.Name != "" {
-			taken[strings.ToLower(row.Config.Identity.Name)] = true
-		}
-	}
 	defaults := defaultIdentityColors(ordered)
 	for _, row := range ordered {
-		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
-			view.Objective, view.SetUp = stored.Objective, stored.SetUp
+			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
+			if stored.PRWatch {
+				view.PRWatchLimit = stored.PRWatchMax()
+			}
 			if stored.Color != "" {
 				view.Color = stored.Color
 			}
-			if stored.Name != "" {
-				view.Name, view.NameSet = stored.Name, true
-			}
-		}
-		if !view.NameSet {
-			base := projectDisplayName(row)
-			name := base
-			for i := 2; taken[strings.ToLower(name)]; i++ {
-				name = fmt.Sprintf("%s-%d", base, i)
-			}
-			taken[strings.ToLower(name)] = true
-			view.Name = name
+			view.NameSet = stored.Name != ""
 		}
 		out[row.ID] = view
 	}

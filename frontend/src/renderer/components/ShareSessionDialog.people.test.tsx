@@ -539,7 +539,7 @@ describe("ShareSessionDialog people and teams", () => {
 		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project" })).toBeInTheDocument();
-		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		await waitFor(() => expect(mocks.calls.some((call) => call[0] === "getShareAccess" && call[1] === undefined)).toBe(true));
 		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "This session" }));

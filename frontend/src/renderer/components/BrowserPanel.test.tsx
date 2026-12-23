@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -25,7 +26,10 @@ import type { BrowserProfileSwitchFailure } from "../../shared/browser-profiles"
 import type { BrowserRuntimeState, BrowserTabState } from "../../main/browser-view-host";
 
 function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	const queryClient = new QueryClient();
+	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>, {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
 }
 
 const postMock = vi.hoisted(() => vi.fn());
@@ -235,21 +239,6 @@ function PersistentBrowserPanelView({
 			onTogglePopOut={() => undefined}
 			poppedOut={false}
 			session={currentSession}
-		/>
-	);
-}
-
-/** The panel without a session, as the Settings login browser uses it. */
-function SessionlessBrowserPanelView() {
-	const browserView = useBrowserView({ sessionId: "settings-login", active: true, poppedOut: false });
-	const annotationQueue = useBrowserAnnotationQueue({ sessionId: "settings-login", navUrl: browserView.navState.url });
-	return (
-		<BrowserPanelView
-			active
-			annotationQueue={annotationQueue}
-			browserView={browserView}
-			onTogglePopOut={() => undefined}
-			poppedOut={false}
 		/>
 	);
 }
@@ -887,18 +876,6 @@ describe("BrowserPanel", () => {
 		await userEvent.click(screen.getByRole("menuitem", { name: "Device preset" }));
 		expect(screen.getByRole("menuitem", { name: /iPhone SE/ })).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /iPhone SE/ }).parentElement).toHaveClass("board-scrollbar");
-	});
-
-	it("shows the approval mode for a session's browser and leaves it out without a session", async () => {
-		const { unmount } = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Approvals/ })).toBeInTheDocument();
-		unmount();
-
-		render(<SessionlessBrowserPanelView />);
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: "Device preset" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: /^Approvals/ })).not.toBeInTheDocument();
 	});
 
 	it("captures the active page from the controls menu and confirms the clipboard copy", async () => {
@@ -1689,6 +1666,16 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
 		expect(screen.getByText("Connection refused")).toBeInTheDocument();
+		// A failed load is not an empty state, so it gets no drawing.
+		expect(document.querySelector('[data-ruto-scene="browser"]')).toBeNull();
+	});
+
+	it("draws Ruto above the blank tab's line", () => {
+		hookState.navState = { ...hookState.navState, url: "", error: undefined };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="browser"]')).not.toBeNull();
 	});
 
 	it("keeps manual browsing controls enabled for terminated sessions while disabling agent-only actions", async () => {

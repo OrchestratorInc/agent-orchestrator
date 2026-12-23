@@ -106,7 +106,7 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
 	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
-	expect(screen.getByText(/a unique ID for the session/)).toBeInTheDocument();
+	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
 	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");

@@ -1,13 +1,14 @@
-import { Host, Switch } from "@expo/ui";
+import { Switch } from "@expo/ui";
 import { useContext, useRef } from "react";
 import { StyleSheet, Text, View, type ViewInstance } from "react-native";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
-import { space, type } from "../tokens";
-import { ElicitationChoiceList, ElicitationTextField } from "./elicitation-native-controls";
+import { space, touchTarget, type } from "../tokens";
+import { ElicitationChoiceList, ElicitationTextField, switchModifiers } from "./elicitation-native-controls";
 import { humanizeInputName, inputOptions, toggleInputValue } from "./elicitationModel";
 import { RevealFocusedField } from "./fieldReveal";
 import type { InputProperty } from "./types";
+import { InlineHost } from "../native-host";
 
 /**
  * One field of an agent's request for input, in the control its schema calls
@@ -37,9 +38,9 @@ export function ElicitationInputField({ name, property, required, value, onChang
 			<Text style={[styles.inputLabel, styles.switchLabel]}>{label}</Text>
 			<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 				{/* No tint: the switch keeps the system's colours, as Settings' does. */}
-				<Host style={styles.switchHost} colorScheme={scheme}>
-					<Switch value={checked} onValueChange={onChange} />
-				</Host>
+				<InlineHost matchContents colorScheme={scheme}>
+					<Switch value={checked} onValueChange={onChange} modifiers={switchModifiers} />
+				</InlineHost>
 			</View>
 		</View>;
 	}
@@ -70,8 +71,6 @@ const makeStyles = (t: Theme) =>
 		inputQuestion: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
 		inputLabel: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		inputHint: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
+		switchRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
 		switchLabel: { flex: 1 },
-		// The system switch's own footprint, as Settings hosts it.
-		switchHost: { width: 54, height: 34 },
 	});

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 	show: vi.fn(),
 	clickListeners: [] as Array<(id: string) => void>,
 	navigate: vi.fn(),
-	params: { sessionId: undefined as string | undefined, hostId: undefined as string | undefined },
+	params: { sessionId: undefined, hostId: undefined } as { sessionId?: string; hostId?: string; orchestratorId?: string },
 	preferences: undefined as { mentions: boolean; teamMentions: boolean; asideReplies?: boolean } | undefined,
 	prefetch: vi.fn(async () => undefined),
 	// The threads view: absent (404) unless a test says the control plane has it.
@@ -223,6 +223,26 @@ describe("CloudMentionRuntime", () => {
 		expect(mocks.show.mock.calls.map(([alert]) => alert.tag)).toEqual(["cloud-aside:a-1", "cloud-aside:a-2"]);
 		act(() => { for (const listener of mocks.clickListeners) listener("cloud-mention:n-1"); });
 		expect(peekOpenAside("session-1")?.asideId).toBe("a-1");
+	});
+
+	it("alerts for a V2 orchestrator's message even without mentions and opens its page", () => {
+		offered.mentions = false;
+		renderRuntime();
+		const told = row({ id: "n-9", type: "orchestrator_message", title: "Nova", body: "Preview is ready.", metadata: { turnId: "t-1" } });
+		act(() => publishLiveCloudNotificationEvent(event(told)));
+		expect(mocks.show).toHaveBeenCalledWith(expect.objectContaining({ id: "cloud-mention:n-9", title: "Nova", body: "Preview is ready." }));
+		act(() => mocks.clickListeners.forEach((listener) => listener("cloud-mention:n-9")));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "project-1" } });
+	});
+
+	it("stays quiet about the orchestrator's message on its own page, not about a mention in a worker of the same project", () => {
+		vi.spyOn(document, "hasFocus").mockReturnValue(true);
+		mocks.params = { orchestratorId: "project-1" };
+		renderRuntime();
+		act(() => publishLiveCloudNotificationEvent(event(row({ id: "n-9", type: "orchestrator_message", metadata: { turnId: "t-1" } }))));
+		expect(mocks.show).not.toHaveBeenCalled();
+		act(() => publishLiveCloudNotificationEvent(event(row({ eventId: "e-9" }))));
+		expect(mocks.show).toHaveBeenCalledWith(expect.objectContaining({ id: "cloud-mention:n-1" }));
 	});
 
 	it("never alerts for other kinds", () => {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -807,7 +808,7 @@ func TestQueuedTypedMessagesJoinTheBatchFirst(t *testing.T) {
 
 func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 	workspace := t.TempDir()
-	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode, workspace)
 	injectReviews(t, h)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
@@ -835,16 +836,271 @@ func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 	pointer := items[1].Text
-	if !strings.Contains(pointer, "Read .ao/attachments/attachment-pr-updates-") ||
+	if !strings.Contains(pointer, "Read .ao/attachments/attachment-updates-") ||
 		!strings.Contains(pointer, "- New review comment on a.go\n- New review comment on b.go") {
 		t.Fatalf("pointer = %q", pointer)
 	}
-	matches, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-pr-updates-*.md"))
+	matches, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-updates-*.md"))
 	if len(matches) != 1 {
 		t.Fatalf("overflow files = %v", matches)
 	}
 	data, _ := os.ReadFile(matches[0])
 	if !strings.Contains(string(data), "a.go\n"+long) || !strings.Contains(string(data), "b.go\n"+long) {
 		t.Fatalf("overflow file is missing the full text (%d bytes)", len(data))
+	}
+}
+
+func TestSingleQueuedPRFeedbackOverTheLimitGoesToAFileWithoutRewritingTranscript(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	ctx := context.Background()
+	long := "CI is failing on PR #1\n" + strings.Repeat("x", 4500)
+	relayParked(t, h, long, domain.PRNudgeClientIDPrefix+"ci:1")
+	if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	snap := h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 1 })
+	got := h.conv.sentTexts()[0]
+	if !strings.Contains(got, "Read .ao/attachments/attachment-updates-") {
+		t.Fatalf("provider input = %q, want overflow pointer", got)
+	}
+	var found bool
+	for _, msg := range snap.Messages {
+		if msg.Text == long {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("transcript should keep original PR nudge text")
+	}
+}
+
+func keepStore(st *store.Store) chatsvc.Store { return st }
+
+func longText(first string) string {
+	return first + "\n" + strings.Repeat("detail line that only the file keeps\n", 60)
+}
+
+func overflowFile(t *testing.T, workspace, pointer string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(pointer, "Read .ao/attachments/")
+	name, _, _ := strings.Cut(rest, " ")
+	if !ok || name == "" {
+		t.Fatalf("provider input is not an overflow pointer: %q", pointer)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, ".ao", "attachments", name))
+	if err != nil {
+		t.Fatalf("overflow file: %v", err)
+	}
+	return string(data)
+}
+
+func transcriptHas(t *testing.T, h *harness, text string) bool {
+	t.Helper()
+	snap, err := h.st.LoadConversationSnapshot(context.Background(), h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range snap.Messages {
+		if msg.Text == text {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	msg := ports.ChatUserMessage{Text: longText("[from worker-1] build finished"), ClientMessageID: "x-1",
+		Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := awaitSentTexts(h.conv, 1)
+	if len(sent) != 1 || len(sent[0]) > 1024 || !strings.Contains(sent[0], "for the full text of 1 update:") ||
+		!strings.Contains(sent[0], "- [from worker-1] build finished") {
+		t.Fatalf("provider input = %q, want a short pointer naming the message", sent)
+	}
+	if got := overflowFile(t, workspace, sent[0]); got != msg.Text {
+		t.Fatalf("overflow file holds %d bytes, want the full %d", len(got), len(msg.Text))
+	}
+	if ignore, err := os.ReadFile(filepath.Join(workspace, ".ao", "attachments", ".gitignore")); err != nil || string(ignore) != "*\n" {
+		t.Fatalf("overflow files are not kept out of git: %q, %v", ignore, err)
+	}
+	if !transcriptHas(t, h, msg.Text) {
+		t.Fatal("transcript should keep the full text")
+	}
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("provider failed")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, ".ao"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err == nil || len(h.conv.sentMessages()) != 1 {
+		t.Fatalf("retry with an unrestorable file = %v after %d sends, want it refused unsent", err, len(h.conv.sentMessages()))
+	}
+	if err := os.Remove(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent = awaitSentTexts(h.conv, 2)
+	if sent[1] != sent[0] || overflowFile(t, workspace, sent[1]) != msg.Text {
+		t.Fatalf("retry = %q, want the same pointer with its file restored", sent[1])
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".ao", "attachments", ".gitignore")); err != nil {
+		t.Fatalf("retry left overflow files visible to git: %v", err)
+	}
+}
+
+func TestCodexGetsAPointerForShortOrchestratorText(t *testing.T) {
+	for name, text := range map[string]string{
+		"short":         "build finished",
+		"one long line": strings.Repeat("é", 400),
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace := t.TempDir()
+			h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+			if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: text, ClientMessageID: "s-1",
+				Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}); err != nil {
+				t.Fatal(err)
+			}
+			sent := awaitSentTexts(h.conv, 1)
+			if len(sent) != 1 || !strings.Contains(sent[0], "for the full text of 1 update:") || len(sent[0]) > 250 || !utf8.ValidString(sent[0]) {
+				t.Fatalf("provider input = %q, want a short pointer", sent)
+			}
+			if got := overflowFile(t, workspace, sent[0]); got != "[from worker-1] "+text {
+				t.Fatalf("overflow file = %q", got)
+			}
+		})
+	}
+}
+
+func TestRetryIgnoresAQuotedOverflowPathFromAnotherSession(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	msg := ports.ChatUserMessage{Text: "why did worker-2 miss .ao/attachments/attachment-updates-0123456789abcdef.md?",
+		ClientMessageID: "q-1", Origin: domain.MessageOriginHuman}
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitSentTexts(h.conv, 1)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("provider failed")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sent := awaitSentTexts(h.conv, 2); sent[1] != msg.Text {
+		t.Fatalf("retry = %q, want the prompt unchanged", sent[1])
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".ao")); !os.IsNotExist(err) {
+		t.Fatalf("retry of a quoted path wrote into the worktree: %v", err)
+	}
+}
+
+func TestCodexKeepsTextInlineWhenItShould(t *testing.T) {
+	long := longText("words")
+	for name, tc := range map[string]struct {
+		harness   domain.AgentHarness
+		workspace func(t *testing.T) string
+		msg       ports.ChatUserMessage
+	}{
+		"typed by the user": {domain.HarnessCodex, tempWorkspace,
+			ports.ChatUserMessage{Text: long, ClientMessageID: "h-1", Origin: domain.MessageOriginHuman}},
+		"relayed for the user": {domain.HarnessCodex, tempWorkspace,
+			ports.ChatUserMessage{Text: long, ClientMessageID: "h-2", Origin: domain.MessageOriginAutomation, AuthoredByUser: true}},
+		"merge conflict": {domain.HarnessCodex, tempWorkspace,
+			ports.ChatUserMessage{Text: long, ClientMessageID: domain.PRNudgeClientID("merge-conflict:1", "a"), Origin: domain.MessageOriginAutomation}},
+		"another harness": {domain.HarnessClaudeCode, tempWorkspace,
+			ports.ChatUserMessage{Text: long, ClientMessageID: "c-1", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}},
+		"no workspace": {domain.HarnessCodex, func(*testing.T) string { return "" },
+			ports.ChatUserMessage{Text: long, ClientMessageID: "w-1", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}},
+		"unwritable workspace": {domain.HarnessCodex, func(t *testing.T) string {
+			ws := t.TempDir()
+			if err := os.WriteFile(filepath.Join(ws, ".ao"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return ws
+		}, ports.ChatUserMessage{Text: long, ClientMessageID: "w-2", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarnessInWorkspace(t, nil, keepStore, tc.harness, tc.workspace(t))
+			if _, err := h.svc.Send(context.Background(), testSession, tc.msg); err != nil {
+				t.Fatal(err)
+			}
+			if sent := awaitSentTexts(h.conv, 1); len(sent) != 1 || sent[0] != tc.msg.Text {
+				t.Fatalf("provider input = %q, want the message unchanged", sent)
+			}
+		})
+	}
+}
+
+func tempWorkspace(t *testing.T) string { return t.TempDir() }
+
+func TestCodexFoldsABurstOfSmallOrchestratorMessagesIntoOnePointer(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	injectReviews(t, h)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", ClientMessageID: "burst-active", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	var small []string
+	for i := range 12 {
+		sender := "worker-" + string(rune('a'+i))
+		text := "report " + strings.Repeat("x", 200)
+		small = append(small, "[from "+sender+"] "+text)
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: text, ClientMessageID: "burst-" + sender,
+			Origin: domain.MessageOriginAutomation, SenderSessionID: sender,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conflict := "Merge conflict on PR #1: rebase now"
+	for _, msg := range []ports.ChatUserMessage{
+		{Text: "typed while busy", ClientMessageID: "burst-typed", Origin: domain.MessageOriginHuman},
+		{Text: conflict, ClientMessageID: domain.PRNudgeClientID("merge-conflict:1", "b"), Origin: domain.MessageOriginAutomation},
+	} {
+		if _, err := h.svc.Send(ctx, testSession, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	sent := awaitSentTexts(h.conv, 2)
+	if len(sent) != 2 {
+		t.Fatalf("provider inputs = %d", len(sent))
+	}
+	items := parseDeliveredBatch(t, sent[1])
+	if len(items) != 3 || items[0].Text != "typed while busy" || items[2].Text != conflict {
+		t.Fatalf("items = %+v, want typed, one pointer, merge conflict", items)
+	}
+	if len(items[1].Text) > 1024 || !strings.Contains(items[1].Text, "full text of 12 updates:") || items[1].SenderSessionID != "" {
+		t.Fatalf("pointer = %q", items[1].Text)
+	}
+	file := overflowFile(t, workspace, items[1].Text)
+	for _, text := range small {
+		if !strings.Contains(file, text) {
+			t.Fatalf("overflow file is missing %q", text[:20])
+		}
+		if _, body, _ := strings.Cut(text, "] "); !transcriptHas(t, h, body) {
+			t.Fatalf("transcript lost %q", text[:20])
+		}
 	}
 }

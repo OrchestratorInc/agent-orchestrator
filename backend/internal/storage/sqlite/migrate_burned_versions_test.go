@@ -353,6 +353,29 @@ var shippedMigrations = map[int64]string{
 	20261214200600000: "20261214200600000_orchestrator_routine_missed.sql",
 	20261215065337461: "20261215065337461_reviewer_workspace_checkout.sql",
 	20261215102110633: "20261215102110633_orchestrator_wake_outcomes.sql",
+	20261215114559574: "20261215114559574_session_reads.sql",
+	20261215125113438: "20261215125113438_session_reads_cdc.sql",
+	20261216132855659: "20261216132855659_retire_browser_approval_notifications.sql",
+	20261216135312664: "20261216135312664_session_engaged_at.sql",
+	20261217141834809: "20261217141834809_orchestrator_digest_item_detail.sql",
+	20261217160000000: "20261217160000000_orchestrator_blocked_reports.sql",
+	20261217205044000: "20261217205044000_read_resolved_notifications.sql",
+	20261219043000000: "20261219043000000_conversation_replaced_approval_mode.sql",
+	20261219163000000: "20261219163000000_turn_finished_notifications.sql",
+	20261219170000000: "20261219170000000_notifications_revamp.sql",
+	20261219190000000: "20261219190000000_orchestrator_notifications.sql",
+	20261219200000000: "20261219200000000_pr_facts_covering_indexes.sql",
+	20261219210000000: "20261219210000000_drop_bots.sql",
+	20261220092013000: "20261220092013000_session_started_by_user.sql",
+	20261220140754261: "20261220140754261_orchestrator_pr_watches.sql",
+	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
+	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
+	20261221090000000: "20261221090000000_standalone_default.sql",
+	20261221150535087: "20261221150535087_session_cloud_origin.sql",
+	20261222063955221: "20261222063955221_orchestrator_prompt_launches.sql",
+	20261222090000782: "20261222090000782_bot_mentions.sql",
+	20261223095155257: "20261223095155257_allow_perplexity_harness.sql",
+	20261223150657288: "20261223150657288_session_search_stamp_indexes.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -399,7 +422,14 @@ func burnedVersion(v int64) bool {
 		// number before main's 20261203143023430 through 20261206130229175
 		// landed above it, and 20261212092157000 its number before main's
 		// later migrations moved it to 20261213124755171.
-		v == 20261203120000000 || v == 20261212092157000
+		v == 20261203120000000 || v == 20261212092157000 ||
+		// 20261211201920090 was retire_browser_approval_notifications' draft
+		// number before main's 20261215102110633_orchestrator_wake_outcomes.sql
+		// landed above it and rebuilt the notifications table.
+		v == 20261211201920090 ||
+		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
+		// before main's migrations through 20261219190000000 landed above them.
+		v == 20261217180000000 || v == 20261218054600000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

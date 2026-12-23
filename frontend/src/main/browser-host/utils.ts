@@ -23,7 +23,6 @@ import {
   TEMPORARY_BROWSER_PARTITION_PREFIX,
   UNTRUSTED_BEGIN,
   UNTRUSTED_END,
-  type ApprovalBinding,
   type BrowserDevToolsState,
   type BrowserEntry,
   type BrowserLogEntry,
@@ -99,26 +98,6 @@ export function shouldHandleAppShortcutInBrowserContext(
     ) === null
   );
 }
-
-// Isolated world for the approval gate's element read; page scripts cannot
-// patch the DOM APIs it uses.
-
-export function parseApprovalBinding(value: unknown): ApprovalBinding | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { tabId, document, ref } = value as Record<string, unknown>;
-  if (typeof tabId !== "string" || typeof document !== "number") {
-    // A binding the runtime cannot read must not be ignored.
-    return { tabId: "", document: -1 };
-  }
-  const focus = (value as Record<string, unknown>).focus;
-  return {
-    tabId,
-    document,
-    ...(typeof ref === "string" && ref ? { ref: ref.replace(/^@/, "") } : {}),
-    ...(typeof focus === "string" && focus ? { focus } : {}),
-  };
-}
-
 
 export function canWriteBrowserClipboard(
   webContents: Pick<WebContents, "getURL"> | null,
@@ -279,8 +258,10 @@ export function withDefaultScheme(raw: string): string {
 
 // Treat input as a navigable host when the authority (the part before any
 // path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
+// dot (a domain). Bare words like "hi" fail this and become a search instead,
+// as do bare numbers like "2.5" or "1.2.3" that the URL parser expands to IPv4.
 export function looksLikeHost(raw: string): boolean {
+  if (/^\d+(?:\.\d+){1,2}$/.test(raw)) return false;
   const host = raw.split(/[/?#]/, 1)[0];
   if (host === "") return false;
   if (host.startsWith("[") && host.includes("]")) return true;
@@ -482,12 +463,16 @@ export function tabResult(
   entry: BrowserEntry,
   active: boolean,
 ): BrowserTabState & { untrustedExternalContent: true } {
-  const { url, title } = entry.driver().page();
+  const { url, title, isLoading } = entry.driver().page();
+  const effectiveUrl = url === "about:blank" ? "" : url;
+  const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     id: entry.tabId,
     url,
+    ...(pendingUrl && pendingUrl !== effectiveUrl ? { pendingUrl } : {}),
     title,
     active,
+    ...(isLoading ? { isLoading: true } : {}),
     muted: entry.view.webContents.isAudioMuted(),
     ...(entry.audible ? { audible: true } : {}),
     ...(entry.favicon ? { favicon: entry.favicon } : {}),
@@ -507,6 +492,7 @@ export function agentTabResult(
   return {
     ...tab,
     url: sanitizeBrowserURL(tab.url),
+    ...(tab.pendingUrl ? { pendingUrl: sanitizeBrowserURL(tab.pendingUrl) } : {}),
     title: sanitizeBrowserTitle(tab.title),
   };
 }
@@ -582,6 +568,7 @@ export function agentNavState(state: BrowserNavState): BrowserNavState {
   return {
     ...state,
     url: sanitizeBrowserURL(state.url),
+    ...(state.pendingUrl ? { pendingUrl: sanitizeBrowserURL(state.pendingUrl) } : {}),
     title: sanitizeBrowserTitle(state.title),
     ...(state.error ? { error: sanitizeURLsInText(state.error) } : {}),
   };
@@ -661,13 +648,16 @@ export function isHardReloadShortcut(input: BrowserShortcutInput, isMac: boolean
 
 export function readNavState(entry: BrowserEntry): BrowserNavState {
   const page = entry.driver().page();
+  const url = page.url === "about:blank" ? "" : page.url;
+  const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     viewId: entry.state.viewId,
     ...page,
     // about:blank is the cleared/blank state — surface it as an empty url so
     // the panel renders its "enter a URL" empty state and the address bar is
     // blank rather than showing "about:blank".
-    url: page.url === "about:blank" ? "" : page.url,
+    url,
+    ...(pendingUrl && pendingUrl !== url ? { pendingUrl } : {}),
     // Only while the tab is still on the refusing site.
     ...(entry.siteBlock && hostOf(page.url) === entry.siteBlock.host ? { siteBlock: entry.siteBlock } : {}),
   };

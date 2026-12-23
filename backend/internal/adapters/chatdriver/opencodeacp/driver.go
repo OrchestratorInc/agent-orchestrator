@@ -4,7 +4,9 @@ package opencodeacp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -31,12 +33,30 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		DecodeProviderConversationID: func(providerID string) (string, error) {
 			return opencodeidentity.Decode(domain.HarnessOpenCode, providerID)
 		},
+		ResolveVersionError: resolveVersionError,
 	}, log)
+}
+
+var installedVersionPattern = regexp.MustCompile(`\d+\.\d+\.\d+`)
+
+// resolveVersionError reads an OpenCode older than OpenCode 1, the first
+// release whose `opencode acp` AO's Chat supports, as one to update.
+func resolveVersionError(err error) *ports.ChatAgentVersionError {
+	var mismatch *opencode.IncompatibleVersionError
+	if !errors.As(err, &mismatch) || mismatch.FoundMajor >= mismatch.ExpectedMajor {
+		return nil
+	}
+	return &ports.ChatAgentVersionError{
+		Harness:   domain.HarnessOpenCode,
+		Product:   "OpenCode",
+		Installed: installedVersionPattern.FindString(mismatch.FoundVersion),
+		Minimum:   fmt.Sprintf("%d.0.0", mismatch.ExpectedMajor),
+	}
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	content, err := opencode.PrepareACPConfigContent(
-		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
+		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions, cfg.NoFileEdits)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -61,6 +81,25 @@ func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscover
 	}
 	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
 	return acpdriver.DiscoverConfigOptionsWithoutHistory(ctx, launch, request.WorkingDir,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+}
+
+// ProbeModelConfigOptions selects one advertised model in a disposable ACP
+// session and returns the configuration options that model advertises.
+func ProbeModelConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env})
+	if err != nil {
+		return nil, err
+	}
+	env := make(map[string]string, len(request.Env)+len(overrides))
+	for key, value := range request.Env {
+		env[key] = value
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
+	return acpdriver.ProbeModelConfigOptions(ctx, launch, request.WorkingDir, request.Model,
 		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
 }
 

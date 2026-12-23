@@ -60,7 +60,8 @@ const STARTED_IN_BACKGROUND = /^Agent started in background with agent_id:/;
 export type SubagentState = "working" | "waiting" | "done" | "failed" | "stopped" | "unknown";
 
 /** A subagent Orchestrator runs as a hidden session of its own. */
-export type SubagentSession = components["schemas"]["ControllersSessionView"];
+export type SubagentSession = Pick<components["schemas"]["ControllersSessionView"],
+	"id" | "createdAt" | "displayName" | "harness" | "model" | "isTerminated" | "workspacePublished" | "displayStatus" | "status" | "activity" | "provisionState">;
 
 export function isUnfinished(agent: Subagent): boolean {
 	return agent.state === "working" || agent.state === "waiting";
@@ -358,7 +359,7 @@ export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?:
 			left = undefined;
 		}
 		if (item.kind !== "activity") continue;
-		if (item.detail?.event === "provider_switch") {
+		if (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") {
 			left = stringOf(item.detail.sourceHarness) ?? left;
 			continue;
 		}

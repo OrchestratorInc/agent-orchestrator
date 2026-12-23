@@ -26,11 +26,12 @@ import (
 // releaseStoreStub stands in for the database: the current release per
 // harness and the releases live sessions run.
 type releaseStoreStub struct {
-	mu      sync.Mutex
-	current map[domain.AgentHarness]string
-	inUse   map[domain.AgentHarness][]string
-	failUse bool
-	failSet bool
+	mu         sync.Mutex
+	current    map[domain.AgentHarness]string
+	inUse      map[domain.AgentHarness][]string
+	failUse    bool
+	failSet    bool
+	pruneCalls int
 }
 
 func (r *releaseStoreStub) SetManagedHarnessRelease(_ context.Context, harness domain.AgentHarness, release string, _ time.Time) error {
@@ -55,7 +56,18 @@ func (r *releaseStoreStub) ListHarnessReleasesInUse(_ context.Context, harness d
 	return slices.Clone(r.inUse[harness]), nil
 }
 
-func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error { return nil }
+func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneCalls++
+	return nil
+}
+
+func (r *releaseStoreStub) prunes() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pruneCalls
+}
 
 func (r *releaseStoreStub) setInUse(harness domain.AgentHarness, releases ...string) {
 	r.mu.Lock()
@@ -708,7 +720,7 @@ func TestManagedReinstallRepairsTheManagedCopy(t *testing.T) {
 
 func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 	dir := filepath.Join("root", "versions", "v1")
-	_, env := managedInstallCommand("bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
+	_, env := managedInstallCommand(TargetOMP, "bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
 	for _, want := range []string{
 		"BUN_INSTALL=" + dir,
 		"BUN_INSTALL_GLOBAL_DIR=" + filepath.Join(dir, "install", "global"),
@@ -717,6 +729,22 @@ func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 		if !slices.Contains(env, want) {
 			t.Fatalf("env = %v, missing %s", env, want)
 		}
+	}
+}
+
+func TestManagedTauUVInstallIncludesPythonConstraint(t *testing.T) {
+	dir := filepath.Join("root", "versions", "v1")
+	argv, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai"}; !slices.Equal(argv, want) {
+		t.Fatalf("managed tau update argv = %v, want %v", argv, want)
+	}
+	pinned, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "0.4.15", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai==0.4.15"}; !slices.Equal(pinned, want) {
+		t.Fatalf("managed tau reinstall argv = %v, want %v", pinned, want)
+	}
+	other, _ := managedInstallCommand(TargetVibe, "uv", "mistral-vibe", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "mistral-vibe"}; !slices.Equal(other, want) {
+		t.Fatalf("managed vibe argv = %v, want %v", other, want)
 	}
 }
 
