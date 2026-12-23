@@ -223,7 +223,7 @@ const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new 
 export interface CloudSideChatsHeld {
 	sides: SideChatSide[];
 	activeId?: string;
-	/** `complete` once a read has reached the newest event, so a part of a transcript never shows as all of it. */
+	/** `complete` once a first read has reached the end; later reads only extend the list, so it stays showable. */
 	events: Map<string, { list: CloudCpSideChatEvent[]; after: number; complete: boolean }>;
 }
 
