@@ -3229,7 +3229,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						<div
 							className={cn(
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
-								"group/orch-row flex h-12 items-center rounded-lg pr-14",
+								"group/orch-row flex h-12 items-center gap-1 rounded-lg pr-10",
 								DETAILED_ROW_REACH_CLASS,
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
@@ -3284,33 +3284,18 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</span>
 							</Pressable>
 							{workers?.length ? (
-								<Button
+								<Pressable
 									aria-expanded={expanded}
 									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
-									className="relative z-[1] mb-4 size-5 shrink-0"
+									className="relative z-[1] mb-4 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 									onClick={() => {
 										preview.hide();
 										toggleWorkers(rowKey);
 									}}
-									size="none"
 									type="button"
-									variant="quiet"
 								>
 									<ChevronDown aria-hidden="true" className={cn("size-icon-xs", !expanded && "-rotate-90")} />
-								</Button>
-							) : null}
-							{!project.standaloneAgent ? (
-								<Button
-									aria-label={t("shell.openProjectDashboard", { name: bot.name })}
-									className={cn("absolute right-8 top-1.5 z-[1] size-5", ROW_ACTION_BUTTON_CLASS)}
-									onClick={openBoard}
-									size="none"
-									title={t("shell.openDashboard")}
-									type="button"
-									variant="quiet"
-								>
-									<LayoutGrid aria-hidden="true" />
-								</Button>
+								</Pressable>
 							) : null}
 							<span
 								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end"

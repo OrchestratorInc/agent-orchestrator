@@ -554,7 +554,8 @@ describe("Sessions view menu (group by, density)", () => {
 		});
 		await user.click(toggle);
 		expect(within(section).queryByRole("button", { name: "Open Build release" })).toBeNull();
-		await user.click(within(section).getByRole("button", { name: "Open Nova board" }));
+		await user.click(within(section).getByRole("button", { name: "Orchestrator actions for Nova" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Open board" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
