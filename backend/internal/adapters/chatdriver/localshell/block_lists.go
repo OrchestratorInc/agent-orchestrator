@@ -17,6 +17,7 @@ type item struct {
 	foundDepth int
 	foundFiles bool
 	splits     bool // a name in it has characters that xargs or $(...) splits at
+	lines      bool // a name in it has a line break
 }
 
 const maxItems = 200
@@ -96,7 +97,8 @@ func (s *scan) substituted(word *syntax.Word) []item {
 	return s.lists(stmts[0])
 }
 
-// reading is the variable of a loop on read, or "".
+// reading is the variable of a loop on read, or "" when what it reads may not be
+// whole names from s.listed.
 func (s *scan) reading(cond []*syntax.Stmt) string {
 	if len(cond) != 1 || len(cond[0].Redirs) > 0 {
 		return ""
@@ -116,7 +118,8 @@ func (s *scan) reading(cond []*syntax.Stmt) string {
 			return ""
 		}
 	}
-	if len(names) != 1 || !names[0].known {
+	byLine := !slices.ContainsFunc(given, func(o option) bool { return o.name == "-d" })
+	if len(names) != 1 || !names[0].known || (byLine && hasLines(s.listed)) {
 		return ""
 	}
 	return names[0].text
@@ -139,8 +142,8 @@ func (s *scan) lists(stmt *syntax.Stmt) []item {
 		}
 	}
 	if pipe, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && pipe.Op == syntax.Pipe {
-		if s.filters(pipe.Y) {
-			return s.lists(pipe.X)
+		if listed := s.lists(pipe.X); s.filters(pipe.Y) && !hasLines(listed) {
+			return listed
 		}
 		return nil
 	}
@@ -186,11 +189,12 @@ func (s *scan) lists(stmt *syntax.Stmt) []item {
 		if !s.temporary(path) {
 			return nil
 		}
-		splits := false
-		if matches, _ := filepath.Glob(path); isGlob(path) {
-			splits = slices.ContainsFunc(matches, splitsUp)
+		names := []string{path}
+		if isGlob(path) {
+			matches, _ := filepath.Glob(path)
+			names = append(names, matches...)
 		}
-		out = append(out, item{text: path, splits: splits || splitsUp(path)})
+		out = append(out, item{text: path, splits: slices.ContainsFunc(names, splitsUp), lines: slices.ContainsFunc(names, hasLine)})
 	}
 	return out
 }
@@ -198,12 +202,20 @@ func (s *scan) lists(stmt *syntax.Stmt) []item {
 // splitsUp reports a path that xargs reads as something else.
 func splitsUp(path string) bool { return strings.ContainsAny(path, " \t\n\\'\"") }
 
-// holdsSplit reports a folder with such a name in it, or one too large to tell.
-func holdsSplit(root string) bool {
-	seen, splits := 0, false
+func hasLine(path string) bool { return strings.Contains(path, "\n") }
+
+func hasLines(items []item) bool {
+	return slices.ContainsFunc(items, func(it item) bool { return it.lines })
+}
+
+// oddNames reports a folder with names that split up, and with names that have a
+// line break. A folder too large to tell counts as both.
+func oddNames(root string) (splits, lines bool) {
+	seen := 0
 	_ = filepath.WalkDir(resolveLinks(root), func(path string, _ os.DirEntry, err error) error {
 		seen++
-		if splits = seen > maxEntries || splitsUp(path); splits {
+		splits = splits || seen > maxEntries || splitsUp(path)
+		if lines = seen > maxEntries || hasLine(path); lines {
 			return filepath.SkipAll
 		}
 		if err != nil {
@@ -211,7 +223,7 @@ func holdsSplit(root string) bool {
 		}
 		return nil
 	})
-	return splits
+	return splits, lines
 }
 
 func (s *scan) temporary(path string) bool {
@@ -241,7 +253,8 @@ func (s *scan) finds(args []value) []item {
 			return nil
 		}
 		found := filepath.Join(root.text, "found")
-		out = append(out, item{found, found, reach, filesOnly, holdsSplit(root.text)})
+		splits, lines := oddNames(root.text)
+		out = append(out, item{found, found, reach, filesOnly, splits, lines})
 	}
 	return out
 }
@@ -269,7 +282,7 @@ func (s *scan) filters(stmt *syntax.Stmt) bool {
 		patterns := operands(args, "-e", "-m")
 		return len(patterns) == map[bool]int{true: 0, false: 1}[long(args, "-e")]
 	case "head", "tail":
-		return !short(args, "c") && len(operands(args, "-n", "--lines")) == 0
+		return !short(args, "c") && !short(args, "v") && len(operands(args, "-n", "--lines")) == 0
 	case "sort":
 		return !short(args, "o") && len(operands(args, "-k", "-t")) == 0
 	case "uniq":
@@ -301,7 +314,7 @@ func (s *scan) xargs(given []option, command []value) {
 			if !o.value.known || !slices.Contains([]string{`\n`, `\0`, "\n"}, o.value.text) {
 				return
 			}
-			whole = true
+			whole = !hasLines(listed)
 		case "-0", "--null":
 			whole = true
 		case "-I", "-J":

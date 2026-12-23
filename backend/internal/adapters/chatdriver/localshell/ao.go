@@ -76,8 +76,10 @@ func Action(id string) string {
 
 // aoSettings says why an ao command that changes settings may not run, or "".
 func aoSettings(args []value) string {
-	ops := operands(args, "--input", "--host", "--org")
-	if len(ops) < 2 || dryRun("ao", args) || enabled(args, "--help") || enabled(args, "-h") {
+	valued := []string{"--input", "--host", "--org", "--model", "--effort", "--agent"}
+	ops := operands(args, valued...)
+	args = withoutValues(args, valued)
+	if len(ops) < 2 || dryRun("ao", args) || enabled(args, "--help", "-h") {
 		return ""
 	}
 	switch ops[0].text {
@@ -87,9 +89,24 @@ func aoSettings(args []value) string {
 		}
 		return Action(ops[1].text)
 	case "agent":
+		if !ops[1].known && len(ops) > 2 {
+			return "name the ao agent command directly"
+		}
 		if ops[1].text == "default" && len(ops) > 2 {
 			return "ao agent default " + ops[2].text + " changes the user's settings, which an orchestrator can't do; tell the user what to change and link them to ao://settings"
 		}
 	}
 	return ""
+}
+
+// withoutValues drops the value that follows each of flags.
+func withoutValues(args []value, flags []string) []value {
+	var out []value
+	for i := 0; i < len(args); i++ {
+		out = append(out, args[i])
+		if slices.Contains(flags, args[i].text) {
+			i++
+		}
+	}
+	return out
 }

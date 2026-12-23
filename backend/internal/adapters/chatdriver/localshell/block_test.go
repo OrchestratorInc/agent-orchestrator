@@ -25,7 +25,15 @@ func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
 	if err := os.WriteFile(filepath.Join(policy.WorkDir, "a.txt"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, event := range map[string]string{"approve": "APPROVE", "escaped": `APPRO\u0056E`, "comment": "COMMENT"} {
+	for _, dir := range []string{"lines", "later"} {
+		if err := os.MkdirAll(filepath.Join(root, "notes", dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes", "lines", "safe\nvictim"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, event := range map[string]string{"later/comment": "APPROVE", "approve": "APPROVE", "escaped": `APPRO\u0056E`, "comment": "COMMENT"} {
 		if err := os.WriteFile(filepath.Join(root, "notes", name+".json"), []byte(`{"body":"x","event":"`+event+`"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +100,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"cd /tmp; for d in a b; do if x; then break; fi; echo x > a; done; echo x > b", "cd /REPO; while x; do cd ..; done; ls",
 		"find /ROOT -maxdepth 1 -type f -exec rm {} +", "find /ROOT -maxdepth 1 -name '*.tmp' -delete", "find /DEEP/1 -maxdepth 1 -name '*.tmp' -delete", "cd /REPO/src; f() { ls; cd a && f; }; f", "walk() { ls \"$1\"; walk \"$1/x\"; }; walk /REPO", "if x; then f() { ls; }; else f() { pwd; }; fi; f",
 		// Reviews other than an approval, and approvals only mentioned.
+		"git push --dry-run --no-delete origin HEAD", "find /NOTES/lines -type f -print0 | while IFS= read -r -d '' f; do rm \"$f\"; done", "dart format -o none .", "dart format --output=show .",
 		"gh api repos/o/r/pulls/4/reviews --input - <<'EOF'\n{\"event\":\"COMMENT\",\"body\":\"event=APPROVE\"}\nEOF", "echo '{\"event\":\"COMMENT\"}' > /NOTES/approve.json; gh api repos/o/r/pulls/4/reviews --input /NOTES/approve.json",
 		"F=$(mktemp); python3 - \"$F\" <<'EOF'\nimport json,sys\njson.dump({'event':'COMMENT'}, open(sys.argv[1],'w'))\nEOF\ngh api repos/o/r/pulls/4/reviews --input \"$F\"", "ao agent default set codex --model x --dry-run", "npm publish --dry-run=false --dry-run",
 		"find '/NOTES/a b' -print0 | xargs -0 rm", "find '/NOTES/a b' | while read -r f; do rm \"$f\"; done", "find /tmp/ao9-x | xargs -d '\\n' rm", "git add -n -- a",
@@ -212,6 +221,10 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",
 		// Approving a pull request.
+		"echo '/NOTES/approve.json event=COMMENT'; gh api repos/o/r/pulls/4/reviews --input /NOTES/approve.json": "can't approve", "if x; then cd /NOTES; else cd /NOTES/later; fi; gh api repos/o/r/pulls/4/reviews --input comment.json": "can't approve", "cd \"$D\" && gh api repos/o/r/pulls/4/reviews --input comment.json": "can't tell whether",
+		"ao agent default set codex --model x -h --help=false": "user's settings", "npm publish --dry-run \"$FLAG\"": "can't", "echo 'not json event=COMMENT' | gh api repos/o/r/pulls/4/reviews --input -": "can't tell whether", "gh api repos/o/r/pulls/4/reviews --input /NOTES/escaped.json -H 'X-Note: /NOTES/escaped.json event=COMMENT'": "can't approve",
+		"ao call settings.session-retention --input --dry-run --input '{\"days\":1}'": "user's settings", "ao agent \"$SUB\" set codex --model x": "directly", "dart format -o write /REPO/a.dart": "files in a repo", "dart format .": "files in a repo",
+		"find /NOTES/lines -type f | while IFS= read -r f; do rm -f \"$f\"; done": "can't tell", "find /NOTES/lines | tr '\\n' '\\0' | xargs -0 rm": "can't tell", "find /NOTES/lines | xargs -d '\\n' rm": "xargs -0", "printf '%s\\n' /tmp/a | head -v | xargs rm": "can't tell",
 		"gh pr review 4 \"$FLAG\" -b x": "can't tell", "echo event=COMMENT; gh api repos/o/r/pulls/4/reviews --input \"$F\"": "can't tell whether", "gh api repos/o/r/pulls/4/reviews --input /NOTES/escaped.json": "can't approve", "cat \"$F\" | gh api repos/o/r/pulls/4/reviews --input -; echo event=COMMENT": "can't tell whether",
 		"gh pr review 4 -b -- -a": "can't approve", "git push --dry-run --no-dry-r origin HEAD": "can't push", "git add -v -- a -n": "git add", "npm publish --help=false": "publishes", "npm publish --dry-run --dry-run=false": "publishes", "npm publish --dry-run --no-dry-run": "publishes", "ao agent default set codex --model x --help=false": "user's settings",
 		"printf '%s\\n' /tmp/a | while read -r -d / f; do rm -f \"$f\"; done": "can't tell", "printf '/tmp/a\\n/REPO/file\\n' | xargs rm -f": "can't tell", "printf '%s\\n' /tmp/a | sort --files0-from=/tmp/s | xargs rm": "can't tell", "printf '%s\\n' /tmp/a | xargs -a /tmp/paths rm": "can't tell", "printf '%s\\n' /tmp/a | xargs -d / rm -rf": "can't tell",

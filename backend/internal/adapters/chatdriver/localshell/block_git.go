@@ -83,12 +83,12 @@ var gitDryRuns = map[string]grammar{
 // gitDryRun reports a command that only shows what it would do.
 func gitDryRun(sub string, args []value) bool {
 	options, ok := gitDryRuns[sub]
-	dry := false
+	dry, off := false, "--no-dry-run"
 	for _, o := range options.all(args) {
 		switch {
 		case o.name == "--dry-run", o.name == "-n" && sub != "commit" && sub != "fetch":
 			dry = true
-		case strings.HasPrefix(o.name, "--no-d"): // git also takes --no-dry-r
+		case strings.HasPrefix(o.name, "--no-d") && strings.HasPrefix(off, o.name): // git also takes --no-dry-r
 			dry = false
 		}
 	}
@@ -338,30 +338,53 @@ func (s *scan) inputEvent(input value) value {
 		}
 		return writtenEvent(s.feeds)
 	}
+	event := value{known: filepath.IsAbs(input.text) || !slices.Contains(s.at.dirs, "")}
 	for _, path := range s.paths(input.text) {
-		path = filepath.Clean(path)
-		if s.wrote[path] || inside(freshTemp(), path) || strings.Count(s.whole, input.text) > 1 {
-			return writtenEvent(s.whole)
-		}
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() > maxReview {
-			return value{}
-		}
-		text, err := os.ReadFile(path)
-		if err != nil {
-			return value{}
-		}
-		if event := bodyEvent(string(text)); !event.known || event.text != "" {
-			return event
+		switch found := s.fileEvent(filepath.Clean(path), input.text); {
+		case found.text == "APPROVE":
+			return found
+		case !found.known:
+			event.known = false
 		}
 	}
-	return value{known: true}
+	return event
+}
+
+// fileEvent is the event of the review in the file at path, which the command calls name.
+func (s *scan) fileEvent(path, name string) value {
+	written := writtenEvent(s.whole)
+	if s.wrote[path] || inside(freshTemp(), path) {
+		return written
+	}
+	named := strings.Count(s.whole, name) > 1 // a program in the command may write it
+	if named && written.text == "APPROVE" {
+		return written
+	}
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) && named {
+		return written
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxReview {
+		return value{}
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return value{}
+	}
+	if event := bodyEvent(string(text)); !strings.EqualFold(event.text, "APPROVE") {
+		return event
+	}
+	return value{"APPROVE", true}
 }
 
 // bodyEvent is the event field of a request body. Without one the review stays pending.
 func bodyEvent(text string) value {
 	var body map[string]any
 	if json.Unmarshal([]byte(text), &body) != nil {
-		return writtenEvent(text)
+		if strings.Contains(text, "unread_part") {
+			return writtenEvent(text)
+		}
+		return value{}
 	}
 	event, isText := body["event"].(string)
 	return value{event, (isText || body["event"] == nil) && !strings.Contains(event, "unread_part")}

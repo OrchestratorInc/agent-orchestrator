@@ -109,20 +109,21 @@ func dryRun(name string, args []value) bool {
 	return enabled(args, "--dry-run") || (name == "cargo" && enabled(args, "-n"))
 }
 
-// enabled reports a boolean flag whose last setting is on. Some programs take a
+// enabled reports a boolean flag, by any of its names, whose last setting is on. Some programs take a
 // shortened flag, so one that may turn it off counts as off.
-func enabled(args []value, flag string) bool {
+func enabled(args []value, flag string, short ...string) bool {
 	on := false
 	for i, a := range args {
 		name, set, attached := strings.Cut(a.text, "=")
 		switch {
 		case a.text == "--":
 			return on
-		case name == flag:
+		case name == flag || slices.Contains(short, name):
+			known := a.known
 			if !attached && i+1 < len(args) {
-				set = args[i+1].text
+				set, known = args[i+1].text, args[i+1].known
 			}
-			on = a.known && !slices.Contains([]string{"false", "none", "0", "f", "F", "False", "FALSE"}, set)
+			on = known && !slices.Contains([]string{"false", "none", "0", "f", "F", "False", "FALSE"}, set)
 		case len(name) > 4 && (strings.HasPrefix("--no-"+strings.TrimPrefix(flag, "--"), name) || (attached && strings.HasPrefix(flag, name))):
 			on = false
 		}
@@ -340,6 +341,11 @@ func init() {
 	}
 	python := []string{"-l", "--line-length", "-t", "--target-version", "--config", "--exclude", "--include", "--profile", "--settings-path"}
 	ruffFormat := writer([]string{"--check", "--diff"}, python...)
+	dartFormat := func(s *scan, args []value) {
+		if output, ok := flagValue(args, "-o", "--output"); !ok || !output.known || !slices.Contains([]string{"json", "none", "show"}, output.text) {
+			files(s, operands(args, "-o", "--output", "-l", "--line-length"))
+		}
+	}
 	formatters = map[string]func(*scan, []value){
 		"gofmt": fixer("-w"), "goimports": fixer("-w"), "gofumpt": fixer("-w"), "shfmt": fixer("-w", "--write"), "prettier": fixer("-w", "--write"),
 		"eslint": fixer("--fix"), "stylelint": fixer("--fix"), "oxlint": fixer("--fix"), "markdownlint": fixer("--fix", "-f"), "biome": fixer("--write", "--fix"),
@@ -357,6 +363,6 @@ func init() {
 	}
 	subFormatters = map[string]func(*scan, []value){
 		"cargo fmt": writer([]string{"--check"}), "go fmt": writer([]string{"-n"}), "terraform fmt": writer([]string{"-check"}), "tofu fmt": writer([]string{"-check"}),
-		"golangci-lint fmt": writer([]string{"-d", "--diff"}), "golangci-lint run": fixer("--fix"), "dart format": writer([]string{"-o", "--output"}), "deno fmt": writer([]string{"--check"}),
+		"golangci-lint fmt": writer([]string{"-d", "--diff"}), "golangci-lint run": fixer("--fix"), "dart format": dartFormat, "deno fmt": writer([]string{"--check"}),
 	}
 }
