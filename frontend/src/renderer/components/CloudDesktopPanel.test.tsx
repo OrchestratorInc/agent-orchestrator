@@ -141,6 +141,10 @@ describe("CloudDesktopPanel", () => {
 			expect(screen.getByTestId("cloud-desktop-selection-coords")).toHaveTextContent("100, 80 · 400×200");
 
 			fireEvent.change(input, { target: { value: "Fix button alignment here" } });
+			fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+			fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+			expect(received).toHaveLength(0);
+			expect(input).toHaveValue("Fix button alignment here");
 			fireEvent.click(screen.getByTestId("cloud-desktop-attach-btn"));
 
 			await waitFor(() => {

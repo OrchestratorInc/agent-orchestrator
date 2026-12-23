@@ -2597,6 +2597,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (!desktopAttachRef.current.hasRoom()) return Promise.resolve({ accepted: false, reason: "attachment_limit" });
 			}
 			const restoreHeldDraft = () => {
+				editor.current?.flushPendingSnapshot();
 				const browse = historyBrowse.current;
 				if (!browse) return;
 				historyBrowse.current = null;

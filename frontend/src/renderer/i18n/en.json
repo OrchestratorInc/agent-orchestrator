@@ -5044,7 +5044,7 @@
 	"chat.automation.screenshots_one": "{{count}} reference screenshot",
 	"chat.automation.screenshots_other": "{{count}} reference screenshots",
 	"chat.automation.steered": "Steered",
-	"chat.steerFilesUnsupported": "Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued and runs next with its files.",
+	"chat.steerFilesUnsupported": "Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued with its files.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} review comment</strong> on <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_other": "<strong>{{count}} review comments</strong> on <pr>#{{number}}</pr>",
 	"chat.automation.failedChecks_one": "{{count}} check",

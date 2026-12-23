@@ -886,6 +886,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	};
 
 	const handleCommentKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			clearSelection();

@@ -5012,7 +5012,7 @@
 	"chat.automation.screenshots_one": "{{count}} 张参考截图",
 	"chat.automation.screenshots_other": "{{count}} 张参考截图",
 	"chat.automation.steered": "已引导",
-	"chat.steerFilesUnsupported": "无法引导：此会话的智能体不能在运行中的回合接收文件。消息仍在队列中，接下来会连同文件一起运行。",
+	"chat.steerFilesUnsupported": "无法引导：此会话的智能体不能在运行中的回合接收文件。消息及其文件仍在队列中。",
 	"chat.automation.reviewComments_one": "<pr>#{{number}}</pr> 上有 <strong>{{count}} 条评审评论</strong>",
 	"chat.automation.reviewComments_other": "<pr>#{{number}}</pr> 上有 <strong>{{count}} 条评审评论</strong>",
 	"chat.automation.failedChecks_one": "{{count}} 项检查",
