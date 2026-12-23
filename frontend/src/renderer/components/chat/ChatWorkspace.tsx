@@ -4020,7 +4020,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} session={session} />}
+			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(

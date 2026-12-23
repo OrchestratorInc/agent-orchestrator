@@ -56,17 +56,19 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	computerUse: "computer_use",
 	pr: "pr",
 	pullRequests: "pull_requests",
+	session: "session",
 };
 
 /** The kinds of panel the inspector can show. */
-export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests";
-/** A tab's id: a panel, one pull request's own tab (`pr:<url>`), or one browser tab (`browser:<tabId>`). */
-export type InspectorView = InspectorPanel | `pr:${string}` | `browser:${string}`;
+export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests" | "session";
+/** A tab's id: a panel, one pull request's own tab (`pr:<url>`), one browser tab (`browser:<tabId>`), or one worker session's chat (`session:<id>`). */
+export type InspectorView = InspectorPanel | `pr:${string}` | `browser:${string}` | `session:${string}`;
 
-/** The panel a tab shows: `pr:<url>` is a "pr" panel and `browser:<tabId>` is a "browser" panel. */
+/** The panel a tab shows: `pr:<url>` is a "pr" panel, `browser:<tabId>` a "browser" panel and `session:<id>` a "session" panel. */
 export function inspectorViewKind(view: InspectorView): InspectorPanel {
 	if (view.startsWith("pr:")) return "pr";
 	if (view.startsWith("browser:")) return "browser";
+	if (view.startsWith("session:")) return "session";
 	return view as InspectorPanel;
 }
 
@@ -255,6 +257,7 @@ export function SessionInspectorShellView({
 	prView,
 	pullRequestsView,
 	reviewsView,
+	sessionView,
 	summaryView,
 	tabStripRef,
 	tabs,
@@ -295,6 +298,8 @@ export function SessionInspectorShellView({
 	/** A pull request's own view (description, comments, checks), opened from its card. */
 	prView?: ReactNode;
 	reviewsView?: ReactNode;
+	/** The chat of the worker session whose tab (`session:<id>`) is in front. */
+	sessionView?: ReactNode;
 	summaryView?: ReactNode;
 	/** Optional ref to the horizontally scrolling modular tab strip (e.g. for edge fades & wheel scroll). */
 	tabStripRef?: Ref<HTMLDivElement>;
@@ -539,11 +544,11 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "desktop" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "desktop" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && activeKind !== "session" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
 					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "desktop" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests") && "p-0 overflow-hidden",
+					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "desktop" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests" || activeKind === "session") && "p-0 overflow-hidden",
 					activeKind === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
@@ -566,6 +571,7 @@ export function SessionInspectorShellView({
 				{activeView === "computerUse" ? computerUseView : null}
 				{activeKind === "pr" ? prView : null}
 				{activeView === "pullRequests" ? pullRequestsView : null}
+				{activeKind === "session" ? sessionView : null}
 			</div>
 		</aside>
 	);

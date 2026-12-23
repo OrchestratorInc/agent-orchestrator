@@ -11,12 +11,13 @@ const { navigate, router, readAhead } = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useRouter: () => router }));
-vi.mock("../../lib/bot-navigation", () => ({ readBotSessionAhead: readAhead }));
+vi.mock("../../lib/bot-navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../lib/bot-navigation")>()), readBotSessionAhead: readAhead }));
 const killWorker = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useWorkerActions", () => ({
 	useWorkerActions: () => ({ sendMessage: { mutate: vi.fn(), isPending: false }, kill: { mutate: killWorker, isPending: false } }),
 }));
 
+import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { NO_WORKER_FILTERS, type WorkerFilters } from "../../lib/worker-groups";
 import { resetWorkerListOptionsForTests, setSessionListSort } from "../../lib/worker-list-options";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -62,6 +63,26 @@ describe("BotSessionList", () => {
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
+	});
+
+	it("opens a session in the page's right sidebar when it can show there, and on its own page when it can't", async () => {
+		const openInPanel = vi.fn((sessionId: string) => sessionId === "w1");
+		const ops = { sessions: { data: [session({}), session({ id: "w2", title: "Bump deps" })], isLoading: false, failed: false } } as unknown as BotOps;
+		renderRaw(
+			<QueryClientProvider client={new QueryClient()}>
+				<TooltipProvider>
+					<OpenSessionInPanel.Provider value={openInPanel}>
+						<BotOpsProvider ops={ops}><BotSessionList /></BotOpsProvider>
+					</OpenSessionInPanel.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		expect(openInPanel).toHaveBeenCalledWith("w1");
+		expect(readAhead).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
+		expect(navigate).toHaveBeenCalledTimes(1);
 	});
 
 	it("lists five sessions, then Show more for the rest and Show less to hide them", async () => {

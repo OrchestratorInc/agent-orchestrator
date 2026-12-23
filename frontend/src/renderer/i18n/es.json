@@ -6453,7 +6453,6 @@
 	"bots.setup.answers": "Respuestas de configuración",
 	"bots.setup.onGitHub": "En GitHub como {{repository}} · {{visibility}}",
 	"bots.setup.onGitHubRepo": "En GitHub como {{repository}}",
-	"bots.sidebar.open": "Abrir {{name}}",
 	"settings.project.attribution": "Atribución de Orchestrator",
 	"settings.project.attributionCommitTrailer": "Mencionar a Orchestrator en los commits",
 	"settings.project.attributionCommitTrailerDescription": "Añade la línea Co-authored-by: orchestrator-inc[bot] a los commits de las sesiones nuevas. Tú sigues siendo el autor y se conservan los demás coautores.",
