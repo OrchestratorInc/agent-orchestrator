@@ -34,7 +34,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
-import { archiveOnMergeSnapshot, orchestratorModeSnapshot } from "./archive-on-merge-snapshot";
+import { archiveOnMergeSnapshot, localSettingsRead, orchestratorModeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -681,6 +681,9 @@ async function initialDaemonVersion(): Promise<boolean> {
 		clearTimeout(timer);
 	}
 }
+
+// The daily heartbeat waits this long for the first local settings read, so it carries the Orchestrator mode.
+const HEARTBEAT_SETTINGS_WAIT_MS = 5_000;
 
 let liveProjectClickOpensOrchestrator: boolean | undefined;
 
@@ -1985,10 +1988,10 @@ export async function initTelemetry(): Promise<boolean> {
 			// fired an immediate, un-retried send during init that never
 			// reached PostHog in packaged builds, so renderer app-active
 			// dropped to zero while batched events kept landing.
-			capture: async () =>
-				isDeniedEvent("ao.app.active")
-					? true
-					: Boolean(
+			capture: async () => {
+				if (isDeniedEvent("ao.app.active")) return true;
+				await localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS);
+				return Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
 						withTelemetryContext(
@@ -2001,7 +2004,8 @@ export async function initTelemetry(): Promise<boolean> {
 							}),
 						),
 					),
-				),
+				);
+			},
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
