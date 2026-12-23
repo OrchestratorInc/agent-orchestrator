@@ -58,6 +58,7 @@ export type Showcase = {
 	index: number;
 	run: number;
 	playing: boolean;
+	seconds: RefObject<number>;
 	progress: RefObject<HTMLSpanElement | null>;
 	pick: (index: number) => void;
 	next: () => void;
@@ -67,14 +68,21 @@ export type Showcase = {
 export function useShowcase(): Showcase {
 	const [state, setState] = useState({ index: 0, run: 0, playing: true, picked: false });
 	const progress = useRef<HTMLSpanElement | null>(null);
-	const pick = useCallback((index: number) => setState((current) => ({ index, run: current.run + 1, playing: true, picked: true })), []);
-	const next = useCallback(() => setState((current) => ({
-		...current,
-		index: current.picked ? current.index : (current.index + 1) % SCENES.length,
-		run: current.run + 1,
-	})), []);
+	const seconds = useRef(0);
+	const pick = useCallback((index: number) => {
+		seconds.current = 0;
+		setState((current) => ({ index, run: current.run + 1, playing: true, picked: true }));
+	}, []);
+	const next = useCallback(() => {
+		seconds.current = 0;
+		setState((current) => ({
+			...current,
+			index: current.picked ? current.index : (current.index + 1) % SCENES.length,
+			run: current.run + 1,
+		}));
+	}, []);
 	const togglePlaying = useCallback(() => setState((current) => ({ ...current, playing: !current.playing })), []);
-	return { index: state.index, run: state.run, playing: state.playing, progress, pick, next, togglePlaying };
+	return { index: state.index, run: state.run, playing: state.playing, seconds, progress, pick, next, togglePlaying };
 }
 
 export function ShowcaseList({ showcase }: { showcase: Showcase }) {
@@ -135,7 +143,7 @@ export function ShowcaseStage({ showcase }: { showcase: Showcase }) {
 					className="showcase-board"
 					style={{ "--board-scale": scale } as CSSProperties}
 				>
-					<ScenePlayer key={`${id}:${run}`} still={still} playing={playing} progress={showcase.progress} onEnd={showcase.next}>
+					<ScenePlayer key={`${id}:${run}`} still={still} playing={playing} seconds={showcase.seconds} progress={showcase.progress} onEnd={showcase.next}>
 						<Scene />
 					</ScenePlayer>
 				</div>
@@ -157,25 +165,35 @@ export function ShowcaseStage({ showcase }: { showcase: Showcase }) {
 	);
 }
 
-function ScenePlayer({ still, playing, progress, onEnd, children }: {
+function ScenePlayer({ still, playing, seconds, progress, onEnd, children }: {
 	still: boolean;
 	playing: boolean;
+	seconds: RefObject<number>;
 	progress: RefObject<HTMLSpanElement | null>;
 	onEnd: () => void;
 	children: ReactNode;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
-	const seconds = useRef(still ? STILL_SECONDS : 0);
 	const apply = useRef<(seconds: number) => void>(() => {});
 	useLayoutEffect(() => {
 		const root = ref.current;
 		if (!root) return;
 		root.dataset.settling = "";
 		apply.current = compileScene(root, BOARD.width);
-		apply.current(seconds.current);
+		apply.current(still ? STILL_SECONDS : seconds.current);
 		root.getBoundingClientRect();
 		delete root.dataset.settling;
-	}, []);
+		const bar = progress.current;
+		if (!bar || still) return;
+		bar.style.transform = `scaleX(${seconds.current / SCENE_SECONDS})`;
+		return () => { bar.style.removeProperty("transform"); };
+	}, [progress, seconds, still]);
+	useLayoutEffect(() => {
+		if (still || playing) return;
+		const paused = ref.current?.getAnimations?.({ subtree: true }) ?? [];
+		for (const animation of paused) animation.pause();
+		return () => { for (const animation of paused) animation.play(); };
+	}, [playing, still]);
 	useEffect(() => {
 		if (still || !playing) return;
 		let last = performance.now();
@@ -191,10 +209,9 @@ function ScenePlayer({ still, playing, progress, onEnd, children }: {
 			frame = requestAnimationFrame(tick);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [onEnd, playing, progress, still]);
-	useEffect(() => () => { progress.current?.style.removeProperty("transform"); }, [progress]);
+	}, [onEnd, playing, progress, seconds, still]);
 	return (
-		<div ref={ref} className="showcase" data-paused={playing && !still ? undefined : ""}>
+		<div ref={ref} className="showcase">
 			<div className="showcase-scene" data-cue={still ? "0-99" : `0.02-${SCENE_SECONDS - 0.25}`}>{children}</div>
 		</div>
 	);
@@ -323,9 +340,9 @@ function PhoneScene() {
 						status={<><span className="showcase-fade" data-cue="0-0.2">{live}</span><span className="showcase-alert showcase-fade" data-cue="0.2-99">{"!"}</span></>}
 						title={task} time={t("inspector.workersTime.now")} project={project} machine={MACHINES.laptop}
 					/>
-					<PhoneRow status={live} title={t("firstRun.exampleTask4")} time="1m" project={project} machine={MACHINES.remote} />
-					<PhoneRow status={<i className="showcase-ring" />} title={t("firstRun.exampleTask1")} time="2m" project={project} machine={MACHINES.laptop} pr={41} />
-					<PhoneRow status={<i className="showcase-ring" />} title={t("firstRun.exampleTask3")} time="1h" project={project} machine={MACHINES.laptop} />
+					<PhoneRow status={live} title={t("firstRun.exampleTask4")} time={t("inspector.workersTime.minutes", { n: 1 })} project={project} machine={MACHINES.remote} />
+					<PhoneRow status={<i className="showcase-ring" />} title={t("firstRun.exampleTask1")} time={t("inspector.workersTime.minutes", { n: 2 })} project={project} machine={MACHINES.laptop} pr={41} />
+					<PhoneRow status={<i className="showcase-ring" />} title={t("firstRun.exampleTask3")} time={t("inspector.workersTime.hours", { n: 1 })} project={project} machine={MACHINES.laptop} />
 					<div className="showcase-tabs"><div><span data-selected=""><Layers />{t("inspector.workers")}</span><span><Folder />{t("shell.projects")}</span></div><i><Pencil /></i></div>
 				</div>
 				<div className="showcase-notification" data-anchor="notification" data-cue="0.3-1.87">
