@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
-import { pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { queryClient } from "../../lib/query-client";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
@@ -105,6 +105,57 @@ describe("pull request links in chat", () => {
 		expect(within(card).getByText("Checks passing")).toBeInTheDocument();
 		expect(within(card).getByText("+42")).toBeInTheDocument();
 		expect(within(card).getByText(/3 files/)).toBeInTheDocument();
+	});
+
+	it("updates a visible orchestrator card and chip when the owning Cloud session reports a merge", async () => {
+		const other = "https://github.com/acme/other/pull/12";
+		seed(PR, { stateChangedAt: "2025-01-01T00:00:00Z", checks: "passing" });
+		seed(other, { repo: "acme/other" });
+		render(<ChatMarkdown text={`See ${PR} and [acme/other#12](${other})`} />);
+		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		expect(within(card).getByText("Open")).toBeInTheDocument();
+
+		const stateChangedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+		const pr = { url: "https://github.com/Acme/API/pull/12/", number: 12, state: "merged", stateChangedAt };
+		act(() => {
+			queryClient.setQueryData(["cloud-session-scm-summary", "cloud", "org", "worker"], { prs: [pr] });
+			queryClient.setQueryData(["cloud-sessions", "cloud", "org"], [{ prs: [{ ...pr, state: "open" }] }]);
+		});
+		expect(await within(card).findByText("Merged")).toBeInTheDocument();
+		expect(within(card).getByText("2 days ago")).toBeInTheDocument();
+		expect(within(card).getByText("Checks passing")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /other#12, open/ })).toBeInTheDocument();
+		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps a merge known before the first hover even when the daemon still serves Open", async () => {
+		queryClient.setQueryData(["cloud-sessions", "cloud", "org"], [{ prs: [{ url: PR, number: 12, state: "merged" }] }]);
+		getMock.mockResolvedValue({ data: { url: PR, number: 12, repo: "acme/api", title: "Checkout", state: "open", stateChangedAt: "2025-01-01T00:00:00Z" } });
+		render(<ChatMarkdown text={`[checkout](${PR}#discussion)`} />);
+		await userEvent.setup().hover(screen.getByRole("link", { name: "checkout" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		expect(within(card).getByText("Merged")).toBeInTheDocument();
+		expect(within(card).getByText("Checkout")).toBeInTheDocument();
+		expect(queryClient.getQueryData<PullRequestPreview>(pullRequestPreviewQueryKey(PR))?.stateChangedAt).toBeFalsy();
+	});
+
+	it.each([true, false])("keeps a merge when a preload finishes after the owner leaves the cache (warm: %s)", async (warm) => {
+		const pending = Promise.withResolvers<{ data: PullRequestPreview }>();
+		getMock.mockReturnValue(pending.promise);
+		const key = pullRequestPreviewQueryKey(PR);
+		const open: PullRequestPreview = {
+			url: PR, repo: "acme/api", number: 12, title: "Checkout", state: "open", additions: 1, deletions: 1, changedFiles: 1,
+		};
+		if (warm) queryClient.setQueryData(key, open, { updatedAt: 1 });
+		const preload = preloadPullRequestPreview(PR);
+		expect(getMock).toHaveBeenCalledTimes(1);
+		queryClient.setQueryData(["session-scm-summary", "local", "worker"], { prs: [{ ...open, state: "merged" }] });
+		queryClient.removeQueries({ queryKey: ["session-scm-summary"] });
+		pending.resolve({ data: open });
+		await preload;
+		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("merged");
 	});
 
 	it("shows the page's own preview when the daemon cannot read the PR", async () => {
