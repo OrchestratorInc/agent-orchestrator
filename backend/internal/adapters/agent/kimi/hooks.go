@@ -162,6 +162,24 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 		data = seeded
 	}
 	body := mergeKimiHooksConfig(string(data))
+	if toml.Unmarshal([]byte(body), &map[string]any{}) != nil {
+		// Inline `hooks = [...]` cannot coexist with `[[hooks]]`; rewrite it as tables.
+		var parsed map[string]any
+		if err := toml.Unmarshal([]byte(removeKimiManagedHooks(string(data))), &parsed); err != nil {
+			return errors.Errorf("%s is not valid TOML; fix it or remove the AO-managed copy: %w", path, err)
+		}
+		if list, ok := parsed["hooks"].([]any); ok && len(list) == 0 {
+			delete(parsed, "hooks")
+		}
+		normalized, err := toml.Marshal(parsed)
+		if err != nil {
+			return errors.Errorf("normalize hooks in %s: %w", path, err)
+		}
+		body = mergeKimiHooksConfig(string(normalized))
+		if err := toml.Unmarshal([]byte(body), &map[string]any{}); err != nil {
+			return errors.Errorf("%s cannot be merged with AO hooks; fix its hooks entry or remove the AO-managed copy: %w", path, err)
+		}
+	}
 	if body == string(onDisk) {
 		return nil
 	}

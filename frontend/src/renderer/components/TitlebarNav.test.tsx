@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -31,7 +31,7 @@ vi.mock("../lib/platform", () => ({
 
 describe("TitlebarNav", () => {
 	beforeEach(() => {
-		useUiStore.setState({ isSidebarOpen: true, developerMode: false, leftSidebarV2: false });
+		useUiStore.setState({ isSidebarOpen: true });
 	});
 
 	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
@@ -52,41 +52,20 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("places Left sidebar v2's toggle from the sidebar's own width, so a resized or restored width moves it", () => {
-		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
-		const sidebar = document.createElement("div");
-		sidebar.setAttribute("data-slot", "sidebar-container");
-		Object.defineProperty(sidebar, "offsetWidth", { configurable: true, value: 320 });
-		document.body.append(sidebar);
-		try {
-			render(<TitlebarNav />);
-			expect(screen.getByRole("navigation", { name: "Window navigation" }).style.left).toBe("280px");
-		} finally {
-			sidebar.remove();
-		}
-	});
-
-	it("leaves only the toggle, at the sidebar's right end, while Left sidebar v2 is on and the sidebar is open", () => {
-		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
-		const { container, rerender } = render(<TitlebarNav />);
+	it("puts V2 Home before the toggle in the traffic-light row and restores history when collapsed", () => {
+		const onHome = vi.fn();
+		const { container } = render(<TitlebarNav onHome={onHome} />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
-		// The brand is the sidebar's own top row, and the arrows wait for the sidebar to shut.
-		expect(container.querySelector("[data-brand-label]")).toBeNull();
-		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
-		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
-		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
-		// Shut, it is the usual cluster beside the traffic lights.
-		useUiStore.setState({ isSidebarOpen: false });
-		rerender(<TooltipProvider><TitlebarNav /></TooltipProvider>);
-		expect(screen.getByRole("navigation", { name: "Window navigation" })).toHaveClass("left-titlebar-cluster-left");
-		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
-	});
+		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
+		const home = screen.getByRole("button", { name: "Go to home" });
+		expect(within(nav).getAllByRole("button")).toEqual([home, screen.getByRole("button", { name: "Collapse sidebar" })]);
+		expect(home).toHaveTextContent("Orchestrator");
+		fireEvent.click(home);
+		expect(onHome).toHaveBeenCalledOnce();
 
-	it("keeps the brand in the titlebar when Left sidebar v2 is switched on without Developer mode", () => {
-		useUiStore.setState({ developerMode: false, leftSidebarV2: true });
-		const { container } = render(<TitlebarNav />);
-		expect(container.querySelector("[data-brand-label]")).not.toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+		expect(container.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("inert");
+		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {
@@ -102,6 +81,16 @@ describe("TitlebarNav", () => {
 		useUiStore.setState({ isSidebarOpen: false });
 		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
 		expect(onResize).toHaveBeenCalledTimes(3);
+		// The change while closed is fitted once the sidebar opens again.
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
+		// A plain toggle with nothing moved does not nudge.
+		useUiStore.setState({ isSidebarOpen: false });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		useUiStore.setState({ isSidebarOpen: true });
+		rerender(<TooltipProvider><TitlebarNav isFullScreen zoomFactor={1.25} /></TooltipProvider>);
+		expect(onResize).toHaveBeenCalledTimes(4);
 		window.removeEventListener("resize", onResize);
 	});
 

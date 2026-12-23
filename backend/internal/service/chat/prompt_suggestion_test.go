@@ -39,7 +39,7 @@ func TestPromptSuggestionUsesIsolatedBoundedContextWithoutChangingHistory(t *tes
 			t.Fatal("suggestion runner has no 30-second deadline")
 		}
 		if id != testSession || sourceTurnID != turnID || !strings.Contains(systemPrompt, "Do not answer the prompt, use tools") ||
-			prompt != systemPrompt+"\n\nRecent transcript:\nuser: Fix the error\n\nassistant: reply to Fix the error\n\n" {
+			prompt != "Recent transcript:\nuser: Fix the error\n\nassistant: reply to Fix the error\n\n" {
 			t.Fatalf("runner context: id=%s system=%q prompt=%q", id, systemPrompt, prompt)
 		}
 		return `{"prompt":"\nAdd a regression test.\n"}`, nil

@@ -1,18 +1,20 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
-import { createPortal } from "react-dom";
+import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
+import { SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -26,11 +28,14 @@ import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
+import { SecretsSection } from "./settings/SecretsSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { cn } from "../lib/utils";
+import { modelFilterTakesEscape } from "./settings/harness/modelFilterEscape";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "./ui/dialog";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { Button } from "./ui/button";
@@ -44,6 +49,7 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
+import { noteSettingsNavigation } from "../lib/app-links";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
@@ -64,12 +70,17 @@ function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefine
 	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
 }
 
-function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessView?: "local" | "cloud") {
+function useSettingsLayer(
+	settingsModal: SettingsModal | null,
+	defaultHarnessView?: "local" | "cloud",
+	closeCoveredProject?: (goHome: () => void) => void,
+) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
+
 	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
@@ -78,7 +89,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// only when it includes coder, Upgrade only for self-serve billing.
 	const offering = useCloudOffering();
 	const { customCoder, selfServeBilling } = offering;
+	// Signed out, Upgrade still lists the plans, each with a sign-in.
+	const signedOut = useCloudSession().status === "unauthenticated";
 	const apiKeys = offering.features?.includes(SERVICE_KEYS_FEATURE) === true;
+	const secrets = offering.features?.includes(SECRETS_FEATURE) === true;
 	// Compute connections are for the org's owners and admins; a role the
 	// renderer does not know leaves the decision to the control plane.
 	const byoCompute = offering.byoCompute && (offering.org?.role === undefined || offering.canManageBilling);
@@ -111,7 +125,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications, apiKeys });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -148,7 +162,20 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		retry: false,
 		queryFn: ({ signal }) => cloudCp.client.getProject(cloudOrgId ?? "", projectId, { signal }).then((response) => response.project),
 	});
+	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
+	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
 	const isProjectSettings = displaySettings?.scope === "project";
+	// Only a local or self-hosted project shows as an orchestrator, so only its
+	// settings read the mode; a Cloud project's never ask the daemon for it, and
+	// take their title from the mode the app already loaded.
+	const { settings: modeSettings } = useSettings(undefined, isProjectSettings && (knownLocal || Boolean(remoteHostId)));
+	const orchestratorMode = modeSettings?.orchestratorMode;
+	// Orchestrator V2 shows a project as its orchestrator. A Cloud project says itself
+	// which it runs, the same for everyone in it.
+	const cloudSettingsProject = cloudProjectRecord.data ?? cloudProject;
+	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
+		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
+		: orchestratorMode === "v2");
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -191,8 +218,11 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	} else if (canShowInstructions) {
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
+	// Orchestrator V2 moves pull request settings off General onto their own page.
+	if (asOrchestrator) projectSections.push({ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest });
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
+	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
@@ -202,7 +232,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
@@ -210,65 +240,72 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			setPendingProjectSection(null);
 		}
 	}, [pendingProjectSection, projectSaveState]);
-	const closeWhenSavedRef = useRef(false);
+	const closeWhenSavedRef = useRef<(() => void) | null>(null);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications, apiKeys }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets }).label(t);
 
-	const closeSettingsDialog = () => {
+	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
+		const finish = () => {
+			if (!afterClose) return closeSettings();
+			useUiStore.getState().leaveSettings();
+			afterClose();
+		};
 		if (isProjectSettings) {
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
 			if (projectSaveState.unsaveable) {
-				closeSettings();
+				finish();
 				return;
 			}
 			if (projectSaveState.dirty) {
 				const form = document.getElementById("project-settings-form") as HTMLFormElement | null;
 				if (form) {
-					closeWhenSavedRef.current = true;
+					closeWhenSavedRef.current = finish;
 					form.requestSubmit();
 					return;
 				}
+				if (afterClose) return;
 			}
 			if (projectSaveState.phase === "pending" || projectSaveState.phase === "saving") {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 		}
-		closeSettings();
+		finish();
 	};
 	useEffect(() => {
-		if (!closeWhenSavedRef.current) return;
+		const finish = closeWhenSavedRef.current;
+		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
-			closeWhenSavedRef.current = false;
-		} else if (projectSaveState.unsaveable && !projectSaveState.requestPending) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
-		} else if (!projectSaveState.dirty && !projectSaveState.requestPending &&
-			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle")) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
+			closeWhenSavedRef.current = null;
+			return;
 		}
-	}, [closeSettings, projectSaveState]);
+		if (projectSaveState.requestPending) return;
+		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
+			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
+			closeWhenSavedRef.current = null;
+			finish();
+		}
+	}, [projectSaveState]);
 	// Re-resolves the requested page as the gates settle: the org's offering
 	// loads after the dialog opens, so a deep link to Upgrade or Coder lands on
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications, apiKeys }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, teams, notifications, apiKeys, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -323,20 +360,25 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
+		const run = () => {
+			if (id !== activeProjectSection) noteSettingsNavigation();
+			navigate();
+		};
 		if (projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
-			setPendingProjectSection({ navigate });
+			setPendingProjectSection({ navigate: run });
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
-			navigate();
+			run();
 		}
 	};
 	const selectGlobalSection = (id: GlobalSettingsSection) => {
+		if (id !== activeSection) noteSettingsNavigation();
 		globalHistory.visit(id);
 		setFocusAgentId(undefined);
 	};
 	const search = (query: string): SettingsSearchResult[] => {
 		const pages = globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon }));
-		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform() }).flatMap((hit) => {
+		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
 			const page = pages.find((entry) => entry.id === hit.section);
 			return page ? [{ ...hit, pageLabel: page.label, icon: page.icon }] : [];
 		});
@@ -358,13 +400,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		back: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.previous !== undefined) selectProjectSection(projectHistory.previous, projectHistory.back);
-			else if (!isProjectSettings && globalHistory.previous !== undefined) { globalHistory.back(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.previous !== undefined) { noteSettingsNavigation(); globalHistory.back(); setFocusAgentId(undefined); }
 			else closeSettingsDialog();
 		},
 		forward: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.next !== undefined) selectProjectSection(projectHistory.next, projectHistory.forward);
-			else if (!isProjectSettings) { globalHistory.forward(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
 	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
@@ -377,6 +419,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		modal: settingsModal,
 		/** The project these settings are for is a Cloud one. */
 		isCloudProject: isCloudProjectSettings,
+		/** Orchestrator V2 names every project's settings, Cloud ones too, as an orchestrator's. */
+		orchestratorTitle: isProjectSettings && (asOrchestrator || orchestratorMode === "v2"),
 		navigation,
 		navItems,
 		search,
@@ -387,8 +431,14 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		showSaveStatus,
 		projectSaveState,
 		activeProjectSection,
+		activeSection: isProjectSettings ? activeProjectSection : activeSection,
 		remoteHostId,
-		close: closeSettingsDialog,
+		close: () => closeSettingsDialog(),
+		closeForHome: (goHome: () => void) => {
+			if (!closeCoveredProject) return closeSettingsDialog(goHome);
+			flushSync(closeSettings);
+			closeCoveredProject(goHome);
+		},
 		title: activeLabel,
 		isBodyReady,
 		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
@@ -413,23 +463,26 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "instructions" && canShowInstructions) {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectScriptsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
+			}
+			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
+				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectEnvironmentSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project") {
-				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" ? activeProjectSection : "general";
-				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} />;
+				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
+				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }
@@ -552,7 +605,7 @@ function ActiveSettingsBridge({
 	// A request for a remote host's agents is never about Cloud ones.
 	const cloudContext = globalModal?.hostId === undefined
 		&& (globalModal?.returnTo !== undefined ? projectLayer.isCloudProject : routedProjectIsCloud);
-	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
+	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined, projectModal ? projectLayer.closeForHome : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;
 	const activeRef = useRef(active);
@@ -609,6 +662,8 @@ function ActiveSettingsBridge({
 			const focused = document.activeElement instanceof Element ? document.activeElement : null;
 			const popup = '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]';
 			if ([target, focused].some((element) => element?.closest(popup))) return;
+			// A focused Models filter with text clears itself first, ahead of the rail search.
+			if (modelFilterTakesEscape(target, event.repeat)) return;
 			// A rail search query goes first, wherever focus is; the next Escape closes Settings.
 			if (activeRef.current?.searchQuery) {
 				event.preventDefault();
@@ -668,7 +723,11 @@ export function SettingsPane() {
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
+					<div
+						className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6"
+						data-settings-section={entry.activeSection}
+						data-telemetry-surface={entry.telemetrySurface}
+					>
 						{entry.body()}
 					</div>
 				</div>
@@ -782,7 +841,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 				<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
 				<div className="flex h-full min-h-0">
 					<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header)">
-						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{t("shell.projectSettings")}</p>
+						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{layer.orchestratorTitle ? t("shell.orchestratorSettings") : t("shell.projectSettings")}</p>
 						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
 							{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 								<Pressable
@@ -805,12 +864,17 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
 					</aside>
 					<div className="flex min-w-0 flex-1 flex-col">
-						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-[calc(var(--size-modal-padding)+var(--settings-row-inset))] pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
-							<DialogDescription className="sr-only">{t("settings.project.dialogDescription")}</DialogDescription>
+							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 						</DialogHeader>
-						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
+						<div
+							aria-busy={!layer.isBodyReady}
+							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
+							data-project-settings=""
+							data-settings-section={layer.activeSection}
+						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>

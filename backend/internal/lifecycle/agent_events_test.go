@@ -196,6 +196,10 @@ func TestAParentTurnEndWaitsForItsChildren(t *testing.T) {
 			if got := strings.Join(events.ends, ","); got != tc.want {
 				t.Fatalf("turn ends = %q, want %q", got, tc.want)
 			}
+			// The phone's unread mark follows the same turn ends, held ones included.
+			if len(st.replies) != len(events.ends) {
+				t.Fatalf("replies = %v, want one per turn end %q", st.replies, tc.want)
+			}
 		})
 	}
 }
@@ -322,5 +326,61 @@ func TestAnAgentThatExitsOnItsOwnIsReportedOnceAsDied(t *testing.T) {
 				t.Fatalf("died = %v, ends = %v; want died %s and no turn end", got, events.ends, tc.want)
 			}
 		})
+	}
+}
+
+type fakeTurnRecorder struct {
+	events   []string
+	m        *Manager
+	unlocked int
+}
+
+func (f *fakeTurnRecorder) TurnStarted(rec domain.SessionRecord, _ time.Time) {
+	f.checkLocked()
+	f.events = append(f.events, "start:"+string(rec.ID))
+}
+
+func (f *fakeTurnRecorder) TurnEnded(rec domain.SessionRecord, _ time.Time) {
+	f.checkLocked()
+	f.events = append(f.events, "end:"+string(rec.ID))
+}
+
+func (f *fakeTurnRecorder) checkLocked() {
+	if f.m != nil && f.m.mu.TryLock() {
+		f.unlocked++
+		f.m.mu.Unlock()
+	}
+}
+
+func TestTurnRecorderHearsTurnsButNotAPermissionPause(t *testing.T) {
+	st := newFakeStore()
+	turns := &fakeTurnRecorder{}
+	m := New(st, nil, WithTurnRecorder(turns))
+	turns.m = m
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Kind: domain.KindWorker,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}, FirstSignalAt: now.Add(-time.Hour)}
+	var states []string
+	for _, s := range []ports.ActivitySignal{
+		{Valid: true, State: domain.ActivityActive, Event: "user-prompt-submit"},
+		{Valid: true, State: domain.ActivityWaitingInput, Event: "permission-request"},
+		{Valid: true, State: domain.ActivityActive, Event: "permission-resolved"},
+		{Valid: true, State: domain.ActivityIdle, Event: "stop"},
+	} {
+		now = now.Add(time.Second)
+		if err := m.ApplyActivitySignal(ctx, "s-1", s); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, string(st.sessions["s-1"].Activity.State))
+	}
+	if got := strings.Join(states, ","); got != "active,waiting_input,active,idle" {
+		t.Fatalf("states = %q", got)
+	}
+	if got := strings.Join(turns.events, ","); got != "start:s-1,end:s-1" {
+		t.Fatalf("turn events = %q, want one start and one end", got)
+	}
+	if turns.unlocked != 0 {
+		t.Fatalf("%d turn events were recorded outside the activity commit lock", turns.unlocked)
 	}
 }

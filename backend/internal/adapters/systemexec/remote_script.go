@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -43,7 +43,7 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 	}
 	parsed, err := url.Parse(command.URL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return result, fmt.Errorf("installer URL must be absolute HTTPS: %q", command.URL)
+		return result, errors.Errorf("installer URL must be absolute HTTPS: %q", command.URL)
 	}
 
 	body, err := a.downloadInstallScript(ctx, command.URL, stdout, stderr)
@@ -55,20 +55,24 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 	result.SHA256 = hex.EncodeToString(sum[:])
 
 	if err := os.MkdirAll(a.installerRoot, 0o700); err != nil {
-		return result, fmt.Errorf("create installer scratch directory: %w", err)
+		return result, errors.Errorf("create installer scratch directory: %w", err)
 	}
 	if err := os.Chmod(a.installerRoot, 0o700); err != nil { //nolint:gosec // Private directories need owner traversal.
-		return result, fmt.Errorf("secure installer scratch directory: %w", err)
+		return result, errors.Errorf("secure installer scratch directory: %w", err)
 	}
 	jobDir, err := os.MkdirTemp(a.installerRoot, "job-*")
 	if err != nil {
-		return result, fmt.Errorf("create installer job directory: %w", err)
+		return result, errors.Errorf("create installer job directory: %w", err)
 	}
 	defer func() {
-		err = errors.Join(err, os.RemoveAll(jobDir))
+		// Join only a real cleanup failure: a join records its own stack,
+		// which would hide where err was created.
+		if removeErr := os.RemoveAll(jobDir); removeErr != nil {
+			err = errors.Join(err, removeErr)
+		}
 	}()
 	if err := os.Chmod(jobDir, 0o700); err != nil { //nolint:gosec // Private directories need owner traversal.
-		return result, fmt.Errorf("secure installer job directory: %w", err)
+		return result, errors.Errorf("secure installer job directory: %w", err)
 	}
 	extension := ".sh"
 	program := strings.ToLower(filepath.Base(command.Interpreter[0]))
@@ -77,10 +81,10 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 	}
 	scriptPath := filepath.Join(jobDir, "installer"+extension)
 	if err := os.WriteFile(scriptPath, body, 0o600); err != nil {
-		return result, fmt.Errorf("write installer script: %w", err)
+		return result, errors.Errorf("write installer script: %w", err)
 	}
 	if err := os.Chmod(scriptPath, 0o600); err != nil {
-		return result, fmt.Errorf("secure installer script: %w", err)
+		return result, errors.Errorf("secure installer script: %w", err)
 	}
 
 	argv := append([]string(nil), command.Interpreter...)
@@ -91,7 +95,7 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 		launcherPath := filepath.Join(jobDir, "launch.ps1")
 		launcher := "Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop\n& (Join-Path $PSScriptRoot 'installer.ps1')" + powerShellArgs(command.Args) + "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }\n"
 		if err := os.WriteFile(launcherPath, []byte(launcher), 0o600); err != nil {
-			return result, fmt.Errorf("write PowerShell installer launcher: %w", err)
+			return result, errors.Errorf("write PowerShell installer launcher: %w", err)
 		}
 		argv = append(argv, launcherPath)
 	} else {
@@ -112,28 +116,28 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 func (a Adapter) getHTTPS(ctx context.Context, rawURL, what string) (*http.Response, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return nil, fmt.Errorf("%s URL must be absolute HTTPS: %q", what, rawURL)
+		return nil, errors.Errorf("%s URL must be absolute HTTPS: %q", what, rawURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("create %s request: %w", what, err)
+		return nil, errors.Errorf("create %s request: %w", what, err)
 	}
 	client := *a.httpClient
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) > remoteScriptMaxRedirects {
-			return fmt.Errorf("%s download exceeded redirect limit", what)
+			return errors.Errorf("%s download exceeded redirect limit", what)
 		}
 		if req.URL.Scheme != "https" {
-			return fmt.Errorf("%s redirect must remain HTTPS", what)
+			return errors.Errorf("%s redirect must remain HTTPS", what)
 		}
 		return nil
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("download %s: %w", what, err)
+		return nil, errors.Errorf("download %s: %w", what, err)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, errors.Join(fmt.Errorf("download %s: HTTP %s", what, response.Status), response.Body.Close())
+		return nil, errors.Join(errors.Errorf("download %s: HTTP %s", what, response.Status), response.Body.Close())
 	}
 	return response, nil
 }
@@ -231,24 +235,24 @@ func downloadInstallScriptAttempt(ctx context.Context, client *http.Client, sour
 	defer cancel()
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, source, http.NoBody)
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("create installer request: %w", err)
+		return nil, false, 0, errors.Errorf("create installer request: %w", err)
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, retryableDownloadError(err), 0, fmt.Errorf("download installer: %w", err)
+		return nil, retryableDownloadError(err), 0, errors.Errorf("download installer: %w", err)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		retry := response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests ||
 			response.StatusCode == http.StatusInternalServerError || response.StatusCode == http.StatusBadGateway ||
 			response.StatusCode == http.StatusServiceUnavailable || response.StatusCode == http.StatusGatewayTimeout
-		statusErr := fmt.Errorf("download installer: HTTP %s", response.Status)
+		statusErr := errors.Errorf("download installer: HTTP %s", response.Status)
 		var retryAfter time.Duration
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusServiceUnavailable {
 			if wait, ok := parseRetryAfter(response.Header.Get("Retry-After"), time.Now()); ok {
 				retryAfter = wait
 				if wait > remoteScriptMaxRetryAfter {
 					retry = false
-					statusErr = fmt.Errorf("%w; server asked to retry after %s", statusErr, wait.Round(time.Second))
+					statusErr = errors.Errorf("%w; server asked to retry after %s", statusErr, wait.Round(time.Second))
 				}
 			}
 		}
@@ -257,13 +261,13 @@ func downloadInstallScriptAttempt(ctx context.Context, client *http.Client, sour
 	body, err := io.ReadAll(io.LimitReader(response.Body, remoteScriptMaxBytes+1))
 	closeErr := response.Body.Close()
 	if err != nil {
-		return nil, retryableDownloadError(err), 0, errors.Join(fmt.Errorf("read installer: %w", err), closeErr)
+		return nil, retryableDownloadError(err), 0, errors.Join(errors.Errorf("read installer: %w", err), closeErr)
 	}
 	if closeErr != nil {
-		return nil, retryableDownloadError(closeErr), 0, fmt.Errorf("close installer response: %w", closeErr)
+		return nil, retryableDownloadError(closeErr), 0, errors.Errorf("close installer response: %w", closeErr)
 	}
 	if len(body) > remoteScriptMaxBytes {
-		return nil, false, 0, fmt.Errorf("installer exceeds %d-byte download limit", remoteScriptMaxBytes)
+		return nil, false, 0, errors.Errorf("installer exceeds %d-byte download limit", remoteScriptMaxBytes)
 	}
 	return body, false, 0, nil
 }

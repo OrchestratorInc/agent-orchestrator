@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -17,6 +18,10 @@ import (
 )
 
 const browserCapabilityHeader = "X-AO-Browser-Capability"
+
+func fromAgent(r *http.Request) bool {
+	return caller.From(r.Context()) != "" || r.Header.Get(caller.Header) != "" || r.Header.Get(browserCapabilityHeader) != ""
+}
 
 var browserTelemetryActions = map[string]struct{}{
 	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
@@ -119,6 +124,7 @@ func (c *BrowserController) status(w http.ResponseWriter, r *http.Request) {
 		Target:        status.Target,
 		Client:        status.Client,
 		ClientVersion: status.ClientVersion,
+		RunsOn:        status.RunsOn,
 	})
 }
 
@@ -165,8 +171,6 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// executeRemote runs a raw agent-browser command on this host's self-hosted
-// agent browser, after the approval gate.
 func (c *BrowserController) executeRemote(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/browser/remote-commands")
@@ -231,7 +235,8 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusGatewayTimeout
 			typeName = "timeout"
 		case "BROWSER_TARGET_UNAVAILABLE", "BROWSER_AUTOMATION_UNAVAILABLE", "AGENT_BROWSER_NOT_INSTALLED",
-			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR":
+			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR",
+			"LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED":
 			status = http.StatusServiceUnavailable
 			typeName = "unavailable"
 		}

@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Pinned ACP adapters packaged with the Orchestrator desktop app (provider CLIs are not included)",
 	"dependencies": {
-		"@agentclientprotocol/claude-agent-acp": "0.70.0"
+		"@agentclientprotocol/claude-agent-acp": "0.118.0",
+		"@anthropic-ai/sandbox-runtime": "0.0.83"
 	}
 }

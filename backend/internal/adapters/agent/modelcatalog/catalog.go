@@ -14,12 +14,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
@@ -27,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -53,8 +56,9 @@ const (
 var commandInterruptSupported = runtime.GOOS != "windows"
 
 type commandSpec struct {
-	args   []string
-	parser func([]byte) ([]ports.AgentModelInfo, error)
+	args       []string
+	argsForEnv func(map[string]string) []string
+	parser     func([]byte) ([]ports.AgentModelInfo, error)
 	// signIn is set for CLIs whose model-list command opens an interactive
 	// browser sign-in when signed out. Discovery only runs once it confirms a
 	// login, so background refreshes never open that sign-in page.
@@ -78,7 +82,11 @@ func (s commandSpec) command(ctx context.Context, binary, workingDir string, env
 	merged := make(map[string]string, len(env)+len(s.env))
 	maps.Copy(merged, env)
 	agentbase.ApplyEnvOverrides(merged, s.env, runtime.GOOS == "windows")
-	cmd := modelCommand(ctx, binary, s.args, workingDir, merged)
+	args := s.args
+	if s.argsForEnv != nil {
+		args = s.argsForEnv(merged)
+	}
+	cmd := modelCommand(ctx, binary, args, workingDir, merged)
 	if s.killTree {
 		aoprocess.ConfigureTreeCancellation(cmd)
 	}
@@ -153,9 +161,9 @@ var commandSpecs = map[string]commandSpec{
 	// betting on a flag that can be rejected.
 	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
-	"grok":        {args: []string{"models"}, parser: parseGrokModels},
+	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
-	"agy":         {args: []string{"models"}, parser: parseAgyModels},
+	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"pi":          {args: []string{"--list-models"}, parser: parsePiModels},
 	"tau":         {args: []string{"providers"}, parser: parseTauModels},
@@ -212,12 +220,6 @@ func Base(agentID string) ports.AgentModelCatalog {
 	switch agentID {
 	case "docker-agent":
 		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-	case "muse":
-		return catalog(agentID, "official-catalog", entryMode, now,
-			model("muse-spark", "Muse Spark", true),
-			model("muse-spark-1.1", "Muse Spark 1.1", false),
-			model("muse-spark-1.2", "Muse Spark 1.2", false),
-		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The
 		// interactive /model picker accepts the labels, not the provider IDs.
@@ -343,7 +345,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "muse" || request.AgentID == "memcode" {
+	if request.AgentID == "memcode" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -411,7 +413,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		for key, value := range request.Env {
 			env[key] = value
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, request.CredentialType == "")
 }
@@ -463,6 +465,11 @@ func discoverClaudeCatalog(
 		return base, errors.New("claude-code model discovery is unavailable")
 	}
 	models, err := list(ctx, request)
+	if errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) {
+		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
+			return configured, nil
+		}
+	}
 	if err != nil {
 		return base, errors.Errorf("claude-code model discovery: %w", err)
 	}
@@ -477,6 +484,47 @@ func discoverClaudeCatalog(
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
 	return base, nil
+}
+
+// claudeConfiguredOnlyCatalog is the catalog of a provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or ANTHROPIC_MODEL
+// in Claude settings) and the model IDs the user added to the endpoint are
+// the models it is known to serve, so they are offered, the configured one as
+// the default, instead of an error and an empty picker. Other model IDs can
+// still be typed. With none configured there is nothing to offer.
+func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, bool) {
+	settings := agentcreds.ResolveClaudeSettings(ctx, request.WorkingDir, request.Env, agentcreds.ResolveOptions{})
+	models := endpointModelInfos(request.AgentID, strings.TrimSpace(settings.Model), request.Env)
+	if len(models) == 0 {
+		return ports.AgentModelCatalog{}, false
+	}
+	base := Manual(request.AgentID)
+	base.Models = models
+	base.Source = "configured"
+	return base, true
+}
+
+// endpointModelInfos lists the default model, then the model IDs the user
+// added to agentID's custom endpoint, marking the default.
+func endpointModelInfos(agentID, defaultModel string, env map[string]string) []ports.AgentModelInfo {
+	spec, ok := harnessendpoint.Lookup(agentID)
+	if !ok {
+		if defaultModel == "" {
+			return nil
+		}
+		return []ports.AgentModelInfo{{ID: defaultModel, Label: defaultModel, IsDefault: true}}
+	}
+	listed := map[string]string{spec.ModelListEnv: env[spec.ModelListEnv]}
+	if spec.ModelEnv != "" {
+		listed[spec.ModelEnv] = defaultModel
+	}
+	ids := spec.ModelList(listed)
+	models := make([]ports.AgentModelInfo, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == defaultModel})
+	}
+	return models
 }
 
 func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
@@ -793,11 +841,13 @@ func discoverACPOptionCatalog(
 		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
 	var models []ports.AgentModelInfo
+	var selected string
 	for _, option := range options {
 		if option.Type != ports.ChatConfigOptionSelect ||
 			(option.Category != "model" && option.ID != "model") {
 			continue
 		}
+		selected = strings.TrimSpace(option.Current.Select)
 		for _, choice := range option.Choices {
 			id := strings.TrimSpace(choice.Value)
 			if id == "" {
@@ -820,9 +870,41 @@ func discoverACPOptionCatalog(
 			})
 		}
 	}
+	// ACP advertises effort levels for the selected model only, so they stay on it.
+	var efforts []string
+	var defaultEffort string
+	for _, option := range options {
+		if option.Type != ports.ChatConfigOptionSelect ||
+			(option.Category != "thought_level" && option.ID != "effort") {
+			continue
+		}
+		for _, choice := range option.Choices {
+			level := strings.TrimSpace(choice.Value)
+			if level == "" || strings.EqualFold(level, "default") || slices.Contains(efforts, level) {
+				continue
+			}
+			efforts = append(efforts, level)
+		}
+		if current := strings.TrimSpace(option.Current.Select); !strings.EqualFold(current, "default") && slices.Contains(efforts, current) {
+			defaultEffort = current
+		}
+		// A session advertises one effort option for the selected model; a second
+		// one would describe another model or repeat the same choices.
+		break
+	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
 	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
+	// Only drivers that send Effort may expose levels: Docker Agent rejects any
+	// effort and Hermes drops it, and the composer auto-sends a fallback level.
+	if openCode && selected != "" && len(efforts) > 0 {
+		for index := range models {
+			if models[index].ID == selected {
+				models[index].Efforts = efforts
+				models[index].DefaultEffort = defaultEffort
+			}
+		}
+	}
 	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
 		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
@@ -837,8 +919,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent":
+	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
+	// and Muse.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -995,8 +1078,12 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "acp-model-options-v1",
-	"opencode-v2": "acp-model-options-v1",
+	"opencode":    "acp-model-options-v2",
+	"opencode-v2": "acp-model-options-v2",
+	"agy":         "gemini-dir-v1",
+	// Catalogs cached before Muse discovery used `muse acp` hold the old
+	// hardcoded list.
+	"muse": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1072,8 +1159,18 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 			return endpoint
 		}
 	}
+	if agentID == "agy" {
+		if home := agyConfiguredGeminiHome(env); home != "" {
+			return "gemini_dir=" + filepath.Clean(home)
+		}
+		return ""
+	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
+	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
@@ -1102,6 +1199,20 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	return ""
 }
 
+func agyConfiguredGeminiHome(env map[string]string) string {
+	if dir, ok := env[agy.GeminiHomeEnv]; ok {
+		return strings.TrimSpace(dir)
+	}
+	return strings.TrimSpace(os.Getenv(agy.GeminiHomeEnv))
+}
+
+func agyModelArgs(env map[string]string) []string {
+	if home := agyConfiguredGeminiHome(env); home != "" {
+		return []string{agy.GeminiDirFlag(home), "models"}
+	}
+	return []string{"models"}
+}
+
 // dockerAgentDiscoveryFingerprint covers what selects Docker Agent's models:
 // the user's config file when one is selected, otherwise which provider keys
 // AO's generated default can use. It hashes key names only, never values.
@@ -1124,6 +1235,9 @@ func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env 
 	settings := agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{})
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("model\x00" + settings.Model + "\x00"))
+	if added := strings.TrimSpace(env[harnessendpoint.ClaudeModelListEnv]); added != "" {
+		_, _ = hash.Write([]byte("endpoint-models\x00" + added + "\x00"))
+	}
 	keys := make([]string, 0, len(settings.Env))
 	for key := range settings.Env {
 		keys = append(keys, key)

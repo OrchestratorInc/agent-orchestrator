@@ -870,26 +870,38 @@ func TestWingetPackageNotFoundExplainsRecovery(t *testing.T) {
 }
 
 func TestAgentVendorScriptInstallPreservesPlanEnvironment(t *testing.T) {
-	s := newTestService("windows", "pwsh.exe")
-	captured := make(chan ports.InstallScriptCommand, 1)
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
-		captured <- command
-		return ports.InstallScriptResult{}, nil
-	})
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: `C:\Users\test\.local\bin\goose.exe`}, nil
-	})
+	for _, tc := range []struct {
+		goos         string
+		shell        string
+		resolvedPath string
+	}{
+		{"darwin", "bash", "/Users/test/.local/bin/goose"},
+		{"linux", "bash", "/home/test/.local/bin/goose"},
+		{"windows", "pwsh.exe", `C:\Users\test\.local\bin\goose.exe`},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			s := newTestService(tc.goos, tc.shell)
+			captured := make(chan ports.InstallScriptCommand, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				captured <- command
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: tc.resolvedPath}, nil
+			})
 
-	if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
-		t.Fatalf("StartAgent: %v", err)
-	}
-	waitForStatus(t, s, TargetGoose, StatusSucceeded)
-	command := <-captured
-	if !slices.Contains(command.Env, "CONFIGURE=false") {
-		t.Fatalf("installer env = %v, want CONFIGURE=false", command.Env)
-	}
-	if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
-		t.Fatalf("installer env = %v, want AO noninteractive environment", command.Env)
+			if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			waitForStatus(t, s, TargetGoose, StatusSucceeded)
+			command := <-captured
+			if !slices.Contains(command.Env, "CONFIGURE=false") {
+				t.Fatalf("%s installer env = %v, want CONFIGURE=false", tc.goos, command.Env)
+			}
+			if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
+				t.Fatalf("%s installer env = %v, want AO noninteractive environment", tc.goos, command.Env)
+			}
+		})
 	}
 }
 
@@ -1801,6 +1813,56 @@ func TestAutohandWindowsInstallerVerifiesCLIAfterComputerControlFailure(t *testi
 	}
 }
 
+func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
+	relink := "Error: Failed changing dylib ID of libopentui.dylib\nThe formula built, but you may encounter issues using it or linking other\nformulae against it.\n==> Upgraded 1 requested outdated package\nqwen-code 0.26.4 -> 0.30.6\n"
+	for _, test := range []struct {
+		name       string
+		version    string
+		output     string
+		cleanup    bool
+		latest     string
+		operation  AgentOperation
+		wantStatus Status
+	}{
+		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
+		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "marker evicted from diagnostics", version: "0.30.6", output: relink + strings.Repeat("Removing: /opt/homebrew/Cellar/qwen-code/0.26.4/libexec/x.js\n", 200), latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
+		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
+		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, latest: "0.30.6", wantStatus: StatusFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestService("darwin", "bash")
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+				if argv[1] == "link" {
+					return errors.New("exit status 1")
+				}
+				_, _ = io.WriteString(stdout, test.output)
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/opt/homebrew/bin/qwen", Output: test.version}, nil
+			})
+			job := &Job{Target: TargetQwen, Method: "homebrew", Status: StatusInstalling}
+			plan := Plan{Target: TargetQwen, Method: "homebrew", Package: "qwen-code", Command: []string{"brew", "upgrade", "qwen-code"}}
+			if test.cleanup {
+				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
+			}
+			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
+			operation := AgentOperationUpdate
+			if test.operation != "" {
+				operation, baseline = test.operation, nil
+			}
+			s.runAgentOperation(context.Background(), plan, operation, job, baseline)
+			if job.Status != test.wantStatus {
+				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
+			}
+		})
+	}
+}
+
 func TestKimiUpdateReinstallsAdvisoryReleaseIntoConfirmedDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -2264,5 +2326,40 @@ func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T
 	record, _, err := s.jobStore.GetAgentInstallJob(context.Background(), string(TargetCursor))
 	if err != nil || record.Output != job.Output {
 		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
+	}
+}
+
+func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
+	s := newTestService("windows", "powershell.exe")
+	t.Cleanup(s.stop)
+	const binary = `D:\tools\grok\grok.exe`
+	version := "2.0.24"
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: binary, Output: "grok " + version + " (d45bc0d81417, public 1.0.116) [unified]"}, nil
+	})
+	var ran ports.InstallCommand
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, argv ports.InstallCommand, _, _ io.Writer) error {
+		ran = argv
+		version = "2.0.25"
+		return nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	waitForStatus(t, s, TargetGrok, StatusSucceeded)
+	if !slices.Equal(ran.Argv, []string{binary, "update"}) || !slices.Contains(ran.Env, `GROK_BIN_DIR=D:\tools\grok`) {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestGrokUpdateRejectsApprovalFromDifferentChannel(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/home/test/.grok/bin/grok", Output: "grok 1.0.116"}, nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, "2.0.25"); !errors.Is(err, ErrUpdateVersion) {
+		t.Fatalf("wrong channel approval: %v", err)
 	}
 }

@@ -39,6 +39,8 @@ vi.mock("./settings/DefaultCloudSandboxRow", () => ({
 	DefaultCloudSandboxSection: () => <div data-testid="default-cloud-sandbox-section" />,
 }));
 
+vi.mock("./settings/DictationSection", () => ({ DictationSection: () => <div data-testid="dictation-section" /> }));
+
 // The real section polls the daemon's /computer-use routes; ComputerUseSection.test covers it.
 vi.mock("./settings/ComputerUseSection", () => ({
 	ComputerUseSection: () => <div data-testid="computer-use-section" />,
@@ -129,7 +131,7 @@ vi.mock("../lib/bridge", () => ({
 		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
-		remotes: { list: vi.fn(async () => []) },
+		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined },
 		cliLink: {
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
@@ -264,7 +266,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, dictation: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
@@ -292,6 +294,12 @@ describe("GlobalSettingsForm", () => {
 			opens_orchestrator: true,
 			source: "settings",
 		});
+	});
+
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		renderForm("dictation");
+		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
 	});
 
 	it("offers navigation gestures off by default and saves the switch", async () => {
@@ -328,21 +336,10 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
-	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
-		useUiStore.setState({ newDesktopUi: true });
-		const user = userEvent.setup();
+	it("has no Interface v2 switch", async () => {
 		renderForm("general");
-		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
-		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
-		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
-		await user.click(interfaceV2);
-		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
-		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
-		await user.click(developerMode);
-		await user.click(developerMode);
-		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Interface v2" })).not.toBeInTheDocument();
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {
@@ -757,6 +754,36 @@ describe("GlobalSettingsForm", () => {
 		expect(await screen.findByText(/Nightly updates daily and may be unstable or cause data loss/i)).toBeInTheDocument();
 	});
 
+	it("offers the Release Candidate channel only in Developer Mode", async () => {
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		expect(await screen.findByRole("menuitem", { name: "Nightly (Pre-release)" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Release Candidate (Pre-release)" })).toBeNull();
+	});
+
+	it("switches to the Release Candidate channel in Developer Mode and checks it", async () => {
+		useUiStore.setState({ developerMode: true });
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release Candidate (Pre-release)" }));
+		await waitFor(() =>
+			expect(setUpdate).toHaveBeenCalledWith(expect.objectContaining({ channel: "rc", nightlyAck: false, feature: null })),
+		);
+		await waitFor(() =>
+			expect(updCheck).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ channel: "rc" }) })),
+		);
+		expect(await screen.findByText(/Release candidates are the next Stable/i)).toBeInTheDocument();
+	});
+
+	it("shows a saved Release Candidate channel as Stable once Developer Mode is off", async () => {
+		getUpdate.mockResolvedValue({ enabled: false, channel: "rc", nightlyAck: false, feature: null, macDifferentialUpdates: true });
+		renderForm();
+		await waitFor(() => expect(getUpdate).toHaveBeenCalled());
+		expect(await screen.findByText(/Stable is released and tested/i, {}, { timeout: 5000 })).toBeInTheDocument();
+		expect(screen.queryByText(/Release candidates are the next Stable/i)).toBeNull();
+		expect(screen.getByLabelText("Updates channel")).toHaveTextContent("Stable");
+	});
+
 	it("checks the newly selected channel and explains how to switch after an update", async () => {
 		let emit: (s: { state: string; version?: string; requestId?: string }) => void = () => undefined;
 		updOnStatus.mockImplementation((cb: (s: unknown) => void) => {
@@ -862,8 +889,8 @@ describe("GlobalSettingsForm", () => {
 		await userEvent.click(button);
 
 		expect(button).toBeDisabled();
-		expect(button).toHaveTextContent("Checking for updates…");
-		expect(button.querySelector("svg")).toHaveClass("animate-spin");
+		expect(button).toHaveTextContent(/^Checking for updates$/);
+		expect(button.querySelector(".session-spinner")).toBeInTheDocument();
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();

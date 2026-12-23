@@ -186,6 +186,19 @@ describe("Project settings › Sharing", () => {
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 	});
 
+	it("copies the project's plain link with link access off, which only people with access can open", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		wrap(<CloudProjectSharingSettings projectId="proj" cloudOrgId="org" />);
+		await general();
+		await waitFor(() => expect(within(generalSection()).getByRole("button", { name: "Copy link" })).toHaveAttribute("data-share-copy-link", "off"));
+		const copy = within(generalSection()).getByRole("button", { name: "Copy link" });
+		expect(copy).not.toHaveAttribute("aria-disabled");
+		expect(copy).toHaveAccessibleDescription("Only people with access can open this link. People you add above find this project under Shared with you.");
+		await userEvent.click(copy);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://orchestrator.inc/open/project/proj?host=cloud&org=org"));
+		expect(mocks.calls.filter((call) => call[0] === "createShareLink")).toEqual([]);
+	});
+
 	it("turns link access on and copies the link from General access, and asks before turning it off", async () => {
 		vi.spyOn(aoBridge.sessionShareUrls, "remember").mockResolvedValue(undefined);
 		vi.spyOn(aoBridge.sessionShareUrls, "recall").mockResolvedValue({ [LINK]: SHORT });
@@ -228,7 +241,8 @@ describe("Project settings › Sharing", () => {
 		cleanup();
 
 		wrap(<ShareSessionDialog open onOpenChange={() => undefined} orgId="org" projectId="proj" sessionId="sess" sessionName="Fix checkout" projectName="storefront" />);
-		await userEvent.click(await screen.findByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(await screen.findByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		await screen.findByRole("heading", { name: "Share project “storefront”" });
 		expect(screen.getByRole("dialog").querySelector('[data-share-layout="dialog"]')).toHaveAttribute("data-share-panel", "project");
 		const fromSession = await projectOptions();

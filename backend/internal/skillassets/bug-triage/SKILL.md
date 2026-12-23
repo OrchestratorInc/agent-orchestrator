@@ -110,7 +110,7 @@ affected host. They name the executable, the credential source, and the check th
 failed, which usually decides where the bug is.
 
 Ask the reporter for the in-app report first; it reflects their own app and host:
-Settings → Harness → the harness → Health → **Copy diagnostics**. For a failed install
+Settings → Agents → the agent → Health → **Copy diagnostics**. For a failed install
 or update, Account → **Show diagnostics** → **Copy diagnostics** adds the install
 method, expected destination, error, and installer output. The text covers the host,
 installation and authentication state, each auth check step, installed and latest

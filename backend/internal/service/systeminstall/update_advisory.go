@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 // UpdateStatus describes observed version availability, not whether AO knows
@@ -125,7 +126,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 		return UpdateAdvisory{}, errors.Errorf("systeminstall: unknown harness %q", target)
 	}
 	if err := ctx.Err(); err != nil {
-		return UpdateAdvisory{}, err
+		return UpdateAdvisory{}, errors.WithStack(err)
 	}
 	now := time.Now().UTC()
 	if s.updateChecksDisabled {
@@ -163,7 +164,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 	case <-call.done:
 		return call.advisory, call.err
 	case <-ctx.Done():
-		return UpdateAdvisory{}, ctx.Err()
+		return UpdateAdvisory{}, errors.WithStack(ctx.Err())
 	}
 }
 
@@ -299,7 +300,11 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		// No package manager provably owns the binary, so compare against the
 		// vendor's own release channel, unless the binary sits in another
 		// tool's layout whose channel may differ from the vendor's.
-		official, ok := officialSourceFor(target, s.goos, runtime.GOARCH)
+		feed := target
+		if target == TargetGrok && current.core[0] == 2 {
+			feed = grokUnifiedFeed
+		}
+		official, ok := officialSourceFor(feed, s.goos, runtime.GOARCH)
 		if !ok {
 			return advisory, nil
 		}
@@ -308,7 +313,7 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 			return advisory, nil
 		}
 		advisory.Source = officialReleaseSource
-		latest, err = s.officialVersion(ctx, target)
+		latest, err = s.officialVersion(ctx, feed)
 	}
 	if err != nil {
 		if errors.Is(err, errLatestUnparseable) {
@@ -452,7 +457,7 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return identity
 	}
