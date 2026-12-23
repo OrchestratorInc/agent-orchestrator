@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
+	"runtime"
 )
 
 // newManager builds a Manager over a real, isolated sqlite store cloned from a
@@ -1020,6 +1021,11 @@ func TestManager_Add_DisplayNameValidationAndTruncation(t *testing.T) {
 	base := t.TempDir()
 	longName := strings.Repeat("r", 101)
 	longPath := filepath.Join(base, longName)
+	// Git object paths add about 100 characters below the folder, and Windows
+	// stops at 260 characters unless it is set up for long paths.
+	if runtime.GOOS == "windows" && len(longPath) > 140 {
+		t.Skipf("%d character repository path is too long for the Windows path limit", len(longPath))
+	}
 	if err := os.Mkdir(longPath, 0o755); err != nil {
 		t.Fatal(err)
 	}
