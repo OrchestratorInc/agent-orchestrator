@@ -316,6 +316,9 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		}
 	}
 	holdLaunches()
+	if err := s.backgroundContext.Err(); err != nil {
+		return err
+	}
 	previous := s.currentManagedRelease(targetDir)
 	// The switch is marked unsettled before current moves, so a daemon that
 	// dies before recording it leaves the mark for startup to reconcile.
@@ -333,7 +336,9 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
-	if err := s.switchManagedCurrent(context.WithoutCancel(ctx), targetDir, name); err != nil {
+	switchCtx, cancelSwitch := context.WithTimeout(context.WithoutCancel(ctx), s.cleanupStepTimeout())
+	defer cancelSwitch()
+	if err := s.switchManagedCurrent(switchCtx, targetDir, name); err != nil {
 		if s.currentManagedRelease(targetDir) == previous {
 			settle()
 		} else {
