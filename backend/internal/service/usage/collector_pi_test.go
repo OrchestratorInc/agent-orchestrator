@@ -23,6 +23,7 @@ func TestDefaultSourceRootsIncludesPiSessions(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, "ao-data")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 

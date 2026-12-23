@@ -359,6 +359,7 @@ func TestResolveBinaryMissingReturnsErrAgentBinaryNotFound(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	_, err := (&Plugin{}).ResolveBinary(context.Background())
 	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {

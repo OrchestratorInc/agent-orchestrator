@@ -15,6 +15,7 @@ import (
 func TestHandoffHistoryFilesPointAtAgentsAOHasNoAnswersFor(t *testing.T) {
 	home, data := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	workspace := filepath.Join(home, "worktrees", "scratch-1")
 	write := func(path, content string) {
 		t.Helper()
@@ -62,6 +63,7 @@ func TestHandoffHistoryFilesPointAtAgentsAOHasNoAnswersFor(t *testing.T) {
 func TestHandoffHistoryFilesSkipChatsOlderThanTheSession(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	workspace := filepath.Join(home, "worktrees", "scratch-1")
 	old := filepath.Join(home, ".factory", "sessions", strings.ReplaceAll(workspace, "/", "-"), "old.jsonl")
 	if err := os.MkdirAll(filepath.Dir(old), 0o750); err != nil {

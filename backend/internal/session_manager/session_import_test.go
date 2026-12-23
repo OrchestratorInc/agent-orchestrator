@@ -498,6 +498,7 @@ func (providerHomeAgents) Agent(domain.AgentHarness) (ports.Agent, bool) {
 func TestImportedConfigEnvKeepsDefaultProviderLogin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	m := &Manager{agents: providerHomeAgents{}}
 	rec := domain.SessionRecord{Harness: domain.HarnessClaudeCode}

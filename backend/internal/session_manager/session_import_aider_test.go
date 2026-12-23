@@ -176,6 +176,7 @@ func TestAiderFreshImportReusesOnlyPinnedHistoryFromGitTransfer(t *testing.T) {
 func TestAiderPreparedRetryKeepsArchiveAlignedWithNativeSnapshot(t *testing.T) {
 	source, workspace, binDir := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(binDir, "aider"), []byte("#!/bin/sh\nexit 73\n"), 0o700); err != nil {
 		t.Fatal(err)
@@ -243,6 +244,7 @@ func TestAiderRecoversPublishedHistoryAfterLostCheckpoint(t *testing.T) {
 			t.Run(sourceState+"/"+damage, func(t *testing.T) {
 				source, workspace, binDir := t.TempDir(), t.TempDir(), t.TempDir()
 				t.Setenv("HOME", t.TempDir())
+				t.Setenv("USERPROFILE", os.Getenv("HOME"))
 				t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 				if err := os.WriteFile(filepath.Join(binDir, "aider"), []byte("#!/bin/sh\nexit 73\n"), 0o700); err != nil {
 					t.Fatal(err)

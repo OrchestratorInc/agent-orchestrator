@@ -31,6 +31,7 @@ func TestResolveKilocodeBinaryFindsOfficialKiloCommand(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	got, err := ResolveKilocodeBinary(context.Background())
 	if err != nil {

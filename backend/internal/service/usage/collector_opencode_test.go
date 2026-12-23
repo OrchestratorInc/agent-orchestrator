@@ -12,6 +12,7 @@ import (
 func TestDefaultSourceRootsResolvesOpenCodeAndKiloData(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("OPENCODE_DATA_DIR", "")
