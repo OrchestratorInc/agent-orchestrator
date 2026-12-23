@@ -7,7 +7,7 @@
  */
 
 import type { CloudCpBillingSummary, CloudCpPlanOffer } from "../cloud-cp/types";
-import { runningSlots, windowApplies } from "../plan-usage";
+import { runningSlots, usageLimitReached, windowApplies } from "../plan-usage";
 import type { NudgesConfig } from "./config";
 
 
@@ -166,12 +166,13 @@ export function planPausedNudge(
 /**
  * The pause as the plan's limits read: a plan whose usage window is no limit
  * of its own (windowApplies) is only ever stopped by its week, also when the
- * control plane names the window because both ran out together.
+ * control plane names the window because both ran out together. Once the week
+ * has room again, the pause keeps its own reset time.
  */
 export function shownPlanPause<P extends { scope: NearLimitScope; resetsAt?: string }>(pause: P, summary: CloudCpBillingSummary | undefined): P {
 	const usage = summary?.usage;
 	if (pause.scope !== "window" || !usage || windowApplies(usage)) return pause;
-	return { ...pause, scope: "week", resetsAt: usage.weeklyResetsAt ?? pause.resetsAt };
+	return { ...pause, scope: "week", resetsAt: (usageLimitReached(usage) ? usage.weeklyResetsAt : undefined) ?? pause.resetsAt };
 }
 
 /**

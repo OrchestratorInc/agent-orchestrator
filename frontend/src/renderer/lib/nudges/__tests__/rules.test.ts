@@ -88,7 +88,9 @@ describe("nearLimitNudge", () => {
 		const equal = summary({}, { windowUsedMinutes: 1200, windowLimitMinutes: 1200, weeklyUsedMinutes: 600 });
 		expect(nearLimitNudge(equal, CONFIG, NOW)).toBeNull();
 		const pause = { scope: "window" as const, resetsAt: new Date(NOW + HOUR).toISOString() };
-		expect(shownPlanPause(pause, equal)).toEqual({ scope: "week", resetsAt: equal.usage?.weeklyResetsAt });
+		const spent = summary({}, { windowUsedMinutes: 1200, windowLimitMinutes: 1200, weeklyUsedMinutes: 1200 });
+		expect(shownPlanPause(pause, spent)).toEqual({ scope: "week", resetsAt: spent.usage?.weeklyResetsAt });
+		expect(shownPlanPause(pause, equal)).toEqual({ scope: "week", resetsAt: pause.resetsAt });
 		expect(shownPlanPause(pause, summary())).toEqual(pause);
 	});
 

@@ -114,7 +114,8 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	view.running = { value: `${running} of ${slots}`, full: running >= slots };
 	const active = usage.activeOrchestrators + usage.activeWorkers;
-	view.total = { value: `${active} of ${isUnlimitedSessionTotal(limits.maxActiveSandboxes) ? "unlimited" : limits.maxActiveSandboxes}`, full: active >= limits.maxActiveSandboxes };
+	const unlimited = isUnlimitedSessionTotal(limits.maxActiveSandboxes);
+	view.total = { value: `${active} of ${unlimited ? "unlimited" : limits.maxActiveSandboxes}`, full: !unlimited && active >= limits.maxActiveSandboxes };
 	return view;
 }
 

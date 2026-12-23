@@ -126,6 +126,7 @@ describe("CloudPlanUsage", () => {
 		renderUsage();
 		expect(screen.queryByRole("meter", { name: "Last 5 hours" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.getByText("100 / 400 h")).toBeInTheDocument();
 		expect(screen.getByText("12 / 100")).toBeInTheDocument();
 		expect(screen.getByRole("meter", { name: "Running sessions" })).toHaveAttribute("aria-valuemax", "100");

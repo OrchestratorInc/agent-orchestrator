@@ -44,12 +44,12 @@ describe("cloudPlanView", () => {
 		const scale = cloudPlanView({
 			...paid, plan: "scale",
 			limits: { ...limits, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 1000 },
-			usage: { ...usage, windowLimitMinutes: 24000, weeklyLimitMinutes: 24000 },
+			usage: { ...usage, windowLimitMinutes: 24000, weeklyLimitMinutes: 24000, activeWorkers: 9999 },
 		}, NOW);
 		if (scale.kind !== "paid") throw new Error("paid");
 		expect(scale.meters.map((meter) => meter.key)).toEqual(["week"]);
 		expect(scale.running).toEqual({ value: "2 of 1000", full: false });
-		expect(scale.total).toEqual({ value: "4 of unlimited", full: false });
+		expect(scale.total).toEqual({ value: "10000 of unlimited", full: false });
 	});
 
 	it("warns from 80% and goes red when a limit is reached, as the desktop does", () => {
