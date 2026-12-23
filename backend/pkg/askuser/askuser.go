@@ -1,0 +1,232 @@
+// Package askuser is the ask_user tool Orchestrator's "ao" tool server offers
+// every agent, on this computer and on AO Cloud: its arguments, the question
+// form the chat draws (the same shape as Claude's AskUserQuestion, so the same
+// question card shows it), and the answer the agent gets back.
+package askuser
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const (
+	ToolName     = "ask_user"
+	MaxQuestions = 4
+	MaxOptions   = 6
+
+	StatusAnswered = "answered"
+	StatusSkipped  = "skipped"
+	StatusPending  = "pending"
+
+	customAnswerMetaKey = "_askUserQuestionCustomAnswer"
+)
+
+const Description = "Asks the user one to four questions in a question card in their chat and waits for the answers. " +
+	"Use it whenever you need the user to choose or decide, instead of asking in plain text and instead of any question tool of your own. " +
+	"Give each question 2 to 4 short options when you can; the user can always write their own answer. Leave options out for an open question. " +
+	"It returns the answers. If the user has not answered after a while, it says the question is still open: end your turn then, and the answer arrives as the user's next message."
+
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+type Question struct {
+	Question    string   `json:"question"`
+	Header      string   `json:"header,omitempty"`
+	Options     []Option `json:"options,omitempty"`
+	MultiSelect bool     `json:"multiSelect,omitempty"`
+}
+
+type Request struct {
+	Questions []Question `json:"questions"`
+}
+
+type Answer struct {
+	Question string   `json:"question"`
+	Answers  []string `json:"answers"`
+}
+
+type Response struct {
+	Status    string   `json:"status"`
+	RequestID string   `json:"requestId,omitempty"`
+	Answers   []Answer `json:"answers,omitempty"`
+}
+
+// InputSchema is the tool's argument schema.
+func InputSchema() map[string]any {
+	text := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	option := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"label":       text("The option as the user sees it, a few words."),
+			"description": text("Optional: one short line on what picking it means."),
+		},
+		"required": []string{"label"},
+	}
+	question := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"question":    text("The full question, ending with a question mark."),
+			"header":      text("Optional: a very short label for the question, such as Next step."),
+			"options":     map[string]any{"type": "array", "maxItems": MaxOptions, "items": option, "description": "2 to 4 choices. Leave out for an open question."},
+			"multiSelect": map[string]any{"type": "boolean", "description": "Let the user pick more than one option."},
+		},
+		"required": []string{"question"},
+	}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"questions": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxQuestions, "items": question},
+		},
+		"required": []string{"questions"},
+	}
+}
+
+// Validate trims the questions and refuses ones the card cannot show.
+func Validate(questions []Question) ([]Question, error) {
+	if len(questions) == 0 || len(questions) > MaxQuestions {
+		return nil, fmt.Errorf("ask 1 to %d questions", MaxQuestions)
+	}
+	out := make([]Question, 0, len(questions))
+	for index, question := range questions {
+		question.Question = strings.TrimSpace(question.Question)
+		question.Header = strings.TrimSpace(question.Header)
+		if question.Question == "" {
+			return nil, fmt.Errorf("question %d has no text", index+1)
+		}
+		if len(question.Options) > MaxOptions {
+			return nil, fmt.Errorf("question %d has more than %d options", index+1, MaxOptions)
+		}
+		seen := map[string]bool{}
+		options := make([]Option, 0, len(question.Options))
+		for _, option := range question.Options {
+			option.Label = strings.TrimSpace(option.Label)
+			option.Description = strings.TrimSpace(option.Description)
+			if option.Label == "" {
+				return nil, fmt.Errorf("question %d has an option with no label", index+1)
+			}
+			if seen[option.Label] {
+				return nil, fmt.Errorf("question %d offers %q twice", index+1, option.Label)
+			}
+			seen[option.Label] = true
+			options = append(options, option)
+		}
+		question.Options = options
+		question.MultiSelect = question.MultiSelect && len(options) > 0
+		out = append(out, question)
+	}
+	return out, nil
+}
+
+func fieldID(index int) string { return fmt.Sprintf("question_%d", index) }
+
+// Form is the chat's form for the questions: one question_N field each, with
+// its options, and a question_N_custom "Other" field the user can write in.
+func Form(questions []Question) (string, map[string]any) {
+	properties := map[string]any{}
+	required := []string{}
+	for index, question := range questions {
+		id := fieldID(index)
+		title := question.Header
+		if title == "" {
+			title = question.Question
+		}
+		property := map[string]any{"type": "string", "title": title, "description": question.Question}
+		if len(question.Options) == 0 {
+			property["title"] = "Answer"
+			required = append(required, id)
+			properties[id] = property
+			continue
+		}
+		choices := make([]any, 0, len(question.Options))
+		for _, option := range question.Options {
+			choice := map[string]any{"const": option.Label, "title": option.Label}
+			if option.Description != "" {
+				choice["description"] = option.Description
+			}
+			choices = append(choices, choice)
+		}
+		if question.MultiSelect {
+			property["type"] = "array"
+			property["items"] = map[string]any{"anyOf": choices}
+		} else {
+			property["oneOf"] = choices
+		}
+		properties[id] = property
+		properties[id+"_custom"] = map[string]any{
+			"type": "string", "title": "Other",
+			"_meta": map[string]any{customAnswerMetaKey: map[string]any{"questionId": id, "isCustomAnswer": true}},
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+	return questions[0].Question, schema
+}
+
+// Answers reads each question's picks and written answer from the form's content.
+func Answers(questions []Question, content map[string]any) []Answer {
+	out := make([]Answer, 0, len(questions))
+	for index, question := range questions {
+		id := fieldID(index)
+		var given []string
+		switch value := content[id].(type) {
+		case string:
+			given = appendText(given, value)
+		case []any:
+			for _, item := range value {
+				text, _ := item.(string)
+				given = appendText(given, text)
+			}
+		}
+		custom, _ := content[id+"_custom"].(string)
+		given = appendText(given, custom)
+		out = append(out, Answer{Question: question.Question, Answers: given})
+	}
+	return out
+}
+
+func appendText(list []string, text string) []string {
+	if text = strings.TrimSpace(text); text != "" {
+		return append(list, text)
+	}
+	return list
+}
+
+// MessageText is the answers as the user's next message, for a question the
+// agent stopped waiting on: just the answer to one question, a line per
+// question for several.
+func MessageText(answers []Answer) string {
+	if len(answers) == 1 {
+		return strings.Join(answers[0].Answers, "; ")
+	}
+	lines := make([]string, 0, len(answers))
+	for _, answer := range answers {
+		lines = append(lines, answer.Question+" "+strings.Join(answer.Answers, "; "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ResultText is what the tool tells the agent.
+func ResultText(response Response) (string, error) {
+	switch response.Status {
+	case StatusAnswered:
+		var b strings.Builder
+		b.WriteString("The user answered:")
+		for _, answer := range response.Answers {
+			given := strings.Join(answer.Answers, "; ")
+			if given == "" {
+				given = "(no answer)"
+			}
+			fmt.Fprintf(&b, "\n- %s %s", answer.Question, given)
+		}
+		return b.String(), nil
+	case StatusSkipped:
+		return "The user skipped the question. Continue without an answer, or ask in plain text if you cannot.", nil
+	case StatusPending:
+		return "The user has not answered yet. The question stays open in their chat, and their answer will arrive as their next message. " +
+			"End your turn now without repeating the question.", nil
+	default:
+		return "", errors.New("the question could not be shown")
+	}
+}

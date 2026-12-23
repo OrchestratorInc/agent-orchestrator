@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
 // These run against a real SQLite store rather than a mock, because the point is
@@ -7934,4 +7935,57 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
 	}
+}
+
+func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	questions := []askuser.Question{{Question: "Which first?", Options: []askuser.Option{{Label: "Tests"}, {Label: "Docs"}}}}
+
+	answered := make(chan askuser.Response, 1)
+	go func() {
+		response, err := h.ctrl.AskQuestions(ctx, questions, time.Minute)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- response
+	}()
+	shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	if shown.Activities[0].Kind != domain.ActivityKindUserInput || shown.Activities[0].Status != domain.ActivityStatusPending {
+		t.Fatalf("question activity = %+v", shown.Activities[0])
+	}
+	if err := h.ctrl.ResolveInput(ctx, shown.Activities[0].RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Docs"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.Status != askuser.StatusAnswered || len(got.Answers) != 1 || !slices.Equal(got.Answers[0].Answers, []string{"Docs"}) {
+		t.Fatalf("answer = %+v", got)
+	}
+	if sent := h.conv.sentMessages(); len(sent) != 0 {
+		t.Fatalf("an answered call also sent %+v", sent)
+	}
+
+	late, err := h.ctrl.AskQuestions(ctx, questions, 0)
+	if err != nil || late.Status != askuser.StatusPending || late.RequestID == "" {
+		t.Fatalf("unanswered ask = %+v, %v", late, err)
+	}
+	if err := h.ctrl.ResolveInput(ctx, late.RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Both"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "Both") || sent[0].ClientMessageID != "ask-answer:"+late.RequestID {
+		t.Fatalf("late answer sent as %+v", sent)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		resolved := 0
+		for _, activity := range s.Activities {
+			if activity.Kind == domain.ActivityKindUserInput && activity.Status == domain.ActivityStatusResolved {
+				resolved++
+			}
+		}
+		return resolved == 2
+	})
 }
