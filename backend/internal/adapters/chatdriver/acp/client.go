@@ -147,30 +147,49 @@ func (c *conversation) RequestPermission(
 // executeCommand reads the shell command of an execute tool call: a string, or
 // an argv whose words are quoted back into one command.
 func executeCommand(raw any) (string, bool) {
-	if command := rawCommandFromInput(raw); command != "" {
-		return command, true
-	}
 	input, ok := raw.(map[string]any)
 	if !ok {
 		return "", false
 	}
-	command, ok := input["command"].([]any)
+	if command, ok := input["command"].([]any); ok {
+		words := make([]string, 0, len(command))
+		for _, word := range command {
+			text, ok := word.(string)
+			if !ok {
+				return "", false
+			}
+			quoted, err := syntax.Quote(text, syntax.LangBash)
+			if err != nil {
+				return "", false
+			}
+			words = append(words, quoted)
+		}
+		return strings.Join(words, " "), len(words) > 0
+	}
+	command := rawCommandFromInput(raw)
+	return command, command != ""
+}
+
+func executeDir(raw any, workDir string) string {
+	input, ok := raw.(map[string]any)
 	if !ok {
-		return "", false
+		return ""
 	}
-	words := make([]string, 0, len(command))
-	for _, word := range command {
-		text, ok := word.(string)
+	for _, key := range []string{"cwd", "Cwd"} {
+		dir, ok := input[key].(string)
 		if !ok {
-			return "", false
+			continue
 		}
-		quoted, err := syntax.Quote(text, syntax.LangBash)
-		if err != nil {
-			return "", false
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
 		}
-		words = append(words, quoted)
+		if !filepath.IsAbs(dir) && workDir != "" {
+			return filepath.Join(workDir, dir)
+		}
+		return dir
 	}
-	return strings.Join(words, " "), len(words) > 0
+	return ""
 }
 
 func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
@@ -301,7 +320,7 @@ func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy
 	if kind == acpsdk.ToolKindExecute || kind == "" {
 		command, ok := executeCommand(call.RawInput)
 		if ok {
-			return policy.Command(command, "")
+			return policy.Command(command, executeDir(call.RawInput, policy.WorkDir))
 		}
 		if kind == acpsdk.ToolKindExecute && !c.isAgyMCPToolCall(call) {
 			return "the command could not be read"

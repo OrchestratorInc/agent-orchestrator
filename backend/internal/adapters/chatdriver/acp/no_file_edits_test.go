@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -542,6 +543,16 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 }
 
 func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "ws")
+	artifacts := filepath.Join(root, "artifacts", "ao-1")
+	otherRepo := filepath.Join(root, "other-repo")
+	otherSubdir := filepath.Join(otherRepo, "backend")
+	for _, dir := range []string{workDir, artifacts, filepath.Join(otherRepo, ".git"), otherSubdir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("MkdirAll(%q): %v", dir, err)
+		}
+	}
 	options := []acpsdk.PermissionOption{
 		{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 		{OptionId: "deny", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -590,6 +601,13 @@ func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
 			want: "allow",
 		},
 		{
+			name:    "agy CommandLine artifact write via Cwd allowed",
+			harness: domain.HarnessAgy,
+			title:   "echo x > report.md",
+			input:   map[string]any{"CommandLine": "echo x > report.md", "Cwd": artifacts},
+			want:    "allow",
+		},
+		{
 			name:    "agy CommandLine git commit refused",
 			harness: domain.HarnessAgy,
 			title:   "git commit -am wip",
@@ -606,8 +624,22 @@ func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
 		{
 			name:    "agy CommandLine repo write refused",
 			harness: domain.HarnessAgy,
-			title:   "echo x > /repo/main.go",
-			input:   map[string]any{"CommandLine": "echo x > /repo/main.go"},
+			title:   "echo x > " + filepath.Join(workDir, "main.go"),
+			input:   map[string]any{"CommandLine": "echo x > " + filepath.Join(workDir, "main.go")},
+			want:    "deny",
+		},
+		{
+			name:    "agy CommandLine other repo write via Cwd refused",
+			harness: domain.HarnessAgy,
+			title:   "rm ../main.go",
+			input:   map[string]any{"CommandLine": "rm ../main.go", "Cwd": otherSubdir},
+			want:    "deny",
+		},
+		{
+			name:    "agy CommandLine other repo write via relative Cwd refused",
+			harness: domain.HarnessAgy,
+			title:   "rm ../main.go",
+			input:   map[string]any{"CommandLine": "rm ../main.go", "Cwd": filepath.Join("..", "other-repo", "backend")},
 			want:    "deny",
 		},
 		{
@@ -618,6 +650,16 @@ func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
 				"ServerName":  "ao",
 				"ToolName":    "session_spawn",
 				"CommandLine": "git push origin main",
+			},
+			want: "deny",
+		},
+		{
+			name:    "argv command takes precedence over cmd",
+			harness: domain.HarnessClaudeCode,
+			title:   "git push",
+			input: map[string]any{
+				"command": []any{"git", "push", "origin", "main"},
+				"cmd":     "git status",
 			},
 			want: "deny",
 		},
@@ -646,8 +688,8 @@ func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
 				harness:        tc.harness,
 				noFileEdits:    true,
 				permissionMode: ports.PermissionModeBypassPermissions,
-				writableDir:    "/nonexistent-ao/artifacts/ao-1",
-				workDir:        "/repo",
+				writableDir:    artifacts,
+				workDir:        workDir,
 			}
 			response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
 				ToolCall: acpsdk.ToolCallUpdate{
