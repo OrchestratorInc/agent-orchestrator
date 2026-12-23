@@ -22836,7 +22836,7 @@ export interface operations {
     streamDictation: {
         parameters: {
             query?: {
-                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic. */
                 language?: null | string;
             };
             header?: never;
