@@ -154,7 +154,7 @@ func TestSideWritesAreRetriedAfterAFailure(t *testing.T) {
 	}
 
 	archive.failures.Store(1)
-	if err := svc.sides.settleTurn(side, "turn", "completed", "provider-turn", ""); err != nil {
+	if err := svc.sides.settleTurn(side, domain.SideTurn{ID: "turn"}, "completed", "provider-turn", ""); err != nil {
 		t.Fatal(err)
 	}
 	if turn, err := store.SideTurn(t.Context(), side.ID, "turn"); err != nil || turn.State != "completed" {

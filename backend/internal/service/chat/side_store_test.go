@@ -294,7 +294,7 @@ func TestSideClaimsAreIndependentAndOrdered(t *testing.T) {
 	if _, _, found, _ := store.ClaimNextSideTurn(ctx, map[string]bool{"a": true, "b": true}, now); found {
 		t.Fatal("second turn claimed on running side")
 	}
-	_ = store.SettleSideTurn(ctx, "a", "0", "g", "completed", "", "", now)
+	_ = store.SettleSideTurn(ctx, domain.SideConversation{ID: "a", Generation: "g"}, first, "completed", "", "", now)
 	if _, _, found, _ := store.ClaimNextSideTurn(ctx, map[string]bool{"b": true}, now); found {
 		t.Fatal("compacting side claimed")
 	}
@@ -313,8 +313,12 @@ func TestSideRetryRetainsReceiptAndUsesANewProviderAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = st.SettleSideTurn(ctx, "side", original.ID, "g", "failed", "accepted-provider", "failed", now)
+	side := domain.SideConversation{ID: "side", Generation: "g"}
+	_ = st.SettleSideTurn(ctx, side, original, "failed", "accepted-provider", "failed", now)
 	if err := st.RetrySideTurn(ctx, "side", original.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SettleSideTurn(ctx, side, original, "completed", "accepted-provider", "", now); err != nil {
 		t.Fatal(err)
 	}
 	retry, _, found, err := st.ClaimNextSideTurn(ctx, map[string]bool{"side": true}, now)

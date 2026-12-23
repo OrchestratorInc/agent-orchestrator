@@ -805,18 +805,19 @@ func (m *sideStore) settled(id string, turn domain.SideTurn, state, providerID, 
 	return turn
 }
 
-// SettleSideTurn records how a turn ended. The first outcome stands.
-func (m *sideStore) SettleSideTurn(ctx context.Context, sideID, turnID, generation, state, providerID, message string, now time.Time) error {
+// SettleSideTurn records how an attempt at a turn ended. The first outcome
+// stands, and a late one does not touch a turn that was retried.
+func (m *sideStore) SettleSideTurn(ctx context.Context, side domain.SideConversation, attempt domain.SideTurn, state, providerID, message string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	turn, err := m.turn(ctx, sideID, turnID, generation)
+	turn, err := m.turn(ctx, side.ID, attempt.ID, side.Generation)
 	if err != nil {
 		return err
 	}
-	if turn.State != "running" && turn.State != "queued" {
+	if turn.State != "running" && turn.State != "queued" || turn.DispatchAttempt != attempt.DispatchAttempt {
 		return nil
 	}
-	return m.saveTurn(ctx, sideID, m.settled(sideID, turn, state, providerID, message, now))
+	return m.saveTurn(ctx, side.ID, m.settled(side.ID, turn, state, providerID, message, now))
 }
 
 // turn returns a turn of an open side. Caller holds m.mu.

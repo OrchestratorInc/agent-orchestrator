@@ -220,6 +220,7 @@ func (m *sideManager) releaseIdle(side domain.SideConversation) {
 	runtime.mu.Unlock()
 	if !busy {
 		m.detachLocked(side.ID)
+		m.restoring[side.ID] = cancel
 	}
 	m.mu.Unlock()
 	if busy {
@@ -228,8 +229,25 @@ func (m *sideManager) releaseIdle(side domain.SideConversation) {
 	if err := m.stopRuntime(ctx, side, runtime); err != nil {
 		m.service.log.Warn("idle side provider could not be stopped", "side", side.ID, "error", err)
 	}
-	if m.hasQueuedTurn(side.ID) && !m.store.failureHoldsQueue(side.ID) {
-		_ = m.startRestore(side, false)
+	m.providerStopped(ctx, side.ID)
+}
+
+// providerStopped ends the entry in m.restoring that kept questions from
+// connecting to a stopping provider, and starts one that came in meanwhile.
+func (m *sideManager) providerStopped(ctx context.Context, id string) {
+	m.mu.Lock()
+	delete(m.restoring, id)
+	m.mu.Unlock()
+	if errors.Is(ctx.Err(), context.Canceled) || !m.hasQueuedTurn(id) || m.store.failureHoldsQueue(id) {
+		return
+	}
+	side, err := m.store.SideConversation(m.ctx, id)
+	if err != nil || !m.service.sideSessionOpen(m.ctx, side) {
+		return
+	}
+	side.State = "ready" // connect skips a side that is already opening.
+	if err := m.connect(m.ctx, side); err != nil {
+		m.service.log.Warn("side chat resume failed", "side", id, "error", err)
 	}
 }
 
@@ -755,7 +773,7 @@ func (m *sideManager) recordOpenFailure(side domain.SideConversation, err error)
 	_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation, err.Error(), m.service.now())
 	if side.OpeningTurnID != "" {
 		if turn, readErr := m.store.SideTurn(m.ctx, side.ID, side.OpeningTurnID); readErr == nil && turn.State == "queued" {
-			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation, "failed", "", err.Error(), m.service.now())
+			_ = m.store.SettleSideTurn(context.Background(), side, turn, "failed", "", err.Error(), m.service.now())
 		}
 	}
 }
@@ -811,11 +829,11 @@ func (m *sideManager) awaitRuntime(ctx context.Context, id string) (*sideRuntime
 		m.mu.Lock()
 		runtime, restoring := m.runtimes[id], m.restoring[id] != nil
 		m.mu.Unlock()
-		if runtime != nil {
-			return runtime, nil
-		}
 		if !restoring {
-			return nil, ErrSideNotReady
+			if runtime == nil {
+				return nil, ErrSideNotReady
+			}
+			return runtime, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -1321,7 +1339,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 				runtime.dispatchBlocked = true
 				runtime.mu.Unlock()
 			}
-			_ = m.settleTurn(side, turn.ID, "failed", "", reason)
+			_ = m.settleTurn(side, turn, "failed", "", reason)
 			m.service.log.Warn("queued side excerpt validation failed", "session", side.SessionID, "side", side.ID, "turn", turn.ID, "error", err)
 			m.announce(side.ID)
 			return
@@ -1341,7 +1359,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	}
 	firstDelivery, err := m.store.PrepareSideBoundary(ctx, side.ID, turn.ID, side.Generation)
 	if err != nil {
-		_ = m.settleTurn(side, turn.ID, "failed", "", err.Error())
+		_ = m.settleTurn(side, turn, "failed", "", err.Error())
 		m.failOpen(side, err)
 		return
 	}
@@ -1371,7 +1389,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 		if firstDelivery {
 			m.failOpen(side, ErrSidePolicyRecreate)
 		}
-		_ = m.settleTurn(side, turn.ID, "failed", "", err.Error())
+		_ = m.settleTurn(side, turn, "failed", "", err.Error())
 		m.announce(side.ID)
 		runtime.mu.Lock()
 		runtime.dispatchBlocked = true
@@ -1388,7 +1406,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 		if firstDelivery {
 			m.failOpen(side, ErrSidePolicyRecreate)
 		}
-		_ = m.settleTurn(side, turn.ID, "failed", ref.ProviderTurnID, err.Error())
+		_ = m.settleTurn(side, turn, "failed", ref.ProviderTurnID, err.Error())
 		runtime.mu.Lock()
 		runtime.dispatchBlocked = true
 		runtime.activeTurnID = ""
@@ -1402,7 +1420,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	if deferred, ok := runtime.conv.(ports.ChatDeferredTurnStarter); ok {
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
-			_ = m.settleTurn(side, turn.ID, "failed", ref.ProviderTurnID, err.Error())
+			_ = m.settleTurn(side, turn, "failed", ref.ProviderTurnID, err.Error())
 			m.announce(side.ID)
 			runtime.mu.Lock()
 			runtime.activeTurnID = ""
@@ -1416,13 +1434,13 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 }
 
 // settleTurn tries until the outcome is saved: a turn left running blocks its queue.
-func (m *sideManager) settleTurn(side domain.SideConversation, turnID, state, providerID, message string) error {
+func (m *sideManager) settleTurn(side domain.SideConversation, turn domain.SideTurn, state, providerID, message string) error {
 	for {
-		err := m.store.SettleSideTurn(context.Background(), side.ID, turnID, side.Generation, state, providerID, message, m.service.now())
+		err := m.store.SettleSideTurn(context.Background(), side, turn, state, providerID, message, m.service.now())
 		if err == nil || errors.Is(err, ErrSideClosed) {
 			return err
 		}
-		m.service.log.Warn("side turn settlement failed", "side", side.ID, "turn", turnID, "error", err)
+		m.service.log.Warn("side turn settlement failed", "side", side.ID, "turn", turn.ID, "error", err)
 		select {
 		case <-m.ctx.Done():
 			return err
@@ -1436,7 +1454,7 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 		select {
 		case <-ctx.Done():
 			if m.ctx.Err() == nil {
-				_ = m.settleTurn(side, turn.ID, "failed", providerTurnID, "Side provider connection ended.")
+				_ = m.settleTurn(side, turn, "failed", providerTurnID, "Side provider connection ended.")
 				m.announce(side.ID)
 			}
 			return
@@ -1464,7 +1482,7 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 					message = event.Err.Error()
 				}
 			}
-			if err := m.settleTurn(side, turn.ID, state, providerTurnID, message); err != nil {
+			if err := m.settleTurn(side, turn, state, providerTurnID, message); err != nil {
 				return
 			}
 			if event.ProviderEventID != "" {
@@ -2518,15 +2536,26 @@ func (m *sideManager) stopUnusedHosts(ctx context.Context) {
 	}
 	for _, host := range m.service.liveSideHosts() {
 		id := strings.TrimPrefix(host, SideHostPrefix)
-		m.mu.Lock()
-		used := m.runtimes[id] != nil || m.restoring[id] != nil || m.refreshing[id] != nil
-		m.mu.Unlock()
-		if used || !m.hostUnused(ctx, id) {
+		if !m.hostUnused(ctx, id) {
 			continue
 		}
-		if err := m.service.stopProviderHost(ctx, domain.SessionID(host)); err != nil {
-			m.service.log.Warn("unused side provider host stop will be retried", "side", id, "error", err)
+		stopCtx, cancel := context.WithCancel(ctx)
+		m.mu.Lock()
+		used := m.runtimes[id] != nil || m.restoring[id] != nil || m.refreshing[id] != nil
+		if !used {
+			m.restoring[id] = cancel
 		}
+		m.mu.Unlock()
+		if !used {
+			// The session may have been restored since the first look.
+			if m.hostUnused(stopCtx, id) {
+				if err := m.service.stopProviderHost(stopCtx, domain.SessionID(host)); err != nil {
+					m.service.log.Warn("unused side provider host stop will be retried", "side", id, "error", err)
+				}
+			}
+			m.providerStopped(stopCtx, id)
+		}
+		cancel()
 	}
 }
 
