@@ -3868,6 +3868,8 @@
 	"settings.harness.endpoint.removeFailed": "カスタムエンドポイントを削除できませんでした。",
 	"settings.harness.loginUnconfirmed": "ログイン未確認",
 	"settings.harness.loginUnconfirmedHint": "CLI はこのログインをプロバイダーで確認できませんでした。更新やセッションが認証エラーで失敗する場合は、ログアウトしてから再度ログインしてください。",
+	"settings.harness.deviceNotConnected": "未接続",
+	"settings.harness.deviceNotConnectedHint": "ログイン済みですが、このコンピューターは Perplexity に接続されていません。ターミナルで perplexity connect を実行してから、もう一度確認してください。",
 	"settings.harness.signedInAs": "{{account}} としてサインイン中",
 	"settings.harness.usingApiKey": "API キーを使用中",
 	"settings.harness.signedInWithAccount": "アカウントでサインイン中",

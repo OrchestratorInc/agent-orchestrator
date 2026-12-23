@@ -20,9 +20,10 @@ the account's email and plan. Computer has to be available on the account.
 The computer AO runs on must also be connected: run `perplexity connect` in a
 terminal once. It is separate from signing in, keeps running in the background,
 and also lets the account's sessions on the web use that computer, so AO does not
-run it for the user. Signing in again can stop it. AO's login check does not
-cover the connection; without it a Chat turn fails with a message naming the
-command.
+run it for the user. Signing in again can stop it. AO's login check also
+reads `perplexity device status --json`: when it says `offline`, Settings shows
+"Not connected" with the command. A Chat turn without the connection fails with
+a message naming it too.
 
 ## Terminal UI
 

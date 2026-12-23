@@ -189,6 +189,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			onLogout,
 		}} /> : null}
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
+		{details.deviceNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.deviceNotConnectedHint")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 

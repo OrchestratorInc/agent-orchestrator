@@ -451,10 +451,10 @@ var perplexityRecipe = Recipe{
 
 // restatePerplexityError matches the text because this failure has no documented code of its own.
 func restatePerplexityError(providerError string) string {
-	if !strings.Contains(providerError, "no running connection") {
+	if !strings.Contains(providerError, "no running connection for this account") {
 		return ""
 	}
-	return "Perplexity is not connected to this computer. Signing in is not enough: run `perplexity connect` in a terminal on it, then send your message again."
+	return "Perplexity is not connected to this computer. Signing in is not enough: run perplexity connect in a terminal on it, then send your message again."
 }
 
 // appendPerplexityModel never sends an effort alone: a fork without --model moves to another mode.

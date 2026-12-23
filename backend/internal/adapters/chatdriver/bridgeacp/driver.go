@@ -79,23 +79,26 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		VersionProbe: func(ctx context.Context, _ string) error {
 			return checkVersion(ctx, recipe, plugin)
 		},
-		SessionMode:      SessionModeID,
-		SessionOptions:   options,
-		SessionPreamble:  acpdriver.StandingPreamble,
-		SessionCloseWait: closeWait,
-		PromptErrorFailure: func(err error, _ bool) error {
-			if recipe.RestateError == nil {
-				return nil
-			}
-			if message := recipe.RestateError(promptErrorText(err)); message != "" {
-				return ports.NewChatProviderFailure(message, "", err)
-			}
-			return nil
-		},
+		SessionMode:        SessionModeID,
+		SessionOptions:     options,
+		SessionPreamble:    acpdriver.StandingPreamble,
+		SessionCloseWait:   closeWait,
+		PromptErrorFailure: promptErrorFailure(recipe),
 	}, log)
 }
 
-// promptErrorText reads the error a failed turn returned, which AO's persistent host wraps as providerData.
+func promptErrorFailure(recipe Recipe) func(error, bool) error {
+	if recipe.RestateError == nil {
+		return nil
+	}
+	return func(err error, _ bool) error {
+		if message := recipe.RestateError(promptErrorText(err)); message != "" {
+			return ports.NewChatProviderFailure(message, "", err)
+		}
+		return nil
+	}
+}
+
 func promptErrorText(err error) string {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {

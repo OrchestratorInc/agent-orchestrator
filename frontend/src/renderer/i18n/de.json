@@ -3868,6 +3868,8 @@
 	"settings.harness.endpoint.removeFailed": "Der benutzerdefinierte Endpunkt konnte nicht entfernt werden.",
 	"settings.harness.loginUnconfirmed": "Anmeldung nicht bestätigt",
 	"settings.harness.loginUnconfirmedHint": "Die CLI konnte diese Anmeldung beim Anbieter nicht bestätigen. Wenn Updates oder Sitzungen mit einem Authentifizierungsfehler fehlschlagen, melde dich ab und erneut an.",
+	"settings.harness.deviceNotConnected": "Nicht verbunden",
+	"settings.harness.deviceNotConnectedHint": "Du bist angemeldet, aber dieser Computer ist nicht mit Perplexity verbunden. Führe perplexity connect in einem Terminal aus und prüfe dann erneut.",
 	"settings.harness.signedInAs": "Angemeldet als {{account}}",
 	"settings.harness.usingApiKey": "Mit API-Schlüssel",
 	"settings.harness.signedInWithAccount": "Mit einem Konto angemeldet",

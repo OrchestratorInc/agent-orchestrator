@@ -105,6 +105,9 @@ func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
 	case "account_unconfirmed":
 		d.Reason = "The CLI reported a saved login, but could not confirm the account with the provider. The provider may have rejected the saved login, or it could not be reached."
 		d.NextStep = "If updates or sessions fail with an authentication error, log out and log in again."
+	case "device_not_connected":
+		d.Reason = "Signed in, but this computer has no running connection to Perplexity, which its sessions need."
+		d.NextStep = "Run perplexity connect in a terminal on this computer, then check again."
 	case "token_renewal_pending":
 		d.Reason = "Signed in. The stored access token has expired; the harness renews it with its refresh token the next time it runs, so no action is needed."
 	case "provider_accepted":
