@@ -83,7 +83,6 @@ const (
 	AgentReadinessReasonNotChecked              = "not_checked"
 	AgentReadinessReasonChecking                = "checking"
 	AgentReadinessReasonInstalled               = "installed"
-	AgentReadinessReasonBuiltIn                 = "built_in"
 	AgentReadinessReasonNotInstalled            = "not_installed"
 	AgentReadinessReasonInstallIdentityPending  = "install_identity_pending"
 	AgentReadinessReasonInstallCheckUnsupported = "install_check_unsupported"
@@ -272,6 +271,7 @@ type AgentReadinessSnapshot struct {
 	ID                 string                         `json:"id"`
 	Label              string                         `json:"label"`
 	CanStopTurn        bool                           `json:"canStopTurn,omitempty"`
+	BuiltIn            bool                           `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	Installation       AgentInstallationObservation   `json:"installation"`
 	Authentication     AgentAuthenticationObservation `json:"authentication"`
 	EffectiveReadiness AgentEffectiveReadiness        `json:"effectiveReadiness" enum:"ready,not_ready,unknown"`

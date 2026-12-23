@@ -25664,6 +25664,10 @@ components:
       properties:
         authentication:
           $ref: '#/components/schemas/AgentAuthenticationObservation'
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         canStopTurn:
           type: boolean
         effectiveReadiness:

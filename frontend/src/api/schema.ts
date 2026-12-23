@@ -8396,6 +8396,8 @@ export interface components {
         };
         AgentReadinessSnapshot: {
             authentication: components["schemas"]["AgentAuthenticationObservation"];
+            /** @description The agent is compiled into Orchestrator, so there is no separate CLI to install. */
+            builtIn?: boolean;
             canStopTurn?: boolean;
             /** @enum {string} */
             effectiveReadiness: "ready" | "not_ready" | "unknown";

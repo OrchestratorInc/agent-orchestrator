@@ -330,7 +330,7 @@ func readinessInfo(snapshot domain.AgentReadinessSnapshot) Info {
 	}
 	return Info{
 		ID: snapshot.ID, Label: snapshot.Label, AuthStatus: status,
-		BuiltIn:    snapshot.Installation.ReasonCode == domain.AgentReadinessReasonBuiltIn,
+		BuiltIn:    snapshot.BuiltIn,
 		UsageCount: snapshot.UsageCount, LastUsedAt: snapshot.LastUsedAt,
 	}
 }

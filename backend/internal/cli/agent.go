@@ -38,6 +38,7 @@ type agentReadinessObservation struct {
 type agentReadinessSnapshot struct {
 	ID                 string                    `json:"id"`
 	Label              string                    `json:"label"`
+	BuiltIn            bool                      `json:"builtIn,omitempty"`
 	Installation       agentReadinessObservation `json:"installation"`
 	Authentication     agentReadinessObservation `json:"authentication"`
 	EffectiveReadiness string                    `json:"effectiveReadiness"`
@@ -93,7 +94,7 @@ func readinessInventory(readiness agentReadinessResponse) agentInventory {
 		if authStatus == "not_applicable" {
 			authStatus = "authorized"
 		}
-		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus, BuiltIn: snapshot.Installation.ReasonCode == "built_in"}
+		info := agentInfo{ID: snapshot.ID, Label: snapshot.Label, AuthStatus: authStatus, BuiltIn: snapshot.BuiltIn}
 		inv.Supported = append(inv.Supported, info)
 		if snapshot.Installation.State == "installed" {
 			inv.Installed = append(inv.Installed, info)
