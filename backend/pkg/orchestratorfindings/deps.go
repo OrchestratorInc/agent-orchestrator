@@ -129,14 +129,14 @@ func scanDeps(ctx context.Context, env Env) (Result, error) {
 		}
 		scans = append(scans, s)
 	}
-	if err := matchAdvisories(ctx, env.GitHub, scans); err != nil {
+	if err := matchAdvisories(ctx, env, scans); err != nil {
 		return Result{}, err
 	}
 	var found []vulnerablePackage
 	for _, s := range scans {
 		found = append(found, s.packages()...)
 	}
-	slices.SortStableFunc(found, func(a, b vulnerablePackage) int { return slices.Compare(a.rank(), b.rank()) })
+	slices.SortStableFunc(found, vulnerablePackage.compare)
 	others := map[string][]vulnerablePackage{}
 	for _, p := range found {
 		if p.severity().Rank() <= High.Rank() {
@@ -315,6 +315,11 @@ func yes(b bool) int {
 
 func (p vulnerablePackage) rank() []int {
 	return append(p.alerts[0].rank(), yes(!p.fixable()), yes(p.transitive()))
+}
+
+// compare puts the most urgent first. GitHub's list of packages comes in another order each time, so equal ones go by name.
+func (p vulnerablePackage) compare(q vulnerablePackage) int {
+	return cmp.Or(slices.Compare(p.rank(), q.rank()), strings.Compare(p.Name, q.Name))
 }
 
 func (p vulnerablePackage) has(is func(depAlert) bool) bool { return slices.ContainsFunc(p.alerts, is) }

@@ -34,7 +34,7 @@ func NewScanReader(opts ProviderOptions) (*ScanReader, error) {
 }
 
 // maxScanAnswer is the most a scan reads of one answer from GitHub, in bytes.
-const maxScanAnswer = 32 << 20
+const maxScanAnswer = 16 << 20
 
 // limitedAnswers fails to read an answer past maxScanAnswer.
 type limitedAnswers struct {

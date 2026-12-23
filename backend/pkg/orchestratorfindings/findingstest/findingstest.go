@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -292,11 +293,17 @@ func (g *recorded) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.t.Errorf("%s asks for the viewer, which differs between hosts", on)
 		}
 	}
-	for i, a := range g.answers {
-		if a.On != on {
-			continue
-		}
-		if asked != "" && (a.Owner != g.owner || !strings.Contains(asked, a.With)) {
+	// Queries can run at the same time, so the first answer that fits counts.
+	fits := func(a answer) bool {
+		return a.On == on && (asked == "" || (a.Owner == g.owner && strings.Contains(asked, a.With)))
+	}
+	i := slices.IndexFunc(g.answers, fits)
+	if i < 0 {
+		i = slices.IndexFunc(g.answers, func(a answer) bool { return a.On == on })
+	}
+	if i >= 0 {
+		a := g.answers[i]
+		if !fits(a) {
 			g.t.Errorf("%s was asked about %q, want %q and %q in:\n%s", on, g.owner, a.Owner, a.With, asked)
 		}
 		g.answers = append(g.answers[:i:i], g.answers[i+1:]...)

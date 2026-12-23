@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -60,7 +63,7 @@ func TestDepsRank(t *testing.T) {
 		s.alerts = append(s.alerts, want[len(want)-1-i].alert)
 	}
 	got := s.packages()
-	slices.SortStableFunc(got, func(a, b vulnerablePackage) int { return slices.Compare(a.rank(), b.rank()) })
+	slices.SortStableFunc(got, vulnerablePackage.compare)
 	last := 0
 	for i, p := range got {
 		w := want[i]
@@ -84,9 +87,18 @@ type depsGitHub struct {
 	listed     []string
 	advisories []packageAdvisory
 	more       bool
-	asked      int
-	// fail is the error of each query about advisories.
-	fail error
+	// answer is called with the number of each query about advisories, and returns its error.
+	answer func(ctx context.Context, n int) error
+
+	mu             sync.Mutex
+	asked, queries int
+}
+
+func (g *depsGitHub) count(n *int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	*n++
+	return *n
 }
 
 func reencode(out any, in map[string]any) error {
@@ -98,7 +110,7 @@ func reencode(out any, in map[string]any) error {
 }
 
 func (g *depsGitHub) Get(_ context.Context, _ string, _ url.Values, out any) (bool, error) {
-	g.asked++
+	g.count(&g.asked)
 	packages := []any{map[string]any{"SPDXID": "root", "name": "web"}}
 	for _, name := range g.listed {
 		version := "1.0.0"
@@ -112,15 +124,17 @@ func (g *depsGitHub) Get(_ context.Context, _ string, _ url.Values, out any) (bo
 		"relationships": []any{map[string]any{"spdxElementId": "document", "relatedSpdxElement": "root", "relationshipType": "DESCRIBES"}}}})
 }
 
-func (g *depsGitHub) Query(_ context.Context, _, query string, _ map[string]any, out any) error {
-	g.asked++
+func (g *depsGitHub) Query(ctx context.Context, _, query string, _ map[string]any, out any) error {
+	g.count(&g.asked)
 	page := map[string]any{"hasNextPage": g.more, "endCursor": "next"}
 	if strings.HasPrefix(query, "query ScanAlerts") {
 		return reencode(out, map[string]any{"r": map[string]any{"hasVulnerabilityAlertsEnabled": g.listed == nil,
 			"vulnerabilityAlerts": map[string]any{"totalCount": 5000, "pageInfo": page, "nodes": g.alerts}}})
 	}
-	if g.fail != nil {
-		return g.fail
+	if g.answer != nil {
+		if err := g.answer(ctx, g.count(&g.queries)); err != nil {
+			return err
+		}
 	}
 	data := map[string]any{}
 	for i := range strings.Count(query, "securityVulnerabilities(") {
@@ -234,7 +248,7 @@ func TestDepsStopsAtItsLimits(t *testing.T) {
 		repos = append(repos, Repo{GitHub: fmt.Sprintf("acme/web%d", i)})
 	}
 	var many []string
-	for i := range 5000 {
+	for i := range 2500 {
 		many = append(many, fmt.Sprintf("package-%d", i))
 	}
 	soon, cancel := context.WithTimeout(t.Context(), lastAsk/2)
@@ -248,7 +262,7 @@ func TestDepsStopsAtItsLimits(t *testing.T) {
 		"alerts without end":         {t.Context(), &depsGitHub{alerts: alerts, more: true}, depsScan.MaxRequests, depsScan.MaxRequests / maxAlertPages},
 		"advisories without end":     {t.Context(), &depsGitHub{listed: many[:1], more: true}, depsScan.MaxRequests, 0},
 		"more packages than fit":     {t.Context(), &depsGitHub{listed: many}, depsScan.MaxRequests, 0},
-		"GitHub fails for each":      {t.Context(), &depsGitHub{listed: many[:150], fail: errors.New("bad gateway")}, 40*2 + 2 + 8, 0},
+		"GitHub fails for each":      {t.Context(), &depsGitHub{listed: many[:150], answer: func(context.Context, int) error { return errors.New("bad gateway") }}, 40*2 + 2 + 8, 0},
 		"no time left for a request": {soon, &depsGitHub{listed: many[:10]}, 40 * 2, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -265,6 +279,72 @@ func TestDepsStopsAtItsLimits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDepsAsksTogether(t *testing.T) {
+	var listed []string
+	var advisories []packageAdvisory
+	for i := range 1500 {
+		listed = append(listed, fmt.Sprintf("package-%d", i))
+		if i%70 == 0 {
+			advisories = append(advisories, depsAdvisory(listed[i], []string{"CRITICAL", "HIGH", "LOW"}[i%3], fmt.Sprintf("GHSA-%d", i)))
+		}
+	}
+	var first string
+	var running, most atomic.Int64
+	for range 10 {
+		// GitHub gives its list in another order each time, and the answers come in any order.
+		rand.Shuffle(len(listed), func(i, j int) { listed[i], listed[j] = listed[j], listed[i] })
+		github := &depsGitHub{listed: listed, advisories: advisories, answer: func(context.Context, int) error {
+			now := running.Add(1)
+			defer running.Add(-1)
+			for seen := most.Load(); now > seen && !most.CompareAndSwap(seen, now); seen = most.Load() {
+			}
+			time.Sleep(rand.N(3 * time.Millisecond))
+			return nil
+		}}
+		report, err := depsScan.run(t.Context(), Env{Repos: []Repo{{GitHub: "acme/web"}}, GitHub: github})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == "" {
+			first = string(got)
+		}
+		if string(got) != first || !report.Complete || len(report.Findings) < 10 {
+			t.Fatalf("not the same each time:\n%s\n%s", first, got)
+		}
+	}
+	if n := most.Load(); n != maxTogether {
+		t.Errorf("%d queries at once, want %d", n, maxTogether)
+	}
+}
+
+func TestDepsStopsAllQueriesWhenOneIsRefused(t *testing.T) {
+	var listed []string
+	for i := range 3000 {
+		listed = append(listed, fmt.Sprintf("package-%d", i))
+	}
+	for want, refusal := range map[string]error{"GITHUB_RATE_LIMITED": &RateLimitedError{}, "GITHUB_SIGNED_OUT": ErrSignedOut} {
+		github := &depsGitHub{listed: listed, answer: func(ctx context.Context, n int) error {
+			if n == maxTogether {
+				return refusal
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		_, err := depsScan.run(t.Context(), Env{Repos: []Repo{{GitHub: "acme/web"}}, GitHub: github})
+		var refused *Error
+		if !errors.As(err, &refused) || refused.Code != want {
+			t.Errorf("%v, want %s", err, want)
+		}
+		if github.queries != maxTogether {
+			t.Errorf("%d queries after a refusal, want no more than the %d that ran", github.queries, maxTogether)
+		}
 	}
 }
 

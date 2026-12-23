@@ -43,6 +43,8 @@ type Env struct {
 	Now    time.Time
 	// Wait pauses for d, or until ctx ends. Nil waits for real.
 	Wait func(ctx context.Context, d time.Duration) error
+	// requestsLeft is how many requests the scan can still make.
+	requestsLeft func() int
 }
 
 // Person returns the GitHub login of the person whose work the scan is about.
@@ -128,7 +130,8 @@ func RunScan(ctx context.Context, name string, env Env) (ScanReport, error) {
 
 func (s Scan) run(ctx context.Context, env Env) (ScanReport, error) {
 	env.Now = stamp(env.Now)
-	env.GitHub = &limitedGitHub{next: env.GitHub, left: s.MaxRequests}
+	limited := &limitedGitHub{next: env.GitHub, left: s.MaxRequests}
+	env.GitHub, env.requestsLeft = limited, limited.requestsLeft
 	if env.Wait == nil {
 		env.Wait = wait
 	}

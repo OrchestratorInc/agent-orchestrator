@@ -5,12 +5,14 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
-// GitHub reads GitHub for a scan. It cannot change anything there. Each call is one request, and an error matches
-// ErrSignedOut, ErrRateLimited, ErrForbidden, ErrNotFound or ErrTooLarge when that is what went wrong. Every host has its own
-// limit to the size of an answer. GitHub's list of the packages in a large repository has several megabytes.
+// GitHub reads GitHub for a scan, which can call it from several goroutines at once. It cannot change anything there.
+// Each call is one request, and an error matches ErrSignedOut, ErrRateLimited, ErrForbidden, ErrNotFound or ErrTooLarge
+// when that is what went wrong. Every host has its own limit to the size of an answer: GitHub's list of the packages in a
+// large repository has several megabytes.
 type GitHub interface {
 	// Get reads one page of a REST path, such as "/repos/acme/web/branches", into out and reports whether GitHub has more.
 	Get(ctx context.Context, path string, query url.Values, out any) (more bool, err error)
@@ -71,10 +73,19 @@ func (e *PartialError) Error() string {
 // limitedGitHub refuses requests past a scan's limit.
 type limitedGitHub struct {
 	next GitHub
+	mu   sync.Mutex
 	left int
 }
 
+func (g *limitedGitHub) requestsLeft() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.left
+}
+
 func (g *limitedGitHub) spend() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.left == 0 {
 		return ErrRequestLimit
 	}

@@ -81,6 +81,8 @@ the repository's settings.
 
 - No list of the packages either: offer the link to switch the dependency graph on.
 - The list of packages is too large: only the alerts can cover that repository.
+- `One scan could check only` some of the packages: each scan reaches others, so
+  scheduled ones cover more over time. The alerts cover all of them at once.
 - `Not clear whether` a vulnerable version is used: the list gives no version, as for
   a GitHub Action used by its commit. Look it up in the repository.
 - Not on GitHub: offer a worker that runs the audit of the package manager, such as

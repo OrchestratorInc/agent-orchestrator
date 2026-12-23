@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,6 +22,9 @@ const (
 	// advisoryBatch is how many packages one query asks about, and retryBatch how many when GitHub did not manage.
 	advisoryBatch = 100
 	retryBatch    = 20
+	// maxTogether is how many queries run at once. One by one is too slow for a large repository, and GitHub limits the time
+	// it spends on all queries of an account in a minute.
+	maxTogether = 4
 	// lastAsk is what must be left of the scan's time for another query.
 	lastAsk = 10 * time.Second
 	// maxNamed is how many packages of one ecosystem get a gap of their own.
@@ -116,7 +121,7 @@ type packageAdvisory struct {
 }
 
 // matchAdvisories turns what is known of the listed packages into alerts.
-func matchAdvisories(ctx context.Context, github GitHub, scans []*depScan) error {
+func matchAdvisories(ctx context.Context, env Env, scans []*depScan) error {
 	// What other packages ask for comes last: it matters least when not all can be asked about.
 	var direct, indirect []depPackage
 	owner := ""
@@ -132,7 +137,7 @@ func matchAdvisories(ctx context.Context, github GitHub, scans []*depScan) error
 			}
 		}
 	}
-	reader := advisoryReader{github: github, owner: owner, known: map[depPackage][]packageAdvisory{}, unread: map[depPackage]bool{}}
+	reader := advisoryReader{Env: env, owner: owner, known: map[depPackage][]packageAdvisory{}, unread: map[depPackage]bool{}, leftOver: map[depPackage]bool{}}
 	if err := reader.read(ctx, unique(append(direct, indirect...))); err != nil {
 		return err
 	}
@@ -153,17 +158,27 @@ func unique(packages []depPackage) []depPackage {
 
 // advisoryReader asks GitHub for the advisories about packages.
 type advisoryReader struct {
-	github GitHub
-	owner  string
-	known  map[depPackage][]packageAdvisory
-	// unread are the packages without a full answer.
-	unread map[depPackage]bool
+	Env
+	owner string
+	known map[depPackage][]packageAdvisory
+	// unread are the packages GitHub gave no full answer for, and leftOver those the scan had no time or requests for.
+	unread, leftOver map[depPackage]bool
 }
 
 // advisoryQuestion asks for one page of what is known under one spelling of a package.
 type advisoryQuestion struct {
 	about       depPackage
 	name, after string
+}
+
+type advisoryAnswer struct {
+	// asked is false when there was no time left to ask.
+	asked bool
+	// found has what GitHub answered to each question.
+	found [][]packageAdvisory
+	// next are the questions for the next pages.
+	next, unanswered []advisoryQuestion
+	err              error
 }
 
 func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
@@ -180,21 +195,25 @@ func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
 	for _, size := range []int{advisoryBatch, retryBatch} {
 		var failed []advisoryQuestion
 		for len(questions) > 0 {
-			batch := questions[:min(size, len(questions))]
-			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < lastAsk {
-				failed = append(failed, questions...)
-				break
-			}
-			next, unanswered, err := r.ask(ctx, batch)
-			if endsScan(ctx, err) {
+			batches := slices.Collect(slices.Chunk(questions, size))
+			answers, err := r.askAll(ctx, batches[:min(len(batches), r.requestsLeft())])
+			if err != nil {
 				return err
 			}
-			if errors.Is(err, ErrRequestLimit) {
-				failed = append(failed, questions...)
-				break
+			questions = nil
+			for i, batch := range batches {
+				if i >= len(answers) || !answers[i].asked {
+					for _, q := range batch {
+						r.leftOver[q.about] = true
+					}
+					continue
+				}
+				for j, found := range answers[i].found {
+					r.known[batch[j].about] = append(r.known[batch[j].about], found...)
+				}
+				questions = append(questions, answers[i].next...)
+				failed = append(failed, answers[i].unanswered...)
 			}
-			failed = append(failed, unanswered...)
-			questions = append(next, questions[len(batch):]...)
 		}
 		questions = failed
 	}
@@ -204,12 +223,42 @@ func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
 	return nil
 }
 
+// askAll asks about the batches, the first ones first, and returns the answers in the order of the batches.
+func (r advisoryReader) askAll(ctx context.Context, batches [][]advisoryQuestion) ([]advisoryAnswer, error) {
+	asking, stop := context.WithCancel(ctx)
+	defer stop()
+	answers := make([]advisoryAnswer, len(batches))
+	var taken atomic.Int64
+	var workers sync.WaitGroup
+	for range min(maxTogether, len(batches)) {
+		workers.Go(func() {
+			for {
+				i := int(taken.Add(1)) - 1
+				deadline, limited := ctx.Deadline()
+				if i >= len(batches) || asking.Err() != nil || (limited && time.Until(deadline) < lastAsk) {
+					return
+				}
+				answers[i] = r.ask(asking, batches[i])
+				if endsScan(ctx, answers[i].err) {
+					stop()
+				}
+			}
+		})
+	}
+	workers.Wait()
+	for _, answer := range answers {
+		if endsScan(ctx, answer.err) {
+			return nil, answer.err
+		}
+	}
+	return answers, nil
+}
+
 const advisoryFields = `fragment found on SecurityVulnerabilityConnection { pageInfo { hasNextPage endCursor } nodes {
 package { ecosystem name } vulnerableVersionRange firstPatchedVersion { identifier } severity
 advisory { ghsaId summary classification withdrawnAt epss { percentage } } } }`
 
-// ask returns the questions for the next pages, and those GitHub did not answer. Its error is about all of them.
-func (r advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) (next, unanswered []advisoryQuestion, err error) {
+func (r advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) advisoryAnswer {
 	var query strings.Builder
 	query.WriteString("query ScanAdvisories {")
 	for i, q := range batch {
@@ -227,37 +276,38 @@ func (r advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) (next
 		}
 		Nodes []*packageAdvisory
 	}{}
-	err = r.github.Query(ctx, r.owner, query.String(), nil, &data)
+	err := r.GitHub.Query(ctx, r.owner, query.String(), nil, &data)
 	var partial *PartialError
 	if err != nil && !errors.As(err, &partial) {
-		return nil, batch, err
+		return advisoryAnswer{asked: true, unanswered: batch, err: err}
 	}
 	var missing missingParts
 	if partial != nil {
 		missing = partial.Missing
 	}
+	out := advisoryAnswer{asked: true, found: make([][]packageAdvisory, len(batch))}
 	for i, q := range batch {
 		alias := "a" + strconv.Itoa(i)
 		page := data[alias]
 		if page == nil || len(missing.of(alias)) > 0 {
-			unanswered = append(unanswered, q)
+			out.unanswered = append(out.unanswered, q)
 			continue
 		}
 		for _, node := range page.Nodes {
 			if node != nil {
-				r.known[q.about] = append(r.known[q.about], *node)
+				out.found[i] = append(out.found[i], *node)
 			}
 		}
 		if page.PageInfo.HasNextPage {
-			next = append(next, advisoryQuestion{about: q.about, name: q.name, after: page.PageInfo.EndCursor})
+			out.next = append(out.next, advisoryQuestion{about: q.about, name: q.name, after: page.PageInfo.EndCursor})
 		}
 	}
-	return next, unanswered, nil
+	return out
 }
 
 // match compares the listed packages with the advisories about them.
 func (s *depScan) match(reader advisoryReader) {
-	names, unread, foreign := map[depPackage]bool{}, map[depPackage]bool{}, map[depPackage]bool{}
+	names, unread, leftOver, foreign := map[depPackage]bool{}, map[depPackage]bool{}, map[depPackage]bool{}, map[depPackage]bool{}
 	unclear := map[string][]string{}
 	for _, p := range s.listed {
 		id := p.canonical()
@@ -266,7 +316,9 @@ func (s *depScan) match(reader advisoryReader) {
 			foreign[id] = true
 			continue
 		}
-		if reader.unread[id] {
+		if reader.leftOver[id] {
+			leftOver[id] = true
+		} else if reader.unread[id] {
 			unread[id] = true
 		}
 		alerts, sure := p.alerts(reader.known[id])
@@ -276,7 +328,11 @@ func (s *depScan) match(reader advisoryReader) {
 		}
 	}
 	if len(unread) > 0 {
-		s.gap(fmt.Sprintf("%d of the %d packages of %s could not be checked: GitHub did not answer, or the scan ran out of requests or time.", len(unread), len(names), s.repo))
+		s.gap(fmt.Sprintf("GitHub did not answer for %d of the %d packages of %s.", len(unread), len(names), s.repo))
+	}
+	if len(leftOver) > 0 {
+		s.gap(fmt.Sprintf("One scan could check only %d of the %d packages of %s: first those the project asks for itself, then as many others as fit. "+
+			"Another scan reaches others of them, because GitHub lists them in a different order each time.", len(names)-len(leftOver), len(names), s.repo))
 	}
 	if len(foreign) > 0 {
 		s.gapFor("other:", fmt.Sprintf("GitHub keeps no advisories for the kind of %d of the %d packages of %s.", len(foreign), len(names), s.repo))
