@@ -13,7 +13,8 @@ import { Input } from "./ui/input";
 import { Skeleton } from "./ui/skeleton";
 
 /** The only host-specific part of the shared create-project flow: browse the daemon's filesystem. */
-export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPath = "", onChoose, onChooseMany, onClose }: {
+export function RemoteDirectoryPicker({ open = true, hostId, hostLabel, connected, initialPath = "", onChoose, onChooseMany, onClose }: {
+	open?: boolean;
 	hostId: string;
 	hostLabel: string;
 	connected: boolean;
@@ -39,7 +40,7 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 			return data;
 		},
 	});
-	return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+	return <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
 		<DialogContent showCloseButton={false} className="flex max-h-[min(640px,calc(100dvh-24px))] w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none">
 			<div className="flex items-center gap-3 border-b border-border px-4 py-3">
 				<DialogTitle className="min-w-0 flex-1 truncate text-balance text-lg font-semibold">{t("remote.directoryPicker.title", { host: hostLabel })}</DialogTitle>

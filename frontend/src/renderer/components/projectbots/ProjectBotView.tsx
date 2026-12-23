@@ -116,7 +116,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		if (!connections.isSuccess) return;
 		if (agentWasMissing.current && agentConnected) void refetchEnsure();
 		agentWasMissing.current = agentMissing;
-	}, [agentConnected, agentMissing, connections.isSuccess, refetchEnsure, startFailed]);
+	}, [agentConnected, agentMissing, connections.isSuccess, projectId, refetchEnsure, startFailed]);
 	const homeWasLive = useRef({ id: "", live: false });
 	useEffect(() => {
 		if (guest) return;

@@ -115,8 +115,12 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByText("Choose the agent this orchestrator runs on.")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "cloud" });
+		state.workspace = { ...state.workspace, id: "second" };
+		view.rerender(<ProjectBotView projectId="second" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByRole("status")).toHaveTextContent("Connect a coding agent");
+		expect(refetch).not.toHaveBeenCalled();
 		state.agents = ["codex"];
-		view.rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		view.rerender(<ProjectBotView projectId="second" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalled();
 		expect(screen.getByRole("alert")).toHaveTextContent("Choose the agent this orchestrator runs on.");
 	});

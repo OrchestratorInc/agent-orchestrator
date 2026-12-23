@@ -209,6 +209,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
 	const connections = useProviderConnections(cloud && !made);
+	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	// Back from Settings, an agent connected there is read again.
 	useEffect(() => useUiStore.subscribe((state, before) => {
@@ -665,7 +666,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const shownError = !cloud && localRows.some((row) => row.path && blocked[row.path] === anyError) ? undefined : anyError;
 	// Shown once, on the row; said aloud here, since the row's mark is only read on focus.
 	const blockedSpoken = cloud ? [] : localRows.flatMap((row) => (row.path && blocked[row.path] ? [`${row.name}: ${blocked[row.path]}`] : []));
-	return (
+	const dialog = (
 		<OnboardingDialog
 			step="repos"
 			preview={<ReposPreview name={name} look={look} />}
@@ -757,8 +758,16 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
+			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
+			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
+		</OnboardingDialog>
+	);
+	return (
+		<>
+			{dialog}
 			{hostId && browsing ? (
 				<RemoteDirectoryPicker
+					open={!settingsOpen}
 					hostId={hostId}
 					hostLabel={hostLabel}
 					connected={hostReady}
@@ -775,8 +784,6 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					} : undefined}
 				/>
 			) : null}
-			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
-			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
-		</OnboardingDialog>
+		</>
 	);
 }
