@@ -41,7 +41,7 @@ func TestComputerWithoutALinkAsksOnceAndStops(t *testing.T) {
 	if err != nil || !asked || after != 0 {
 		t.Fatalf("sync = %v, %v, %v", asked, after, err)
 	}
-	requireEqual(t, "requests", a.cloud.requests, []SyncInput{{Projects: []ProjectInput{}, Handled: a.cloud.requests[0].Handled}})
+	requireEqual(t, "requests", a.cloud.requests, []SyncInput{{Projects: []ProjectInput{}, Features: []string{"only-if-walled"}, Handled: a.cloud.requests[0].Handled}})
 	a.ProjectChanged("web")
 	if len(a.changed) != 0 {
 		t.Fatal("a project without a link woke the sync")
@@ -354,6 +354,44 @@ func TestMessageThatCannotArriveIsRefused(t *testing.T) {
 			t.Errorf("%+v, want refused with %q", h, reason)
 		}
 	}
+}
+
+func TestMessageForAWalledSessionOnly(t *testing.T) {
+	c, _ := newCloud(t)
+	b := c.computer("h_b", "site")
+	startedBy := func(session string, walled bool) string {
+		return string(b.session("site", func(rec *domain.SessionRecord) {
+			rec.CloudOrigin = &domain.CloudOrigin{SessionID: session, Walled: walled}
+		}).ID)
+	}
+	walled, open, others, local := startedBy("c1", true), startedBy("c1", false), startedBy("c2", true), string(b.session("site", nil).ID)
+	c.link("P", "h_b", "site")
+	b.mustSync()
+	requireEqual(t, "features", b.cloud.requests[0].Features, []string{"only-if-walled"})
+
+	inbox := c.projects["P"].computer["h_b"]
+	cloudAgent, otherComputer := MessageSender{Place: domain.PlaceCloud, SessionID: "c1"}, MessageSender{Place: "h_a", SessionID: "c1"}
+	inbox.inbox = []Message{
+		{ID: "walled", To: walled, From: cloudAgent, Text: "go", OnlyIfWalled: true},
+		{ID: "open", To: open, From: cloudAgent, Text: "no", OnlyIfWalled: true},
+		{ID: "another's", To: others, From: cloudAgent, Text: "no", OnlyIfWalled: true},
+		{ID: "local", To: local, From: cloudAgent, Text: "no", OnlyIfWalled: true},
+		{ID: "gone", To: "site-99", From: cloudAgent, Text: "no", OnlyIfWalled: true},
+		{ID: "not from Cloud", To: walled, From: otherComputer, Text: "no", OnlyIfWalled: true},
+		{ID: "plain", To: open, From: cloudAgent, Text: "go"},
+	}
+	b.mustSync()
+	requireEqual(t, "delivered", b.delivered, []string{walled + ": [from c1 on Cloud] go", open + ": [from c1 on Cloud] go"})
+	for _, h := range inbox.handled {
+		want := domain.ProjectMessageRefused
+		if h.ID == "walled" || h.ID == "plain" {
+			want = domain.ProjectMessageDelivered
+		}
+		if h.Result != want || (want == domain.ProjectMessageRefused) != (h.Reason != "") {
+			t.Errorf("%+v, want %s", h, want)
+		}
+	}
+	requireEqual(t, "answers", len(inbox.handled), 7)
 }
 
 func TestSendFindsTheSessionOrAsksWhichOne(t *testing.T) {

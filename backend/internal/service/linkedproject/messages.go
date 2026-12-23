@@ -106,6 +106,10 @@ func (s *Service) refusal(ctx context.Context, project domain.ProjectID, m Messa
 	if rec.IsTerminated {
 		return "Session " + m.To + " ended.", nil
 	}
+	if origin := rec.CloudOrigin; m.OnlyIfWalled &&
+		(origin == nil || !origin.Walled || m.From.Place != domain.PlaceCloud || origin.SessionID != m.From.SessionID) {
+		return "That computer lets a Cloud session message only the sandboxed sessions it started, and session " + m.To + " is not one of them.", nil
+	}
 	return "", nil
 }
 

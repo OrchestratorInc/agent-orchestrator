@@ -108,7 +108,7 @@ func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missi
 			unchanged = append(unchanged, link)
 		}
 	}
-	in = SyncInput{Projects: []ProjectInput{}, Handled: s.handled[:min(len(s.handled), maxHandled)]}
+	in = SyncInput{Projects: []ProjectInput{}, Features: []string{featureOnlyIfWalled}, Handled: s.handled[:min(len(s.handled), maxHandled)]}
 	for id := range missing {
 		in.Projects = append(in.Projects, ProjectInput{LocalProjectID: id, Missing: true})
 	}

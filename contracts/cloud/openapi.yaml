@@ -12725,6 +12725,16 @@ components:
               missing:
                 type: boolean
                 description: This machine has no such project, so its link is removed.
+        features:
+          type: array
+          maxItems: 20
+          description: >-
+            What this machine can do beyond the first version of these
+            requests, the same in every one. only-if-walled: it obeys
+            ProjectMessage.onlyIfWalled. Unknown names are ignored.
+          items:
+            type: string
+            maxLength: 64
         handled:
           type: array
           maxItems: 100
@@ -12836,6 +12846,13 @@ components:
         createdAt:
           type: string
           format: date-time
+        onlyIfWalled:
+          type: boolean
+          description: >-
+            Deliver it only while the receiving session still runs walled and
+            was started by the Cloud session in from; otherwise refuse it.
+            Sent only to a machine whose last request listed only-if-walled in
+            features.
     RemoteHostProjectMessageInput:
       type: object
       additionalProperties: false

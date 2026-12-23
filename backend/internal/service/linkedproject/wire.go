@@ -21,9 +21,13 @@ type ControlPlane interface {
 // ErrUnsupported is an AO Cloud that does not link projects to computers.
 var ErrUnsupported = errors.New("AO Cloud does not link projects to computers")
 
+// featureOnlyIfWalled says that this daemon obeys Message.OnlyIfWalled.
+const featureOnlyIfWalled = "only-if-walled"
+
 // SyncInput is the body of syncRemoteHostProjects.
 type SyncInput struct {
 	Projects []ProjectInput   `json:"projects"`
+	Features []string         `json:"features"`
 	Handled  []HandledMessage `json:"handled,omitempty"`
 }
 
@@ -81,6 +85,8 @@ type Message struct {
 	From      MessageSender `json:"from"`
 	Text      string        `json:"text"`
 	CreatedAt time.Time     `json:"createdAt"`
+	// OnlyIfWalled refuses it unless To still runs walled for the Cloud session that sent it.
+	OnlyIfWalled bool `json:"onlyIfWalled"`
 }
 
 // MessageSender is who sent a Message.

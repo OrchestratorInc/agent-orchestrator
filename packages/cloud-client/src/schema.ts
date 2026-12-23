@@ -6195,6 +6195,8 @@ export interface components {
                 /** @description This machine has no such project, so its link is removed. */
                 missing?: boolean;
             }[];
+            /** @description What this machine can do beyond the first version of these requests, the same in every one. only-if-walled: it obeys ProjectMessage.onlyIfWalled. Unknown names are ignored. */
+            features?: string[];
             /** @description Messages from earlier answers this machine is done with. */
             handled?: {
                 id: string;
@@ -6247,6 +6249,8 @@ export interface components {
             text: string;
             /** Format: date-time */
             createdAt: string;
+            /** @description Deliver it only while the receiving session still runs walled and was started by the Cloud session in from; otherwise refuse it. Sent only to a machine whose last request listed only-if-walled in features. */
+            onlyIfWalled?: boolean;
         };
         RemoteHostProjectMessageInput: {
             localProjectId: components["schemas"]["LocalProjectId"];
