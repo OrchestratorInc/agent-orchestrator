@@ -652,6 +652,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Codex keeps a long-running goal per chat. Other agents answer once that
 	// they have none, and /goal then goes to them as typed.
 	const goal = useConversationGoal(session.id, Boolean(controllerCatalogsEnabled && snapshot), hostId);
+	const routesGoalCommands = goal.supported || (!goal.unsupported && skillsHarness === "codex");
 	const goalSkill = useMemo(
 		() => ({ name: "goal", displayName: "goal", description: t("chat.goal.command"), inputHint: t("chat.goal.commandHint"), source: "AO" }),
 		[t],
@@ -715,7 +716,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		void commands.resumeAgent().catch(() => {});
 	}, [commands.resumeAgent]);
 	const runGoalCommand = async (text: string, withExtras: boolean): Promise<boolean> => {
-		const command = goal.supported ? /^\/goal(?:\s+|$)/i.exec(text) : null;
+		const command = routesGoalCommands ? /^\/goal(?:\s+|$)/i.exec(text) : null;
 		if (!command) return false;
 		if (withExtras) throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.textOnly"));
 		const args = text.slice(command[0].length).trim();

@@ -3,6 +3,7 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +129,38 @@ func TestStartGoalRefusedByCodexIsARefusal(t *testing.T) {
 	}
 }
 
+// A refused replacement must not cost the user the goal they already had.
+func TestStartGoalRefusedReplacementRestoresTheOldGoalPaused(t *testing.T) {
+	conv, srv := openConversation(t)
+	srv.reply("thread/goal/get", `{"goal":{"threadId":"thread-1","objective":"Old","status":"active",`+
+		`"tokenBudget":700,"tokensUsed":900,"timeUsedSeconds":60,"createdAt":1,"updatedAt":1}}`)
+	srv.reply("thread/goal/clear", `{"cleared":true}`)
+	srv.replyErrorOnce("thread/goal/set", -32600, "goals are not available on ephemeral threads")
+	srv.reply("thread/goal/set", `{"goal":{"threadId":"thread-1","objective":"Old","status":"paused",`+
+		`"tokenBudget":700,"tokensUsed":0,"timeUsedSeconds":0,"createdAt":2,"updatedAt":2}}`)
+
+	_, err := conv.StartGoal(context.Background(), "New", nil)
+	if !isRefusal(err) {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+	var restore struct {
+		Objective   string `json:"objective"`
+		Status      string `json:"status"`
+		Origin      string `json:"origin"`
+		TokenBudget int64  `json:"tokenBudget"`
+	}
+	srv.awaitFrame(func(f frame) bool {
+		return f.Method == "thread/goal/set" && json.Unmarshal(f.Params, &restore) == nil && restore.Objective == "Old"
+	})
+	if restore.Status != "paused" || restore.Origin != "user" || restore.TokenBudget != 700 {
+		t.Errorf("restore params = %+v", restore)
+	}
+	goal, err := conv.Goal(context.Background())
+	if err != nil || goal == nil || goal.Objective != "Old" || goal.Status != ports.ChatGoalPaused {
+		t.Fatalf("goal after refusal = %+v, %v", goal, err)
+	}
+}
+
 func TestStartGoalRefusesBadInputWithoutCallingCodex(t *testing.T) {
 	conv, srv := openConversation(t)
 	zero := int64(0)
@@ -138,8 +171,11 @@ func TestStartGoalRefusesBadInputWithoutCallingCodex(t *testing.T) {
 	if _, err := conv.StartGoal(context.Background(), "Ship it", &zero); !isRefusal(err) {
 		t.Errorf("zero budget: err = %v, want a refusal", err)
 	}
-	if srv.sentMethod("thread/goal/set") {
-		t.Fatal("thread/goal/set was sent for bad input")
+	if _, err := conv.StartGoal(context.Background(), strings.Repeat("é", 4001), nil); !isRefusal(err) {
+		t.Errorf("over-long objective: err = %v, want a refusal", err)
+	}
+	if srv.sentMethod("thread/goal/get") || srv.sentMethod("thread/goal/clear") || srv.sentMethod("thread/goal/set") {
+		t.Fatal("Codex was called for bad input")
 	}
 }
 

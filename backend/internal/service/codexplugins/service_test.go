@@ -23,6 +23,10 @@ type fakeCodex struct {
 	removed   []string
 	added     []string
 	openErr   error
+	// listing, when set, is told a List has started, which then waits for
+	// release.
+	listing chan struct{}
+	release chan struct{}
 }
 
 func (f *fakeCodex) OpenPlugins(context.Context) (ports.CodexPluginClient, error) {
@@ -38,6 +42,14 @@ func (f *fakeCodex) OpenPlugins(context.Context) (ports.CodexPluginClient, error
 type fakeClient struct{ codex *fakeCodex }
 
 func (c *fakeClient) List(_ context.Context, refetch bool) (ports.CodexPluginCatalog, error) {
+	c.codex.mu.Lock()
+	listing, release := c.codex.listing, c.codex.release
+	c.codex.listing = nil
+	c.codex.mu.Unlock()
+	if listing != nil {
+		close(listing)
+		<-release
+	}
 	c.codex.mu.Lock()
 	defer c.codex.mu.Unlock()
 	c.codex.lists++
@@ -160,6 +172,35 @@ func TestCatalogIsCachedUntilStaleOrRefreshed(t *testing.T) {
 	}
 	if codex.lists != 3 || !codex.refetched {
 		t.Fatalf("refresh did not refetch: %d reads, refetched %v", codex.lists, codex.refetched)
+	}
+}
+
+// A read that overlapped a change lists what Codex had before it, so it must
+// not be cached.
+func TestReadOverlappingAChangeIsNotCached(t *testing.T) {
+	svc, codex := newTestService()
+	codex.listing, codex.release = make(chan struct{}), make(chan struct{})
+	listing, release := codex.listing, codex.release
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.Overview(context.Background(), false)
+		done <- err
+	}()
+	<-listing
+	if err := svc.RemoveMarketplace(context.Background(), "team"); err != nil {
+		t.Fatalf("RemoveMarketplace: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+
+	if _, err := svc.Overview(context.Background(), false); err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	if codex.lists != 2 {
+		t.Fatalf("catalog read %d times, want the overlapping read left uncached", codex.lists)
 	}
 }
 

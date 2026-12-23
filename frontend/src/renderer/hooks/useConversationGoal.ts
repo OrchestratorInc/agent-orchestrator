@@ -47,6 +47,9 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 		},
 	});
 	const settle = (data: GoalResponse) => queryClient.setQueryData(key, data);
+	const recheck = (error: unknown) => {
+		if (apiErrorCode(error) === "CHAT_GOALS_UNSUPPORTED") void queryClient.invalidateQueries({ queryKey: key });
+	};
 	const path = { params: { path: { sessionId: sessionId as string } } };
 	const start = useMutation({
 		mutationFn: async (input: { objective: string; tokenBudget?: number }) => {
@@ -59,6 +62,7 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 			return data;
 		},
 		onSuccess: settle,
+		onError: recheck,
 	});
 	const setStatus = useMutation({
 		mutationFn: async (status: "active" | "paused") => {
@@ -71,6 +75,7 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 			return data;
 		},
 		onSuccess: settle,
+		onError: recheck,
 	});
 	const clear = useMutation({
 		mutationFn: async () => {
@@ -80,9 +85,11 @@ export function useConversationGoal(sessionId: string | undefined, enabled: bool
 			return data;
 		},
 		onSuccess: settle,
+		onError: recheck,
 	});
 	return {
 		supported: query.data?.supported === true,
+		unsupported: query.data?.supported === false,
 		goal: query.data?.goal,
 		start,
 		setStatus,

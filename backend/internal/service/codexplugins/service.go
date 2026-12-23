@@ -76,6 +76,9 @@ type Service struct {
 	mu        sync.Mutex
 	catalog   *ports.CodexPluginCatalog
 	catalogAt time.Time
+	// generation counts finished changes, so a read that overlapped one does
+	// not cache what it read.
+	generation uint64
 	// changeMu runs one install or marketplace change at a time: each edits
 	// Codex's config file.
 	changeMu sync.Mutex
@@ -254,7 +257,7 @@ func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCata
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 	s.mu.Lock()
-	cached, at := s.catalog, s.catalogAt
+	cached, at, generation := s.catalog, s.catalogAt, s.generation
 	s.mu.Unlock()
 	if cached != nil && !refresh && s.now().Sub(at) < catalogTTL {
 		return *cached, nil
@@ -271,7 +274,9 @@ func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCata
 		return ports.CodexPluginCatalog{}, err
 	}
 	s.mu.Lock()
-	s.catalog, s.catalogAt = &catalog, s.now()
+	if s.generation == generation {
+		s.catalog, s.catalogAt = &catalog, s.now()
+	}
 	s.mu.Unlock()
 	return catalog, nil
 }
@@ -291,6 +296,7 @@ func (s *Service) change(ctx context.Context, do func(context.Context, ports.Cod
 	err = do(ctx, client)
 	s.mu.Lock()
 	s.catalog = nil
+	s.generation++
 	s.mu.Unlock()
 	return err
 }

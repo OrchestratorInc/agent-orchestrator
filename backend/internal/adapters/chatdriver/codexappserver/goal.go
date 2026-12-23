@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -15,6 +16,9 @@ import (
 // goalOrigin marks a goal change as the user's own. Codex reads a change with
 // no origin as unauthorized by the user, so every change AO sends carries it.
 const goalOrigin = "user"
+
+// maxGoalObjective is Codex's own limit on a goal objective, in characters.
+const maxGoalObjective = 4000
 
 var _ ports.ChatGoalKeeper = (*conversation)(nil)
 
@@ -91,6 +95,9 @@ func (c *conversation) StartGoal(ctx context.Context, objective string, tokenBud
 	if objective == "" {
 		return ports.ChatGoal{}, refuse("a goal needs an objective")
 	}
+	if utf8.RuneCountInString(objective) > maxGoalObjective {
+		return ports.ChatGoal{}, refuse("a goal objective must be at most %d characters", maxGoalObjective)
+	}
 	if tokenBudget != nil && *tokenBudget <= 0 {
 		return ports.ChatGoal{}, refuse("a goal's token budget must be positive")
 	}
@@ -114,7 +121,29 @@ func (c *conversation) StartGoal(ctx context.Context, objective string, tokenBud
 	if tokenBudget != nil {
 		params["tokenBudget"] = *tokenBudget
 	}
-	return c.setGoal(ctx, params)
+	goal, err := c.setGoal(ctx, params)
+	if err != nil && current != nil {
+		return ports.ChatGoal{}, c.restoreGoal(ctx, *current, err)
+	}
+	return goal, err
+}
+
+// restoreGoal puts back, paused, the goal StartGoal cleared before Codex
+// refused its replacement.
+func (c *conversation) restoreGoal(ctx context.Context, previous ports.ChatGoal, cause error) error {
+	params := map[string]any{
+		"threadId":  c.threadID,
+		"objective": previous.Objective,
+		"status":    string(codexproto.ThreadGoalStatusPaused),
+		"origin":    goalOrigin,
+	}
+	if previous.TokenBudget != nil {
+		params["tokenBudget"] = *previous.TokenBudget
+	}
+	if _, err := c.setGoal(ctx, params); err != nil {
+		return errors.Join(errors.Errorf("the previous goal was removed and could not be restored: %w", err), cause)
+	}
+	return cause
 }
 
 // SetGoalStatus pauses or resumes the thread's goal. Resuming lets Codex start
