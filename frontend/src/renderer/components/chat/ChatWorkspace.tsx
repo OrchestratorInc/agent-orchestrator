@@ -8610,8 +8610,8 @@ const TurnGroup = memo(function TurnGroup({
 				onOpenArtifact={onOpenArtifact}
 			>
 			{body}
-			{/* A bubbles chat keeps the working row's line under its last turn whenever the row isn't drawn, so nothing moves as it comes and goes. */}
-			{reserveWorkingRow && bubbleReplies && (!workingRow || replyReplacesStatus) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
+			{/* A bubbles chat keeps the working row's line under its last turn whenever the row isn't drawn, so nothing moves as it comes and goes; a failed or stopped turn's outcome row takes that place instead. */}
+			{reserveWorkingRow && bubbleReplies && !endsWithOutcome && (!workingRow || replyReplacesStatus) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the
