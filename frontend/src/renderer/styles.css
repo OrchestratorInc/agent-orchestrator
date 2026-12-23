@@ -4952,6 +4952,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+	border-bottom-right-radius: 4px;
+}
+
+[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;

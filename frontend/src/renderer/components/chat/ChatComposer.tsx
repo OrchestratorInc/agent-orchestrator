@@ -4158,8 +4158,8 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				<AnimatePresence initial={false}>
-					{reply ? (
+				<AnimatePresence key={ownSendInFlight ? "sending" : "draft"} initial={false}>
+					{reply && !ownSendInFlight ? (
 						<motion.div
 							key="bot-reply"
 							className="-mb-2 min-w-0 overflow-hidden"
