@@ -5,8 +5,8 @@ import { useCloudCp } from "./useCloudCp";
 import { projectReposQueryKey } from "./useProjectBot";
 import { cloudProjectsQueryKey } from "./useWorkspaceQuery";
 
-export function repositoryRequestsQueryKey(baseUrl: string, orgId: string, projectId: string) {
-	return ["cloud-repository-requests", baseUrl, orgId, projectId] as const;
+export function repositoryRequestsQueryKey(baseUrl: string, userId: string, orgId: string, projectId: string) {
+	return ["cloud-repository-requests", baseUrl, userId, orgId, projectId] as const;
 }
 
 // Pass the live stream's version where there is one; refetchInterval only where there is not.
@@ -18,11 +18,11 @@ export function useRepositoryRequests({ orgId, projectId, sessionId, enabled, ve
 	version?: string;
 	refetchInterval?: number;
 }) {
-	const { client, baseUrl, ready } = useCloudCp(enabled);
+	const { client, baseUrl, ready, userId } = useCloudCp(enabled);
 	const queryClient = useQueryClient();
 	const queryKey = useMemo(
-		() => [...repositoryRequestsQueryKey(baseUrl, orgId, projectId), sessionId ?? ""],
-		[baseUrl, orgId, projectId, sessionId],
+		() => [...repositoryRequestsQueryKey(baseUrl, userId, orgId, projectId), sessionId ?? ""],
+		[baseUrl, userId, orgId, projectId, sessionId],
 	);
 	const readVersion = useRef<string>(undefined);
 	useEffect(() => {
@@ -75,9 +75,9 @@ function isRefused(error: unknown): boolean {
 }
 
 export function useDecideRepositoryRequest(request: CloudCpRepositoryRequest, orgId: string) {
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
-	const refresh = () => queryClient.invalidateQueries({ queryKey: repositoryRequestsQueryKey(baseUrl, orgId, request.projectId) });
+	const refresh = () => queryClient.invalidateQueries({ queryKey: repositoryRequestsQueryKey(baseUrl, userId, orgId, request.projectId) });
 	const decide = useMutation({
 		mutationFn: (decision: "approve" | "decline") => decision === "approve"
 			? client.approveRepositoryRequest(orgId, request.id)

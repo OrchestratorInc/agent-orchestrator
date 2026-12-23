@@ -8,11 +8,11 @@ import { ProjectRepositoryRequests, SessionRepositoryRequests } from "./Reposito
 
 const mocks = vi.hoisted(() => ({
 	list: vi.fn(), approve: vi.fn(), decline: vi.fn(), navigate: vi.fn(), closeSettings: vi.fn(), connect: vi.fn(),
-	features: ["repository-requests"] as string[], orgId: "org",
+	features: ["repository-requests"] as string[], orgId: "org", userId: "u1",
 }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({
 	client: { listRepositoryRequests: mocks.list, approveRepositoryRequest: mocks.approve, declineRepositoryRequest: mocks.decline },
-	baseUrl: "https://cp.test", ready: true,
+	baseUrl: "https://cp.test", ready: true, userId: mocks.userId,
 }) }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: mocks.features }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
@@ -52,6 +52,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.features = ["repository-requests"];
 	mocks.orgId = "org";
+	mocks.userId = "u1";
 	server = [request("1", "acme/api")];
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	mocks.list.mockImplementation(async () => ({ repositoryRequests: server }));
@@ -60,6 +61,17 @@ beforeEach(() => {
 });
 
 describe("SessionRepositoryRequests", () => {
+	it("never shows one account's requests to the next", async () => {
+		const first = render(chat("v1"));
+		await card("acme/api");
+		first.unmount();
+		mocks.userId = "u2";
+		mocks.list.mockRejectedValue(new CloudCpError("forbidden", { status: 403, code: "forbidden" }));
+		render(chat("v1"));
+		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole("group")).toBeNull();
+	});
+
 	it("reads nothing until the live stream says the project has requests, then again on each change", async () => {
 		const view = render(chat());
 		await act(async () => undefined);
