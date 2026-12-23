@@ -952,8 +952,8 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
-	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
 	}
