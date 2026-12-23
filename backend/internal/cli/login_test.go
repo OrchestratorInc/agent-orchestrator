@@ -670,6 +670,9 @@ func TestAnAgentCannotTurnOnCloudOffloadOnAnotherMachine(t *testing.T) {
 			if refused := err != nil && strings.Contains(err.Error(), "only the user can turn it on"); refused != tc.refused || (len(changes) == 0) != tc.refused {
 				t.Fatalf("err = %v, changes = %v, want refused = %v", err, changes, tc.refused)
 			}
+			if tc.refused && ExitCode(err) != exitRefused {
+				t.Fatalf("exit code %d for a refusal, want %d", ExitCode(err), exitRefused)
+			}
 		})
 	}
 	if _, err := (&linkFixture{}).exec(t, "cloud", "offload", "on", "--host", "box"); ExitCode(err) != 2 {

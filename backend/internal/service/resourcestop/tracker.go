@@ -713,9 +713,12 @@ func (t *Tracker) recoverTerminals(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// An ended session's screen is not read again, so nothing is kept of it.
 	launches := map[domain.SessionID]string{}
 	for _, rec := range recs {
-		launches[rec.ID] = rec.Metadata.RuntimeLaunchID
+		if !rec.IsTerminated {
+			launches[rec.ID] = rec.Metadata.RuntimeLaunchID
+		}
 	}
 	t.mu.Lock()
 	maps.DeleteFunc(t.screens, func(id domain.SessionID, launch string) bool { return launches[id] != launch })

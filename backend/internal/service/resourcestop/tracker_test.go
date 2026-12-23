@@ -555,6 +555,33 @@ func TestAClosedNoticeStaysClosedThoughTheScreenStillTellsOfIt(t *testing.T) {
 	wantShown(t, start(), "w:out_of_disk")
 }
 
+func TestAnEndedSessionLeavesNothingInTheSavedState(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	c.add("open", domain.KindWorker, domain.SessionModeTUI)
+	c.free["/work"] = 0
+	start := func() string {
+		tr := c.tracker()
+		tr.recoverTerminals(context.Background())
+		tr.Wait()
+		tr.save()
+		body, err := os.ReadFile(tr.statePath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	c.screen = agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now})
+	if body := start(); !strings.Contains(body, `"w":"launch-w"`) {
+		t.Fatalf("the end read from the screen was not kept: %s", body)
+	}
+	c.update("w", func(r *domain.SessionRecord) { r.IsTerminated = true })
+	c.screen = agentexit.Undelivered(agentexit.Report{LaunchID: "launch-open", ExitCode: 1, At: c.now})
+	if body := start(); strings.Contains(body, `"w":"launch-w"`) || !strings.Contains(body, `"open":"launch-open"`) {
+		t.Fatalf("want only the open session's end: %s", body)
+	}
+}
+
 func TestAStopOnAScreenIsNotLostBeforeItIsJudged(t *testing.T) {
 	marker := func(c *computer) string {
 		return "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now})
