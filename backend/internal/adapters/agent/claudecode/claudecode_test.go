@@ -1950,6 +1950,13 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 		if got, _ := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
 			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
 		}
+		env = map[string]string{"CLAUDE_CODE_ENABLE_CFC": "0", "claude_code_enable_cfc": "1"}
+		if got, _ := ClaudeInChromeEnvValue(env, "windows"); got != "1" {
+			t.Fatalf("two spellings on windows: effective %q, want the last-sorting name's 1", got)
+		}
+		if got, set := ClaudeInChromeEnvValue(map[string]string{"claude_code_enable_cfc": "0"}, "linux"); set || got != "" {
+			t.Fatalf("lowercase name on linux: effective %q set %v, want unset", got, set)
+		}
 	})
 }
 
