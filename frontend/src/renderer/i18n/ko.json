@@ -1,7 +1,7 @@
 {
 	"wrapped.title": "Wrapped 2026",
 	"wrapped.empty": "아직 돌아볼 기록이 없습니다",
-	"wrapped.start": "Orchestrator에서 세션을 시작한 후 돌아오세요.",
+	"wrapped.start": "설치된 Orchestrator 앱에서 세션을 시작한 후 여기로 돌아오세요.",
 	"wrapped.error": "세션을 읽을 수 없습니다",
 	"wrapped.check": "이 컴퓨터에 설치된 Orchestrator 앱을 실행한 적이 있는지 확인하세요.",
 	"issueArtifact.add": "GitHub 이슈에 추가",

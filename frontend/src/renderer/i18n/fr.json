@@ -1,7 +1,7 @@
 {
 	"wrapped.title": "Wrapped 2026",
 	"wrapped.empty": "Pas encore de récapitulatif",
-	"wrapped.start": "Démarrez une session dans Orchestrator, puis revenez ici.",
+	"wrapped.start": "Démarrez une session dans l’application Orchestrator installée sur votre ordinateur, puis revenez ici.",
 	"wrapped.error": "Impossible de lire vos sessions",
 	"wrapped.check": "Vérifiez que vous avez ouvert l’application Orchestrator installée sur cet ordinateur.",
 	"issueArtifact.add": "Ajouter à un ticket GitHub",

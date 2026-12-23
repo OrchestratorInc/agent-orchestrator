@@ -1,7 +1,7 @@
 {
 	"wrapped.title": "Wrapped 2026",
 	"wrapped.empty": "Nothing to wrap up yet",
-	"wrapped.start": "Start a session in Orchestrator and come back.",
+	"wrapped.start": "Start a session in the installed Orchestrator app, then come back here.",
 	"wrapped.error": "Couldn't read your sessions",
 	"wrapped.check": "Check that you’ve opened the installed Orchestrator app on this computer.",
 	"issueArtifact.add": "Add to GitHub issue",
