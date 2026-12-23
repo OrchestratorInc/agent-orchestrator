@@ -13,6 +13,11 @@ vi.mock("../cloud/newProject", () => ({}));
 vi.mock("../localProject/api", () => ({ listDirectories: async () => ({ entries: [{ name: "docs", path: "/home/docs", gitRepo: true }] }) }));
 vi.mock("../localProject/useGitHubRepositories", () => ({ cloneUrlFor: (repo: { htmlUrl: string }) => `${repo.htmlUrl}.git` }));
 vi.mock("../localProject/recentFolders", () => ({ loadProjectPlaces: async () => ({ recent: [] }), parentFolder: (path: string) => path }));
+const account = vi.hoisted(() => ({ signIn: vi.fn(), refresh: vi.fn(async () => {}) }));
+vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => account }));
+vi.mock("../useSignInAction", () => ({ useSignInAction: (signIn: () => void, title: string) => ({ title, loading: false, onPress: signIn }) }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("@expo/ui/community/menu", () => ({ MenuView: "MenuView" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../chat/SettingUpComposer", () => ({ SettingUpComposer: () => null }));
@@ -34,6 +39,8 @@ vi.mock("../ThemeProvider", () => {
 	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (make: (t: unknown) => unknown) => make(theme) };
 });
 
+import { CLOUD_HOST_ID } from "../cloud/mapping";
+import type { CloudReadiness } from "./CloudGate";
 import { NewOrchestratorFlow, type OrchestratorPlace } from "./NewOrchestratorFlow";
 
 const fakeBackend = (cloud: boolean) => ({
@@ -54,10 +61,13 @@ describe("NewOrchestratorFlow", () => {
 	const onCreated = vi.fn();
 	const places: OrchestratorPlace[] = [
 		{ id: "mac", label: "Mac", backend: mac, config: { host: "mac" } as never, connected: true, projects: [{ id: "x", name: "PR Reviewer" }] as never },
-		{ id: "cloud", label: "Cloud", backend: cloud, connected: true, projects: [] },
+		{ id: CLOUD_HOST_ID, label: "Cloud", backend: cloud, connected: true, projects: [] },
 	];
-	const toRepos = async () => {
-		await act(async () => { tree = create(<NewOrchestratorFlow places={places} initialPlaceId="mac" onCreated={onCreated} onSetUpFailed={vi.fn()} />); });
+	const flow = (at: readonly OrchestratorPlace[], cloudReadiness: CloudReadiness, offline: { id: string; label: string }[] = []) => (
+		<NewOrchestratorFlow places={at} offline={offline} cloudReadiness={cloudReadiness} initialPlaceId="mac" onCreated={onCreated} onSetUpFailed={vi.fn()} />
+	);
+	const toRepos = async (at = places, cloudReadiness: CloudReadiness = "ready", offline: { id: string; label: string }[] = []) => {
+		await act(async () => { tree = create(flow(at, cloudReadiness, offline)); });
 		await press("objective-qa-engineer");
 		await tap("Next");
 	};
@@ -102,18 +112,54 @@ describe("NewOrchestratorFlow", () => {
 		expect(cloud.create).toHaveBeenCalledTimes(1);
 		expect(cloud.addRepo.mock.calls.slice(2)).toEqual([["p1", "gh_acme/api"]]);
 		expect(cloneOntoMachine).not.toHaveBeenCalled();
-		expect(onCreated).toHaveBeenCalledWith("cloud", "p1", "s1");
+		expect(onCreated).toHaveBeenCalledWith(CLOUD_HOST_ID, "p1", "s1");
 	});
 
-	it("takes Cloud repos from any account but not two of one name, and starts its repos over when the place changes", async () => {
+	it("takes Cloud repos from any account but not two of one name, and keeps each place's picks to itself", async () => {
 		await toRepos();
 		await press("repo-docs");
 		await press("new-orchestrator-place-cloud");
 		await press("github-repo-acme/api");
 		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/api").props.disabled).toBe(true);
 		expect(tree.root.find((node) => typeof node.type === "string" && node.props.testID === "github-repo-globex/docs").props.disabled).toBe(false);
-		await press("new-orchestrator-place-mac");
+		await press("new-orchestrator-place-machines");
+		await tap(/^Create/);
+		expect(mac.addRepo.mock.calls).toEqual([["p1", "/home/docs"]]);
+	});
+
+	it("offers Cloud while signed out, and picks up with its repos once signed in", async () => {
+		await toRepos([places[0]], "signIn");
+		await press("repo-docs");
+		await press("new-orchestrator-place-cloud");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await tap("Sign in to Orchestrator");
+		expect(account.signIn).toHaveBeenCalled();
+		await act(async () => { tree.update(flow(places, "ready")); });
+		await press("github-repo-acme/api");
+		await tap(/^Create/);
+		expect(cloud.addRepo.mock.calls).toEqual([["p1", "gh_acme/api"]]);
+		expect(mac.create).not.toHaveBeenCalled();
+	});
+
+	it("says when the plan has no orchestrators, and asks again when Cloud couldn't be reached", async () => {
+		await toRepos([places[0]], "plan");
+		await press("new-orchestrator-place-cloud");
+		expect(texts().join(" ")).toContain("plan doesn't include orchestrators");
+		await act(async () => { tree.update(flow([places[0]], "failed")); });
+		await tap("Try again");
+		expect(account.refresh).toHaveBeenCalled();
+	});
+
+	it("lists every machine under the switch, those out of reach disabled, and goes back to the one picked", async () => {
+		const studio = fakeBackend(false);
+		await toRepos([places[0], { ...places[0], id: "studio", label: "Studio", backend: studio }, places[1]], "ready", [{ id: "mini", label: "Mini" }]);
+		const menu = () => tree.root.find((node) => (node.type as unknown) === "MenuView");
+		expect(menu().props.actions.map((item: { title: string; attributes: { disabled: boolean } }) => [item.title, item.attributes.disabled])).toEqual([["Mac", false], ["Studio", false], ["Mini", true]]);
+		await act(async () => { menu().props.onPressAction({ nativeEvent: { event: "studio" } }); });
+		await press("new-orchestrator-place-cloud");
+		await press("new-orchestrator-place-machines");
 		await tap("Add repos later");
-		expect(mac.addRepo).not.toHaveBeenCalled();
+		expect(studio.create).toHaveBeenCalled();
+		expect(mac.create).not.toHaveBeenCalled();
 	});
 });

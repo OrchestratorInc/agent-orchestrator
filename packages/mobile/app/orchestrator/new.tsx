@@ -20,7 +20,7 @@ export default function NewOrchestratorScreen() {
 	const { refreshHost } = useApp();
 	const { refreshProjects, refreshSessions } = useCloud();
 	const [making, setMaking] = useState<string>();
-	const { places, elsewhere } = useOrchestratorPlaces();
+	const { places, offline, cloud, elsewhere } = useOrchestratorPlaces();
 	const newProject = (id: string) => router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
 
 	// Setup can finish while another page is over this one: it goes on once this one shows again, and never after Back.
@@ -52,7 +52,9 @@ export default function NewOrchestratorScreen() {
 			{places.length ? (
 				<NewOrchestratorFlow
 					places={places}
-					initialPlaceId={(places.find((item) => item.id === hostId) ?? places[0]).id}
+					offline={offline}
+					cloudReadiness={cloud}
+					initialPlaceId={(places.find((item) => item.id === hostId) ?? places.find((item) => item.connected) ?? places[0]).id}
 					elsewhere={elsewhere}
 					onElsewhere={newProject}
 					onMaking={setMaking}

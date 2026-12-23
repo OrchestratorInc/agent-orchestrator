@@ -9,6 +9,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { loadProjectPlaces } from "../localProject/recentFolders";
@@ -20,6 +21,7 @@ import { gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import type { OrchestratorBackend } from "./backend";
 import { cloneOntoMachine } from "./cloneRepo";
+import { CloudGate, type CloudReadiness } from "./CloudGate";
 import { waitForOrchestratorChat } from "./ensureChat";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
@@ -49,6 +51,7 @@ type Step = "objective" | "meet" | "repos" | "creating";
 type Made = { name: string; look: string; objective: string };
 /** A Create whose answer never came: its place may have made it all the same. */
 type LostCreate = Made & { placeId: string; known: ReadonlySet<string>; projectId?: string };
+type Picks = { folders: ReadonlySet<string>; gitHub: readonly GitHubPick[] };
 type JoiningRepo = { name: string; source: string };
 
 /** The orchestrator a lost Create made; undefined when it made none. */
@@ -57,10 +60,16 @@ async function findCreated(backend: OrchestratorBackend, lost: LostCreate): Prom
 		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
 }
 
+const NO_PICKS: Picks = { folders: new Set(), gitHub: [] };
+const NO_PROJECTS: readonly ProjectInfo[] = [];
+
 const isGone = (cause: unknown) => String((cause as { code?: unknown } | undefined)?.code ?? "").toUpperCase() === "PROJECT_NOT_FOUND";
 
-export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], onElsewhere, onMaking, onCreated, onSetUpFailed }: {
+export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, initialPlaceId, elsewhere = [], onElsewhere, onMaking, onCreated, onSetUpFailed }: {
 	places: readonly OrchestratorPlace[];
+	/** Orchestrator V2 machines out of reach: listed, never picked. */
+	offline?: readonly { id: string; label: string }[];
+	cloudReadiness: CloudReadiness;
 	initialPlaceId: string;
 	/** Machines without Orchestrator V2, which make a project instead. */
 	elsewhere?: readonly { id: string; label: string }[];
@@ -75,9 +84,13 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [placeId, setPlaceId] = useState(initialPlaceId);
-	const place = places.find((item) => item.id === placeId) ?? places[0];
+	const cloud = placeId === CLOUD_HOST_ID;
+	// None while Cloud waits for a sign-in or a plan, or no machine is in reach.
+	const place = places.find((item) => item.id === placeId) ?? places.find((item) => item.backend.cloud === cloud);
+	const machines = [...places.filter((item) => !item.backend.cloud), ...offline.map((item) => ({ ...item, connected: false }))];
+	const placeProjects = place?.projects ?? NO_PROJECTS;
 	const [lost, setLost] = useState<LostCreate>();
-	const lostHere = lost?.placeId === place.id ? lost : undefined;
+	const lostHere = lost && lost.placeId === place?.id ? lost : undefined;
 	const usedLooks = useMemo(() => places.flatMap(({ projects }) => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : []))), [places]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
@@ -93,7 +106,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const tooLong = objectiveTooLong(objectiveText);
 	// Once made, or perhaps made by a lost Create, its name is its own.
 	const [madeId, setMadeId] = useState<string>();
-	const nameTaken = !madeId && trimmedName !== lostHere?.name && place.projects.some((project) => project.id !== lostHere?.projectId &&
+	const nameTaken = !madeId && trimmedName !== lostHere?.name && placeProjects.some((project) => project.id !== lostHere?.projectId &&
 		[project.name, project.identity?.name].some((item) => item?.trim().toLowerCase() === trimmedName.toLowerCase()));
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
@@ -108,19 +121,25 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		setStep("meet");
 	};
 
-	const cloud = place.backend.cloud;
-	const [folderPicks, setFolderPicks] = useState<ReadonlySet<string>>(new Set());
-	const [gitHubPicks, setGitHubPicks] = useState<readonly GitHubPick[]>([]);
+	// Each place keeps its own: a machine's folders and Cloud's repos are not each other's.
+	const [picksByPlace, setPicksByPlace] = useState<Readonly<Record<string, Picks>>>({});
+	const { folders: folderPicks, gitHub: gitHubPicks } = (place && picksByPlace[place.id]) ?? NO_PICKS;
+	const changePicks = (change: (picks: Picks) => Partial<Picks>) => {
+		if (!place) return;
+		setPicksByPlace((all) => {
+			const now = all[place.id] ?? NO_PICKS;
+			return { ...all, [place.id]: { ...now, ...change(now) } };
+		});
+	};
 	const [fromGitHub, setFromGitHub] = useState(false);
 	const [folderQuery, setFolderQuery] = useState("");
 	const onRepos = step === "repos";
 	const gitHub = useGitHubRepoSource(places.some((item) => item.backend.cloud) || (onRepos && fromGitHub));
-	const { folders, loading: foldersLoading, error: foldersError } = useRepoFolders(place.config, place.projects, onRepos && place.connected);
-	// A machine's folders and Cloud's repos are not each other's.
+	const { folders, loading: foldersLoading, error: foldersError } = useRepoFolders(place?.config, placeProjects, onRepos && Boolean(place?.connected));
+	const lastMachine = useRef<string>(undefined);
 	const choosePlace = (id: string) => {
+		if (!cloud) lastMachine.current = place?.id;
 		setPlaceId(id);
-		setFolderPicks(new Set());
-		setGitHubPicks([]);
 		setFolderQuery("");
 		setError(undefined);
 	};
@@ -129,7 +148,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 	const joined = useRef(new Set<string>());
 	const cloned = useRef(new Map<string, string>());
 	const [status, setStatus] = useState<string>();
-	const reposToJoin = async (): Promise<JoiningRepo[]> => {
+	const reposToJoin = async (place: OrchestratorPlace): Promise<JoiningRepo[]> => {
 		const repos = folders.filter((folder) => folderPicks.has(folder.path)).map(({ name: repo, path }) => ({ name: repo, source: path }));
 		for (const pick of gitHubPicks) {
 			let source = pick.id;
@@ -148,7 +167,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		setStatus(undefined);
 		return repos;
 	};
-	const make = async (): Promise<string> => {
+	const make = async (place: OrchestratorPlace): Promise<string> => {
 		const { backend } = place;
 		const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
 		if (lostHere) {
@@ -170,6 +189,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		}
 	};
 	const create = async () => {
+		if (!place) return;
 		setError(undefined);
 		setStep("creating");
 		onMaking?.(trimmedName);
@@ -183,8 +203,8 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		let projectId = madeId;
 		const failed: string[] = [];
 		try {
-			const repos = await reposToJoin();
-			projectId ??= await make();
+			const repos = await reposToJoin(place);
+			projectId ??= await make(place);
 			setMadeId(projectId);
 			for (const repo of repos) {
 				if (joined.current.has(repo.source)) continue;
@@ -240,7 +260,7 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		);
 	}
 
-	const nameTakenError = nameTaken ? <Text accessibilityRole="alert" style={styles.error}>{`Another orchestrator or project ${cloud ? "in Cloud" : `on ${place.label}`} is called ${trimmedName}.`}</Text> : null;
+	const nameTakenError = nameTaken ? <Text accessibilityRole="alert" style={styles.error}>{`Another orchestrator or project ${cloud ? "in Cloud" : `on ${place?.label}`} is called ${trimmedName}.`}</Text> : null;
 	if (step === "meet") {
 		// Elsewhere the name may be free: the last step checks it where it is made.
 		const canContinue = Boolean(trimmedName) && !(nameTaken && places.length === 1) && !tooLong;
@@ -287,30 +307,35 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 		);
 	}
 
-	const toggleFolder = (path: string) => setFolderPicks((current) => {
+	const toggleFolder = (path: string) => changePicks(({ folders: current }) => {
 		const next = new Set(current);
 		if (next.has(path)) next.delete(path); else next.add(path);
-		return next;
+		return { folders: next };
 	});
-	const toggleGitHub = (pick: GitHubPick) => setGitHubPicks((current) => (current.some((item) => item.key === pick.key) ? current.filter((item) => item.key !== pick.key) : [...current, pick]));
+	const toggleGitHub = (pick: GitHubPick) => changePicks(({ gitHub: current }) => ({ gitHub: current.some((item) => item.key === pick.key) ? current.filter((item) => item.key !== pick.key) : [...current, pick] }));
 	const hints = folderHints(folders);
 	const needle = folderQuery.trim().toLowerCase();
 	const shownFolders = folders.filter((folder) => folder.name.toLowerCase().includes(needle));
 	const picked = folderPicks.size + gitHubPicks.length;
 	const createLabel = madeId ? (picked ? "Try again" : `Open ${trimmedName}`) : picked ? `Create ${trimmedName}` : "Add repos later";
+	// Out of reach for a moment, Cloud keeps showing what was picked.
+	const cloudGate = cloud && cloudReadiness !== "ready" && !(cloudReadiness === "loading" && place) ? cloudReadiness : undefined;
+	const offlineMachine = cloud || place?.connected ? undefined : (place ?? machines[0]);
 	return (
 		<View style={styles.screen}>
 			<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
 				<Text style={styles.heading}>Where should its agents work?</Text>
-				{places.length > 1
-					? <PlaceChoice places={places} selected={place.id} disabled={Boolean(madeId)} onSelect={choosePlace} />
-					: <Text style={styles.machine}>{cloud ? "In Cloud" : `On ${place.label}`}</Text>}
+				{machines.length
+					? <PlaceChoice cloud={cloud} machines={machines} machineId={place?.id ?? machines[0].id} disabled={Boolean(madeId)} onCloud={(on) => choosePlace(on ? CLOUD_HOST_ID : lastMachine.current ?? machines[0].id)} onMachine={choosePlace} />
+					: <Text style={styles.machine}>In Cloud</Text>}
 				{nameTakenError}
-				<View style={styles.list}>
-					{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
-					<GitHubRepos key={place.id} source={gitHub} cloud={cloud} open={cloud || fromGitHub} picks={gitHubPicks} onToggle={toggleGitHub} />
-				</View>
-				{cloud ? null : (
+				{cloudGate ? <CloudGate readiness={cloudGate} /> : place ? (
+					<View style={styles.list}>
+						{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
+						<GitHubRepos key={place.id} source={gitHub} cloud={cloud} open={cloud || fromGitHub} picks={gitHubPicks} onToggle={toggleGitHub} />
+					</View>
+				) : null}
+				{cloud || !place ? null : (
 					<View style={styles.list}>
 						{folders.length > LONG_REPO_LIST ? <RepoSearchField testID="repo-search" value={folderQuery} onChange={setFolderQuery} placeholder={`Search ${place.label}`} /> : null}
 						{shownFolders.map((folder) => (
@@ -323,9 +348,10 @@ export function NewOrchestratorFlow({ places, initialPlaceId, elsewhere = [], on
 				)}
 			</KeyboardAwareScrollView>
 			{error ? <Text accessibilityRole="alert" style={[styles.error, styles.stepError]}>{error}</Text> : null}
+			{offlineMachine ? <Text style={[styles.machine, styles.stepError]}>{`${offlineMachine.label} isn't connected.`}</Text> : null}
 			<View style={styles.actions}>
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />
-				<Button title={createLabel} onPress={() => void create()} disabled={!place.connected || nameTaken} style={styles.action} />
+				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || Boolean(cloudGate) || nameTaken} style={styles.action} />
 			</View>
 		</View>
 	);

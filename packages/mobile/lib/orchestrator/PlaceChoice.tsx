@@ -1,53 +1,90 @@
+import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import type { Theme } from "../theme";
-import { useThemedStyles } from "../ThemeProvider";
-import { radius, space, touchTarget, type } from "../tokens";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
+import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
 
-const CHIP_HEIGHT = 32;
-const HIT_SLOP = { top: (touchTarget - CHIP_HEIGHT) / 2, bottom: (touchTarget - CHIP_HEIGHT) / 2 };
+export type MachineChoice = { id: string; label: string; connected: boolean };
 
-/** Where the new orchestrator goes, when there is more than one place. */
-export function PlaceChoice({ places, selected, disabled = false, onSelect }: {
-	places: readonly { id: string; label: string }[];
-	selected: string;
+/** Where its agents work: one of your machines or Cloud, with the machine picked under it when there are several, as desktop's PlaceCards. */
+export function PlaceChoice({ cloud, machines, machineId, disabled = false, onCloud, onMachine }: {
+	cloud: boolean;
+	machines: readonly MachineChoice[];
+	machineId?: string;
 	disabled?: boolean;
-	onSelect(id: string): void;
+	onCloud(cloud: boolean): void;
+	onMachine(id: string): void;
 }) {
+	const t = useTheme();
+	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
+	const segment = (value: boolean, icon: "laptop" | "cloud", label: string) => {
+		const on = value === cloud;
+		return (
+			<Pressable
+				testID={`new-orchestrator-place-${value ? "cloud" : "machines"}`}
+				accessibilityRole="radio"
+				accessibilityLabel={label}
+				accessibilityState={{ checked: on, disabled }}
+				disabled={disabled}
+				onPress={() => {
+					if (on) return;
+					haptics.select();
+					onCloud(value);
+				}}
+				style={[styles.segment, on && styles.segmentOn, disabled && !on && styles.dim]}
+			>
+				<AppSymbol name={icon} size={iconSize.sm} color={on ? t.textPrimary : t.textSecondary} />
+				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.label, on && styles.labelOn]} numberOfLines={1}>{label}</Text>
+			</Pressable>
+		);
+	};
+	const machine = machines.find((item) => item.id === machineId);
+	const row = (
+		<View accessible accessibilityRole={disabled ? undefined : "button"} accessibilityLabel={`Machine, ${machine?.label ?? ""}`} style={styles.machine}>
+			<Text style={styles.machineTitle}>Machine</Text>
+			<Text style={styles.machineName} numberOfLines={1}>{machine?.label}</Text>
+			{disabled ? null : <AppSymbol name="chevronDown" size={iconSize.xs} color={t.textTertiary} />}
+		</View>
+	);
+	const actions: MenuAction[] = machines.map((item) => ({ id: item.id, title: item.label, state: item.id === machineId ? "on" : "off", attributes: { disabled: !item.connected } }));
 	return (
-		<View testID="new-orchestrator-places" accessibilityRole="radiogroup" style={styles.row}>
-			{places.map((place) => {
-				const on = place.id === selected;
-				return (
-					<Pressable
-						key={place.id}
-						testID={`new-orchestrator-place-${place.id}`}
-						accessibilityRole="radio"
-						accessibilityState={{ checked: on, disabled }}
-						disabled={disabled}
-						hitSlop={HIT_SLOP}
-						onPress={() => {
-							if (on) return;
-							haptics.select();
-							onSelect(place.id);
-						}}
-						style={[styles.chip, on && styles.chipOn, disabled && !on && styles.dim]}
-					>
-						<Text style={[styles.label, on && styles.labelOn]} numberOfLines={1}>{place.label}</Text>
-					</Pressable>
-				);
-			})}
+		<View style={styles.choice}>
+			<View testID="new-orchestrator-places" accessibilityRole="radiogroup" style={styles.track}>
+				{segment(false, "laptop", machines.length > 1 ? "On your machines" : "On your computer")}
+				{segment(true, "cloud", "Cloud")}
+			</View>
+			{cloud || machines.length < 2 ? null : disabled ? row : (
+				<MenuView
+					colorScheme={scheme}
+					actions={actions}
+					onPressAction={(event: NativeActionEvent) => {
+						const id = event.nativeEvent.event;
+						if (id === machineId) return;
+						haptics.select();
+						onMachine(id);
+					}}
+					testID="new-orchestrator-machine"
+				>
+					{row}
+				</MenuView>
+			)}
 		</View>
 	);
 }
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		row: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-		chip: { justifyContent: "center", maxWidth: "100%", minHeight: CHIP_HEIGHT, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
-		chipOn: { backgroundColor: t.bgElevated, borderColor: t.borderStrong },
+		choice: { gap: space.sm },
+		track: { flexDirection: "row", gap: space.xxs, padding: space.xxs, borderRadius: radius.md, backgroundColor: t.bgSurface },
+		segment: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, minHeight: touchTarget, paddingHorizontal: space.sm, borderRadius: radius.md - space.xxs },
+		segmentOn: { backgroundColor: t.bgElevated },
 		dim: { opacity: 0.45 },
-		label: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		label: { flexShrink: 1, fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		labelOn: { color: t.textPrimary },
+		machine: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget, paddingHorizontal: space.xs },
+		machineTitle: { flex: 1, fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		machineName: { flexShrink: 1, maxWidth: "65%", fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	});

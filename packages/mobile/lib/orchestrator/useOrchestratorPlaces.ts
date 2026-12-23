@@ -5,6 +5,7 @@ import { useCloudProjectOffer } from "../cloud/useCanCreateCloudProject";
 import { connectedSpawnHosts } from "../hostRoute";
 import { useOrchestratorModes } from "../orchestratorMode";
 import { useApp } from "../store";
+import type { CloudReadiness } from "./CloudGate";
 import { CLOUD_ORCHESTRATORS_FEATURE, machineOrchestrators, useCloudOrchestrators } from "./backend";
 import type { OrchestratorPlace } from "./NewOrchestratorFlow";
 
@@ -15,13 +16,25 @@ export function useCloudOrchestratorOffer(): boolean {
 	return offered && Boolean(features?.includes(CLOUD_ORCHESTRATORS_FEATURE));
 }
 
-/** Where a new orchestrator can live, and where only a project can be made. */
-export function useOrchestratorPlaces(): { places: OrchestratorPlace[]; elsewhere: { id: string; label: string }[] } {
+/** Whether Orchestrator Cloud can hold a new orchestrator now, or what it needs first. */
+function useCloudReadiness(): CloudReadiness {
+	const { status } = useCloud();
+	const project = useCloudProjectOffer();
+	const offered = useCloudOrchestratorOffer();
+	if (status === "signed-out") return "signIn";
+	if (status === "error") return "failed";
+	if (status !== "ready" || project === "pending") return "loading";
+	return offered ? "ready" : "plan";
+}
+
+/** Where a new orchestrator can live, the Orchestrator V2 machines out of reach, and where only a project can be made. */
+export function useOrchestratorPlaces(): { places: OrchestratorPlace[]; offline: { id: string; label: string }[]; cloud: CloudReadiness; elsewhere: { id: string; label: string }[] } {
 	const { hostStates, cloud } = useApp();
 	const modeOf = useOrchestratorModes();
 	const cloudProjects = useCloudProjectOffer() === "yes";
 	const cloudOffered = useCloudOrchestratorOffer();
 	const cloudBackend = useCloudOrchestrators();
+	const readiness = useCloudReadiness();
 	// A place once offered stays through a reconnect, so what was entered for it keeps.
 	const seen = useRef(new Map<string, OrchestratorPlace>());
 	return useMemo(() => {
@@ -39,10 +52,12 @@ export function useOrchestratorPlaces(): { places: OrchestratorPlace[]; elsewher
 		seen.current = now;
 		return {
 			places: [...now.values()].sort((a, b) => Number(a.backend.cloud) - Number(b.backend.cloud)),
+			offline: hostStates.filter((host) => !now.has(host.hostId) && modeOf(host.hostId) === "v2").map((host) => ({ id: host.hostId, label: host.name })),
+			cloud: readiness,
 			elsewhere: [
 				...open.filter((item) => modeOf(item.id) !== "v2").map(({ id, label }) => ({ id, label })),
 				...(cloudProjects && !cloudOffered ? [{ id: CLOUD_HOST_ID, label: "Cloud" }] : []),
 			],
 		};
-	}, [cloud?.projects, cloudBackend, cloudOffered, cloudProjects, hostStates, modeOf]);
+	}, [cloud?.projects, cloudBackend, cloudOffered, cloudProjects, hostStates, modeOf, readiness]);
 }
