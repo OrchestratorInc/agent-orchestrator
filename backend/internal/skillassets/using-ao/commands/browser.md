@@ -201,8 +201,8 @@ ao browser drag <source-ref> <target-ref> [--human] [--json]
 ao browser highlight <ref> [--json]
 ao browser unhighlight [--json]
 ao browser tabs [--json]
-ao browser tab new [url] [--json]
-ao browser tab select <tab-id> [--json]
+ao browser tab new [url] [--show] [--json]
+ao browser tab select <tab-id> [--show] [--json]
 ao browser tab close [tab-id] [--json]
 ao browser devtools [--json]
 ao browser devtools open [--json]
@@ -269,12 +269,15 @@ that tab even when the user opens or selects another one. A tab that
 `ao preview` (or a link clicked in the session's terminal) opens or loads
 becomes the agent's tab.
 `tabs` reports stable logical IDs such as `t1`, marks the agent's tab as
-active, and reports the user's tab as `panelTabId`. `tab new` creates a tab
-behind the user's and makes it the agent's, `tab select` changes the agent's
-tab for all following page commands (snapshot, clicks, typing, screenshots,
-network capture) without changing what the user sees,
-and `tab close` defaults to the agent's tab. To work on the tab the user is
-looking at, `tab select` its `panelTabId`.
+active (`*`), and reports the user's tab as `panelTabId` (labeled `(panel)` in
+plain output when it differs). `tab new` creates a tab behind the user's and
+makes it the agent's, `tab select` changes the agent's tab for all following
+page commands (snapshot, clicks, typing, screenshots, network capture) without
+changing what the user sees, and `tab close` defaults to the agent's tab. Pass
+`--show` to `tab new` or `tab select` when the user explicitly asks to view a
+new tab or switch their visible tab (`panelTabId`) to it; omit `--show` during
+background work so the user's view stays untouched. To work on the tab the user
+is looking at, `tab select` its `panelTabId`.
 Allowed page popups are captured as new Orchestrator tabs instead of opening a separate
 OS browser; a popup opened from the agent's tab becomes the agent's tab. Take a
 new snapshot after switching tabs because element refs are invalidated at the

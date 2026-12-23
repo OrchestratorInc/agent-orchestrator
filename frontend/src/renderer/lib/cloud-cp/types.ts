@@ -291,6 +291,10 @@ export interface CloudCpNotificationPreferences {
 	teamMentions: boolean;
 	/** New replies in asides I'm in. Absent from a control plane that predates asides. */
 	asideReplies?: boolean;
+	/** A V2 orchestrator needs me. This and the next are absent from a control plane that predates them. */
+	orchestratorNeedsYou?: boolean;
+	/** What a V2 orchestrator's routine told me. */
+	orchestratorRoutines?: boolean;
 }
 
 /**
@@ -622,11 +626,20 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
 export type CloudCpProjectEnvironment = ProjectEnvironment;
+export type CloudCpSecret = Secret;
+export type CloudCpSecretList = SecretList;
+export type CloudCpSecretMode = SecretMode;
+export type CloudCpSecretInjection = SecretInjection;
+export type CloudCpCreateSecretRequest = CreateSecretInput;
+export type CloudCpUpdateSecretRequest = UpdateSecretInput;
+/** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
+export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
@@ -759,6 +772,13 @@ export interface CloudCpProject {
 	 * standalone agent and from control planes without orchestrators.
 	 */
 	identity?: CloudOrchestratorIdentitySchema;
+	/**
+	 * Which orchestrator the project runs, the same for everyone in it. Absent
+	 * for a standalone agent and from control planes without a project mode.
+	 */
+	orchestratorMode?: CloudOrchestratorModeSchema;
+	/** Who made the project (a control-plane user id): the person who may switch its orchestratorMode. */
+	createdByUserId?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -1160,9 +1180,20 @@ export interface CloudCpSession {
 	/**
 	 * Why the control plane paused the sandbox, other than for being idle:
 	 * "free_cloud_used" while the org's free first hour is used (work kept;
-	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 * it resumes on its own once the org is entitled), "window_limit" or
+	 * "weekly_limit" while its plan's usage window or week is used. Absent
+	 * otherwise.
 	 */
 	pausedReason?: string;
+	/** With pausedReason window_limit / weekly_limit, when that window or week resets. Absent from older control planes. */
+	pausedResetsAt?: string;
+	/**
+	 * With pausedReason window_limit / weekly_limit, for a session paused with
+	 * work in flight: whether that work resumes on its own once the plan admits
+	 * it ("Stop auto-resume" turns it off). Absent otherwise and from older
+	 * control planes.
+	 */
+	pausedAutoResume?: boolean;
 	/** The turn its coding agent stopped on at its own usage limit, while it is held. */
 	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 	/**
@@ -1272,6 +1303,24 @@ export interface CloudCpSideChat {
 	errorMessage?: string;
 	hasWork: boolean;
 	contextRebuiltAt?: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface CloudCpSubagent {
+	id: string;
+	sessionId: string;
+	parentId?: string;
+	name: string;
+	agent: string;
+	model?: string;
+	effort?: string;
+	state: "working" | "needs_input" | "done" | "stopped" | "failed";
+	result?: string;
+	startedByAgent: boolean;
+	ended?: boolean;
+	worktreePath?: string;
+	worktreeBranch?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -1939,6 +1988,21 @@ export interface CloudCpPullRequestMergeAccess {
 	via: "ao" | "github" | "none";
 }
 
+/** A pull request's details the PR tab reads, in local AO's SessionPRSummary shapes. */
+export interface CloudCpPullRequestDetails {
+	description: string;
+	descriptionTruncated: boolean;
+	labels: Array<{ name: string; color?: string }>;
+	requestedReviewers: Array<{ login: string; avatarUrl?: string; isTeam?: boolean }>;
+	commits: Array<{ sha: string; headline: string; author?: string; committedAt?: string }>;
+	commitCount: number;
+	conversation: Array<{ id: string; author: string; isBot: boolean; body: string; url?: string; createdAt?: string }>;
+	createdAt?: string;
+	checks: Array<{ name: string; status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled"; url?: string }>;
+	threads: Array<{ id: string; path?: string; line?: number; resolved: boolean; comments: Array<{ id: string; author: string; isBot: boolean; body: string; url?: string }> }>;
+	detailsObservedAt: string;
+}
+
 export interface CloudCpPullRequestSummary {
 	url: string;
 	htmlUrl?: string;
@@ -2194,6 +2258,11 @@ export interface CloudCpDataRetention {
 	options: number[];
 	/** When the user last chose the period; null while they never chose one. */
 	updatedAt: string | null;
+	/**
+	 * False while the deployment only records what retention would remove and
+	 * removes nothing. Absent from a control plane that does not say.
+	 */
+	enforced?: boolean;
 }
 
 /** PUT /me/default-interface: the user's current default worker session interface. */
@@ -2213,6 +2282,61 @@ export interface CloudCpPutDataRetentionRequest {
 export interface CloudCpDataRetentionChange extends CloudCpDataRetention {
 	/** The user's sessions older than the requested period whose content is not deleted yet. */
 	sessionsToDelete: number;
+}
+
+/** GET /me/profile: the signed-in person's name and picture, as Cloud shows them. */
+export interface CloudCpProfile {
+	id: string;
+	email: string;
+	/** The name Cloud shows: the person's own, or the sign-in provider's. */
+	displayName: string;
+	providerDisplayName: string;
+	/** True while the person chose a name of their own. */
+	displayNameCustom: boolean;
+	avatarUrl: string | null;
+	avatarSource: "uploaded" | "provider" | "none";
+	avatarUpload: {
+		/** False when the control plane stores no pictures. */
+		enabled: boolean;
+		maxBytes: number;
+		/** The most pixels on each side. */
+		maxDimension: number;
+		contentTypes: string[];
+	};
+}
+
+/** An organization deleting the account deletes, leaves or is blocked by. */
+export interface CloudCpAccountDeletionOrganization {
+	id: string;
+	displayName: string;
+	kind: string;
+	role: string;
+	/** The organization is deleted with the account and its subscription is canceled. */
+	subscriptionCanceled?: boolean;
+	/** The others in an organization the account is the only owner of. */
+	otherMembers?: number;
+}
+
+/** GET /me/deletion: what deleting the account deletes, and what blocks it. */
+export interface CloudCpAccountDeletionPreview {
+	/** What the person types to confirm: their email. */
+	confirmation: string;
+	organizationsDeleted: CloudCpAccountDeletionOrganization[];
+	organizationsLeft: CloudCpAccountDeletionOrganization[];
+	blockers: CloudCpAccountDeletionOrganization[];
+	sessions: number;
+	personalSkills: number;
+	/**
+	 * True until the person has signed in within the last few minutes, which
+	 * deleting requires. Absent from a control plane that does not require it.
+	 */
+	reauthenticationRequired?: boolean;
+}
+
+/** POST /me/deletion's answer: deleted, or deleted with cleanup still running. */
+export interface CloudCpAccountDeletion {
+	status: "deleted" | "finishing";
+	deletedAt: string;
 }
 export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	/** Restrict the listing to one project. */
@@ -2322,6 +2446,8 @@ export interface CloudCpSendMessageRequest {
 	attachmentIds?: string[];
 	model?: string;
 	reasoningEffort?: string;
+	/** Run the turn on the model's faster tier; sent only for a model with supportsFast. */
+	fastMode?: boolean;
 	/** Per-turn permission mode, capped by the session and share grant. */
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -2386,6 +2512,8 @@ export interface CloudCpPersonalSkillLibrary {
 }
 
 export interface CloudCpChatModelsResponse {
+	/** What Cloud starts a new session on when nobody named a model; absent from a control plane that applies none. */
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 	modes?: string[];
 	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
@@ -2413,6 +2541,7 @@ export interface CloudCpChatModelsResponse {
 		 * keeps its own selection; the account's provider did not list it.
 		 */
 		sessionOnly?: boolean;
+		supportsFast?: boolean;
 	}>;
 	/**
 	 * Where a new task's catalog came from: a Cloud worker running this CLI
@@ -2541,7 +2670,7 @@ export type CloudCpTerminalKind = "workspace" | "agent";
 /** POST /orgs/{orgId}/sessions/{sessionId}/terminal-ticket */
 export interface CloudCpTerminalTicketRequest {
 	kind: CloudCpTerminalKind;
-	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
+	/** Reviewer terminal ID or pending Cloud pane request ID. */
 	terminalId?: string;
 }
 
@@ -3076,6 +3205,8 @@ export interface CloudCpSharedSessionParticipants {
 export interface CloudCpSessionChatSettings {
 	model?: string;
 	reasoningEffort?: string;
+	/** Sent only when on: a control plane that predates it refuses the field. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
 }
@@ -3223,6 +3354,22 @@ export interface CloudCpTeamDetail {
 	team: CloudCpTeam;
 	members: CloudCpTeamMember[];
 	shares: CloudCpShareEntry[];
+	/** Shares members left, newest first; only for team managers and absent from older control planes. */
+	departures?: CloudCpTeamDeparture[];
+}
+
+/** A project, or one session, shared with a team that one person in it left. */
+export interface CloudCpTeamDeparture {
+	/** The person's team row (CloudCpTeamMember.id). */
+	memberId: string;
+	userId: string;
+	grantId: string;
+	scope: "project" | "session";
+	projectId: string;
+	projectName: string;
+	sessionId?: string;
+	sessionName?: string;
+	leftAt: string;
 }
 
 /** What removing someone, leaving, or deleting a team takes away. */

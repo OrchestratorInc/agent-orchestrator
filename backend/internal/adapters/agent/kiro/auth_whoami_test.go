@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -90,8 +91,15 @@ func TestKiroWhoamiWithoutBinaryIsUnknown(t *testing.T) {
 func TestKiroWhoamiAccount(t *testing.T) {
 	withWhoami(t, signedInWhoami, nil)
 	status, account, _, err := kiroWhoamiAuthDiagnostics(context.Background(), "kiro-cli")
-	if err != nil || status != ports.AgentAuthStatusAuthorized || account.Email != "user@example.com" {
+	if err != nil || status != ports.AgentAuthStatusAuthorized || account.Email != "user@example.com" || account.Method != domain.AgentAccountMethodAccount {
 		t.Fatalf("status=%s account=%+v err=%v", status, account, err)
+	}
+	for _, raw := range []string{`{"accountType":"ApiKey"}`, `{"account":{"accountType":"ApiKey"}}`} {
+		withWhoami(t, raw, nil)
+		status, account, _, err = kiroWhoamiAuthDiagnostics(context.Background(), "kiro-cli")
+		if err != nil || status != ports.AgentAuthStatusAuthorized || account.Method != domain.AgentAccountMethodAPIKey {
+			t.Fatalf("%s: status=%s account=%+v err=%v", raw, status, account, err)
+		}
 	}
 	withWhoami(t, signedOutWhoami, errors.New("exit status 1"))
 	if _, account, _, _ := kiroWhoamiAuthDiagnostics(context.Background(), "kiro-cli"); account.Email != "" {

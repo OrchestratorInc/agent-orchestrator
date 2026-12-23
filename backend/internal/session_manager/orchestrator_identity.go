@@ -28,7 +28,7 @@ const maxPromptRetries = 20
 // orchestratorIdentityState records the prompt key each live orchestrator started with.
 type orchestratorIdentityState struct {
 	mu      sync.Mutex
-	mode    func(context.Context) domain.OrchestratorMode
+	mode    func(context.Context) (domain.OrchestratorMode, error)
 	told    map[domain.SessionID]string
 	retries map[domain.SessionID]*promptRetry
 }
@@ -39,20 +39,33 @@ type promptRetry struct {
 }
 
 // SetOrchestratorMode supplies the V1/V2 setting; without it sessions get the V1 prompt.
-func (m *Manager) SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode) {
+func (m *Manager) SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error)) {
 	m.identity.mu.Lock()
 	defer m.identity.mu.Unlock()
 	m.identity.mode = mode
 }
 
+// orchestratorMode is the saved mode, V1 when it cannot be read.
 func (m *Manager) orchestratorMode(ctx context.Context) domain.OrchestratorMode {
+	mode, err := m.readOrchestratorMode(ctx)
+	if err != nil {
+		return domain.OrchestratorModeV1
+	}
+	return mode
+}
+
+func (m *Manager) readOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
 	m.identity.mu.Lock()
 	mode := m.identity.mode
 	m.identity.mu.Unlock()
 	if mode == nil {
-		return domain.OrchestratorModeV1
+		return domain.OrchestratorModeV1, nil
 	}
-	return mode(ctx).WithDefault()
+	current, err := mode(ctx)
+	if err != nil {
+		return "", errors.Errorf("read orchestrator mode: %w", err)
+	}
+	return current.WithDefault(), nil
 }
 
 func (m *Manager) orchestratorIdentity(ctx context.Context, project domain.ProjectRecord) ([]byte, error) {
@@ -114,7 +127,11 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		return err
 	}
 	cfg.V2 = true
-	cfg.Identity = string(identity)
+	shown, err := m.orchestratorIdentity(ctx, withoutObjective(project))
+	if err != nil {
+		return err
+	}
+	cfg.Identity = string(shown)
 	cfg.IdentityFile = m.writeIdentityFile(project.ID, identity)
 	// V2 also points at OBJECTIVE.md for the current objective, for now.
 	setObjective(cfg, project, m.writeObjectiveFile(project))
@@ -125,6 +142,17 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, identity))
 	}
 	return nil
+}
+
+// withoutObjective leaves the objective and its rules out of the identity shown in the prompt, which states them in their own section.
+func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
+	if project.Config.Identity == nil {
+		return project
+	}
+	identity := *project.Config.Identity
+	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.PRWatch, identity.PRWatchLimit = "", "", "", false, 0
+	project.Config.Identity = &identity
+	return project
 }
 
 func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
@@ -161,7 +189,39 @@ func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID do
 	return orchestratorPromptKey(mode, identity), nil
 }
 
+// ErrOrchestratorChatOnly reports a switch to a terminal that a V2 orchestrator refuses.
+var ErrOrchestratorChatOnly = errors.New("an orchestrator runs in Chat only; its workers can switch to a terminal")
+
+// MoveTerminalOrchestratorsToChat switches every running V2 orchestrator still in a terminal to Chat, such as one
+// left there by V1 or an older build.
+func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
+	recs, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		m.moveTerminalOrchestratorToChat(ctx, rec)
+	}
+	return nil
+}
+
+// moveTerminalOrchestratorToChat starts the switch once the orchestrator's turn ends. One that cannot switch stays in
+// its terminal, where its wakes still tell the user the plain facts.
+func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
+	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
+		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) {
+		return
+	}
+	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
+		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil && !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrInterfaceAlreadySelected) {
+		m.logger.Warn("move terminal orchestrator to chat", "sessionID", rec.ID, "error", err)
+	}
+}
+
 // RefreshOrchestratorPrompts restarts stale live orchestrator chats of a project, or of all when projectID is "", once each is idle.
+// A V2 orchestrator in a terminal is moved to Chat instead, which starts it on the current prompt.
 func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error {
 	var (
 		recs []domain.SessionRecord
@@ -177,6 +237,7 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	}
 	var errs []error
 	for _, rec := range recs {
+		m.moveTerminalOrchestratorToChat(ctx, rec)
 		if !liveOrchestratorChat(rec) {
 			continue
 		}
@@ -357,5 +418,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
+		cfg.ObjectiveRules, cfg.PRWatch, cfg.PRWatchLimit = identity.ObjectiveRules, identity.PRWatch, identity.PRWatchMax()
 	}
 }

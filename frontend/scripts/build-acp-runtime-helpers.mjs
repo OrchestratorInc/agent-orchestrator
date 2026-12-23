@@ -1,12 +1,12 @@
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 const ROOT_BUILD_TOOLS = ["corepack", "corepack.cmd", "npm", "npm.cmd", "npx", "npx.cmd"];
 const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
 const BUILD_ONLY_CONTENT = ["include", "lib", "node_modules", "share", "CHANGELOG.md", "README.md"];
 
 export function runtimeSourceFiles() {
-	return ["package.json", "package-lock.json", "claude-host.mjs"];
+	return ["package.json", "package-lock.json", "claude-host.mjs", "sandbox-launcher.mjs", "sandbox-policy.mjs"];
 }
 
 export function patchClaudeSharedHost(adapterPath) {
@@ -24,6 +24,48 @@ export function patchClaudeSharedHost(adapterPath) {
             signal.throwIfAborted();
             signal.addEventListener("abort", () => abortController.abort(), { once: true, signal: abortController.signal });
         }`));
+}
+
+function aoStartsTurn(message) {
+	if (message.type !== "user" || message.parent_tool_use_id || message.isCompactSummary || isReplayHiddenMetaMessage(message) || isTaskNotificationRecord(message)) return false;
+	const content = stripLocalCommandMetadata(message.message.content);
+	return typeof content === "string" || (Array.isArray(content) && !content.some(block => block.type === "tool_result"));
+}
+
+function aoFromLatestPrompt(history) {
+	return history.slice(Math.max(history.findLastIndex(aoStartsTurn), 0));
+}
+
+export function patchClaudeHistoryReplay(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const read = "await readHistoryAcrossCompactions(sessionId, current, this.logger)";
+	const replay = `: ${read};`;
+	const filters = ["isReplayHiddenMetaMessage, ", "stripLocalCommandMetadata, }", "function isTaskNotificationRecord(message) {"];
+	if ([replay, ...filters].some(marker => source.split(marker).length !== 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's history replay patch");
+	}
+	const limited = source.replace(replay, `: !this.aoTransport ? ${read} : current.some(aoStartsTurn) ? current : aoFromLatestPrompt(${read});`);
+	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
+}
+
+export function patchClaudePlaceholderTurn(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const tasks = readFileSync(join(dirname(adapterPath), "..", "async-tasks.js"), "utf8");
+	const result = "const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();";
+	const idle = 'if (message.state === "idle") {';
+	const output = "this.startAutonomousCycle(params.sessionId, session, message);";
+	if ([result, idle, output].some(marker => source.split(marker).length !== 2) ||
+		["    autonomousTurn;", "async autonomousTurnEnded(state) {"].some(marker => tasks.split(marker).length !== 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's placeholder turn patch");
+	}
+	writeFileSync(adapterPath, source
+		.replace(result, `${result}
+                        session.aoPlaceholderTurn = endsOwnCycle && !(message.num_turns > 0 || message.is_error) ? asyncTasks.autonomousTurn : undefined;`)
+		.replace(idle, `${idle}
+                                    if (session.aoPlaceholderTurn && session.aoPlaceholderTurn === asyncTasks.autonomousTurn) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.aoPlaceholderTurn = undefined;`)
+		.replace(output, `if ((message.type === "assistant" || message.type === "stream_event") && message.parent_tool_use_id === null) session.aoPlaceholderTurn = undefined;
+                ${output}`));
 }
 
 export function createWorkDirectory(outputRoot) {
@@ -360,12 +402,16 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	return true;
 }
 
+function aoReportMcpServers(client, sessionId, servers) {
+	return client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: servers.map(({ name, status, error, failureReason, config }) => ({ name, status, error, failureReason, url: config?.url })),
+	}).catch(() => {});
+}
+
 async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	const deadline = Date.now() + 600000;
-	const report = servers => client.extNotification("_ao/session/mcp_servers", {
-		sessionId,
-		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
-	}).catch(() => {});
+	const report = servers => aoReportMcpServers(client, sessionId, servers);
 	const others = statuses => statuses.filter(item => item.name !== server);
 	const waiting = statuses => ["needs-auth", "pending"].includes(statuses.find(item => item.name === server)?.status);
 	const live = () => !session.queryClosed && session.query === query;
@@ -427,14 +473,18 @@ export function patchClaudeMcpServers(adapterPath) {
             await session.query.toggleMcpServer(server, enabled);
             let statuses;
             try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
-            await agent.client.extNotification("_ao/session/mcp_servers", {
-                sessionId: id,
-                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
-            }).catch(() => {});
+            await aoReportMcpServers(agent.client, id, statuses);
+            return {};
+        })
+        .onRequest("_ao/session/mcp_status", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            await aoReportMcpServers(agent.client, id, await session.query.mcpServerStatus());
             return {};
         })
         `;
-	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);
+	writeFileSync(adapterPath, `${aoReportMcpServers}\n${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);
 	return true;
 }
 

@@ -7,9 +7,9 @@ How to set up, build, run, and test Agent Orchestrator locally.
 | Tool       | Minimum version | Notes                                                                  |
 | ---------- | --------------- | ---------------------------------------------------------------------- |
 | Go         | 1.27.4          | `go version` to check; install via [go.dev](https://go.dev/dl/)        |
-| Node.js    | 24         | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
+| Node.js    | 24              | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
 | npm        | 10              | Ships with Node.js                                                     |
-| Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see `../flake.nix` |
+| Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see [flake.nix](../flake.nix) |
 
 Additional runtime dependencies for the daemon:
 
@@ -35,14 +35,21 @@ agent-orchestrator/
       ports/            # Port interfaces (contracts)
       storage/          # SQLite migrations, queries, generated code
   frontend/             # Electron + React desktop app
-    src/                # Renderer, main, preload
+    src/                # Renderer, main, preload, public manual (src/docs)
     e2e/                # Playwright end-to-end tests
   packages/
     mobile/             # React Native (Expo) mobile companion app
-    ao/                 # Legacy npm CLI package (frozen)
+    product-ui/         # Presentation components, compiled by the desktop app
+    shared/             # TypeScript shared by desktop and mobile
+    cloud-client/       # Typed client for contracts/cloud
+    ao*/                # Legacy npm CLI packages (frozen)
+  scripts/              # Installers and CI helpers
   docs/                 # Architecture, ADRs, CLI docs, status
   CONTRIBUTING.md       # Contribution guide
 ```
+
+[AGENTS.md](../AGENTS.md) has the full repo map and the checks to run for each kind
+of change.
 
 ## Getting the code
 
@@ -160,13 +167,35 @@ npm run api
 ```bash
 cd frontend
 npm ci                 # or: npm run dev:warm
+npm --prefix ../packages/product-ui ci   # needed by typecheck and tests
 ```
 
-`npm run dev:warm` makes a fresh checkout launchable quickly. When another
-checkout already ran `npm ci` against the same `package-lock.json`, it clones
-that install (copy-on-write) instead of downloading again, then runs the
-`predev` build steps. Its caches live under `~/.ao/warm` and
-`~/.ao/build-cache`. See `AGENTS.md` for its flags.
+`npm run dev:warm` makes a fresh checkout launchable quickly:
+
+- **Install.** When another checkout already ran `npm ci` with the same
+  `package-lock.json`, Node, npm and platform, it clones that install
+  copy-on-write. Otherwise it runs `npm ci` and keeps a clone in `~/.ao/warm`
+  (`AO_WARM_DIR`). Windows always runs `npm ci`. It writes only git-ignored
+  paths and keeps an existing `node_modules` that still matches the lockfile.
+- **Build steps.** It then runs `predev` (`frontend/scripts/dev-prepare.mjs`),
+  which skips each step whose inputs are unchanged and clones outputs that
+  another checkout built from `~/.ao/build-cache/outputs`
+  (`AO_BUILD_CACHE_DIR`). `AO_DEV_BUILD_CACHE=0` turns the cache off.
+- **Flags.** `--dry-run`, `--worktree <path>`, `--skip-prepare`, `--replace`
+  (swap an existing `node_modules`), and `--reuse-daemon <ao binary>`, for when
+  you know the backend is unchanged.
+
+To warm every new AO session, add this step in the project's Settings → Scripts →
+Setup. The `echo` matters, because a failing step blocks the session start:
+
+```bash
+cd frontend && (npm run dev:warm || echo "dev:warm failed; run npm ci in frontend/")
+```
+
+Never symlink another checkout's `node_modules`: React then resolves from two
+paths, and the window stays black with `Invalid hook call` errors. For a blank
+window, start with `ELECTRON_ENABLE_LOGGING=1` to see renderer errors in the
+terminal.
 
 ### Run in development mode
 

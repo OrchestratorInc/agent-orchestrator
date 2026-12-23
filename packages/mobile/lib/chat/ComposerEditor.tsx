@@ -18,6 +18,7 @@ import { font, iconSize, radius, space, stateOpacity, touchTarget, type } from "
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { composerDraftFromComposer, hiddenEdges } from "./composerLayout";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS } from "./composerStyles";
+import { useSettledField } from "./useSettledField";
 
 /** Where the composer's pill sits, in window points. */
 export type ComposerFrame = { x: number; y: number; width: number; height: number };
@@ -177,6 +178,7 @@ export function ComposerEditor({
 		if (next.take && liveText !== text) setText(liveText);
 	}, [liveText]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the composer's draft moves
 	const inputRef = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(inputRef);
 	// Only a draft that takes the keyboard over opens with the caret placed: a
 	// tap into it puts the caret where it lands.
 	const placedCaret = useRef(!typing);
@@ -266,7 +268,10 @@ export function ComposerEditor({
 		// A send ends the typing, as the composer's own Send does: the keyboard
 		// goes down, and the composer's field, clearing for the send, keeps no caret.
 		const typing = !send && !back && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
-		if (send) onSend();
+		if (send) settle(() => { onSend(); leave(typing); });
+		else leave(typing);
+	};
+	const leave = (typing: boolean) => {
 		drawn.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
 		const landed = () => {
 			if (typing) focusComposer(cursor.current);
@@ -352,6 +357,7 @@ export function ComposerEditor({
 							cursor.current = initialText.length;
 							onCursor(initialText.length);
 						}}
+						onBlur={blurred}
 						onSelectionChange={(event) => { cursor.current = event.nativeEvent.selection.start; onCursor(cursor.current); }}
 						onScroll={(event) => {
 							// iOS sends the sizes with every scroll; Android sends only the offset.
