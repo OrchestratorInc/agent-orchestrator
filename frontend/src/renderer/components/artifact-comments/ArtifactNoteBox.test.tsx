@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isMacPlatform } from "../../lib/platform";
@@ -125,6 +125,22 @@ describe("ArtifactNoteBox", () => {
 		expect(onSendInChat).not.toHaveBeenCalled();
 		expect(textbox).toHaveFocus();
 		expect(textbox).toHaveValue("Keep this draft");
+	});
+
+	it("ignores the Escape an input method hands on after composition ends", () => {
+		const { onClose, textbox } = setup();
+		const ended = createEvent.compositionEnd(textbox);
+		fireEvent(textbox, ended);
+		const escapeAt = (timeStamp: number) => {
+			const event = createEvent.keyDown(textbox, { key: "Escape", keyCode: 27 });
+			Object.defineProperty(event, "timeStamp", { value: timeStamp });
+			return fireEvent(textbox, event);
+		};
+
+		expect(escapeAt(ended.timeStamp - 1)).toBe(false);
+		expect(onClose).not.toHaveBeenCalled();
+		escapeAt(ended.timeStamp + 1);
+		expect(onClose).toHaveBeenCalledOnce();
 	});
 
 	it("closes on Escape from its own buttons too, adding nothing", () => {

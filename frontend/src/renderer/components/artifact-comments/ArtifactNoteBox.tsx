@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CornerDownLeft, Send, Trash2 } from "@/components/app-icons";
 import { matchesAppShortcut, shortcutBindingKeys } from "../../../shared/shortcuts";
+import { isImeEscape } from "../../lib/ime-escape";
 import { aoBridge } from "../../lib/bridge";
 import { isMacPlatform } from "../../lib/platform";
 import { syncEdgeFade } from "../../hooks/useEdgeFade";
@@ -209,7 +210,10 @@ export function ArtifactNoteBox({
 						}}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-							if (event.key === "Escape") {
+							if (isImeEscape(event.nativeEvent)) {
+								event.preventDefault();
+								event.stopPropagation();
+							} else if (event.key === "Escape") {
 								event.preventDefault();
 								event.stopPropagation();
 								close();
