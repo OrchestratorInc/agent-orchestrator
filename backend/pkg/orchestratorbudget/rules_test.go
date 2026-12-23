@@ -222,8 +222,8 @@ func TestAdviceOffersFreeChoicesFirstAndAsksBeforeSpending(t *testing.T) {
 	}
 	machine := idle("m", 3*time.Hour)
 	machine.Harness, machine.Holds = "codex", HoldsCloudMachine
-	incomplete, paid := held("incomplete", "claude", week(10, long)), held("paid", "claude", week(10, long))
-	incomplete.Incomplete, paid.PaidExtra = true, true
+	incomplete := held("incomplete", "claude", week(10, long))
+	incomplete.Incomplete = true
 	for _, tc := range []struct {
 		name string
 		in   Readings
