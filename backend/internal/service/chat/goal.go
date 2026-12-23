@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -16,12 +17,18 @@ var (
 	ErrGoalsUnsupported = errors.New("this chat's agent has no goals")
 	// ErrGoalObjectiveRequired refuses a goal with nothing to work toward.
 	ErrGoalObjectiveRequired = errors.New("a goal needs an objective")
+	// ErrGoalObjectiveTooLong refuses an objective over MaxGoalObjective
+	// characters, Codex's own limit.
+	ErrGoalObjectiveTooLong = errors.Errorf("a goal objective must be at most %d characters", MaxGoalObjective)
 	// ErrGoalBudgetInvalid refuses a token budget that is not positive.
 	ErrGoalBudgetInvalid = errors.New("a goal's token budget must be positive")
 	// ErrGoalStatusInvalid refuses a status the user cannot set: only pausing
 	// and resuming are theirs, the rest are the agent's verdicts.
 	ErrGoalStatusInvalid = errors.New("a goal can only be paused or resumed")
 )
+
+// MaxGoalObjective is the longest goal objective, in characters.
+const MaxGoalObjective = 4000
 
 // goalReadTimeout bounds one goal read, which the chat view polls. Codex answers
 // from its own goal store over the connection that runs turns.
@@ -53,6 +60,9 @@ func (s *Service) StartGoal(ctx context.Context, id domain.SessionID, objective 
 	objective = strings.TrimSpace(objective)
 	if objective == "" {
 		return ports.ChatGoal{}, ErrGoalObjectiveRequired
+	}
+	if utf8.RuneCountInString(objective) > MaxGoalObjective {
+		return ports.ChatGoal{}, ErrGoalObjectiveTooLong
 	}
 	if tokenBudget != nil && *tokenBudget <= 0 {
 		return ports.ChatGoal{}, ErrGoalBudgetInvalid

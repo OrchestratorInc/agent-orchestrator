@@ -140,6 +140,7 @@ func (c *ConversationsController) clearGoal(w http.ResponseWriter, r *http.Reque
 func writeGoalError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, chatsvc.ErrGoalObjectiveRequired),
+		errors.Is(err, chatsvc.ErrGoalObjectiveTooLong),
 		errors.Is(err, chatsvc.ErrGoalBudgetInvalid),
 		errors.Is(err, chatsvc.ErrGoalStatusInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_GOAL_INVALID", err.Error(), nil)

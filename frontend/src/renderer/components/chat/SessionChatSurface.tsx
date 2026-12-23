@@ -710,7 +710,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// AO's own commands lead the "/" menu and replace an agent skill of the same name.
 	const composerSkills = useMemo(
 		() => goal.supported ? [goalSkill, ...sideSkills.filter((skill) => skill.name !== "goal")] : sideSkills,
-		[goal.supported, sideSkills],
+		[goal.supported, goalSkill, sideSkills],
 	);
 	const handleResumeAgent = useCallback(() => {
 		void commands.resumeAgent().catch(() => {});

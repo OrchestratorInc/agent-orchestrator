@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -90,6 +91,9 @@ func TestStartGoalRefusesBadInputBeforeTheAgent(t *testing.T) {
 
 	if _, err := h.svc.StartGoal(context.Background(), testSession, " ", nil); !errors.Is(err, chatsvc.ErrGoalObjectiveRequired) {
 		t.Errorf("blank objective: err = %v", err)
+	}
+	if _, err := h.svc.StartGoal(context.Background(), testSession, strings.Repeat("é", chatsvc.MaxGoalObjective+1), nil); !errors.Is(err, chatsvc.ErrGoalObjectiveTooLong) {
+		t.Errorf("over-long objective: err = %v", err)
 	}
 	if _, err := h.svc.StartGoal(context.Background(), testSession, "Ship", &zero); !errors.Is(err, chatsvc.ErrGoalBudgetInvalid) {
 		t.Errorf("zero budget: err = %v", err)
