@@ -1423,6 +1423,17 @@ button.settings-row-bar {
 	padding-inline: var(--space-3);
 }
 
+/* Project and orchestrator settings dialog: a dialog's solid surfaces make
+ * the card colour equal the dialog's own, so its groups take a faint tint of
+ * the text colour, and the same tint for the lines between their rows. */
+[data-project-settings] .settings-grouped-rows {
+	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-project-settings] .settings-grouped-rows > * + * {
+	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
 @utility settings-content-row {
 	padding-inline: var(--settings-row-inset);
 	padding-block: var(--space-3);
