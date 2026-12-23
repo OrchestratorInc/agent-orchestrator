@@ -7005,6 +7005,8 @@
 	"move.projectMissesRepositories": "Your Cloud project {{project}} doesn't have {{repos}}. Add it in the project's settings, then move the session.",
 	"move.noteLooseFiles_one": "{{file}} is outside the repositories, so it stays on this computer.",
 	"move.noteLooseFiles_other": "{{count}} files outside the repositories, such as {{file}}, stay on this computer.",
+	"move.noteLooseFilesOnHost_one": "{{file}} is outside the repositories, so it stays on {{host}}.",
+	"move.noteLooseFilesOnHost_other": "{{count}} files outside the repositories, such as {{file}}, stay on {{host}}.",
 	"moveHere.noProjectWithRepositories": "No project on this computer has all of {{repos}}. Create one with them, then move the session.",
 	"moveHere.looseFiles_one": "{{file}} is outside the repositories, so it doesn't move. It is deleted with the Cloud session.",
 	"moveHere.looseFiles_other": "{{count}} items outside the repositories, such as {{file}}, don't move. They are deleted with the Cloud session.",

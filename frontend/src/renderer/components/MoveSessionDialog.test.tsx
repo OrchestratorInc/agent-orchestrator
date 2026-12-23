@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveSessionDialog } from "./MoveSessionDialog";
@@ -25,7 +25,7 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	uploadCloudTranscript: vi.fn(),
 	navigate: vi.fn(),
 	cloud: {
-		features: [] as string[], projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
+		features: [] as string[], projects: [] as unknown[] | undefined, sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
 		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
@@ -69,7 +69,7 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ feature
 vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: false }),
+	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: cloud.projects === undefined }),
 	useCloudSessionsQuery: () => ({ data: cloud.sessions, isPending: false }),
 	workspaceQueryKeyForHost: (host?: string) => ["workspace", host ?? "local"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
@@ -288,6 +288,12 @@ describe("a session on a remote host", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 		expect(await screen.findByText("Cloud could not use its Git credentials.")).toBeTruthy();
 		expect(screen.queryByText(hostAuth)).toBeNull();
+	});
+
+	it("says the files outside the repositories stay on that host", async () => {
+		daemon.preview = { data: { branch: "feat/x", changes: [], looseFiles: ["notes.md"] } };
+		renderDialog(remote);
+		expect(await screen.findByText("notes.md is outside the repositories, so it stays on Box A.")).toBeTruthy();
 	});
 
 	it("says the artifact files stay on that host, and offers no folder on this computer", async () => {
@@ -969,6 +975,18 @@ describe("moving a Cloud session to this computer", () => {
 		renderHere();
 		expect(await screen.findByText("No project on this computer has all of acme/app, acme/web. Create one with them, then move the session.")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Move to this computer" }).hasAttribute("disabled")).toBe(true);
+	});
+
+	it("asks Cloud for every repository once the project is known, not before", async () => {
+		cloud.features = ["session.branch", "session.moveRepositories"];
+		cloud.projects = undefined;
+		renderHere();
+		await screen.findByRole("dialog");
+		expect(cloud.previewSessionMove).not.toHaveBeenCalled();
+		cloud.projects = [{ id: "cloud-proj", displayName: "ws", repositoryUrl: "https://github.com/acme/app", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/web" }] } }];
+		act(() => useUiStore.setState({ moveSessionTarget: { ...cloudSession } }));
+		await screen.findByText("feat/login");
+		expect(cloud.previewSessionMove.mock.calls).toEqual([["org-1", "cloud-1", { repositories: true }]]);
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {

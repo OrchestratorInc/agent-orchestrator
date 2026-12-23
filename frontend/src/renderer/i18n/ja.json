@@ -6935,6 +6935,8 @@
 	"move.projectMissesRepositories": "Cloud プロジェクト {{project}} に {{repos}} がありません。プロジェクトの設定で追加してから、セッションを移動してください。",
 	"move.noteLooseFiles_one": "{{file}} はリポジトリの外にあるため、このコンピューターに残ります。",
 	"move.noteLooseFiles_other": "{{file}} など、リポジトリの外にあるファイル {{count}} 件はこのコンピューターに残ります。",
+	"move.noteLooseFilesOnHost_one": "{{file}} はリポジトリの外にあるため、{{host}} に残ります。",
+	"move.noteLooseFilesOnHost_other": "{{file}} など、リポジトリの外にあるファイル {{count}} 件は {{host}} に残ります。",
 	"moveHere.noProjectWithRepositories": "このコンピューターには {{repos}} をすべて含むプロジェクトがありません。作成してから、セッションを移動してください。",
 	"moveHere.looseFiles_one": "{{file}} はリポジトリの外にあるため移動しません。Cloud セッションと一緒に削除されます。",
 	"moveHere.looseFiles_other": "{{file}} など、リポジトリの外にある {{count}} 件は移動しません。Cloud セッションと一緒に削除されます。",

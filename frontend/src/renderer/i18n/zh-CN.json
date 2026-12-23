@@ -6917,6 +6917,8 @@
 	"move.projectMissesRepositories": "你的 Cloud 项目 {{project}} 中没有 {{repos}}。请在项目设置中添加，然后再移动会话。",
 	"move.noteLooseFiles_one": "{{file}} 位于仓库之外，因此会留在这台电脑上。",
 	"move.noteLooseFiles_other": "{{file}} 等 {{count}} 个位于仓库之外的文件会留在这台电脑上。",
+	"move.noteLooseFilesOnHost_one": "{{file}} 位于仓库之外，因此会留在 {{host}} 上。",
+	"move.noteLooseFilesOnHost_other": "{{file}} 等 {{count}} 个位于仓库之外的文件会留在 {{host}} 上。",
 	"moveHere.noProjectWithRepositories": "这台电脑上没有包含所有这些仓库的项目：{{repos}}。请先创建一个，然后再移动会话。",
 	"moveHere.looseFiles_one": "{{file}} 位于仓库之外，因此不会移动。它会随 Cloud 会话一起删除。",
 	"moveHere.looseFiles_other": "{{file}} 等 {{count}} 个位于仓库之外的项目不会移动。它们会随 Cloud 会话一起删除。",

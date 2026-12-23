@@ -6935,6 +6935,8 @@
 	"move.projectMissesRepositories": "Cloud 프로젝트 {{project}}에 {{repos}}이(가) 없습니다. 프로젝트 설정에서 추가한 다음 세션을 옮기세요.",
 	"move.noteLooseFiles_one": "{{file}}은(는) 저장소 밖에 있어 이 컴퓨터에 남습니다.",
 	"move.noteLooseFiles_other": "{{file}} 등 저장소 밖의 파일 {{count}}개는 이 컴퓨터에 남습니다.",
+	"move.noteLooseFilesOnHost_one": "{{file}}은(는) 저장소 밖에 있어 {{host}}에 남습니다.",
+	"move.noteLooseFilesOnHost_other": "{{file}} 등 저장소 밖의 파일 {{count}}개는 {{host}}에 남습니다.",
 	"moveHere.noProjectWithRepositories": "이 컴퓨터에는 {{repos}}을(를) 모두 가진 프로젝트가 없습니다. 하나 만든 다음 세션을 옮기세요.",
 	"moveHere.looseFiles_one": "{{file}}은(는) 저장소 밖에 있어 옮겨지지 않습니다. Cloud 세션과 함께 삭제됩니다.",
 	"moveHere.looseFiles_other": "{{file}} 등 저장소 밖의 항목 {{count}}개는 옮겨지지 않습니다. Cloud 세션과 함께 삭제됩니다.",

@@ -6864,6 +6864,8 @@
 	"move.projectMissesRepositories": "{{project}} Cloud projenizde {{repos}} yok. Proje ayarlarından ekleyin, ardından oturumu taşıyın.",
 	"move.noteLooseFiles_one": "{{file}} depoların dışında olduğu için bu bilgisayarda kalır.",
 	"move.noteLooseFiles_other": "{{file}} gibi depoların dışındaki {{count}} dosya bu bilgisayarda kalır.",
+	"move.noteLooseFilesOnHost_one": "{{file}} depoların dışında olduğu için {{host}} üzerinde kalır.",
+	"move.noteLooseFilesOnHost_other": "{{file}} gibi depoların dışındaki {{count}} dosya {{host}} üzerinde kalır.",
 	"moveHere.noProjectWithRepositories": "Bu bilgisayarda {{repos}} depolarının tümünü içeren bir proje yok. Bir tane oluşturun, ardından oturumu taşıyın.",
 	"moveHere.looseFiles_one": "{{file}} depoların dışında olduğu için taşınmaz. Cloud oturumuyla birlikte silinir.",
 	"moveHere.looseFiles_other": "{{file}} gibi depoların dışındaki {{count}} öğe taşınmaz. Cloud oturumuyla birlikte silinirler.",

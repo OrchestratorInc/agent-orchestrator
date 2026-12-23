@@ -6935,6 +6935,8 @@
 	"move.projectMissesRepositories": "Deinem Cloud-Projekt {{project}} fehlt {{repos}}. Füge es in den Projekteinstellungen hinzu und verschiebe die Sitzung dann.",
 	"move.noteLooseFiles_one": "{{file}} liegt außerhalb der Repositorys und bleibt auf diesem Computer.",
 	"move.noteLooseFiles_other": "{{count}} Dateien außerhalb der Repositorys, etwa {{file}}, bleiben auf diesem Computer.",
+	"move.noteLooseFilesOnHost_one": "{{file}} liegt außerhalb der Repositorys und bleibt auf {{host}}.",
+	"move.noteLooseFilesOnHost_other": "{{count}} Dateien außerhalb der Repositorys, etwa {{file}}, bleiben auf {{host}}.",
 	"moveHere.noProjectWithRepositories": "Kein Projekt auf diesem Computer enthält alle diese Repositorys: {{repos}}. Lege eines damit an und verschiebe die Sitzung dann.",
 	"moveHere.looseFiles_one": "{{file}} liegt außerhalb der Repositorys und wird nicht verschoben. Es wird mit der Cloud-Sitzung gelöscht.",
 	"moveHere.looseFiles_other": "{{count}} Elemente außerhalb der Repositorys, etwa {{file}}, werden nicht verschoben. Sie werden mit der Cloud-Sitzung gelöscht.",

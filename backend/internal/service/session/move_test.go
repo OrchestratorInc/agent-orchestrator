@@ -1465,6 +1465,37 @@ func TestImportMoveNeedsEveryRepository(t *testing.T) {
 	refused(NewWithDeps(Deps{Manager: &fakeCommander{}, Store: fewer}), "MOVE_REPO_MISMATCH")
 	w.git("local/web", "switch", "-q", "-c", "feat/move")
 	refused(w.svc, "MOVE_BRANCH_CHECKED_OUT")
+	// Origin's branch and the one here both went on past the moved commit.
+	w.git("local/web", "fetch", "-q", "origin", "feat/move")
+	w.git("local/web", "reset", "-q", "--hard", "FETCH_HEAD")
+	w.git("local/web", "commit", "-q", "--allow-empty", "-m", "later")
+	w.git("local/web", "push", "-q", "origin", "feat/move")
+	w.git("local/web", "switch", "-q", "main")
+	refused(w.svc, "MOVE_BRANCH_DIVERGED")
+}
+
+// A repository the session did not change comes at its own commit, not at an old branch here or at a newer default branch.
+func TestImportMovePlacesUnchangedRepositories(t *testing.T) {
+	w := newWorkspaceMove(t)
+	w.git("local/docs", "branch", "feat/move", "main")
+	w.git("local/docs", "commit", "-q", "--allow-empty", "-m", "newer main")
+	w.git("local/docs", "push", "-q", "origin", "main")
+	w.git("session/docs", "fetch", "-q", "origin")
+	w.git("session/docs", "reset", "-q", "--hard", "origin/main")
+	want := w.git("session/docs", "rev-parse", "HEAD")
+	w.git("local/docs", "commit", "-q", "--allow-empty", "-m", "newest main")
+	w.git("local/docs", "push", "-q", "origin", "main")
+	w.git("session/api", "commit", "-q", "--allow-empty", "-m", "work")
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); err != nil {
+		t.Fatalf("ImportMove: %v", err)
+	}
+	if got := w.git("local/docs", "rev-parse", "feat/move"); got != want {
+		t.Fatalf("docs is at %s, want the session's commit %s", got, want)
+	}
 }
 
 // The archived worktrees of a moved session let go of its branch in every repository, so the session can come back.

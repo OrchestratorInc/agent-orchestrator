@@ -274,7 +274,7 @@ function MoveNotes({ host, agentWorking, changes, untracked, withheld, looseFile
 	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
 	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
-	if (looseFiles.length > 0) notes.push({ key: "loose", text: t("move.noteLooseFiles", { count: looseFiles.length, file: looseFiles[0] }), warning: true });
+	if (looseFiles.length > 0) notes.push({ key: "loose", text: t(host ? "move.noteLooseFilesOnHost" : "move.noteLooseFiles", { count: looseFiles.length, file: looseFiles[0], host }), warning: true });
 	if (artifacts?.files) notes.push({ key: "artifacts", text: t(host ? "move.noteArtifactsOnHost" : "move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes), host }), warning: true });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
@@ -433,11 +433,11 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const repositoriesOffered = !severalRepos || offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
 	const repoName = repo.split("/").slice(1).join("/");
 	const preview = useQuery({
-		queryKey: ["move-here-preview", orgId, session.id],
+		queryKey: ["move-here-preview", orgId, session.id, severalRepos],
 		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, severalRepos ? { repositories: true } : undefined).catch((error: unknown) => {
 			throw withMoveStateText(error);
 		}),
-		enabled: Boolean(cloudClient) && repositoriesOffered,
+		enabled: Boolean(cloudClient) && !cloudProjects.isPending && repositoriesOffered,
 		retry: false,
 		gcTime: 0,
 	});

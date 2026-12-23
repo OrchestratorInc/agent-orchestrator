@@ -325,7 +325,7 @@ func (s *Service) projectRepoPaths(ctx context.Context, project domain.ProjectRe
 	return paths, missing, nil
 }
 
-// placeMovedRepos puts the pushed branch in every repository of project, after checking that each one can take it.
+// placeMovedRepos puts the session's branch at its commit in every repository of project, after checking that each one can take it.
 func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRecord, m MoveManifest) error {
 	wanted := s.movedRepos(ctx, m)
 	paths, missing, err := s.projectRepoPaths(ctx, project, wanted)
@@ -341,17 +341,14 @@ func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRec
 			"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": missing[0], "missing": missing,
 		})
 	}
-	if len(m.Repos) > 0 {
+	if len(wanted) > 1 {
 		for i, repo := range wanted {
-			if err := sessionmove.CheckImportBranch(ctx, paths[i], m.Branch); err != nil {
+			if err := sessionmove.CheckImportTip(ctx, paths[i], m.Branch, repo.want.Tip); err != nil {
 				return moveRepoError(repo.name, s.moveAPIError(ctx, err))
 			}
 		}
 	}
 	for i, repo := range wanted {
-		if !repo.want.Pushed {
-			continue
-		}
 		if err := sessionmove.ImportBranch(ctx, paths[i], m.Branch, repo.want.Tip); err != nil {
 			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
 		}
