@@ -277,7 +277,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
 	const diagnostics = useUiStore((s) => s.developerMode && s.diagnostics);
-	const dictation = useUiStore((s) => s.developerMode && s.dictation);
+	const dictation = useUiStore((s) => s.dictation);
 	const notificationsEnabled = useNotificationPreferencesStore((s) => s.enabled);
 	const splitPanes = useSplitPanesEnabled();
 	// The palette stays mounted to preserve its close animation and global
