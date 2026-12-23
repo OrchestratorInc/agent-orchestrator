@@ -3983,8 +3983,8 @@ export function Timeline({
 		if (draftPersistenceAvailable && readChatSessionDraft(draftScope).inlineEditDelivery) return;
 		setMessageEdit(undefined);
 	}, [draftPersistenceAvailable, draftScope, snapshot.activeBranchId, snapshot.sessionId]);
-	// Measured before paint, so a chat that opens too narrow never flashes the
-	// minimap; then on every resize (a narrow window, split view, either sidebar).
+	// Keep the minimap hidden until the browser lays out the chat. Then measure
+	// its clearance when the chat width changes.
 	useLayoutEffect(() => {
 		const setCrowded = (crowded: boolean) => {
 			minimapCrowdedRef.current = crowded;
@@ -4009,10 +4009,16 @@ export function Timeline({
 			const content = scrollContent.current;
 			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
 		};
-		setCrowded(crowdsText());
 		const node = scroller.current;
-		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") {
+			setCrowded(crowdsText());
+			return;
+		}
+		setCrowded(true);
+		let measuredWidth: number | undefined;
+		const observer = new ResizeObserver(([entry]) => {
+			if (measuredWidth === entry.contentRect.width) return;
+			measuredWidth = entry.contentRect.width;
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		});

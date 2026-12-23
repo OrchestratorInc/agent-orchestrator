@@ -3945,7 +3945,13 @@ describe("ChatWorkspace timeline", () => {
 			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
 			stubGeometry(scrollbar, { scrollHeight: 800, clientHeight: 800, scrollTop: 0 });
 			fireEvent.scroll(log);
+			expect(scrollbar).toHaveAttribute("tabindex", "-1");
+			act(() => observers.resize(log, width, 800));
 			expect(scrollbar).toHaveAttribute("tabindex", "0");
+
+			rects.mockClear();
+			act(() => observers.resize(log, width, 600));
+			expect(rects.mock.instances).not.toContain(scrollbar);
 
 			// At 840px only 8px separates the column from the track: the hovered dash would reach the text.
 			width = 840;
