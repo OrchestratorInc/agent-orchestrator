@@ -10455,6 +10455,10 @@ export interface components {
             summary: string;
             turnId?: string;
         };
+        ConversationBotMentionRequest: {
+            name?: string;
+            projectId: string;
+        };
         ConversationBranchMaterializationResponse: {
             replayTruncated: boolean;
             /** @enum {string} */
@@ -10912,7 +10916,7 @@ export interface components {
         DelegateTaskRequest: {
             accountId?: string;
             /** @enum {string} */
-            agent?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "fake";
+            agent?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "fake";
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -11065,7 +11069,9 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel" | "unload";
+            action: "install" | "select" | "delete" | "cancel" | "unload" | "language";
+            ifUnset?: boolean;
+            language?: string;
             model?: string;
         };
         DictationStatus: {
@@ -11073,6 +11079,8 @@ export interface components {
             compute: string;
             error: string;
             installing: string;
+            language: string;
+            languageConfigured?: boolean;
             loaded: boolean;
             models: components["schemas"]["DictationModel"][];
             platform: string;
@@ -11478,7 +11486,7 @@ export interface components {
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "cursor" | "opencode" | "opencode-v2" | "aider" | "copilot" | "grok" | "kimi" | "pi" | "amp" | "auggie" | "droid" | "crush" | "cline" | "goose" | "qwen" | "gemini" | "continue" | "devin" | "kiro" | "kilocode" | "vibe" | "muse" | "agy" | "autohand" | "kimchi" | "prime-agent" | "omp" | "fx" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "cloudflared" | "cua-driver";
+            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "cursor" | "opencode" | "opencode-v2" | "aider" | "copilot" | "grok" | "kimi" | "pi" | "amp" | "auggie" | "droid" | "crush" | "cline" | "goose" | "qwen" | "gemini" | "continue" | "devin" | "kiro" | "kilocode" | "vibe" | "muse" | "agy" | "autohand" | "kimchi" | "prime-agent" | "omp" | "fx" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "cloudflared" | "cua-driver";
             /** Format: date-time */
             updatedAt?: null | string;
             /** @description While waiting_for_idle, the sessions the update still waits for and why. */
@@ -12909,6 +12917,7 @@ export interface components {
         };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
+            botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
             clientMessageId?: string;
             continuation?: boolean;
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
@@ -13808,7 +13817,11 @@ export interface components {
             pageFiles?: {
                 [key: string]: string;
             };
+            /** @description For an HTML page, its own SHA-256 when published. */
+            pageSha256?: string;
             shareId: string;
+            /** @description For an HTML page, the SHA-256 of the copy its link was given, which may be rewritten to load copied libraries. */
+            uploadedSha256?: string;
             /** @description The link's address while it is active. */
             url?: string;
         };
@@ -14051,7 +14064,7 @@ export interface components {
             effort?: string;
             fastMode?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau";
+            harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity";
             /** @enum {string} */
             isolation?: "shared" | "worktree";
             issueId?: string;
@@ -23839,7 +23852,7 @@ export interface operations {
     streamDictation: {
         parameters: {
             query?: {
-                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic. */
                 language?: null | string;
             };
             header?: never;

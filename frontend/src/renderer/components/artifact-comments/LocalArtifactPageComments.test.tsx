@@ -94,6 +94,24 @@ describe("LocalArtifactPageComments", () => {
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
 	});
 
+	it("has the page find a published comment's element by its path and description", () => {
+		const place = { kind: "described" as const, where: "the picked canvas", path: "body>canvas:1" };
+		const comments = ["link", "here"].map((id) => ({ id, createdAt: "2026-12-22T00:00:00Z", place, feedback: "Label the axis." }));
+		const queue = { ...queueWith(comments), published: { thread: (id: string) => (id === "link" ? {} : undefined) } };
+		render(<Harness annotation={annotationModel()} queue={queue as unknown as ArtifactCommentQueue} />);
+		const post = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ params: { comments: expect.objectContaining({ marks: [{ id: "link", n: 1, path: place.path, where: place.where }, { id: "here", n: 2, path: place.path }] }) } }), "*");
+		cleanup();
+		// The page has changed: by its signature alone, never by its path.
+		const found = { ...queue, comments: [{ ...comments[0]!, place: { ...place, signature: "canvas#orders" } }] };
+		render(<Harness annotation={annotationModel()} queue={found as unknown as ArtifactCommentQueue} />);
+		const posted = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		act(() => useArtifactCommentsStore.getState().setPicking(null));
+		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(posted).toHaveBeenLastCalledWith(expect.objectContaining({ params: { comments: expect.objectContaining({ marks: [{ id: "link", n: 1, path: place.path, signature: "canvas#orders" }] }) } }), "*");
+	});
+
 	it("saves where a picked element with no text is, and has the page pin it there", async () => {
 		const annotation = annotationModel();
 		const place = { kind: "described" as const, where: "the picked canvas", path: "body>main:1>canvas:1", signature: "canvas#orders" };

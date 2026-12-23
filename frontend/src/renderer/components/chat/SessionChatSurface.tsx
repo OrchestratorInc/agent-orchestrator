@@ -94,6 +94,7 @@ import { useConversationGoal } from "../../hooks/useConversationGoal";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
+import { useComposerBots } from "./useComposerBots";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
 
 export interface ConversationWorkState {
@@ -111,6 +112,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
+	sideChatsHosted = true,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
@@ -197,6 +199,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	connectorsContainer?: HTMLDivElement | null;
 	sideChatContainer?: HTMLDivElement | null;
+	/** False where the chat is drawn with no Side chat tab to open, so /btw asks for the session's own page. */
+	sideChatsHosted?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
@@ -665,6 +669,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
 	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
 	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
+	const composerBots = useComposerBots(session.workspaceId, Boolean(snapshot) && !hostId && !session.cloud && !session.needsResume && isOrchestratorSession(session) && orchestratorMode === "v2");
 	// Files picked into a draft are leased to it, so a removed chip or a
 	// discarded draft frees its stored copies; a sent one keeps them.
 	const stageAttachments = useStageAttachments(session.id, hostId, !sessionIsActive(session), true);
@@ -701,7 +706,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		revealPending();
 		return subscribeSessionSearchReveal(uiSessionId, revealPending);
 	}, [onSelectChat, uiSessionId]);
-	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideAvailable = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
 	const sideSkills = useMemo(
 		() => sideCreationEnabled ? [BTW_SKILL, ...skills.filter((skill) => skill.name !== "btw")] : skills,
@@ -1207,10 +1213,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				excerptsEnabled
 				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
 				freshSessionEnabled
-				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, _mentions, resetContext) => {
+				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences, _displayText, mentions, resetContext) => {
+					const botMentions = (mentions ?? []).filter((mention) => mention.kind === "bot").map((mention) => ({ projectId: mention.id, name: mention.name }));
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
+					if (sideAvailable && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(text)) {
+						throw new AoError("CHAT_SIDE_NEEDS_SESSION_PAGE", t("sideChat.needsSessionPage"));
+					}
 					if (startupHold && sideEnabled && /^\/btw(?:\s+|$)/i.test(text)) {
 						throw new AoError("CHAT_SIDE_NOT_READY", "Side chats aren't ready yet. Try /btw again in a moment.");
 					}
@@ -1219,6 +1229,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
       throw Object.assign(new Error("File annotations cannot be sent to side chats yet. Send in the main chat or remove the file annotations."), { code: "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED" });
      }
      if (btw) {
+						if (botMentions.length) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
 						openSideInspector();
 						const side = await sideChats.create(undefined, true, clientMessageId);
 						const question = text.slice(btw[0].length).trim();
@@ -1242,6 +1253,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						text: viaClaude && (displayedSwitch ? displayedSwitch.ultracode : ultracode.on) ? withUltracode(text) : text,
 						attachments,
 						...(resetContext ? { resetContext: true } : {}),
+						...(botMentions.length ? { botMentions } : {}),
 						clientMessageId,
 						fileReferences,
 						excerpts: excerpts?.map((excerpt) => ({
@@ -1255,6 +1267,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
+					if (botMentions.length && (resetContext || displayedSwitch)) throw new AoError("BOT_MENTION_UNSUPPORTED", t("mention.bot.notHere"));
 					return sendThroughPick(message);
 				}}
 				commandError={commands.error}
@@ -1334,6 +1347,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				filePathsTruncated={truncated}
 				filePathsLoading={filePathsLoading}
 				composerReferences={composerReferences}
+				composerBots={composerBots}
 				localEchos={localEchos}
 				onStageAttachments={sessionIsActive(session) || commands.resumingAgent ? stageAttachments : undefined}
 				onUpdateAttachmentLeases={updateAttachmentLeases}

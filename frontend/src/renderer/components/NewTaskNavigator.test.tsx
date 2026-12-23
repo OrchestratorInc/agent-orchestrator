@@ -244,6 +244,9 @@ describe("NewTaskNavigator", () => {
 
 	it("keeps the New Task dialog for a Coder project", () => {
 		renderNavigator();
+		act(() => useUiStore.getState().requestNewTask("coder-1", undefined, { cloudProject: false }));
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: "coder-1" }) }));
+		navigateMock.mockClear();
 		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(navigateMock).not.toHaveBeenCalled();
 		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });

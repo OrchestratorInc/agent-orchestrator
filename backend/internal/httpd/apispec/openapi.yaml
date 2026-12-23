@@ -6796,12 +6796,14 @@ paths:
       operationId: streamDictation
       parameters:
       - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
-          Omit to follow the app language and the engine's own detection.
+          Omit to use the saved shared preference when the engine supports it; send
+          an empty value to leave detection automatic.
         in: query
         name: language
         schema:
           description: Force the recognizer's language, a BCP-47 tag such as de or
-            pt-BR. Omit to follow the app language and the engine's own detection.
+            pt-BR. Omit to use the saved shared preference when the engine supports
+            it; send an empty value to leave detection automatic.
           type:
           - "null"
           - string
@@ -30720,6 +30722,15 @@ components:
       - summary
       - createdAt
       type: object
+    ConversationBotMentionRequest:
+      properties:
+        name:
+          type: string
+        projectId:
+          type: string
+      required:
+      - projectId
+      type: object
     ConversationBranchMaterializationResponse:
       properties:
         replayTruncated:
@@ -31927,6 +31938,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - fake
           type: string
         approvalMode:
@@ -32328,6 +32340,11 @@ components:
           - delete
           - cancel
           - unload
+          - language
+          type: string
+        ifUnset:
+          type: boolean
+        language:
           type: string
         model:
           type: string
@@ -32344,6 +32361,10 @@ components:
           type: string
         installing:
           type: string
+        language:
+          type: string
+        languageConfigured:
+          type: boolean
         loaded:
           type: boolean
         models:
@@ -32372,6 +32393,7 @@ components:
           type: boolean
       required:
       - selected
+      - language
       - models
       - installing
       - stage
@@ -33417,6 +33439,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           - cloudflared
           - cua-driver
           type: string
@@ -37020,6 +37043,11 @@ components:
           items:
             $ref: '#/components/schemas/ConversationImageContentRequest'
           type: array
+        botMentions:
+          items:
+            $ref: '#/components/schemas/ConversationBotMentionRequest'
+          maxItems: 5
+          type: array
         clientMessageId:
           type: string
         continuation:
@@ -39354,7 +39382,14 @@ components:
           description: For an HTML page, each file it used and its version then; empty
             for one that was missing.
           type: object
+        pageSha256:
+          description: For an HTML page, its own SHA-256 when published.
+          type: string
         shareId:
+          type: string
+        uploadedSha256:
+          description: For an HTML page, the SHA-256 of the copy its link was given,
+            which may be rewritten to load copied libraries.
           type: string
         url:
           description: The link's address while it is active.
@@ -39991,6 +40026,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - perplexity
           type: string
         isolation:
           enum:

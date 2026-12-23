@@ -25,7 +25,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -68,7 +67,7 @@ func (c *conversation) RequestPermission(
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	c.mu.Lock()
-	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
+	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
 	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
 	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
@@ -76,47 +75,26 @@ func (c *conversation) RequestPermission(
 	}
 	skipAutoAllow := false
 	if noFileEdits {
-		switch {
-		case changesFiles(params.ToolCall.Kind):
-			if !editsOnlyInside(params.ToolCall, writableDir) {
-				return refuseFileEdit(params), nil
+		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
+		// to workers is refused with the reason, and the rest runs.
+		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy{WorkDir: workDir, Artifacts: writableDir}); reason != "" {
+			if c.log != nil {
+				c.log.Info("orchestrator tool call blocked", "tool", pointerValue(params.ToolCall.Kind), "reason", reason)
 			}
-			// An edit of the orchestrator's own artifacts follows the user's mode:
-			// any mode that accepts edits accepts it; otherwise the user is asked.
-			if acceptsEdits(mode) {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
-				}
-			}
-		case pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindExecute:
-			// A shell could write anywhere, so only commands that run ao, read, or
-			// write into the artifacts or a temp folder run; the rest are refused
-			// rather than put to the user.
-			command, ok := executeCommand(params.ToolCall.RawInput)
-			if !ok {
-				return refuseFileEdit(params), nil
-			}
-			if allowed, _ := localshell.Orchestrator.Allowed(command, writableDir); !allowed {
-				return refuseFileEdit(params), nil
-			}
-			// The provider runs ask-first here, so an allowed command in auto
-			// mode (an agent without bypass) runs without asking the user.
-			if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
-				}
-			}
-		case pointerValue(params.ToolCall.Kind) == "":
-			if editsOutside(params.ToolCall, writableDir) {
-				return refuseFileEdit(params), nil
-			}
-			if command, ok := executeCommand(params.ToolCall.RawInput); ok {
-				if allowed, _ := localshell.Orchestrator.Allowed(command, writableDir); !allowed {
-					return refuseFileEdit(params), nil
-				}
-			}
-			skipAutoAllow = true
+			return refuseWithReason(params, reason), nil
 		}
+		kind := pointerValue(params.ToolCall.Kind)
+		// The provider runs ask-first here, so an allowed edit or command in a mode
+		// that accepts it runs without asking the user.
+		if (changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)) ||
+			(kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
+			if allow, ok := allowOnceOption(params); ok {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			}
+		}
+		// A call that says nothing about itself could be an edit.
+		input, _ := params.ToolCall.RawInput.(map[string]any)
+		skipAutoAllow = kind == "" && len(input) == 0
 	}
 	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, params); handled {
@@ -228,15 +206,20 @@ func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acps
 	return call
 }
 
-// refuseFileEdit rejects an edit for a session that may not edit files: once
-// when the agent offers that, otherwise by cancelling the request.
-func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
+// denyReasonMeta carries why AO refused a call. The Claude adapter gives it to
+// the agent (patchClaudeDenyReason); others say the user refused.
+const denyReasonMeta = "orchestrator.inc/denyReason"
+
+// refuseWithReason rejects a call on AO's own behalf: once when the agent
+// offers that, otherwise by cancelling the request.
+func refuseWithReason(params acpsdk.RequestPermissionRequest, reason string) acpsdk.RequestPermissionResponse {
+	meta := map[string]any{denyReasonMeta: "Blocked by Orchestrator, not by the user: " + reason + "."}
 	for _, option := range params.Options {
 		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
-			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+			return acpsdk.RequestPermissionResponse{Meta: meta, Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
 		}
 	}
-	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+	return acpsdk.RequestPermissionResponse{Meta: meta, Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
 }
 
 func acceptsEdits(mode ports.PermissionMode) bool {
@@ -278,29 +261,31 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 	return paths
 }
 
-// editsOnlyInside reports an edit whose every target is inside dir. The targets
-// are the call's locations and the paths in its input; an edit naming none is
-// not inside.
-func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
-	paths := editTargetPaths(call)
-	if len(paths) == 0 {
-		return false
-	}
-	for _, path := range paths {
-		if !orchestratorshell.Editable(dir, path) {
-			return false
+// blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
+// An edit or a command whose target cannot be read is blocked too.
+func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy localshell.Policy) string {
+	edits, kind := changesFiles(call.Kind), pointerValue(call.Kind)
+	if edits || kind == "" {
+		paths := editTargetPaths(call)
+		if edits && len(paths) == 0 {
+			return "the edit doesn't say which file it changes"
+		}
+		for _, path := range paths {
+			if reason := policy.Edit(path); reason != "" {
+				return reason
+			}
 		}
 	}
-	return true
-}
-
-func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
-	for _, path := range editTargetPaths(call) {
-		if !orchestratorshell.Editable(dir, path) {
-			return true
+	if kind == acpsdk.ToolKindExecute || kind == "" {
+		command, ok := executeCommand(call.RawInput)
+		if ok {
+			return policy.Command(command, "")
+		}
+		if kind == acpsdk.ToolKindExecute {
+			return "the command could not be read"
 		}
 	}
-	return false
+	return ""
 }
 
 func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {

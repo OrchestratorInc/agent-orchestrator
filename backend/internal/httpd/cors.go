@@ -81,7 +81,7 @@ func rendererOriginMiddleware(allowedOrigins []string) func(http.Handler) http.H
 			origin := r.Header.Get("Origin")
 			if area := rendererOnlyArea(r.URL.Path); origin != "" && area != "" {
 				w.Header().Add("Vary", "Origin")
-				if _, ok := allowed[origin]; !ok && !mobileAgentAccountsRequest(r, area) {
+				if _, ok := allowed[origin]; !ok && !mobileAgentAccountsRequest(r, area) && !mobileDictationRequest(r, area) {
 					envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "ORIGIN_FORBIDDEN",
 						"Origin is not allowed to access "+area, nil)
 					return
@@ -93,9 +93,14 @@ func rendererOriginMiddleware(allowedOrigins []string) func(http.Handler) http.H
 }
 
 const agentAccountsArea = "agent accounts"
+const dictationArea = "dictation"
 
 func mobileAgentAccountsRequest(r *http.Request, area string) bool {
 	return area == agentAccountsArea && r.Header.Get("Origin") == "http://localhost" && authenticatedLANBearer(r)
+}
+
+func mobileDictationRequest(r *http.Request, area string) bool {
+	return area == dictationArea && r.Header.Get("Origin") == "http://localhost" && authenticatedLANBearer(r)
 }
 
 func exactAllowedOrigins(origins []string) map[string]struct{} {
@@ -116,7 +121,7 @@ func exactAllowedOrigins(origins []string) map[string]struct{} {
 // renderer origins may reach it from a browser, or "" for ordinary routes.
 func rendererOnlyArea(path string) string {
 	if path == "/api/v1/dictation" || strings.HasPrefix(path, "/api/v1/dictation/") {
-		return "dictation"
+		return dictationArea
 	}
 	// Generic harness login operations can write native credentials.
 	if rest, ok := strings.CutPrefix(path, "/api/v1/agents/"); ok {

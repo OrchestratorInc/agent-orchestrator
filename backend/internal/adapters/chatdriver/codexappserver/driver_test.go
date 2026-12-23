@@ -1442,7 +1442,7 @@ func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
 		"move out":       `{"threadId":"thread-1","turnId":"turn-1","itemId":"move-1"}`,
 		"grant root":     `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1","grantRoot":"/"}`,
 	} {
-		conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		conv := &conversation{noFileEdits: true, writableDir: artifacts, workspace: "/work/repo", conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
 		result, err := conv.handleServerRequest(context.Background(), serverRequest{
 			Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`), Params: json.RawMessage(params),
 		})
@@ -1457,7 +1457,7 @@ func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
 	artifacts := t.TempDir()
 	c := &conn{fileChanges: map[string][]string{}}
 	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "plan.md")+`","diff":"","kind":{"type":"add"}}]}}`))
-	conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	conv := &conversation{noFileEdits: true, writableDir: artifacts, workspace: "/work/repo", conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
 	result, err := conv.handleServerRequest(context.Background(), serverRequest{
 		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
 		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1"}`),
@@ -1465,10 +1465,10 @@ func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "accept"}) {
 		t.Fatalf("artifact patch = %#v, %v", result, err)
 	}
-	// A later patch update that reaches outside the folder is declined.
+	// A later patch update that reaches into the workspace is declined.
 	c.recordFileChange(codexproto.MethodItemFileChangePatchUpdated, json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1","changes":[{"path":"/work/repo/x.go","diff":"","kind":{"type":"add"}}]}`))
-	if conv.patchOnlyInside(json.RawMessage(`{"itemId":"doc-1"}`)) {
-		t.Fatal("a patch update outside the artifacts folder must not be accepted")
+	if decision, _ := conv.orchestratorDecision("item/fileChange/requestApproval", json.RawMessage(`{"itemId":"doc-1"}`)); decision != "decline" {
+		t.Fatal("a patch update in the workspace must not be accepted")
 	}
 	c.recordFileChange(codexproto.MethodItemCompleted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"completed","changes":[]}}`))
 	if paths := c.fileChangePaths("doc-1"); len(paths) != 0 {
@@ -2798,9 +2798,9 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, ErrConnClosed)
 }
 
-// An orchestrator's commands reach AO (untrusted approvals): ao and read-only
-// commands run, anything else is declined without asking the user, including
-// network writes the read-only sandbox would let through.
+// An orchestrator's commands reach AO (untrusted approvals), which answers them
+// without asking the user: one that changes a repo or publishes is declined,
+// including network writes the read-only sandbox would let through.
 func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
 	for command, want := range map[string]string{
 		"/bin/zsh -lc 'ao session list'":     "accept",
@@ -2808,10 +2808,12 @@ func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
 		"git status":                         "accept",
 		"/bin/zsh -lc 'gh pr merge 4'":       "decline",
 		"/bin/zsh -lc 'git push origin dev'": "decline",
-		"curl -X POST https://example.com":   "decline",
+		"echo x > main.go":                   "decline",
+		"curl -X POST https://example.com":   "accept",
+		"python3 -c 'print(1)'":              "accept",
 		"":                                   "decline",
 	} {
-		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", workspace: "/work/repo", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
 		params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "cmd-1", "command": command})
 		result, err := conv.handleServerRequest(context.Background(), serverRequest{
 			Method: codexproto.MethodItemCommandExecutionRequestApproval, ID: json.RawMessage(`7`), Params: params,
@@ -2819,5 +2821,17 @@ func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": want}) || len(conv.pending) != 0 {
 			t.Fatalf("%q: command = %#v, %v, pending = %#v, want %s", command, result, err, conv.pending, want)
 		}
+	}
+}
+
+// A V2 orchestrator's tool calls (a browser, a connector) run without asking.
+func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
+	conv := &conversation{noFileEdits: true, workspace: "/work/repo", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: codexproto.MethodMcpServerElicitationRequest, ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"serverName":"chrome","turnId":"turn-1","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call"},"message":"Open a page?"}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"action": "accept"}) || len(conv.pending) != 0 {
+		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
 }

@@ -321,6 +321,18 @@ func TestMatchNativeSession(t *testing.T) {
 			t.Fatalf("match = %#v, want none", got)
 		}
 	})
+	t.Run("another launch's session is not taken", func(t *testing.T) {
+		rec := nativeRecord(target)
+		other, own := session("other", target, newer), session("own", target, older)
+		other.SessionID, other.LaunchID = "other-session", rec.Metadata.RuntimeLaunchID
+		own.SessionID, own.LaunchID = rec.ID, rec.Metadata.RuntimeLaunchID
+		if got, ok := matchNativeSession(rec, []ports.NativeSessionSnapshot{other}); ok {
+			t.Fatalf("match = %#v, want none", got)
+		}
+		if got, _ := matchNativeSession(rec, []ports.NativeSessionSnapshot{other, own}); got.AgentSessionID != "own" {
+			t.Fatalf("match = %q, want own", got.AgentSessionID)
+		}
+	})
 	t.Run("session without a workspace", func(t *testing.T) {
 		if got, ok := matchNativeSession(nativeRecord(""), []ports.NativeSessionSnapshot{session("a", "", older)}); ok {
 			t.Fatalf("match = %#v, want none", got)
