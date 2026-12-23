@@ -115,6 +115,28 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
 	});
 
+	it("opens a case-only file link on a Windows workspace, with its line", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts#L12)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("packages/server/src/cloud/http.ts", 12);
+	});
+
+	it("keeps a case-only file link exact on a case-sensitive workspace", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive={false}>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("Cloud/HTTP.ts");
+	});
+
 	it("draws inline code in a file chip on the chip's own surface", () => {
 		renderWithLinkHandler("See [`cart.ts`](src/cart.ts).", vi.fn(), ["src/cart.ts"], vi.fn());
 		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;

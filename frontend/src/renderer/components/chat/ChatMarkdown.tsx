@@ -101,6 +101,7 @@ import {
 	createWorkspaceDirLookup,
 	namedPath,
 } from "../../lib/workspace-file-path";
+import { isWindowsPlatform } from "../../lib/platform";
 import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
@@ -336,6 +337,7 @@ export function ChatLinkProvider({
 	onSessionLinkOpen,
 	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
+	filePathsCaseInsensitive = isWindowsPlatform(),
 	children,
 }: {
 	sessionId?: string;
@@ -350,6 +352,12 @@ export function ChatLinkProvider({
 	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
+	/**
+	 * The workspace lives on a case-insensitive host, so a link that differs from
+	 * a catalog path only in case still opens it. Defaults to this machine's
+	 * platform; a remote session passes its host's.
+	 */
+	filePathsCaseInsensitive?: boolean;
 	children: ReactNode;
 }) {
 	// Already manually memoized; keep React Compiler from skipping ChatLinkWorkspacesSource refreshes.
@@ -359,7 +367,7 @@ export function ChatLinkProvider({
 	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
 	const openSession = useLatestCallback((url: string, options?: SessionOpenOptions) => options ? onSessionLinkOpen?.(url, options) : onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
-	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
+	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths, { caseInsensitive: filePathsCaseInsensitive }), [workspacePaths, filePathsCaseInsensitive]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);

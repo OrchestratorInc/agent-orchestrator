@@ -103,6 +103,8 @@ import { useComposerReferences } from "./useComposerReferences";
 import { useComposerBots } from "./useComposerBots";
 import type { SubagentTabsHost } from "./SubagentPanel";
 import { withoutRemoteControlNotices } from "../../lib/remote-control-notice";
+import { isWindowsPlatform } from "../../lib/platform";
+import { isWindowsWorkspacePath } from "../../lib/workspace-file-path";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
@@ -330,6 +332,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// project just added never switches heading as the list arrives.
 	const { data: cachedProjects } = useQuery<WorkspaceSummary[]>({ queryKey: workspaceQueryKeyForHost(hostId), enabled: false });
 	const orchestratorProject = session.kind === "orchestrator" ? cachedProjects?.find((project) => project.id === session.workspaceId) : undefined;
+	// A Windows workspace compares paths without case. This machine's platform
+	// answers for a local session; a remote host's own checkout path answers for
+	// it, and stays exact until that list is known.
+	const workspaceRootPath = cachedProjects?.find((project) => project.id === session.workspaceId)?.path;
+	const caseInsensitiveFilePaths = !session.cloud && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
 	const orchestratorHeading = session.kind === "orchestrator" && !(orchestratorProject && workerSessions(orchestratorProject.sessions).length > 0)
 		? t("chat.welcome.orchestratorFirstHeading")
 		: undefined;
@@ -1599,6 +1606,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				skills={composerSkills}
 				skillsLoading={skillsLoading}
 				filePaths={paths}
+				filePathsCaseInsensitive={caseInsensitiveFilePaths}
 				filePathsTruncated={truncated}
 				filePathsLoading={filePathsLoading}
 				composerReferences={composerReferences}
