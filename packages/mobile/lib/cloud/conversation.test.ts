@@ -5,6 +5,7 @@ import { groupConversationByTurn, queuedConversationMessages } from "../chat/tim
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
 import type { CloudClientEvent, CloudSession } from "./types";
+import { isOrchestratorGreetingNote, orchestratorFallbackGreeting } from "../../../shared/chat/orchestrator-greeting";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
 	id: "s1", orgId: "o", projectId: "p", kind: "worker", harness: "claude-code", displayName: "Task", branch: "ao/task",
@@ -72,6 +73,23 @@ describe("cloud conversation projection", () => {
 		expect(held.controller.state).not.toBe("busy");
 		const moved = cloudConversationSnapshot(session({ agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } }), events);
 		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
+	});
+
+	it("keeps a held greeting's note hidden and its hello, so the chat still opens with it", () => {
+		sequence = 0;
+		const hello = "Hi, I'm QA Engineer.";
+		const note = "The user just made you.\n\nIf you cannot reply yet, Orchestrator shows the user this hello for you: " + hello;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: note, origin: "automation", clientMessageId: "orchestrator-greeting:p" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "Usage limit exceeded", reason: "usage_limit", resetsAt: "2026-11-27T11:00:00Z" }),
+			event("chat.user_message", { turnId: "t2", text: "hello", clientMessageId: "orchestrator-greeting:typed" }),
+		];
+		const snapshot = cloudConversationSnapshot(session({ agentUsageLimit: { turnId: "t1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true } }), events);
+		const [greeting, typed] = snapshot.items;
+		expect(greeting?.kind === "message" && isOrchestratorGreetingNote(greeting) && orchestratorFallbackGreeting(greeting.text)).toBe(hello);
+		expect(typed?.kind === "message" && isOrchestratorGreetingNote(typed)).toBe(false);
+		expect(snapshot.turns[0]).toMatchObject({ state: "failed", usageLimit: { autoResume: true } });
 	});
 
 	it("shows a page the control plane recorded only when it names a render of this session", () => {
