@@ -92,6 +92,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const granted = useMemo(() => (github.repositories.data ?? []).map(cloudRepoChoice), [github.repositories.data]);
 	const accounts = useMemo(() => github.activeInstallations.map((installation) => installation.accountLogin), [github.activeInstallations]);
 	const account = cloudRepoAccount(existing);
+	const defaultOwner = accounts.find((login) => login.toLowerCase() === account) ?? (accounts.length === 1 ? accounts[0]! : "");
 	const [step, setStep] = useState<FolderStep>();
 	const [error, setError] = useState<{ message: string; detail?: string }>();
 	const [installationNeeded, setInstallationNeeded] = useState(false);
@@ -152,7 +153,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		path,
 		info,
 		name: freeRepositoryName(path),
-		owner: accounts.find((login) => login.toLowerCase() === account) ?? (accounts.length === 1 ? accounts[0]! : ""),
+		owner: defaultOwner,
 	});
 
 	const openFolder = async () => {
@@ -261,7 +262,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		);
 	} else if (step?.kind === "review") {
 		const ownerChoices = accounts;
-		const owner = step.owner || (ownerChoices.length === 1 ? ownerChoices[0]! : "");
+		const owner = step.owner || defaultOwner;
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
 		element = (
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">

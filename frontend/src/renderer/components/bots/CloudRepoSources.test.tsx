@@ -207,6 +207,18 @@ describe("a connection whose GitHub authorization ended", () => {
 		expect(owner).toHaveTextContent("Acme");
 	});
 
+	it("picks the upload owner once the installations load after the review opened", async () => {
+		installations = [];
+		chosen = ["/code/test"];
+		const { rerender } = render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		await screen.findByRole("combobox", { name: "Owner" });
+		installations = [{ accountLogin: "personal" }, { accountLogin: "Acme" }];
+		rerender(<Sources existing={["https://github.com/acme/api"]} />);
+		expect(screen.getByRole("combobox", { name: "Owner" })).toHaveTextContent("Acme");
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+	});
+
 	it("asks for nothing while every authorization holds", () => {
 		installations = [{ accountLogin: "acme" }, { accountLogin: "personal" }];
 		render(<Sources />);
