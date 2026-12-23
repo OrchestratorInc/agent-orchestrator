@@ -1773,6 +1773,7 @@
 	"devices.paired": "Se añadió {{name}}.",
 	"devices.loadFailed": "No se pudieron cargar tus dispositivos",
 	"devices.codeFailed": "No se pudo crear el código de vinculación",
+	"devices.more": "Más",
 	"devices.openSettings": "Abrir en Ajustes",
 	"devices.retry": "Reintentar",
 	"mobile.generate": "Generar",

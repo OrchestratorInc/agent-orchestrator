@@ -1735,6 +1735,7 @@
 	"devices.paired": "{{name}} を追加しました。",
 	"devices.loadFailed": "デバイスを読み込めませんでした",
 	"devices.codeFailed": "ペアリングコードを作成できませんでした",
+	"devices.more": "もっと見る",
 	"devices.openSettings": "設定で開く",
 	"devices.retry": "再試行",
 	"mobile.generate": "生成",

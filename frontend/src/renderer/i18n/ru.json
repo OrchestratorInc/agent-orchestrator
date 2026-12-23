@@ -1721,6 +1721,7 @@
 	"devices.paired": "Добавлено устройство: {{name}}.",
 	"devices.loadFailed": "Не удалось загрузить устройства",
 	"devices.codeFailed": "Не удалось создать код сопряжения",
+	"devices.more": "Ещё",
 	"devices.openSettings": "Открыть в настройках",
 	"devices.retry": "Повторить",
 	"mobile.generate": "Сгенерировать",

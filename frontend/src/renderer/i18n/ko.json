@@ -1735,6 +1735,7 @@
 	"devices.paired": "{{name}}이(가) 추가되었습니다.",
 	"devices.loadFailed": "기기를 불러오지 못했습니다",
 	"devices.codeFailed": "페어링 코드를 만들지 못했습니다",
+	"devices.more": "더 보기",
 	"devices.openSettings": "설정에서 열기",
 	"devices.retry": "다시 시도",
 	"mobile.generate": "생성",

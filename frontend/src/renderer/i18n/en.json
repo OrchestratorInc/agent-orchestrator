@@ -1779,6 +1779,7 @@
 	"devices.paired": "{{name}} was added.",
 	"devices.loadFailed": "Couldn't load your devices",
 	"devices.codeFailed": "Couldn't create a pairing code",
+	"devices.more": "More",
 	"devices.openSettings": "Open in Settings",
 	"devices.retry": "Try again",
 	"mobile.generate": "Generate",
