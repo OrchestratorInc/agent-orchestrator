@@ -76,10 +76,6 @@
 	&[data-settling] * {
 		transition: none !important;
 	}
-
-	&[data-paused] .chat-lattice-dot {
-		animation-play-state: paused;
-	}
 }
 
 :root[data-theme="light"] .showcase {
