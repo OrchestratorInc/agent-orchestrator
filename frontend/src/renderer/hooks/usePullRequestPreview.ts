@@ -22,6 +22,8 @@ export function pullRequestPreviewQueryKey(url: string) {
 type PRFact = Pick<PullRequestPreview, "url" | "number" | "state" | "stateChangedAt"> & { htmlUrl?: string };
 type SessionFacts = { prs?: PRFact[] };
 
+// The inspector can learn about a merge from a session list before its
+// detailed SCM summary arrives. Read only the cache shapes carrying PRs.
 function sessionPRs({ queryKey: [root, , part], state: { data } }: Query): PRFact[] {
 	if (!data) return [];
 	switch (root) {
@@ -34,15 +36,20 @@ function sessionPRs({ queryKey: [root, , part], state: { data } }: Query): PRFac
 			return (data as { pullRequests: PRFact[] }).pullRequests ?? [];
 		case "cloud-sessions":
 		case "cloud-session-children":
-			return Array.isArray(data) ? (data as SessionFacts[]).flatMap((session) => session.prs ?? []) : [];
+			return sessionListPRs(data);
 		case "remote-workspaces":
 		case "cloud-shared-workspaces":
 		case "workspaces":
+			if (root === "remote-workspaces" && part === "sessions") return sessionListPRs(data);
 			if (part !== undefined || !Array.isArray(data)) return [];
-			return (data as { sessions: SessionFacts[] }[]).flatMap((workspace) => workspace.sessions?.flatMap((session) => session.prs ?? []) ?? []);
+			return data.flatMap((workspace) => sessionListPRs(workspace.sessions));
 		default:
 			return [];
 	}
+}
+
+function sessionListPRs(data: unknown): PRFact[] {
+	return Array.isArray(data) ? data.flatMap((session: SessionFacts) => session.prs ?? []) : [];
 }
 
 function mergedUrl(pr: PRFact) {
@@ -52,8 +59,14 @@ function mergedUrl(pr: PRFact) {
 }
 
 const cache = queryClient.getQueryCache();
+// Only a GitHub merge is irreversible. Remember it for the lifetime of the
+// preview query even if the owning session disappears mid-request. A null
+// timestamp means merged at an unknown time, never the PR's opening time.
 const pendingMerges = new WeakMap<Query, string | null>();
 
+// Invalidating alone would ask the daemon for the same two-minute-old
+// snapshot. Reconcile both arrival orders without fetching or seeding cards
+// for PRs that the daemon has not read.
 cache.subscribe((event) => {
 	if (event.type !== "updated") return;
 	const [root, previewUrl] = event.query.queryKey;
@@ -96,6 +109,7 @@ function pullRequestPreviewQueryOptions(url: string) {
 		structuralSharing: (previous: unknown, next: unknown) => {
 			const cached = previous as PullRequestPreview | undefined;
 			const incoming = next as PullRequestPreview;
+			// A preload started before the merge may still return Open.
 			if (incoming.state !== "merged") {
 				if (cached?.state === "merged") return cached;
 				const query = cache.get(hashKey(queryKey));

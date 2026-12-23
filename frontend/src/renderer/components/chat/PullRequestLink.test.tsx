@@ -141,6 +141,19 @@ describe("pull request links in chat", () => {
 		expect(queryClient.getQueryData<PullRequestPreview>(pullRequestPreviewQueryKey(PR))?.stateChangedAt).toBeFalsy();
 	});
 
+	it("applies a remote session merge to a previously viewed preview without refreshing its age", () => {
+		seed(PR, {});
+		const key = pullRequestPreviewQueryKey(PR);
+		const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
+		const remote = ["remote-workspaces", "host", "sessions"];
+		const pr = { url: PR, number: 12, state: "merged" };
+		queryClient.setQueryData(remote, [{ prs: [{ ...pr, url: "https://git.example/acme/api/pull/12" }, { ...pr, number: 13 }] }]);
+		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("open");
+		queryClient.setQueryData(remote, [{ prs: [pr] }]);
+		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("merged");
+		expect(queryClient.getQueryState(key)?.dataUpdatedAt).toBe(updatedAt);
+	});
+
 	it.each([true, false])("keeps a merge when a preload finishes after the owner leaves the cache (warm: %s)", async (warm) => {
 		const pending = Promise.withResolvers<{ data: PullRequestPreview }>();
 		getMock.mockReturnValue(pending.promise);
