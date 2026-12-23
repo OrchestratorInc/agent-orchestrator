@@ -173,7 +173,7 @@ func (m *sideManager) resume(ctx context.Context, side domain.SideConversation, 
 	for _, turn := range turns {
 		running = running || turn.State == "running"
 		queued = queued || turn.State == "queued"
-		if turn.State != "queued" {
+		if turn.State != "queued" && turn.State != "cancelled" {
 			held = turn.State == "failed"
 			unconfirmed = held && turn.ProviderTurnID == "" && turn.ErrorMessage == sideAnswerInterrupted
 		}
@@ -181,7 +181,13 @@ func (m *sideManager) resume(ctx context.Context, side domain.SideConversation, 
 	switch {
 	case err != nil:
 	case unconfirmed:
-		err = m.stopSideHost(ctx, side)
+		stopCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		reserved := m.reserve(side.ID, cancel)
+		err = m.stopSideHost(stopCtx, side)
+		if reserved {
+			m.providerStopped(stopCtx, side.ID)
+		}
 	case running && live:
 		err = m.startRestore(side, true)
 	case running:
@@ -230,6 +236,18 @@ func (m *sideManager) releaseIdle(side domain.SideConversation) {
 		m.service.log.Warn("idle side provider could not be stopped", "side", side.ID, "error", err)
 	}
 	m.providerStopped(ctx, side.ID)
+}
+
+// reserve makes questions wait until providerStopped, unless the side already
+// has a provider or is connecting to one.
+func (m *sideManager) reserve(id string, cancel context.CancelFunc) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runtimes[id] != nil || m.restoring[id] != nil || m.refreshing[id] != nil {
+		return false
+	}
+	m.restoring[id] = cancel
+	return true
 }
 
 // providerStopped ends the entry in m.restoring that kept questions from
@@ -2546,13 +2564,7 @@ func (m *sideManager) stopUnusedHosts(ctx context.Context) {
 			continue
 		}
 		stopCtx, cancel := context.WithCancel(ctx)
-		m.mu.Lock()
-		used := m.runtimes[id] != nil || m.restoring[id] != nil || m.refreshing[id] != nil
-		if !used {
-			m.restoring[id] = cancel
-		}
-		m.mu.Unlock()
-		if !used {
+		if m.reserve(id, cancel) {
 			// The session may have been restored since the first look.
 			if m.hostUnused(stopCtx, id) {
 				if err := m.service.stopProviderHost(stopCtx, domain.SessionID(host)); err != nil {

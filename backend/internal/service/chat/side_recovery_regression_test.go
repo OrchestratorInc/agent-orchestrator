@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,15 +157,19 @@ func TestSideQuestionInterruptedAtHandoverIsNotSentTwice(t *testing.T) {
 				}
 				return busySideConversation{old}, nil
 			}}
-			stopped := make(chan domain.SessionID, 4)
+			stopped, finish := make(chan domain.SessionID, 4), make(chan struct{})
+			finishStop := sync.OnceFunc(func() { close(finish) })
+			t.Cleanup(finishStop)
+			if stored {
+				finishStop()
+			}
 			replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: drivers}, NewID: uuid.NewString,
-				StopProviderHost: func(_ context.Context, host domain.SessionID) error { stopped <- host; return nil }})
+				StopProviderHost: func(_ context.Context, host domain.SessionID) error { stopped <- host; <-finish; return nil }})
 			t.Cleanup(func() { replacement.StopAll(context.Background()) })
 			replacement.InitializeSideChats()
 			startMain(t, h, replacement)
-			if err := replacement.ResumeSideChats(ctx, []string{side.ProviderHostID}); err != nil {
-				t.Fatal(err)
-			}
+			resumeDone := make(chan error, 1)
+			go func() { resumeDone <- replacement.ResumeSideChats(ctx, []string{side.ProviderHostID}) }()
 			h.svc = replacement
 			snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[1].State == "failed" })
 			select {
@@ -176,6 +181,16 @@ func TestSideQuestionInterruptedAtHandoverIsNotSentTwice(t *testing.T) {
 				t.Fatal("a provider with an unknown question kept running")
 			}
 			if err := replacement.RetrySideQuestion(ctx, testSession, side.ID, snap.Turns[1].ID); err != nil {
+				t.Fatal(err)
+			}
+			if !stored {
+				time.Sleep(100 * time.Millisecond)
+				if sent := append(resumed.sentTexts(), old.sentTexts()...); len(sent) != 0 {
+					t.Fatalf("sent before the old provider stopped: %v", sent)
+				}
+				finishStop()
+			}
+			if err := <-resumeDone; err != nil {
 				t.Fatal(err)
 			}
 			h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[1].ProviderTurnID != "" })
@@ -192,6 +207,13 @@ func TestSideQuestionBehindFailedAnswerWaitsAfterRestart(t *testing.T) {
 	ctx := t.Context()
 	side := h.startedSide(t, "held")
 	first := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].ProviderTurnID != "" }).Turns[0]
+	cancelled, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "cancelled question", ClientMessageID: "cancelled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.CancelQueuedSideQuestion(ctx, testSession, side.ID, cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "queued question", ClientMessageID: "second"}); err != nil {
 		t.Fatal(err)
 	}

@@ -857,7 +857,9 @@ func (m *sideStore) failureHoldsQueue(id string) bool {
 		if turn.State == "queued" {
 			return held && turn.DispatchAttempt == 0
 		}
-		held = turn.State == "failed" && turn.ErrorMessage != sideAnswerStopped && turn.ErrorMessage != ErrExcerptStale.Error()
+		if turn.State != "cancelled" {
+			held = turn.State == "failed" && turn.ErrorMessage != sideAnswerStopped && turn.ErrorMessage != ErrExcerptStale.Error()
+		}
 	}
 	return held
 }
