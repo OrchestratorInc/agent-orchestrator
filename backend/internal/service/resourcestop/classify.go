@@ -98,7 +98,9 @@ func ClassifyExit(r agentexit.Report, output string, m Machine) Cause {
 	if cause := textCause(output, m); cause != CauseNone {
 		return cause
 	}
-	if m.DiskCritical && !slices.ContainsFunc(lastLines(output, lastWords), otherText.MatchString) {
+	if m.DiskCritical && !slices.ContainsFunc(lastLines(output, lastWords), func(line string) bool {
+		return otherText.MatchString(line) || watcherText.MatchString(line)
+	}) {
 		return CauseDisk
 	}
 	return CauseNone
@@ -128,9 +130,13 @@ func ClassifyFailure(text string, m Machine) Cause {
 // textCause reads the last words of an agent from the end. A resource named before another explanation was only
 // mentioned, in a test's output for example. A quota shows on no volume, so its text alone counts only as the last word.
 func textCause(text string, m Machine) Cause {
+	lines := lastLines(text, lastWords)
+	// Node names ENOSPC once more in the fields below its message about the watchers.
+	watchers := slices.ContainsFunc(lines, watcherText.MatchString)
 	last := true
-	for _, line := range slices.Backward(lastLines(text, lastWords)) {
+	for _, line := range slices.Backward(lines) {
 		disk, quota := diskSaid(line)
+		disk = disk && (!watchers || !detailText.MatchString(line))
 		switch {
 		case (disk || quota) && m.DiskLow, quota && last:
 			return CauseDisk

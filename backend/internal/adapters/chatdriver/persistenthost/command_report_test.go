@@ -60,6 +60,9 @@ func TestRunCommandReportsOnlyAProviderThatEndedByItself(t *testing.T) {
 	if len(crashed) != 1 || crashed[0].SessionID != "ses_1" || crashed[0].ExitCode != 7 || !strings.Contains(crashed[0].Output, "ENOSPC") {
 		t.Fatalf("reports = %+v, want the crash and what it said", crashed)
 	}
+	if held := run("echo ENOSPC >&2; sleep 4 >&- & exit 7", func(string) {}); len(held) != 1 || held[0].ExitCode != 7 {
+		t.Fatalf("reports = %+v, want the crash though a child of it holds its error output", held)
+	}
 	if clean := run("exit 0", func(string) {}); len(clean) != 0 {
 		t.Fatalf("reports = %+v after a clean end", clean)
 	}

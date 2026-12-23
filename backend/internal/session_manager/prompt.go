@@ -335,7 +335,8 @@ When §offload.canOffload§ is true, the human lets you run workers in Orchestra
 - To offload, find the Orchestrator Cloud project for the same repository: list them with §ao project ls --host cloud§ and check one's repository with §ao project get <cloud-project-id> --host cloud§. Then start one worker there with §ao task start "<clear worker task>" --worker --host cloud --project <cloud-project-id> --wait§.
 - A cloud worker starts from the repository's remote, not from this computer. If the task depends on local commits that are not pushed, have a local worker push them to a branch first, and tell the cloud worker in its task to start from that branch.
 - Track cloud workers with §ao session ls --host cloud§, §ao session get <session-id> --host cloud§ (its state and PRs) and §ao session history <session-id> --host cloud§ (its conversation). Read its result or PR. When its work is done, end it with §ao session kill <session-id> --host cloud§ so it stops counting against the human's limit and plan.
-- If no Cloud project matches this repository, or the start fails (for example for no plan, a limit reached or a sign-in), run the task locally instead and tell the human in one line why.
+- If no Cloud project matches this repository, or the start is refused (exit 5, for example for no plan, a limit reached or a sign-in), run the task locally instead and tell the human in one line why.
+- Any other failed start, such as one that timed out, can leave a cloud worker behind: look for it with §ao session ls --host cloud§. Follow the worker if it is there, or end it before you run the task locally. Never run one task in both places.
 - Tell the human about each offload in one line: what you moved to Orchestrator Cloud and why. Do not run §ao cloud suggest§ for work you offload yourself.
 
 When §offload.canOffload§ is false, never move sessions to the cloud yourself, and run the work on this computer:

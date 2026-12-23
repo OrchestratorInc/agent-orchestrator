@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { TriangleAlert } from "@/components/app-icons";
 import { workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { emitSuggestionEvent } from "../lib/cloud-suggestions/emit";
-import { AGENT_STOPPED, stoppedAgentTargets } from "../lib/cloud-suggestions/gates";
+import { AGENT_STOPPED, instanceKey, stoppedAgentTargets } from "../lib/cloud-suggestions/gates";
 import { canMoveToCloud, useSuggestionActions } from "../lib/cloud-suggestions/hooks";
 import { useCloudSuggestionsStore } from "../lib/cloud-suggestions/store";
 import type { CloudSuggestion, CloudSuggestionSurface } from "../lib/cloud-suggestions/types";
@@ -72,7 +72,11 @@ function useNotice(group: ResourceStopGroup, surface: CloudSuggestionSurface) {
 		emitSuggestionEvent("shown", suggestion, surface, useCloudSuggestionsStore.getState().signals);
 	}, [offerKey, suggestion, surface]);
 	const dismiss = () => {
-		if (suggestion) emitSuggestionEvent("dismissed", suggestion, surface, useCloudSuggestionsStore.getState().signals);
+		if (suggestion) {
+			const store = useCloudSuggestionsStore.getState();
+			emitSuggestionEvent("dismissed", suggestion, surface, store.signals);
+			if (store.signingIn?.key === instanceKey(suggestion)) store.setSigningIn(undefined);
+		}
 		void dismissResourceStops(queryClient, group.stops.map((stop) => stop.sessionId));
 	};
 	return { names, offered: suggestion !== null, accept, signingIn, dismiss };

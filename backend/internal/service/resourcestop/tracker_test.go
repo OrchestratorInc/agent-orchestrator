@@ -505,3 +505,44 @@ func TestAVolumeThatNeverAnswersIsAskedOnce(t *testing.T) {
 	}
 	t.Fatal("a volume that answers again is not read")
 }
+
+func TestAStopOnADiskThatHasRoomAgainEndsByItself(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	c.free["/work"], c.screen = 0, "no space left on device"
+	tr := c.tracker()
+	c.pass(tr, time.Second)
+	c.free["/work"] = 100 * gib
+	c.exit(tr, "w", 1, 0, "")
+	wantShown(t, tr, "w:out_of_disk")
+	for range 6 {
+		c.pass(tr, 5*time.Second)
+	}
+	wantShown(t, tr, "")
+}
+
+func TestAClosedNoticeStaysClosedThoughTheScreenStillTellsOfIt(t *testing.T) {
+	c := newComputer(t)
+	c.add("w", domain.KindWorker, domain.SessionModeTUI)
+	c.free["/work"] = 0
+	c.screen = "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now})
+	start := func() *Tracker {
+		c.now = c.now.Add(time.Minute)
+		tr := c.tracker()
+		tr.recoverTerminals(context.Background())
+		tr.Wait()
+		tr.save()
+		return tr
+	}
+	tr := start()
+	wantShown(t, tr, "w:out_of_disk")
+	tr.Dismiss("w")
+	c.tellErr = nil
+	c.free["/work"] = 2 * gib
+	c.pass(tr, 10*time.Second)
+	c.free["/work"] = 0
+	wantShown(t, start(), "")
+
+	c.screen = "ENOSPC: no space left on device\n" + agentexit.Undelivered(agentexit.Report{LaunchID: "launch-w", ExitCode: 1, At: c.now.Add(time.Second)})
+	wantShown(t, start(), "w:out_of_disk")
+}

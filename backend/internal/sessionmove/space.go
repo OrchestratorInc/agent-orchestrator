@@ -18,6 +18,9 @@ const commitOverhead = 1 << 20
 // fileOverhead rounds each stored file up to a whole disk block.
 const fileOverhead = 4 << 10
 
+// indexEntry is what git's index keeps for a file besides its path.
+const indexEntry = 72
+
 var noSpaceText = regexp.MustCompile(`(?i)no space left on device|not enough space on the disk|disk quota exceeded`)
 
 // NoSpace reports a move that failed because a disk it writes to is full.
@@ -51,14 +54,17 @@ func CaptureSpace(ctx context.Context, opts CaptureOptions) (Space, error) {
 		return Space{}, err
 	}
 	s := Space{Repo: common, RepoBytes: commitOverhead, Temp: os.TempDir()}
+	var indexBytes uint64
 	if info, err := os.Stat(index); err == nil {
-		// git writes the new index beside the old one before it replaces it.
-		s.TempBytes = 2 * uint64(info.Size()) //nolint:gosec // a file size is never negative.
-		s.RepoBytes += uint64(info.Size())    //nolint:gosec // as above.
+		indexBytes = uint64(info.Size()) //nolint:gosec // a file size is never negative.
 	}
 	for _, file := range files {
 		s.RepoBytes += uint64(file.Size) + fileOverhead //nolint:gosec // as above.
+		indexBytes += uint64(len(file.Path)) + indexEntry
 	}
+	// git writes the new index beside the old one before it replaces it.
+	s.TempBytes = 2 * indexBytes
+	s.RepoBytes += indexBytes
 	return s, nil
 }
 

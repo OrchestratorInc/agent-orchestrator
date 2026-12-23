@@ -42,6 +42,8 @@ func TestClassifyExit(t *testing.T) {
 
 		{"text only quoted, disk fine", crash, "the log says: no space left on device", healthy, CauseNone},
 		{"spent file watchers", crash, "Error: ENOSPC: System limit for number of file watchers reached", lowDisk, CauseNone},
+		{"spent file watchers, node's whole error", crash, nodeError("ENOSPC: System limit for number of file watchers reached"), lowDisk, CauseNone},
+		{"spent file watchers on a full disk", crash, "Error: ENOSPC: System limit for number of file watchers reached", fullDisk, CauseNone},
 		{"volume only low", crash, "Error: boom", lowDisk, CauseNone},
 		{"volume full, signed out", crash, "Invalid API key. Please run /login", fullDisk, CauseNone},
 		{"volume full, rate limit", crash, "429 rate limit reached", fullDisk, CauseNone},

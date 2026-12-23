@@ -96,7 +96,7 @@ import { nestStackedSessions, reorderById, type SidebarStackPlacement } from "..
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
-import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
+import { canResumeAgent, useCanResumeAgent, warmUpStoppedAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, sameActivityIgnoringClock, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
@@ -3352,7 +3352,7 @@ const SessionRow = memo(function SessionRow({
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
 		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		void warmUpStoppedAgent(queryClient, session.id)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();

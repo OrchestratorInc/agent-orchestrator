@@ -377,7 +377,7 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 export function useUpdateCloudOffload() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
-		mutationFn: async (change: Partial<CloudOffload>) => {
+		mutationFn: async ({ change }: { change: Partial<CloudOffload>; onSaved?: () => void }) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/cloud-offload", {
 				body: { ...change, source: "app" },
 			});
@@ -385,11 +385,15 @@ export function useUpdateCloudOffload() {
 			return data;
 		},
 		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: (_data, { onSaved }) => {
+			onSaved?.();
+			return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+		},
 	});
 
 	return {
-		update: (change: Partial<CloudOffload>) => mutation.mutate(change),
+		/** `onSaved` runs once the daemon kept the change, also when the caller is gone by then. */
+		update: (change: Partial<CloudOffload>, onSaved?: () => void) => mutation.mutate({ change, onSaved }),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

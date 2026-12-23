@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -12,6 +13,11 @@ import (
 // stateBytes is the fixed size of the state file. The file is made at full size while there is room and rewritten in
 // place, which a full disk still allows.
 const stateBytes = 64 << 10
+
+type state struct {
+	ScreensRead time.Time `json:"screensRead"`
+	Stops       []Stop    `json:"stops"`
+}
 
 func (t *Tracker) statePath() string { return filepath.Join(t.deps.DataDir, "resource-stops.json") }
 
@@ -25,16 +31,16 @@ func (t *Tracker) load() {
 		_ = t.write(nil)
 		return
 	}
-	var stops []Stop
-	if json.Unmarshal(bytes.TrimSpace(body), &stops) != nil {
+	var kept state
+	if json.Unmarshal(bytes.TrimSpace(body), &kept) != nil {
 		return
 	}
-	for _, stop := range stops {
+	for _, stop := range kept.Stops {
 		if stop.SessionID != "" && (stop.Cause == CauseDisk || stop.Cause == CauseMemory) {
 			t.stops[stop.SessionID] = &stop
 		}
 	}
-	t.saved = encodeStops(stops)
+	t.screensRead, t.saved = kept.ScreensRead, encodeState(kept)
 }
 
 // save writes the stops when they changed. A failure is tried again on the next tick.
@@ -42,10 +48,13 @@ func (t *Tracker) save() {
 	if t.deps.DataDir == "" {
 		return
 	}
-	stops := t.snapshot()
-	body := encodeStops(stops)
 	t.saveMu.Lock()
 	defer t.saveMu.Unlock()
+	stops := t.snapshot()
+	t.mu.Lock()
+	read := t.screensRead
+	t.mu.Unlock()
+	body := encodeState(state{ScreensRead: read, Stops: stops})
 	if body == t.saved {
 		return
 	}
@@ -56,11 +65,11 @@ func (t *Tracker) save() {
 	t.saved = body
 }
 
-func encodeStops(stops []Stop) string {
-	if len(stops) == 0 {
+func encodeState(s state) string {
+	if len(s.Stops) == 0 && s.ScreensRead.IsZero() {
 		return ""
 	}
-	body, err := json.Marshal(stops)
+	body, err := json.Marshal(s)
 	if err != nil {
 		return ""
 	}
@@ -77,7 +86,7 @@ func (t *Tracker) write(body []byte) error {
 	}
 	defer func() { _ = file.Close() }()
 	if len(body) == 0 {
-		body = []byte("[]")
+		body = []byte("{}")
 	}
 	padded := bytes.Repeat([]byte{' '}, stateBytes)
 	copy(padded, body)

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -309,8 +310,23 @@ func TestCaptureSpaceCountsWhatWouldBeStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := after.RepoBytes-before.RepoBytes, uint64(2*(size+fileOverhead)); got != want {
+	if got, want := after.RepoBytes-before.RepoBytes, uint64(2*(size+fileOverhead+indexEntry)+len("README.md")+len("new file")); got != want {
 		t.Fatalf("two files need %d more bytes, want %d", got, want)
+	}
+	for i := range 300 {
+		writeFile(t, filepath.Join(f.src, "many", strings.Repeat("n", 60)+strconv.Itoa(i)), "", 0o644)
+	}
+	many, err := CaptureSpace(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g(t, f.src, "add", "-A")
+	index, err := os.Stat(filepath.Join(f.src, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if many.TempBytes < 2*uint64(index.Size()) {
+		t.Fatalf("temporary space = %d, want room for the index of %d bytes twice", many.TempBytes, index.Size())
 	}
 	if before.TempBytes == 0 || after.Repo != filepath.Join(f.src, ".git") {
 		t.Fatalf("space = %+v", after)

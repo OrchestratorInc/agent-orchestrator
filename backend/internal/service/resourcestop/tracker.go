@@ -91,7 +91,7 @@ type Deps struct {
 	Stopping func(domain.SessionID) bool
 	// Output is the end of a terminal session's screen.
 	Output func(ctx context.Context, rec domain.SessionRecord) (string, error)
-	// Tell sends message to the project's live orchestrators other than skip.
+	// Tell sends message to the project's live orchestrators other than skip. An error means none of them has it.
 	Tell func(ctx context.Context, project domain.ProjectID, skip []domain.SessionID, message string) error
 	// Offload says orchestrators may start work in the cloud themselves.
 	Offload func(context.Context) bool
@@ -140,7 +140,9 @@ type Tracker struct {
 	worktrees []string
 	listedAt  time.Time
 	disk      Disk
-	pending   sync.WaitGroup
+	// screensRead is when a daemon last looked for stops on the terminals' screens.
+	screensRead time.Time
+	pending     sync.WaitGroup
 
 	saveMu sync.Mutex
 	saved  string
@@ -374,9 +376,11 @@ func (t *Tracker) machine(rec domain.SessionRecord) (Machine, reading) {
 		if h == nil {
 			continue
 		}
-		m.DiskLow = m.DiskLow || now.Sub(h.low) <= lowFor
+		wasLow := now.Sub(h.low) <= lowFor
+		m.DiskLow = m.DiskLow || wasLow
 		m.DiskCritical = m.DiskCritical || (!h.critical.IsZero() && now.Sub(h.critical) <= criticalFor)
-		if r.low && (blamed.path == "" || r.v.Free < blamed.v.Free) {
+		// One that is low now is blamed before one that was moments ago.
+		if wasLow && (blamed.path == "" || (r.low && !blamed.low) || (r.low == blamed.low && r.v.Free < blamed.v.Free)) {
 			blamed = r
 		}
 	}
@@ -632,9 +636,6 @@ func (t *Tracker) tell(ctx context.Context) {
 		}
 		offload := t.deps.Offload != nil && t.deps.Offload(ctx)
 		err := t.deps.Tell(ctx, g.project, stopped, orchestratorMessage(groups[g], g.cause, g.recovered, offload))
-		if err != nil {
-			t.deps.Logger.Warn("tell the orchestrator about a stopped agent", "project", g.project, "err", err)
-		}
 		t.mu.Lock()
 		for _, stop := range groups[g] {
 			cur := t.stops[stop.SessionID]
@@ -693,15 +694,19 @@ func orchestratorMessage(stops []Stop, cause Cause, recovered, offload bool) str
 }
 
 // recoverTerminals finds agents that ended while no daemon was running and nothing could be written: the supervisor
-// left the end on the terminal's screen.
+// left the end on the terminal's screen. It stays there, so one an earlier daemon already found is passed over.
 func (t *Tracker) recoverTerminals(ctx context.Context) {
 	if t.deps.Output == nil {
 		return
 	}
+	now := t.deps.Now()
 	recs, err := t.deps.Sessions.ListAllSessions(context.WithoutCancel(ctx))
 	if err != nil {
 		return
 	}
+	t.mu.Lock()
+	seen := t.screensRead.Truncate(time.Second)
+	t.mu.Unlock()
 	for _, rec := range recs {
 		if ctx.Err() != nil {
 			return
@@ -714,9 +719,12 @@ func (t *Tracker) recoverTerminals(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if r, ok := agentexit.ParseUndelivered(screen); ok && r.LaunchID == rec.Metadata.RuntimeLaunchID {
+		if r, ok := agentexit.ParseUndelivered(screen); ok && r.LaunchID == rec.Metadata.RuntimeLaunchID && !r.At.Before(seen) {
 			r.SessionID = string(rec.ID)
 			t.ObserveExit(ctx, r)
 		}
 	}
+	t.mu.Lock()
+	t.screensRead = now
+	t.mu.Unlock()
 }

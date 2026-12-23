@@ -72,6 +72,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
+	r.Patch("/api/v1/settings/cloud-offload", ok)
 	r.Post("/api/v1/access/tokens", ok)
 	r.Get("/api/v1/access/whoami", ok)
 	r.Get("/api/v1/mobile/status", ok)
@@ -155,6 +156,8 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"read cannot reset context":              {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/conversation/fresh-session", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"probe is open":                          {gateCall{method: http.MethodGet, path: "/healthz", token: read}, 200, "", ""},
 		"whoami is open":                         {gateCall{method: http.MethodGet, path: "/api/v1/access/whoami", token: read}, 200, "", ""},
+		"read cannot change cloud offload":       {gateCall{method: http.MethodPatch, path: "/api/v1/settings/cloud-offload", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"manage reaches cloud offload":           {gateCall{method: http.MethodPatch, path: "/api/v1/settings/cloud-offload", token: manage}, 200, "", ""},
 		"route outside the catalog":              {gateCall{method: http.MethodGet, path: "/api/v1/mobile/status", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token cannot make tokens":               {gateCall{method: http.MethodPost, path: "/api/v1/access/tokens", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"unknown route":                          {gateCall{method: http.MethodGet, path: "/api/v1/nope", token: manage}, 404, "ROUTE_NOT_FOUND", ""},

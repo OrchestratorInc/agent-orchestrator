@@ -55,6 +55,28 @@ func TestDeliverPostsOrLeavesANote(t *testing.T) {
 	if left := notes(); len(left) != 0 {
 		t.Fatalf("a note was handed out twice: %+v", left)
 	}
+	// One process that served several sessions reports each, at the same time.
+	other := sent
+	other.SessionID = "s2"
+	for _, r := range []Report{sent, other} {
+		if err := Deliver(context.Background(), runFile, dir, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unfinished := filepath.Join(notesDir(dir), ".unfinished.json")
+	if err := os.WriteFile(unfinished, []byte(`{"sess`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if left := notes(); len(left) != 2 || left[0].SessionID == left[1].SessionID {
+		t.Fatalf("notes = %+v, want both sessions", left)
+	}
+	if _, err := os.Stat(unfinished); err != nil {
+		t.Fatalf("a note still being written was taken away: %v", err)
+	}
+	Drain(dir, time.Now().Add(time.Hour), func(r Report) { t.Errorf("an unfinished note was handed out: %+v", r) })
+	if _, err := os.Stat(unfinished); err == nil {
+		t.Fatal("a note nobody finished was kept")
+	}
 	if err := Deliver(context.Background(), runFile, filepath.Join(runFile, "not-a-folder"), sent); err == nil {
 		t.Fatal("a report nothing took was called delivered")
 	}

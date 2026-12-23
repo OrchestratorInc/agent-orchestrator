@@ -71,11 +71,16 @@ func (s *Service) volumeNeeds(ctx context.Context, opts sessionmove.CaptureOptio
 	if err != nil {
 		return nil
 	}
-	read := s.readVolume
+	read, reclaimable := s.readVolume, s.reclaimable
 	if read == nil {
 		read = diskspace.Read
 	}
+	if reclaimable == nil {
+		reclaimable = diskspace.Reclaimable
+	}
 	var out []volumeNeed
+	var volumes []diskspace.Volume
+	var paths []string
 	at := map[string]int{}
 	for _, use := range []struct {
 		path  string
@@ -87,13 +92,16 @@ func (s *Service) volumeNeeds(ctx context.Context, opts sessionmove.CaptureOptio
 		}
 		i, seen := at[v.ID]
 		if !seen {
-			if v.Free < use.bytes {
-				v = diskspace.Reclaimable(use.path, v)
-			}
 			i = len(out)
 			at[v.ID], out = i, append(out, volumeNeed{free: v.Free})
+			volumes, paths = append(volumes, v), append(paths, use.path)
 		}
 		out[i].need += use.bytes
+	}
+	for i, v := range volumes {
+		if v.Free < out[i].need {
+			out[i].free = reclaimable(paths[i], v).Free
+		}
 	}
 	return out
 }

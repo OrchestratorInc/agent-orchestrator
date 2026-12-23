@@ -623,10 +623,13 @@ const moveNoticeTimeout = 30 * time.Second
 
 func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord, d domain.SessionMove) {
 	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
-	if err := s.TellOrchestrators(ctx, rec.ProjectID, nil, msg); err != nil {
+	if err := s.TellOrchestrators(ctx, rec.ProjectID, nil, msg); err != nil && !errors.Is(err, ErrNoOrchestrator) {
 		s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "session", rec.ID, "err", err)
 	}
 }
+
+// ErrNoOrchestrator means no orchestrator was there to tell.
+var ErrNoOrchestrator = errors.New("no orchestrator is running")
 
 // TellOrchestrators sends msg to projectID's live orchestrators other than skip. It fails only when none of them took
 // it. One whose terminal got the text without confirming it counts: sending again would repeat it.
@@ -652,8 +655,11 @@ func (s *Service) TellOrchestrators(ctx context.Context, projectID domain.Projec
 		}
 		told = true
 	}
-	if told {
+	switch {
+	case told:
 		return nil
+	case len(errs) == 0:
+		return ErrNoOrchestrator
 	}
 	return errors.Join(errs...)
 }

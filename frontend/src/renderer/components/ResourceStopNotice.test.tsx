@@ -1,7 +1,8 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchResourceStops, resourceStopsQueryOptions, type ResourceStop } from "../lib/resource-stops";
+import { fetchResourceStops, resourceStopsQueryOptions, stoppedForResource, type ResourceStop } from "../lib/resource-stops";
 
 const platform = vi.hoisted(() => ({ mac: true }));
 vi.mock("../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => platform.mac }));
@@ -162,6 +163,16 @@ describe("in the session", () => {
 		expect(useUiStore.getState().moveSessionTarget).toBeNull();
 	});
 
+	it("forgets a sign-in under way when it is closed, so no move opens later", async () => {
+		daemon.stops = [stop("w1")];
+		publish({ cloudAccount: { cloudEnabled: true, signedIn: false } });
+		show();
+		await userEvent.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeDefined();
+		await userEvent.click(screen.getByTestId("resource-stop-dismiss"));
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
+	});
+
 	it("closes for every agent it lists", async () => {
 		daemon.stops = [stop("w1"), stop("w2")];
 		publish();
@@ -219,4 +230,17 @@ it("asks a daemon without the route rarely, and one that fails as often as befor
 	expect(await pollMs()).toBeGreaterThan(usual);
 	api.GET.mockResolvedValueOnce({ response: { status: 500 } });
 	expect(await pollMs()).toBe(usual);
+});
+
+it("leaves an agent stopped while the daemon cannot say why it stopped, unless it never could", async () => {
+	const stopped = () => stoppedForResource(new QueryClient(), "w1");
+	expect(await stopped()).toBe(false);
+	daemon.stops = [stop("w1")];
+	expect(await stopped()).toBe(true);
+	api.GET.mockResolvedValueOnce({ response: { status: 500 } });
+	expect(await stopped()).toBe(true);
+	api.GET.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+	expect(await stopped()).toBe(true);
+	daemon.old = true;
+	expect(await stopped()).toBe(false);
 });

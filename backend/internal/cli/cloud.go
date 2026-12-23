@@ -541,20 +541,33 @@ var cloudOffloadLockWait = 90 * time.Second
 // instructions say not to start cloud workers itself.
 func (c *commandContext) holdCloudOffloadSlot(ctx context.Context) (release func(), err error) {
 	// The setting lives in this computer's daemon, not on the host the command runs on.
-	var settings cloudOffloadSettingsDTO
-	if err := (&commandContext{deps: c.deps}).getJSON(ctx, "settings", &settings); err != nil {
+	read := func() (cloudOffloadDTO, error) {
+		var settings cloudOffloadSettingsDTO
+		err := (&commandContext{deps: c.deps}).getJSON(ctx, "settings", &settings)
+		setting := settings.offload()
+		return cloudOffloadDTO{Enabled: setting.Enabled, MaxCloudWorkers: setting.MaxCloudWorkers}, err
+	}
+	out, err := read()
+	if err != nil {
 		return nil, err
 	}
-	setting := settings.offload()
-	if !setting.Enabled {
+	if !out.Enabled {
 		return func() {}, nil
 	}
 	lock, err := lockCloudOffload(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := cloudOffloadDTO{Enabled: true, MaxCloudWorkers: setting.MaxCloudWorkers}
-	if reason := c.cloudOffloadRoom(ctx, &out); reason != "" {
+	// The person may have changed it while this start waited its turn.
+	if out, err = read(); err != nil {
+		_ = lock.Release()
+		return nil, err
+	}
+	reason := offloadNotEnabled
+	if out.Enabled {
+		reason = c.cloudOffloadRoom(ctx, &out)
+	}
+	if reason != "" {
 		_ = lock.Release()
 		c.reportOffloadUnavailable(ctx, reason)
 		return nil, cloudOffloadRefused(cloudOffloadRefusal(reason, out))
@@ -590,6 +603,8 @@ func cloudOffloadRefusal(reason string, out cloudOffloadDTO) string {
 		return fmt.Sprintf("no cloud worker started: %d of the account's cloud workers are running, the person's limit is %d%s%s", running, out.MaxCloudWorkers, plan, instead)
 	case offloadNoPlan:
 		return "no cloud worker started: this account has no plan that includes Orchestrator Cloud" + instead
+	case offloadNotEnabled:
+		return "no cloud worker started: the user turned cloud offload off" + instead
 	case offloadSignedOut:
 		return "no cloud worker started: this computer is not signed in to Orchestrator Cloud (ao login)" + instead
 	default:

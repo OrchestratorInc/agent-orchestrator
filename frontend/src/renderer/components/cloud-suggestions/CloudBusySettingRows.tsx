@@ -35,8 +35,9 @@ export function CloudBusySettingRows() {
 	];
 	const choose = (next: CloudBusyChoice) => {
 		if (next === choice) return;
-		setSuggest(next !== "off");
-		if (offload && offload.enabled !== (next === "move")) update({ enabled: next === "move" });
+		const saveSuggest = () => setSuggest(next !== "off");
+		if (offload && offload.enabled !== (next === "move")) update({ enabled: next === "move" }, saveSuggest);
+		else saveSuggest();
 	};
 	const label = mac ? t("cloudBusy.settings.label.mac") : t("cloudBusy.settings.label.other");
 	const description =

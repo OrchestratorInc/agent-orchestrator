@@ -238,6 +238,12 @@ type offloadDaemon struct {
 	patchBody   string
 }
 
+func (d *offloadDaemon) setSettings(settings string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.settings = settings
+}
+
 // newOffloadDaemon fakes the daemon routes the offload commands use; it answers advice with cloudAdviceBody.
 func newOffloadDaemon(t *testing.T, settings string) *offloadDaemon {
 	t.Helper()
@@ -649,6 +655,82 @@ func TestConcurrentAgentCloudWorkerStartsTakeOneSlot(t *testing.T) {
 	}
 	if len(d.reasons) != starts-1 {
 		t.Fatalf("reported reasons = %v, want one at_limit per refusal", d.reasons)
+	}
+}
+
+// The control plane made the worker that fills the last slot and its answer was lost: asking again with the same request
+// id must return that worker, not be refused for the slot it took itself.
+func TestALostAnswerDoesNotRefuseTheWorkerItMade(t *testing.T) {
+	f := liveOffloadCloud(t, 0, entitledBilling)
+	newOffloadDaemon(t, offloadSettings(true, true, 1))
+	bill, posts := f.extra, 0
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if r.Method != http.MethodPost || path != "/orgs/org_team/sessions" {
+			return bill(w, r, path, body)
+		}
+		if posts++; posts == 1 {
+			f.sessions["made"] = cloudSessionJSON("made", "p1", "worker", nil)
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, `{"session"`)
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = io.WriteString(w, `{"session":{"id":"made"}}`)
+		return true
+	}
+	c := &commandContext{deps: Deps{}.withDefaults(), host: "cloud", fromSession: "orchestrator-1"}
+	payload, _ := json.Marshal(map[string]string{"clientRequestId": "req-1", "projectId": "p1", "brief": "Task"})
+	out, err := c.cloudDelegate(context.Background(), payload)
+	if err != nil || fmt.Sprint(out) != "map[workerId:made]" {
+		t.Fatalf("start = %v, %v, want the worker the lost answer named", out, err)
+	}
+
+	delete(f.sessions, "made")
+	posts = 0
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		if r.Method != http.MethodPost || path != "/orgs/org_team/sessions" {
+			return bill(w, r, path, body)
+		}
+		posts++
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"code":"SESSION_LIMIT","message":"no room"}}`)
+		return true
+	}
+	if _, err := c.cloudDelegate(context.Background(), payload); err == nil || posts != 1 {
+		t.Fatalf("a refused start was sent %d times, err %v", posts, err)
+	}
+}
+
+func TestAWaitingCloudWorkerStartGoesByTheLimitOfNow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		settings, want string
+	}{
+		"lowered":    {offloadSettings(true, true, 1), "the person's limit is 1"},
+		"turned off": {offloadSettings(true, false, 3), "the user turned cloud offload off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := liveOffloadCloud(t, 0, entitledBilling)
+			d := newOffloadDaemon(t, offloadSettings(true, true, 3))
+			f.sessions["w0"] = cloudSessionJSON("w0", "p1", "worker", nil)
+			lock, err := lockCloudOffload(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				c := &commandContext{deps: Deps{}.withDefaults(), host: "cloud", fromSession: "orchestrator-1"}
+				_, err := c.holdCloudOffloadSlot(context.Background())
+				done <- err
+			}()
+			time.Sleep(300 * time.Millisecond)
+			d.setSettings(tc.settings)
+			if err := lock.Release(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil || ExitCode(err) != exitRefused || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("start = %v, want a refusal with %q", err, tc.want)
+			}
+		})
 	}
 }
 

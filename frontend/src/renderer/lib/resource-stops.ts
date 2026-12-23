@@ -46,13 +46,16 @@ export const resourceStopsQueryOptions = {
 	staleTime: FRESH_MS,
 };
 
-/** Whether this session's agent stopped for lack of disk space or memory: starting it again is then the person's call. */
+/**
+ * Whether this session's agent stopped for lack of disk space or memory: starting it again is then the person's call,
+ * and so it is when the daemon could not say. A daemon that predates the notice never stops a resume.
+ */
 export async function stoppedForResource(queryClient: QueryClient, sessionId: string): Promise<boolean> {
 	try {
 		const { stops } = await queryClient.fetchQuery({ queryKey: resourceStopsQueryKey, queryFn: fetchResourceStops, retry: false, staleTime: FRESH_MS });
 		return stops.some((stop) => stop.sessionId === sessionId);
 	} catch {
-		return false;
+		return true;
 	}
 }
 

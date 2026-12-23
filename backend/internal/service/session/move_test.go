@@ -853,8 +853,13 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	free := uint64(300_000)
+	purgeable := uint64(0)
 	svc.readVolume = func(string) (diskspace.Volume, error) {
 		return diskspace.Volume{ID: "one", Total: 1 << 30, Free: free}, nil
+	}
+	svc.reclaimable = func(_ string, v diskspace.Volume) diskspace.Volume {
+		v.Free += purgeable
+		return v
 	}
 	refused := func(err error) *apierr.Error {
 		t.Helper()
@@ -891,7 +896,13 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	project.Config.DefaultBranch = ""
 	st.projects["mer"] = project
 
-	free = 100 << 20
+	// Room for each part of the move alone, not for all of it: the system has to free some.
+	free, purgeable = 1_500_000, 10<<20
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+		t.Fatalf("preview with space the system can free: %v", err)
+	}
+
+	free, purgeable = 100<<20, 0
 	git(wt, "config", "remote.origin.pushurl", root+"/gone.git")
 	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err == nil {
 		t.Fatal("preview passed though the push cannot reach origin")
@@ -946,6 +957,7 @@ func TestMoveDoesNotAskForRoomTwice(t *testing.T) {
 	svc.readVolume = func(string) (diskspace.Volume, error) {
 		return diskspace.Volume{ID: "one", Total: 1 << 30, Free: free}, nil
 	}
+	svc.reclaimable = func(_ string, v diskspace.Volume) diskspace.Volume { return v }
 	git(wt, "config", "remote.origin.pushurl", root+"/gone.git")
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1"}); err == nil {
 		t.Fatal("export passed though the push cannot reach origin")
@@ -985,6 +997,10 @@ func TestTellOrchestratorsCountsAnUnconfirmedMessageAsTold(t *testing.T) {
 	}
 	if sent != 3 {
 		t.Fatalf("sent %d messages, want 3", sent)
+	}
+	sendErr = nil
+	if err := svc.TellOrchestrators(context.Background(), "mer", []domain.SessionID{"lead"}, "hello"); err == nil {
+		t.Fatal("told nobody and said it was told")
 	}
 }
 

@@ -55,7 +55,10 @@ with `ao project ls --host cloud` and `ao project get <id> --host cloud`. A
 cloud worker starts from the repository's remote, not from this computer: if
 the task needs commits that are not pushed, have a local worker push them to a
 branch first and name that branch in the task. When no cloud project matches or
-the start fails, run the task here and say why.
+the start is refused (exit 5), run the task here and say why. Any other failed
+start, such as one that timed out, can leave a worker behind: look for it with
+`ao session ls --host cloud`. Follow the worker if it is there, or end it before
+you run the task here. Never run one task in both places.
 
 Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,
 follow it with `ao session get <id> --host cloud`, and end it with

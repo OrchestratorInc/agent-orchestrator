@@ -30,9 +30,12 @@ const (
 	// Path is the daemon route a report is posted to.
 	Path = "/api/v1/desktop/resource-stops/exits"
 
-	maxNoteAge  = 24 * time.Hour
-	maxNotes    = 100
-	postTimeout = 3 * time.Second
+	maxNoteAge = 24 * time.Hour
+	// unfinishedNote starts the name of a note still being written, which a crash can leave behind.
+	unfinishedNote   = "."
+	maxUnfinishedAge = time.Minute
+	maxNotes         = 100
+	postTimeout      = 3 * time.Second
 )
 
 // Report is how one agent process ended. Only an end AO did not ask for is reported.
@@ -138,15 +141,25 @@ func writeNote(dataDir string, r Report) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%d-%d.json", r.At.UnixNano(), os.Getpid()))
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		_ = os.Remove(path)
+	file, err := os.CreateTemp(dir, fmt.Sprintf("%s%d-*.json", unfinishedNote, r.At.UnixNano()))
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	_, err = file.Write(body)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(file.Name(), filepath.Join(dir, strings.TrimPrefix(filepath.Base(file.Name()), unfinishedNote)))
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
 		return errors.WithStack(err)
 	}
 	return nil
 }
 
-// Drain hands each fresh note to take and removes every note.
+// Drain hands each fresh note to take and removes every finished note.
 func Drain(dataDir string, now time.Time, take func(Report)) {
 	dir := notesDir(dataDir)
 	entries, err := os.ReadDir(dir)
@@ -157,6 +170,12 @@ func Drain(dataDir string, now time.Time, take func(Report)) {
 		path := filepath.Join(dir, entry.Name())
 		var r Report
 		info, err := entry.Info()
+		if strings.HasPrefix(entry.Name(), unfinishedNote) {
+			if err == nil && now.Sub(info.ModTime()) > maxUnfinishedAge {
+				_ = os.Remove(path)
+			}
+			continue
+		}
 		readable := err == nil && info.Mode().IsRegular() && info.Size() <= 8*MaxOutput
 		if readable {
 			body, err := os.ReadFile(path) //nolint:gosec // AO's own notes folder.

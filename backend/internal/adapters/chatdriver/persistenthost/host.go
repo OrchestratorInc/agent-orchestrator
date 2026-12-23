@@ -907,8 +907,9 @@ func Run(ctx context.Context, cfg Config) error {
 		default:
 			unasked = ctx.Err() == nil
 		}
-		// A provider this host has to kill did not end by itself.
-		endedByItself = reapProvider() && unasked
+		// A provider this host has to kill did not end by itself. One that is gone did, though a child of it can hold
+		// its error output, and so the wait, open for longer.
+		endedByItself = (reapProvider() || (child.Process != nil && !processalive.Alive(child.Process.Pid))) && unasked
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	case <-h.shutdown:
 		stopProvider()

@@ -12,7 +12,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, render, screen, within, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1138,4 +1138,23 @@ it("shows agents that stopped for lack of disk space, whatever session is open",
 	);
 	renderSidebar({ workspaces: [] });
 	expect(await screen.findByTestId("resource-stop-sidebar")).toHaveTextContent("Fix login");
+});
+
+it("does not start an agent again on hover when it stopped for lack of disk space", async () => {
+	const answer = getMock.getMockImplementation();
+	getMock.mockImplementation((path: string) =>
+		path === "/api/v1/desktop/resource-stops"
+			? Promise.resolve({ data: { stops: [{ sessionId: session.id, projectId: "p", name: "fix login", cause: "out_of_disk", stoppedAt: "2026-12-22T10:00:00Z" }] } })
+			: answer?.(path) ?? Promise.resolve({ data: undefined }),
+	);
+	vi.useFakeTimers();
+	try {
+		trustedApi.current = true;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat", activity: { state: "exited", lastActivityAt: session.updatedAt } }] }] });
+		fireEvent.mouseEnter(screen.getByLabelText("Open fix login"));
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+		expect(postMock).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
 });

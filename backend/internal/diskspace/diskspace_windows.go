@@ -25,7 +25,16 @@ func readVolume(path string) (Volume, error) {
 	if err := windows.GetDiskFreeSpaceEx(dir, &available, &total, &free); err != nil {
 		return Volume{}, errors.Errorf("read free space of %s: %w", path, err)
 	}
-	return Volume{ID: strings.ToLower(filepath.VolumeName(path)), Total: total, Free: available}, nil
+	return Volume{ID: volumeID(dir, path), Total: total, Free: available}, nil
+}
+
+// volumeID is the folder path's volume is mounted at: a volume can sit in a folder of another one, under its letter.
+func volumeID(dir *uint16, path string) string {
+	root := make([]uint16, windows.MAX_LONG_PATH)
+	if err := windows.GetVolumePathName(dir, &root[0], uint32(len(root))); err != nil {
+		return strings.ToLower(filepath.VolumeName(path))
+	}
+	return strings.ToLower(windows.UTF16ToString(root))
 }
 
 // Reclaimable adds nothing: Windows counts all it can free already.

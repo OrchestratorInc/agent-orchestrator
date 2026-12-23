@@ -957,10 +957,17 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 	}
 	name := []rune(oneLine(req.Brief))
 	name = name[:min(len(name), 100)]
-	id, err := c.cloudCreateSession(ctx, map[string]string{
+	worker := map[string]string{
 		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
 		"displayName": cmp.Or(strings.TrimSpace(string(name)), harness), "prompt": req.Brief,
-	}, req.ClientRequestID)
+	}
+	id, err := c.cloudCreateSession(ctx, worker, req.ClientRequestID)
+	var refused apiResponseError
+	if err != nil && !errors.As(err, &refused) && ctx.Err() == nil {
+		// The answer was lost. The same request id names the worker if it was made. Ask while the slot is still held:
+		// a later try would be refused for the slot that worker takes.
+		id, err = c.cloudCreateSession(ctx, worker, req.ClientRequestID)
+	}
 	return map[string]string{"workerId": id}, err
 }
 

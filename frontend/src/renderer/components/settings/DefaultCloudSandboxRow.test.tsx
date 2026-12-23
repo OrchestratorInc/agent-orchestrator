@@ -284,7 +284,16 @@ describe("CloudBusySettingRows", () => {
 		expect(await screen.findByRole("button", { name: "Cloud workers at once" })).toHaveTextContent("3");
 		await choose("Move work to the cloud", "Do nothing");
 		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: false, source: "app" } }));
-		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false");
+		await waitFor(() => expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false"));
+	});
+
+	it("leaves suggestions as they were when the daemon does not save the choice", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: 3 });
+		patch.mockResolvedValue({ data: undefined, error: { code: "INTERNAL" }, response: new Response(null, { status: 500 }) });
+		await choose("Move work to the cloud", "Do nothing");
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "When this computer is busy" })).toHaveTextContent("Move work to the cloud");
+		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).not.toBe("false");
 	});
 
 	it("suggests without moving: turns cloud offload off and keeps suggestions on", async () => {

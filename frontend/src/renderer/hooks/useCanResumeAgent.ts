@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import {
 	interfaceTransitionIsActive,
 	type SessionInterfaceTransition,
@@ -8,6 +9,7 @@ import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { appI18n } from "../i18n";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
+import { stoppedForResource } from "../lib/resource-stops";
 
 const resumesInFlight = new Map<string, Promise<void>>();
 
@@ -52,6 +54,11 @@ export function resumeAgentOnOpen(sessionId: string, hostId?: string): Promise<v
 		});
 		if (error) throw resumeAgentError(error, response.status);
 	});
+}
+
+/** Start this computer's stopped agent before anyone asks for it, unless it stopped for lack of disk space or memory. */
+export async function warmUpStoppedAgent(queryClient: QueryClient, sessionId: string): Promise<void> {
+	if (!(await stoppedForResource(queryClient, sessionId))) await resumeAgentOnOpen(sessionId);
 }
 
 /** Run one resume per key; later callers join the request in flight. */

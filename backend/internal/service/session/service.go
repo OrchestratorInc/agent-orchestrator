@@ -345,6 +345,8 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// readVolume reads free disk space for a move; nil means diskspace.Read.
 	readVolume func(string) (diskspace.Volume, error)
+	// reclaimable adds the space the system frees by itself; nil means diskspace.Reclaimable.
+	reclaimable func(string, diskspace.Volume) diskspace.Volume
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
 	// statusObserver sees every derived display status (session state
