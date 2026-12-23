@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -401,7 +402,13 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	writeFakeExecutable(t, filepath.Join(binDir, "claude.cmd"))
 	writeFakeExecutable(t, filepath.Join(binDir, "tmux"))
 	writeFakeExecutable(t, filepath.Join(binDir, "tmux.cmd"))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path := binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	if runtime.GOOS == "windows" {
+		// The plugin looks for claude.exe before claude.cmd. Keep the real PATH out,
+		// so a claude.exe on this PC does not hide the fake. cmd.exe must stay found.
+		path = binDir + string(os.PathListSeparator) + filepath.Join(os.Getenv("SystemRoot"), "System32")
+	}
+	t.Setenv("PATH", path)
 
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
@@ -1175,7 +1182,13 @@ func TestWiring_NewMultiTracker_ReturnsNonNilWhenGitHubHasToken(t *testing.T) {
 
 func writeFakeExecutable(t *testing.T, path string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	body := "#!/bin/sh\nexit 0\n"
+	if strings.HasSuffix(path, ".cmd") {
+		// Windows runs a .cmd file with cmd.exe. A shell script there does not run, so
+		// the lookup falls through to a real command on the PC.
+		body = "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
