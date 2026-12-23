@@ -7,6 +7,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvatars";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
+import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
@@ -17,6 +18,7 @@ import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
@@ -24,6 +26,7 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
+import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
 import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
@@ -205,6 +208,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudOrg = useCloudOrg(draft.cloud);
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
+	const connections = useProviderConnections(cloud && !made);
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const hostId = draft.hostId;
 	const host = hosts.find((item) => item.hostId === hostId);
@@ -359,7 +364,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
-	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
+	// One with no agent to run on is made and then can't start; a list that failed to load is not a missing agent.
+	const agentMissing = !made && connections.isSuccess && !selectCloudOrchestratorHarness(connections.data);
+	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
 	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
@@ -489,6 +496,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				}}
 			>
 				{t("createProject.retry")}
+			</Button>
+		</CloudGate>
+	);
+
+	const agentCard = (
+		<CloudGate text={t("projectBots.create.cloudAgentNeeded")}>
+			<Button variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>
+				{t("createProject.openHarnessSettings")}
 			</Button>
 		</CloudGate>
 	);
@@ -703,6 +718,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				errorCard
 			) : cloudState === "upgrade" ? (
 				upgradeCard
+			) : cloudState === "agent" ? (
+				agentCard
 			) : cloudState === "loading" ? (
 				<div className="mt-3 flex justify-center py-6"><Spinner /></div>
 			) : cloud && sources.asking && !busy ? (

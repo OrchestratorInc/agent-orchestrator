@@ -12,6 +12,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		features: [] as string[],
 		offeringLoading: false,
 		session: "authenticated" as string,
+		agents: ["codex"] as string[],
 		signIn: vi.fn(),
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
 		connected: true,
@@ -51,6 +52,9 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
+vi.mock("../../hooks/useProviderConnections", () => ({
+	useProviderConnections: () => ({ isSuccess: true, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
+}));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
 vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
 vi.mock("../../lib/bridge", async (importOriginal) => {
@@ -108,6 +112,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.features = [];
 		state.offeringLoading = false;
 		state.session = "authenticated";
+		state.agents = ["codex"];
 		state.granted = [];
 		state.connected = true;
 		state.authorizationRequired = false;
@@ -293,6 +298,23 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(screen.queryByRole("button", { name: "Upgrade plan" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	it("asks for a coding agent before Cloud can make one that has none to run on", async () => {
+		state.features = ["orchestrators"];
+		state.agents = [];
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "cloud" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		act(() => useUiStore.getState().closeSettings());
+		expect(await screen.findByRole("radio", { name: "Cloud" })).toBeChecked();
+		expect(createCloud).not.toHaveBeenCalled();
 	});
 
 	it("makes it in Cloud with the repos picked from GitHub", async () => {

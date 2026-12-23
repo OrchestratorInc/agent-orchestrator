@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { parseBotLook } from "../../lib/bot-palette";
+import { useUiStore } from "../../stores/ui-store";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -60,8 +61,9 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	const glide = usePreviewGlide();
 	// Opening always lands on the first step; the repos step mounts a new pop-up in its place, which must not zoom or fade in again.
 	const continued = step === "repos";
+	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	return (
-		<Dialog open onOpenChange={(open) => !open && !closeDisabled && onClose()}>
+		<Dialog open={!settingsOpen} onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}

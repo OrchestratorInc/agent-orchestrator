@@ -7449,6 +7449,7 @@
 	"projectBots.create.title": "New orchestrator",
 	"projectBots.create.cloudUpgrade": "Your Orchestrator Cloud plan doesn't include orchestrators.",
 	"projectBots.create.cloudLoadFailed": "Couldn't reach Orchestrator Cloud. Try again.",
+	"projectBots.create.cloudAgentNeeded": "Connect a coding agent to run this orchestrator in Orchestrator Cloud.",
 	"projectBots.objectives.writeOwn": "Write your own objective",
 	"projectBots.objectives.scratch": "Start from scratch",
 	"projectBots.objectives.tooLong": "This objective is too long. Shorten it to continue.",

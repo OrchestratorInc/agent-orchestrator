@@ -7500,6 +7500,7 @@
 	"projectBots.chat.ownerStarts": "编排器未在运行。项目所有者打开它后即会启动。",
 	"projectBots.create.cloudUpgrade": "你的 Orchestrator Cloud 套餐不包含编排器。",
 	"projectBots.create.cloudLoadFailed": "无法连接 Orchestrator Cloud。请重试。",
+	"projectBots.create.cloudAgentNeeded": "连接一个编程智能体，才能在 Orchestrator Cloud 中运行此编排器。",
 	"projectBots.objectives.writeOwn": "写下你自己的目标",
 	"projectBots.objectives.scratch": "从头开始",
 	"projectBots.objectives.tooLong": "此目标过长。请缩短后继续。",

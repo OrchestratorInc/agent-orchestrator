@@ -7518,6 +7518,7 @@
 	"projectBots.chat.ownerStarts": "オーケストレーターは起動していません。プロジェクトの所有者が開くと起動します。",
 	"projectBots.create.cloudUpgrade": "ご利用の Orchestrator Cloud プランにはオーケストレーターが含まれていません。",
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud に接続できませんでした。もう一度お試しください。",
+	"projectBots.create.cloudAgentNeeded": "このオーケストレーターを Orchestrator Cloud で実行するには、コーディングエージェントを接続してください。",
 	"projectBots.objectives.writeOwn": "独自の目標を書く",
 	"projectBots.objectives.scratch": "最初から作成",
 	"projectBots.objectives.tooLong": "この目標は長すぎます。続けるには短くしてください。",

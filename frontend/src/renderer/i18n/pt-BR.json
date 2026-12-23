@@ -7783,6 +7783,7 @@
 	"projectBots.chat.ownerStarts": "O orquestrador não está em execução. Ele inicia quando o dono do projeto o abre.",
 	"projectBots.create.cloudUpgrade": "Seu plano do Orchestrator Cloud não inclui orquestradores.",
 	"projectBots.create.cloudLoadFailed": "Não foi possível acessar o Orchestrator Cloud. Tente novamente.",
+	"projectBots.create.cloudAgentNeeded": "Conecte um agente de programação para executar este orquestrador no Orchestrator Cloud.",
 	"projectBots.objectives.writeOwn": "Escreva seu próprio objetivo",
 	"projectBots.objectives.scratch": "Começar do zero",
 	"projectBots.objectives.tooLong": "Este objetivo é longo demais. Encurte-o para continuar.",

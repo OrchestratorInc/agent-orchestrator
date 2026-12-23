@@ -7498,6 +7498,7 @@
 	"projectBots.chat.ownerStarts": "Orkestratör çalışmıyor. Proje sahibi açtığında başlar.",
 	"projectBots.create.cloudUpgrade": "Orchestrator Cloud planınız orkestratörleri içermiyor.",
 	"projectBots.create.cloudLoadFailed": "Orchestrator Cloud'a ulaşılamadı. Tekrar deneyin.",
+	"projectBots.create.cloudAgentNeeded": "Bu orkestratörü Orchestrator Cloud'da çalıştırmak için bir kodlama ajanı bağlayın.",
 	"projectBots.objectives.writeOwn": "Kendi hedefinizi yazın",
 	"projectBots.objectives.scratch": "Sıfırdan başlayın",
 	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
