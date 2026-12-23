@@ -1,0 +1,22 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [],
+  "cloud": {
+    "status": "open_app",
+    "problem": "sign_in_expired",
+    "windows": []
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [],
+  "unknown": [
+    "logins",
+    "processes",
+    "cloud_machines"
+  ]
+}

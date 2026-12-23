@@ -1,0 +1,22 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default)
+    Session (5h)  unknown, it reset since then
+    Weekly        64% used  resets Sat 09:00 (in 69h)  at this pace it runs out about Fri 13:26
+    read 4h ago, so it may be out of date; the last check took too long
+
+Orchestrator Cloud
+  Plan: pro
+    5-hour  unknown, it reset since then (limit 10h)
+    Weekly  11h 40m of 50h used, 38h 20m left  resets Sun 00:00 (in 84h)
+    credits: 4h left, running past the plan's limits on them is off
+    read 5h ago, so it may be out of date
+
+What used it since Tue 12:00
+  No session worked.
+
+Could not be checked: which Cloud machines run.
+
+Advice
+  No known limit is near.

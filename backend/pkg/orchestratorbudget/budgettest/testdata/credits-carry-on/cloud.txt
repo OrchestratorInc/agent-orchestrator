@@ -1,0 +1,21 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default)
+    Session (5h)  31% used  resets today 14:00 (in 2h)
+    read 3m ago
+
+Orchestrator Cloud
+  Plan: pro
+    5-hour  1h 35m of 10h used, 8h 25m left  resets today 14:30 (in 2h 30m)
+    Weekly  50h 10m of 50h used, 0m left     resets Sun 00:00 (in 84h)  used up
+    credits: 2h 30m left, running past the plan's limits on them is on
+    read 2m ago
+
+What used it since Tue 12:00
+  No session worked.
+
+Advice
+  - Your plan hours (Weekly) are used up.
+    free: run work on the user's own computer; wait for the reset, Sun 00:00 (in 84h)
+    costs money, ask first: keep working in Cloud past the limit, which runs on credits; change the plan

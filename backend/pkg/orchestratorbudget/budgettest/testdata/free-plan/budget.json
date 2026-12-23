@@ -1,0 +1,23 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [],
+  "cloud": {
+    "status": "known",
+    "source": "app",
+    "readAt": "2026-03-04T11:58:00Z",
+    "plan": "free",
+    "entitled": false,
+    "limited": true,
+    "windows": [],
+    "freeMinutesLeft": 18
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [],
+  "unknown": []
+}

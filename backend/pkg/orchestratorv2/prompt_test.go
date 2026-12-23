@@ -24,3 +24,25 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptNamesTheToolsOnlyWhereTheyExist(t *testing.T) {
+	for _, host := range []Host{Local, Cloud} {
+		in := PromptInput{Host: host, Name: "Ada", ID: "orch-1", Repo: "github.com/acme/app", Branch: "main", Path: "/workspace"}
+		without := SystemPrompt(in)
+		in.Tools = true
+		with := SystemPrompt(in)
+		for _, command := range []string{"ao budget"} {
+			if strings.Contains(without, command) || !strings.Contains(with, command) {
+				t.Errorf("host %d: %q must show only with Tools", host, command)
+			}
+		}
+		if strings.Contains(with, "\n\n\n") || strings.Contains(without, "\n\n\n") {
+			t.Errorf("host %d: the tools leave a gap in the prompt", host)
+		}
+		if words := len(strings.Fields(with)); words > 3000 {
+			t.Errorf("host %d: the prompt is %d words, over 3000: put command details in the guides", host, words)
+		} else {
+			t.Logf("host %d: %d words, %d without the tools", host, words, len(strings.Fields(without)))
+		}
+	}
+}

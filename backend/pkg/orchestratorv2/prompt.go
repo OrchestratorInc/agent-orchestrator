@@ -33,6 +33,8 @@ type PromptInput struct {
 	Repo   string
 	Branch string
 	Path   string
+	// Tools says the budget, finding and scan commands exist here.
+	Tools bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.

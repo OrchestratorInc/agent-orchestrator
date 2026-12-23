@@ -1,0 +1,46 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default)
+    Session (5h)  83% used  resets today 14:00 (in 2h)  at this pace it runs out about today 12:32
+    Weekly        61% used  resets Sat 09:00 (in 69h)   at this pace it runs out about Sat 03:12
+    read 3m ago
+  Claude Code: home@example.com
+    Session (5h)  5% used   resets today 14:00 (in 2h)
+    Weekly        20% used  resets Sat 09:00 (in 69h)
+    read 3m ago
+  Codex: codex-main@example.com
+    Session (5h)  80% used  resets today 14:00 (in 2h)  at this pace it runs out about today 12:41
+    Weekly        12% used  resets Sat 09:00 (in 69h)
+    read 3m ago
+    paid use past the plan is on, so work past a limit costs money
+
+Orchestrator Cloud
+  Plan: pro
+    5-hour  1h 35m of 10h used, 8h 25m left  resets today 14:30 (in 2h 30m)
+    Weekly  44h of 50h used, 6h left         resets Sun 00:00 (in 84h)  at this pace it runs out about today 23:25
+    credits: 4h left, running past the plan's limits on them is off
+    read 2m ago
+
+What used it since Tue 12:00
+  SESSION  TITLE                         AGENT        TOKENS   WORKED
+  app-4    Move the importer to streams  claude-code  2.4M     1h 45m
+  app-3    Write the changelog           claude-code  unknown  20m
+
+Quiet workers
+  c-7    Load test the API    idle 6h         holds a Cloud machine
+  app-2  Upgrade the linter   idle 3h 30m     holds an agent process
+  app-3  Write the changelog  done, idle 20m  holds an agent process
+
+Advice
+  - Your Claude quota (work@example.com, Session (5h)) is 83% used.
+    free: finish or stop quiet workers (ao worker pause <id>); use home@example.com, which has room (ao spawn --account home); wait for the reset, today 14:00 (in 2h)
+  - Your Codex quota (codex-main@example.com, Session (5h)) is 80% used.
+    free: finish or stop quiet workers (ao worker pause <id>); wait for the reset, today 14:00 (in 2h)
+  - Your plan hours (Weekly) are 88% used.
+    free: finish or stop quiet workers (ao worker pause <id>); run work on the user's own computer; wait for the reset, Sun 00:00 (in 84h)
+    costs money, ask first: run on credits; change the plan
+  - You have 4h of credits, and running past the plan's limits on them is off.
+    costs money, ask first: run on credits
+  - 3 quiet workers can be stopped.
+    free: finish or stop quiet workers (ao worker pause <id>)

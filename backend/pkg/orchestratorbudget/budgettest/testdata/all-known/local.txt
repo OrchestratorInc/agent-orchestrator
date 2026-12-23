@@ -1,0 +1,27 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default, Max)
+    Session (5h)  31% used  resets today 14:00 (in 2h)
+    Weekly        42% used  resets Sat 09:00 (in 69h)
+    read 3m ago
+  Codex: codex-main@example.com (default, Plus)
+    Session (5h)  8% used   resets today 14:00 (in 2h)
+    Weekly        12% used  resets Sat 09:00 (in 69h)
+    read 3m ago
+
+Orchestrator Cloud
+  Plan: pro
+    5-hour  1h 35m of 10h used, 8h 25m left    resets today 14:30 (in 2h 30m)
+    Weekly  11h 40m of 50h used, 38h 20m left  resets Sun 00:00 (in 84h)
+    credits: 4h left, running past the plan's limits on them is off
+    read 2m ago
+
+What used it since Tue 12:00
+  SESSION           TITLE                         AGENT                       TOKENS  WORKED
+  app-4             Move the importer to streams  claude-code                 2.4M    1h 45m
+  app-5             Fix the flaky login test      codex                       318k    40m
+  app-orchestrator  App                           claude-code (orchestrator)  90k     2m
+
+Advice
+  No known limit is near.

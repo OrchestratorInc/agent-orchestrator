@@ -1,0 +1,251 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "near",
+          "usedPercent": 83.2,
+          "resetsAt": "2026-03-04T14:00:00Z",
+          "runsOutAt": "2026-03-04T12:32:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "ok",
+          "usedPercent": 61,
+          "resetsAt": "2026-03-07T09:00:00Z",
+          "runsOutAt": "2026-03-07T03:12:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "home",
+      "provider": "claude",
+      "label": "home@example.com",
+      "default": false,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "ok",
+          "usedPercent": 5,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "ok",
+          "usedPercent": 20,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "codex-main",
+      "provider": "codex",
+      "label": "codex-main@example.com",
+      "default": false,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "paidExtra": true,
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "near",
+          "usedPercent": 80,
+          "resetsAt": "2026-03-04T14:00:00Z",
+          "runsOutAt": "2026-03-04T12:41:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "ok",
+          "usedPercent": 12,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "status": "known",
+    "source": "app",
+    "readAt": "2026-03-04T11:58:00Z",
+    "plan": "pro",
+    "entitled": true,
+    "limited": true,
+    "windows": [
+      {
+        "id": "window",
+        "label": "5-hour",
+        "durationMinutes": 300,
+        "state": "ok",
+        "usedPercent": 15,
+        "usedMinutes": 95,
+        "limitMinutes": 600,
+        "resetsAt": "2026-03-04T14:30:00Z"
+      },
+      {
+        "id": "week",
+        "label": "Weekly",
+        "durationMinutes": 10080,
+        "state": "near",
+        "usedPercent": 88,
+        "usedMinutes": 2640,
+        "limitMinutes": 3000,
+        "resetsAt": "2026-03-08T00:00:00Z",
+        "runsOutAt": "2026-03-04T23:25:00Z"
+      }
+    ],
+    "creditMinutesLeft": 240,
+    "creditsPastLimit": false
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [
+      {
+        "sessionId": "app-4",
+        "projectId": "app",
+        "title": "Move the importer to streams",
+        "kind": "worker",
+        "harness": "claude-code",
+        "tokens": 2400000,
+        "workedMinutes": 105
+      },
+      {
+        "sessionId": "app-3",
+        "projectId": "app",
+        "title": "Write the changelog",
+        "kind": "worker",
+        "harness": "claude-code",
+        "workedMinutes": 20
+      }
+    ],
+    "others": 0
+  },
+  "quiet": [
+    {
+      "sessionId": "c-7",
+      "title": "Load test the API",
+      "harness": "codex",
+      "holds": "cloud_machine",
+      "why": "idle",
+      "idleSince": "2026-03-04T06:00:00Z"
+    },
+    {
+      "sessionId": "app-2",
+      "title": "Upgrade the linter",
+      "harness": "claude-code",
+      "holds": "process",
+      "why": "idle",
+      "idleSince": "2026-03-04T08:30:00Z"
+    },
+    {
+      "sessionId": "app-3",
+      "title": "Write the changelog",
+      "harness": "claude-code",
+      "holds": "process",
+      "why": "done",
+      "idleSince": "2026-03-04T11:40:00Z"
+    }
+  ],
+  "advice": [
+    {
+      "code": "agent_limit_near",
+      "accountId": "work",
+      "windowId": "five_hour",
+      "options": [
+        {
+          "code": "stop_quiet_workers"
+        },
+        {
+          "code": "use_other_login",
+          "accountId": "home"
+        },
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-04T14:00:00Z"
+        }
+      ]
+    },
+    {
+      "code": "agent_limit_near",
+      "accountId": "codex-main",
+      "windowId": "five_hour",
+      "options": [
+        {
+          "code": "stop_quiet_workers"
+        },
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-04T14:00:00Z"
+        }
+      ]
+    },
+    {
+      "code": "cloud_limit_near",
+      "windowId": "week",
+      "options": [
+        {
+          "code": "stop_quiet_workers"
+        },
+        {
+          "code": "run_locally"
+        },
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-08T00:00:00Z"
+        },
+        {
+          "code": "use_credits",
+          "needsYes": true
+        },
+        {
+          "code": "change_plan",
+          "needsYes": true
+        }
+      ]
+    },
+    {
+      "code": "credits_available_unused",
+      "options": [
+        {
+          "code": "use_credits",
+          "needsYes": true
+        }
+      ]
+    },
+    {
+      "code": "quiet_workers",
+      "sessionIds": [
+        "c-7",
+        "app-2",
+        "app-3"
+      ],
+      "options": [
+        {
+          "code": "stop_quiet_workers"
+        }
+      ]
+    }
+  ],
+  "unknown": []
+}

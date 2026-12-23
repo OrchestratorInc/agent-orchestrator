@@ -1,0 +1,114 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "since": "2026-03-03T12:00:00Z",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 100,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 100,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "home",
+      "provider": "claude",
+      "label": "home@example.com",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 40,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 91,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "codex-main",
+      "provider": "codex",
+      "label": "codex-main@example.com",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 97,
+          "resetsAt": "2026-03-04T14:00:00Z",
+          "reached": true
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 12,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "source": "app",
+    "plan": {
+      "readAt": "2026-03-04T11:58:00Z",
+      "plan": "pro",
+      "entitled": true,
+      "limited": true,
+      "windowHours": 5,
+      "windowUsedMinutes": 600,
+      "windowLimitMinutes": 600,
+      "windowResetsAt": "2026-03-04T14:30:00Z",
+      "weekUsedMinutes": 700,
+      "weekLimitMinutes": 3000,
+      "weekResetsAt": "2026-03-08T00:00:00Z",
+      "creditMinutesLeft": 0,
+      "creditsPastLimit": true
+    }
+  },
+  "sessions": [
+    {
+      "sessionId": "app-4",
+      "projectId": "app",
+      "title": "Move the importer to streams",
+      "kind": "worker",
+      "harness": "claude-code",
+      "tokens": 2400000,
+      "turns": [
+        {
+          "startedAt": "2026-03-04T09:00:00Z",
+          "endedAt": "2026-03-04T10:15:00Z"
+        },
+        {
+          "startedAt": "2026-03-04T11:30:00Z"
+        }
+      ],
+      "activity": "active",
+      "lastActiveAt": "2026-03-04T11:59:00Z"
+    }
+  ]
+}
