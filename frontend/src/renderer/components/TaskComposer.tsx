@@ -26,6 +26,8 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
+import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
+import { spawnAttachmentPaths, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import {
 	type AgentReadiness,
 	agentReadinessQueryKeyForHost,
@@ -67,6 +69,7 @@ import {
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
+	agentModelEffortsQueryOptions,
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
 	modelCatalogAuthIssue,
@@ -538,6 +541,30 @@ export function useTaskLaunch({ projectId, hostId }: {
 		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
 	);
 
+	const seedCreatedChatConversation = useCallback(
+		(sessionId: string, session: components["schemas"]["ControllersSessionView"] | undefined, input: CreateTaskInput) => {
+			if (session?.mode !== "chat") return;
+			const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+			const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+			seedDelegatedConversation(queryClient, sessionId, {
+				hostId,
+				harness: session.harness || input.agent || "",
+				text: seededText,
+				clientMessageId: input.clientRequestId,
+				createdAt: new Date().toISOString(),
+				settings: {
+					model: input.model || undefined,
+					reasoningEffort: input.effort || undefined,
+					approvalMode: input.approvalMode || undefined,
+					fastMode: input.fastMode || undefined,
+					autoCompactWindow: input.autoCompactWindow || undefined,
+				},
+			});
+			if (!hostId) refreshLocalConversationOnce(queryClient, sessionId);
+		},
+		[hostId, queryClient],
+	);
+
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -564,6 +591,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				seedCreatedChatConversation(data.workerId, data.session, input);
 				await publishCreatedSession(queryClient, data.workerId, hostId, data.session);
 				return data.workerId;
 			} catch (err) {
@@ -583,7 +611,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createStandaloneTask = useCallback(
@@ -615,6 +643,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			seedCreatedChatConversation(data.session.id, data.session, input);
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
@@ -622,7 +651,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createTask = useCallback(
@@ -1063,6 +1092,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: selectableModels
 			.filter((item) => item.lastUsedAt)
 			.sort((a, b) => Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? ""))[0]?.id ?? "";
+	// The model Cloud starts a session on when nobody named one. It is left for Cloud to apply.
+	const cloudNewSessionDefault = isCloudProject ? cloudCatalog?.newSessionDefault : undefined;
+	const cloudStartOption = cloudNewSessionDefault && !catalogUsesModes
+		? selectableModels.find((item) => item.id === cloudNewSessionDefault.model)?.id ?? "" : "";
 	// With nothing remembered, run, or configured, Claude Code opens on the newest Opus.
 	// A Cloud task opens on the model Cloud's catalog marks as its default, as its Chat
 	// does, rather than on whichever Opus row sorts first.
@@ -1113,6 +1146,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(rememberedModelIsValid ? rememberedModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
+		cloudStartOption ||
 		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		endpointDefaultOption ||
@@ -1141,7 +1175,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const daemonSeesProjectModel = daemonProjectValue("model") !== "" || daemonProjectValue("mode") !== "";
 	const daemonSeesProjectEffort = daemonProjectValue("effort") !== "";
 	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
-	const requestedModel = modelFromSettings ? undefined : isCloudProject
+	const cloudStartShown = cloudStartOption !== "" && !modelTouched && selectedModel === cloudStartOption &&
+		!rememberedModelIsValid && !projectModelIsValid && !orchestratorModelIsValid;
+	const requestedModel = modelFromSettings || cloudStartShown ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1204,12 +1240,43 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudEffortsUnknown = isCloudProject &&
 		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
+	// A cloud project's Chat-capable harnesses come from the control plane, as a
+	// local project's come from the daemon.
+	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
+	const requiresTuiFallback =
+		selectedAgent !== "" &&
+		settings?.defaultSessionMode === "chat" &&
+		!(chatHarnesses ?? []).includes(selectedAgent);
+	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
+	const effortNeedsChatLaunch = !isCloudProject &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
+	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
+		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
+	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
+	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
+	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
+		selectedCatalogModel !== undefined && !selectedCatalogModel.isDefault &&
+		selectedCatalogModel.efforts === undefined
+		? selectedModel
+		: "";
+	const modelEffortsQuery = useQuery({
+		...agentModelEffortsQueryOptions(selectedAgent, modelScope, effortProbeModel, hostId),
+		enabled: effortProbeModel !== "",
+	});
+	const effortCatalogModels = useMemo(() => {
+		const efforts = modelEffortsQuery.data;
+		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
+		return catalogModels.map((item) => item.id === effortProbeModel && item.efforts === undefined
+			? { ...item, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort }
+			: item);
+	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
 	const resetEffortForModel = useCallback(
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
 	);
 	const { selected: effortModel } = useModelTuning({
-		models: cloudEffortsUnknown ? undefined : catalogModels,
+		models: cloudEffortsUnknown ? undefined : effortCatalogModels,
 		model: selectedModel,
 		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
@@ -1218,7 +1285,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
-	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
+	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
+		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
+	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
 	const defaultEffortSupported =
 		!effortModel ||
 		effortModel.efforts === undefined ||
@@ -1238,14 +1307,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		config: isCloudProject ? undefined : projectQuery.data?.config,
 		catalog: localCatalog,
 	});
-	// A cloud project's Chat-capable harnesses come from the control plane, as a
-	// local project's come from the daemon.
-	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
-	const requiresTuiFallback =
-		selectedAgent !== "" &&
-		settings?.defaultSessionMode === "chat" &&
-		!(chatHarnesses ?? []).includes(selectedAgent);
-	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
@@ -1276,12 +1337,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = listsModelVariants(selectedAgent)
+	const requestedEffort = listsModelVariants(selectedAgent) || effortBlockedForLaunch
 		? undefined
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
 		// only with the model: the daemon applies a saved effort only to a request
 		// that names no model, so beside a sent model it is sent too.
 		: !effortTouched && settingsEffortApplies && modelFromSettings && !daemonSeesProjectEffort
+		? undefined
+		: cloudStartShown && !effortTouched && !defaultEffortForSelectedAgent
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
@@ -1295,9 +1358,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
-	const effortAvailability: EffortAvailability = requiresTuiFallback
+	const effortCatalogUnavailable = !effortModel || effortModel.efforts === undefined;
+	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
 		? "launch-unavailable"
-		: !effortModel || effortModel.efforts === undefined
+		: effortCatalogUnavailable
 			? "unknown"
 			: effortOptions.length > 0
 				? "supported"
@@ -1450,10 +1514,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;
+			const rememberedEffort = rememberedConfigForSelectedAgent?.effort;
+			// Keep the old effort for an unchanged model while its catalog cannot
+			// verify it: the blocked launch sends no effort, and dropping it here
+			// would erase the user's choice before the next Chat launch can use it.
+			const effortStillValid = rememberedEffort !== undefined && (
+				effortOptions.includes(rememberedEffort) ||
+				(effortCatalogUnavailable && !modelTouched)
+			);
+			const keptEffort = requestedEffort ?? (effortBlockedForLaunch && effortStillValid ? rememberedEffort : undefined);
 			return {
 				model: selectedModel && keepModel ? requestedModel ?? "" : "",
 				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
-				...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
+				...(keptEffort ? { effort: keptEffort } : {}),
 			};
 		}
 		// A level the user picked, as the task sends it; one the task does not
@@ -1470,6 +1543,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 				: !effortTouched && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
 		};
 	};
+
+	// The effort a launch sends. An explicit TUI launch cannot send effort to an
+	// agent that needs a Chat launch for it, so the early agent selection and the
+	// delegate payload follow the same rule.
+	const launchEffort = (mode: TaskLaunchOptions["interfaceMode"]) =>
+		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
@@ -1522,7 +1601,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
-					effort: requestedEffort,
+					effort: launchEffort(interfaceMode),
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
 					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
@@ -1578,7 +1657,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+				setAgentDrafts((current) => {
+					const prev = current[selectedAgent];
+					if (
+						prev &&
+						prev.model === preference.model &&
+						prev.mode === preference.mode &&
+						prev.effort === preference.effort &&
+						prev.effortChosen === preference.effortChosen
+					) return current;
+					return { ...current, [selectedAgent]: preference };
+				});
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;
@@ -1661,7 +1750,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? JSON.stringify(agentSelectionBody({
 			agent: selectedAgent as CreateTaskInput["agent"],
 			model: requestedModel,
-			effort: requestedEffort,
+			effort: launchEffort(submitMode),
 			mode: submitMode,
 			approvalMode: launchApproval,
 			accountId,
@@ -1756,7 +1845,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	// A cloud task shows the effort it sends.
 	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -1765,20 +1854,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The project's off-catalog pin is listed here too, so /new can re-select it, but
 	// it is never the default and stays out of the catalog the automatic picks read.
 	const chatModels = useMemo<ChatModel[]>(() => [
-		...catalogModels.map((item) => ({
+		...effortCatalogModels.map((item) => ({
 			id: item.id,
 			displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 			default: Boolean(item.isDefault),
-			efforts: item.efforts,
-			defaultEffort: item.defaultEffort,
+			efforts: effortBlockedForLaunch ? undefined : item.efforts,
+			defaultEffort: effortBlockedForLaunch ? undefined : item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
 			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
 		})),
-		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
+		...(unlistedProjectModel !== "" && !effortCatalogModels.some((item) => item.id === unlistedProjectModel)
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
-	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	], [effortBlockedForLaunch, effortCatalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
 		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,

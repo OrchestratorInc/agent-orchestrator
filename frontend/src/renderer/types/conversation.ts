@@ -80,7 +80,7 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  * the promise instead and remains fail-closed in the composer.
  */
 export type ChatSteerOutcome =
-	| { status: "accepted" }
+	| { status: "accepted"; /** The steer was sent as this queued message, which is to be steered in from the queue. */ queuedTurnId?: string }
 	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
@@ -659,6 +659,29 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+/** The daemon's longest tell (MaxTellCharacters). */
+const ORCHESTRATOR_TELL_LENGTH = 240;
+
+/**
+ * A tell and its detail as one reply. A daemon before the fix could end the tell
+ * inside a Markdown link; the two halves are put back together so the link draws.
+ */
+export function orchestratorTellText(text: string, detail?: string): string {
+	if (!detail) return text;
+	const cut = text.endsWith("…");
+	const head = cut ? text.slice(0, -1) : text;
+	const inLinkText = /\[[^\]]*$/.test(head) && /^[^[\]]*\]\([^)\s]*\)/.test(detail);
+	const inLinkTarget = /\]\([^)\s]*$/.test(head) && /^[^\s()]*\)/.test(detail);
+	if (!inLinkText && !inLinkTarget) return `${text}\n\n${detail}`;
+	// The tell was cut at a space or a line break, except when it ran to the full length.
+	const gap = !cut ? "\n" : [...head].length >= ORCHESTRATOR_TELL_LENGTH ? "" : " ";
+	return `${head}${gap}${detail}`;
+}
+
+/** What a tell or digest says, as the chat draws it. */
+export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
@@ -743,6 +766,8 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: files it brought to an AO Cloud agent. */
+	cloudAttachments?: CloudAttachment[];
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */

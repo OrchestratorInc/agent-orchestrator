@@ -6,8 +6,10 @@ import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
+import { savedRemoteHosts, type SavedRemoteHost } from "../lib/saved-remote-hosts";
 import type { AgentAuthPlan } from "./useAgentAuth";
 import type { AgentReadiness } from "./useAgentReadinessQuery";
 
@@ -20,6 +22,9 @@ export const installerQueryKeyForHost = (hostId?: string) => hostId ? [...instal
 export const installJobsQueryKeyForHost = (hostId?: string) => hostId ? [...installJobsQueryKey, hostId] as const : installJobsQueryKey;
 export const updateAdvisoryQueryKey = (agentId: AgentId, hostId?: string) => ["agent-update-advisory", hostId ?? LOCAL_HOST, agentId] as const;
 const INSTALL_JOB_POLL_MS = 1_000;
+// A job another machine starts here (a synced update) emits no event, so an
+// idle window still looks every so often and shows it as updating.
+const INSTALL_JOB_IDLE_POLL_MS = 10_000;
 
 export async function fetchInstallers(hostId?: string): Promise<components["schemas"]["AgentInstallPlan"][]> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/installers");
@@ -37,13 +42,14 @@ export function installersQueryOptions(hostId?: string) {
 	return queryOptions({ queryKey: installerQueryKeyForHost(hostId), queryFn: () => fetchInstallers(hostId), staleTime: 60_000 });
 }
 
-/** One jobs query per host, shared by the notice and the Harness page; it polls only while a job runs. */
+/** One jobs query per host, shared by the notice and the Harness page; it polls fast while a job runs and slowly otherwise. */
 export function installJobsQueryOptions(hostId?: string) {
 	return queryOptions({
 		queryKey: installJobsQueryKeyForHost(hostId),
 		queryFn: () => fetchInstallJobs(hostId),
 		retry: false,
-		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : false,
+		// Idle polling stays local, so an update another machine synced here still shows.
+		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : !hostId || hostId === LOCAL_HOST ? INSTALL_JOB_IDLE_POLL_MS : false,
 	});
 }
 
@@ -235,6 +241,89 @@ export async function trackInstallRequest<T>(request: Promise<T>): Promise<T> {
 
 export function installRequestPending(): boolean {
 	return pendingInstallRequests.size > 0;
+}
+
+export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "active" | "busy" | "failed" | "timeout";
+
+/** How long one host may take to answer before it is reported on its own. */
+export const HARNESS_SYNC_HOST_TIMEOUT_MS = 30_000;
+
+export type HarnessSyncResult = { hostId: string; label: string } & (
+	| { outcome: "started"; version: string }
+	| { outcome: "skipped"; reason: HarnessSyncSkipReason; detail?: string }
+);
+
+function syncLogLine(agentId: AgentId, result: HarnessSyncResult): string {
+	const host = `${result.label} (${result.hostId})`;
+	if (result.outcome === "started") return `harness sync: ${agentId} on ${host}: started update to ${result.version}`;
+	return `harness sync: ${agentId} on ${host}: skipped (${result.reason}${result.detail ? `: ${result.detail}` : ""})`;
+}
+
+async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost): Promise<HarnessSyncResult> {
+	const base = { hostId: host.hostId, label: host.label };
+	if (host.status !== "connected") return { ...base, outcome: "skipped", reason: "offline" };
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<HarnessSyncResult>((resolve) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			// The update may have started there anyway, so read that host's jobs again.
+			void queryClient.invalidateQueries({ queryKey: installJobsQueryKeyForHost(host.hostId) });
+			resolve({ ...base, outcome: "skipped", reason: "timeout" });
+		}, HARNESS_SYNC_HOST_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([requestHarnessUpdateOnHost(queryClient, agentId, host, base, controller.signal), deadline]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function requestHarnessUpdateOnHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost, base: { hostId: string; label: string }, signal: AbortSignal): Promise<HarnessSyncResult> {
+	let response;
+	try {
+		response = await clientForSessionHost(host.hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, query: { refresh: true } }, signal });
+	} catch (error) {
+		if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
+		return { ...base, outcome: "skipped", reason: "offline", detail: error instanceof Error ? error.message : String(error) };
+	}
+	if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
+	// The host answered, so an error here (such as an older AO without this check) is not "offline".
+	if (response.error || !response.data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(response.error, appI18n.t("settings.harness.updateCheckUnavailable")) };
+	const advisory = response.data;
+	queryClient.setQueryData(updateAdvisoryQueryKey(agentId, host.hostId), advisory);
+	if (!advisory.binaryPath && !advisory.currentVersion?.trim()) return { ...base, outcome: "skipped", reason: "not_installed" };
+	if (advisory.status === "current" || advisory.status === "ahead_of_latest") return { ...base, outcome: "skipped", reason: "current" };
+	const methodId = maintenanceMethodId(advisory);
+	if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return { ...base, outcome: "skipped", reason: "unconfirmed", ...(advisory.reason ? { detail: advisory.reason } : {}) };
+	try {
+		const { data, error } = await clientForSessionHost(host.hostId).POST("/api/v1/agents/{agent}/install", {
+			params: { path: { agent: agentId } },
+			body: { method: methodId, operation: "update", expectedVersion: advisory.latestVersion },
+			signal,
+		});
+		if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
+		if (apiErrorCode(error) === "INSTALL_ACTIVE") return { ...base, outcome: "skipped", reason: "active" };
+		if (harnessInUseFromError(error)) return { ...base, outcome: "skipped", reason: "busy" };
+		if (error || !data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(error, appI18n.t("settings.harness.updateFailed")) };
+		if (isFailedInstallJob(data)) return { ...base, outcome: "skipped", reason: "failed", detail: data.error || appI18n.t("settings.harness.updateFailed") };
+		queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(host.hostId), (current) => upsertInstallJob(current, data));
+		return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
+	} catch (error) {
+		return { ...base, outcome: "skipped", reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/**
+ * Starts the same harness's update on each saved remote host that is connected
+ * and has it installed and behind, through that host's own update method, and
+ * says for every host what happened. AO Cloud is not a saved host and is never
+ * changed here.
+ */
+export async function syncHarnessUpdateToHosts(queryClient: QueryClient, agentId: AgentId, hosts: readonly SavedRemoteHost[] = savedRemoteHosts()): Promise<HarnessSyncResult[]> {
+	const results = await Promise.all(hosts.filter((host) => host.hostId !== LOCAL_HOST).map((host) => syncHarnessUpdateToHost(queryClient, agentId, host)));
+	for (const result of results) void aoBridge.remotes.logHarnessSync(syncLogLine(agentId, result)).catch(() => undefined);
+	return results;
 }
 
 export function maintenanceMethodId(advisory?: AgentUpdateAdvisory): string {

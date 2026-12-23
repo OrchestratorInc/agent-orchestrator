@@ -155,7 +155,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	var taskName func() generatedTaskName
 	cancelNaming := context.CancelFunc(func() {})
 	if taskNamingApplies(in.cfg) {
-		if m.setBranchNaming(id, true) {
+		if !in.record.BranchNaming && m.setBranchNaming(id, true) {
 			in.record.BranchNaming = true
 		}
 		// Until naming starts, a failed start settles the flag itself.
@@ -619,6 +619,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
 		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
+		Walled: rec.CloudOrigin != nil && rec.CloudOrigin.Walled,
 	}
 	if m.forkRetry != nil && m.isSessionFork(ctx, rec.ID) {
 		// A fork that failed to start is copied again from its original;

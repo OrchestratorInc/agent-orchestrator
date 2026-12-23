@@ -210,17 +210,27 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
 	});
 
-	it("shares a saved Fast choice once the list says the model has it", async () => {
-		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+	it.each([
+		["its ID", "opus"],
+		["the full ID of an alias", "claude-opus-5-6"],
+	])("shares a saved Fast choice once the list says the model has it, by %s", async (_, model) => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model, fastMode: true }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
 		let answer: (value: unknown) => void = () => {};
 		mocks.listUserAgentModels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
 		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
 		renderSurface({ ...session, provider: "claude-code" });
-		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "opus" }));
-		await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
-		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model }));
+		await act(async () => answer({ models: [
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", supportsFast: true },
+		] }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model, fastMode: true }));
 		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseConfigOption: (id: string, choice: { enabled: boolean }) => void };
+		act(() => props.onChooseConfigOption("fast", { enabled: true }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(3));
+		expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model, fastMode: true });
 	});
 
 	it("leaves settings another device shared alone when Fast was never left out", async () => {
