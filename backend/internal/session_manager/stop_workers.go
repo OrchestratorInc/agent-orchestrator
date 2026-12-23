@@ -15,9 +15,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
 
-const terminationReceiptsDirName = "terminations"
+const (
+	terminationReceiptsDirName = "terminations"
+	workerRootStartSlack       = 2 * time.Second
+)
 
 // TerminationReceipt records the PIDs terminated for a session during forced daemon stop.
 type TerminationReceipt struct {
@@ -105,8 +109,9 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		return nil, errors.Errorf("force stop workers for shutdown: %w", err)
 	}
 	type target struct {
-		rec  domain.SessionRecord
-		pids []int
+		rec        domain.SessionRecord
+		pids       []int
+		inspectErr error
 	}
 	var targets []target
 	for _, rec := range records {
@@ -118,11 +123,11 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		}
 		isActive := rec.HibernatedAt == nil &&
 			(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked)
-		pids := m.collectWorkerPIDs(ctx, rec, hostPID)
-		if !isActive && len(pids) == 0 {
+		pids, inspectErr := m.collectWorkerPIDs(ctx, rec, hostPID)
+		if !isActive && len(pids) == 0 && inspectErr == nil {
 			continue
 		}
-		targets = append(targets, target{rec: rec, pids: pids})
+		targets = append(targets, target{rec: rec, pids: pids, inspectErr: inspectErr})
 	}
 
 	var mu sync.Mutex
@@ -165,18 +170,37 @@ func (m *Manager) ForceStopWorkersForShutdown(
 				}
 			}
 
-			cleanupErr := errors.Join(shellErr, reviewErr, stopErr)
+			cleanupErr := errors.Join(t.inspectErr, shellErr, reviewErr, stopErr)
 			if cleanupErr != nil || len(survivingPIDs) > 0 {
+				var receiptErr error
+				if len(terminatedPIDs) > 0 {
+					partial := TerminationReceipt{
+						SessionID:      rec.ID,
+						Reason:         "daemon_force_stop",
+						TerminatedPIDs: terminatedPIDs,
+						TerminatedAt:   time.Now().UTC(),
+					}
+					receiptErr = WriteTerminationReceipt(dataDir, partial)
+					if receiptErr == nil {
+						mu.Lock()
+						receipts = append(receipts, partial)
+						mu.Unlock()
+					}
+				}
 				if m.logger != nil {
 					m.logger.Warn("session_termination_incomplete",
 						"session_id", rec.ID,
 						"terminated_pids", terminatedPIDs,
 						"surviving_pids", survivingPIDs,
-						"error", cleanupErr,
+						"error", errors.Join(cleanupErr, receiptErr),
 					)
 				}
-				if cleanupErr != nil {
-					errs <- errors.Errorf("force stop worker %s: %w", rec.ID, cleanupErr)
+				if combined := errors.Join(cleanupErr, receiptErr); combined != nil {
+					if len(survivingPIDs) > 0 {
+						errs <- errors.Errorf("force stop worker %s: surviving pids %v: %w", rec.ID, survivingPIDs, combined)
+					} else {
+						errs <- errors.Errorf("force stop worker %s: %w", rec.ID, combined)
+					}
 				} else {
 					errs <- errors.Errorf("force stop worker %s: surviving pids %v", rec.ID, survivingPIDs)
 				}
@@ -227,7 +251,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 	return receipts, errors.Join(failures...)
 }
 
-func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecord, hostPID func(domain.SessionID) (int, bool)) []int {
+func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecord, hostPID func(domain.SessionID) (int, bool)) ([]int, error) {
 	seen := make(map[int]struct{})
 	addTree := func(rootPID int) {
 		if rootPID <= 0 {
@@ -248,16 +272,53 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 			addTree(pid)
 		}
 	}
+	var inspectErr error
 	if handleID := strings.TrimSpace(rec.Metadata.RuntimeHandleID); handleID != "" && m.runtime != nil {
 		handle := ports.RuntimeHandle{ID: handleID}
-		if inspector, ok := m.runtime.(ports.RuntimeProcessRootBoundInspector); ok {
-			if roots, err := inspector.BoundedProcessRoots(ctx, handle); err == nil {
+		switch inspector := m.runtime.(type) {
+		case ports.RuntimeProcessRootBoundInspector:
+			roots, err := inspector.BoundedProcessRoots(ctx, handle)
+			if err != nil {
+				inspectErr = errors.Errorf("inspect bounded runtime roots: %w", err)
+			} else if len(roots) > 0 {
+				needsCheck := false
 				for _, root := range roots {
-					addTree(root.PID)
+					if !root.StartedBy.IsZero() {
+						needsCheck = true
+						break
+					}
+				}
+				var identities map[int]procmem.Identity
+				if needsCheck {
+					identities, err = procmem.Identities(ctx)
+					if err != nil {
+						inspectErr = errors.Errorf("read process identities: %w", err)
+					}
+				}
+				if inspectErr == nil {
+					for _, root := range roots {
+						if !root.StartedBy.IsZero() {
+							ident, ok := identities[root.PID]
+							if !ok {
+								continue
+							}
+							if ident.StartedAt.IsZero() {
+								inspectErr = errors.Errorf("cannot read start time for runtime root %d", root.PID)
+								continue
+							}
+							if ident.StartedAt.After(root.StartedBy.Add(workerRootStartSlack)) {
+								continue
+							}
+						}
+						addTree(root.PID)
+					}
 				}
 			}
-		} else if inspector, ok := m.runtime.(ports.RuntimeProcessRootInspector); ok {
-			if roots, err := inspector.ProcessRootPIDs(ctx, handle); err == nil {
+		case ports.RuntimeProcessRootInspector:
+			roots, err := inspector.ProcessRootPIDs(ctx, handle)
+			if err != nil {
+				inspectErr = errors.Errorf("inspect runtime roots: %w", err)
+			} else {
 				for _, pid := range roots {
 					addTree(pid)
 				}
@@ -265,12 +326,12 @@ func (m *Manager) collectWorkerPIDs(ctx context.Context, rec domain.SessionRecor
 		}
 	}
 	if len(seen) == 0 {
-		return nil
+		return nil, inspectErr
 	}
 	pids := make([]int, 0, len(seen))
 	for pid := range seen {
 		pids = append(pids, pid)
 	}
 	slices.Sort(pids)
-	return pids
+	return pids, inspectErr
 }
