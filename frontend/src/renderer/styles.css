@@ -4936,6 +4936,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+	border-bottom-right-radius: 4px;
+}
+
+[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+	border-top-right-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4964,6 +4972,61 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 [data-bubble-turn] [data-bubble-user] {
 	padding-block: 2px;
 	margin-block: -2px;
+}
+
+[data-bubble-row] > .chat-bot-reaction {
+	position: relative;
+	align-self: flex-end;
+	flex: none;
+	width: 0;
+	height: 0;
+	margin-left: -4px;
+	z-index: 1;
+}
+
+.chat-bot-reaction > button {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--color-border);
+	border-radius: 50%;
+	background: var(--color-raised);
+	font-size: var(--text-sm);
+	line-height: 1;
+	user-select: none;
+}
+
+:root:not([data-theme="light"]) .chat-bot-reaction > button {
+	background: var(--color-surface);
+}
+
+[data-bubble-row] > .chat-bot-reaction > button {
+	position: absolute;
+	top: 0;
+	left: 0;
+	translate: -50% -50%;
+}
+
+[data-bubble-turn] [data-bubble-row]:has(> .chat-bot-reaction) {
+	padding-bottom: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-bubble-turn] [data-bubble-row] {
+		transition: padding-bottom var(--duration-moderate) var(--ease-out);
+	}
+
+	.chat-bot-reaction > button {
+		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
+	}
+}
+
+@keyframes chat-reaction-in {
+	from {
+		transform: scale(0);
+		opacity: 0;
+	}
 }
 
 /* The pieces of one reply sit as close as its bubbles do. */

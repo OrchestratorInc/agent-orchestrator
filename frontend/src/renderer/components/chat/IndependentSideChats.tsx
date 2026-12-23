@@ -10,7 +10,7 @@ import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
-import type { ChatModel } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel } from "../../types/conversation";
 import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
@@ -26,6 +26,8 @@ import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import { sideChatChoices } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { Button } from "../ui/button";
@@ -65,8 +67,8 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
-/** What a side composer offers beyond the local one: `@` file completion and pasting files. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean };
+/** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[] };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
@@ -95,6 +97,9 @@ export function SideComposer({
 	filePaths,
 	onFileQuery,
 	pasteAsFiles = false,
+	harness,
+	agentSwitch,
+	configOptions,
 }: {
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
@@ -123,8 +128,17 @@ export function SideComposer({
 	onFileQuery?: (query: string | undefined) => void;
 	/** Pasted files, and long pasted text, attach as files, as in the main chat. */
 	pasteAsFiles?: boolean;
+	harness?: string;
+	agentSwitch?: AgentSwitchProps;
+	/** The main composer's provider options, which hold Claude's models. */
+	configOptions?: ChatConfigOption[];
 }) {
 	const { t } = useTranslation();
+	const unified = Boolean(agentSwitch && models.length > 0);
+	const choices = useMemo(
+		() => unified ? sideChatChoices(models, harness, configOptions, { model: side.model, effort: side.effort }) : { models },
+		[unified, models, harness, configOptions, side.model, side.effort],
+	);
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	const dictationEnabled = useUiStore((state) => state.dictation);
@@ -417,9 +431,19 @@ export function SideComposer({
 								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
-								models={models}
+								key={side.id}
+								models={choices.models}
+								harness={unified ? harness : undefined}
+								agentSwitch={unified ? agentSwitch : undefined}
+								configOptions={choices.configOptions}
+								onChangeConfigOption={choices.configOptions ? (id, choice) => {
+									if (!("value" in choice) || !choice.value) return;
+									if (id === "effort") onSettings(side.model ?? "", choice.value);
+									else onSettings(choice.value, "");
+								} : undefined}
 								settings={{ model: side.model, reasoningEffort: side.effort }}
 								onChange={(next) => onSettings(next.model ?? "", next.reasoningEffort ?? "")}
+								onClearEffort={unified && side.effort ? () => onSettings(side.model ?? "", "") : undefined}
 								showApprovalMode={false}
 								disabled={!ready || sending}
 							/>
