@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -134,4 +137,38 @@ func (i OrchestratorIdentity) PRWatchMax() int {
 // It lives under the data dir so it never dirties a repo checkout.
 func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
+}
+
+// OrchestratorNames is the name each project's orchestrator goes by, never the same for two, ignoring case.
+func OrchestratorNames(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	names := make(map[string]string, len(ordered))
+	taken := map[string]bool{}
+	chosen := func(project ProjectRecord) string {
+		if project.Config.Identity == nil {
+			return ""
+		}
+		return project.Config.Identity.Name
+	}
+	for _, project := range ordered {
+		if name := chosen(project); name != "" && !taken[strings.ToLower(name)] {
+			names[project.ID], taken[strings.ToLower(name)] = name, true
+		}
+	}
+	for _, project := range ordered {
+		if names[project.ID] != "" {
+			continue
+		}
+		base := cmp.Or(chosen(project), project.DisplayName)
+		if strings.TrimSpace(base) == "" {
+			base = project.ID
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[project.ID], taken[strings.ToLower(name)] = name, true
+	}
+	return names
 }

@@ -17,6 +17,26 @@ sql:
           - pr
           - ci
         overrides:
+          - column: "bot_mentions.origin_session_id"
+            go_type:
+              import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.origin_project_id"
+            go_type:
+              import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_project_id"
+            go_type:
+              import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_session_id"
+            go_type:
+              import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.state"
+            go_type:
+              import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+              type: "BotMentionState"
           - column: "change_log.project_id"
             go_type:
               import: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"

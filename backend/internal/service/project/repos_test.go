@@ -238,6 +238,9 @@ func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 		t.Fatalf("orchestrator id before any V2 use = %q", list[0].Identity.OrchestratorID)
 	}
 
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("web-2")})
+	wantCode(t, err, "ORCHESTRATOR_NAME_TAKEN")
+
 	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("Ops"), Color: ptr("green.tuner"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
 	if err != nil {
 		t.Fatalf("set identity: %v", err)

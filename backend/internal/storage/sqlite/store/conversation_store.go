@@ -3984,6 +3984,9 @@ func (s *Store) UpsertActivity(
 	}
 
 	turnID := s.turnIDFor(ctx, conversationID, providerTurnID)
+	if !turnID.Valid && activity.TurnID != "" {
+		turnID = sql.NullString{String: activity.TurnID, Valid: true}
+	}
 	return s.inTxDB(ctx, "insert activity", func(q *gen.Queries, db gen.DBTX) error {
 		sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 			UpdatedAt: now,

@@ -44,3 +44,16 @@ func TestIdentitiesMarkAgentsWithNoChat(t *testing.T) {
 		t.Fatal("with no Chat check, every agent counts as supported")
 	}
 }
+
+// A removed project keeps its chosen name, so it can come back to find it taken.
+func TestIdentitiesNeverShowOneNameTwice(t *testing.T) {
+	at := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	named := domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ada"}}
+	got := identities([]domain.ProjectRecord{
+		{ID: "old", RegisteredAt: at, Config: named},
+		{ID: "new", RegisteredAt: at.Add(time.Minute), Config: named},
+	})
+	if got["old"].Name != "Ada" || got["new"].Name != "Ada-2" {
+		t.Fatalf("names = %q and %q, want Ada and Ada-2", got["old"].Name, got["new"].Name)
+	}
+}
