@@ -20,6 +20,7 @@ import {
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
 	patchClaudePlaceholderTurn,
+	patchClaudeDenyReason,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -54,6 +55,14 @@ describe("runtimeSourceFiles", () => {
 			"sandbox-launcher.mjs",
 			"sandbox-policy.mjs",
 		]);
+	});
+});
+
+describe("Claude Agent SDK pin", () => {
+	it("matches the version the ACP adapter pins, so the runtime ships one copy", () => {
+		const { packages } = JSON.parse(readFileSync(join(import.meta.dirname, "../acp-runtime/package-lock.json"), "utf8"));
+		const sdk = "@anthropic-ai/claude-agent-sdk";
+		expect(packages[""].dependencies[sdk]).toBe(packages["node_modules/@agentclientprotocol/claude-agent-acp"].dependencies[sdk]);
 	});
 });
 
@@ -925,6 +934,34 @@ export function resolveInitialPermissionMode(sources, logger, availability) {
 			expect(() => patchClaudePermissionFallback(path, adapter)).toThrow("permission fallback patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
+	});
+});
+
+describe("patchClaudeDenyReason", () => {
+	const source = `async (toolInput, answer) => {
+            const request = async () => answer;
+            const [toolName, signal, parentToolUseId, sessionId, agentID, previewContent, toolUseID] = ["Bash", { aborted: false }, , , , , "tool-1"];
+            const response = await request({
+            }, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);
+            if (signal.aborted)
+                throw new Error("Tool use aborted");
+            return { behavior: "deny", message: "User refused permission to run tool" };
+        }`;
+
+	it("tells the agent why Orchestrator blocked a call, and leaves the user's refusal alone", async () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		patchClaudeDenyReason(path);
+		const ask = new Function(`return ${readFileSync(path, "utf8")}`)();
+		expect(await ask({}, { _meta: { "orchestrator.inc/denyReason": "Blocked by Orchestrator" } }))
+			.toEqual({ behavior: "deny", message: "Blocked by Orchestrator", toolUseID: "tool-1" });
+		expect((await ask({}, {})).message).toBe("User refused permission to run tool");
+	});
+
+	it("fails packaging when the adapter changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source.replace("Tool use aborted", "Aborted"));
+		expect(() => patchClaudeDenyReason(path)).toThrow("deny reason patch");
 	});
 });
 

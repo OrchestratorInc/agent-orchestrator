@@ -84,7 +84,7 @@ export function useParsedDiff(diff: string): ParsedDiffResult {
 	useEffect(() => {
 		if (isSmall) return;
 		let cancelled = false;
-		parseInWorker(diff)
+		void parseInWorker(diff)
 			.catch(() => parseUnifiedDiff(diff))
 			.then((rows) => {
 				if (cancelled) return;

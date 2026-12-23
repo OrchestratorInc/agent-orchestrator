@@ -10,6 +10,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import type { CardGlide } from "./cardGlide";
+import { ConnectorRequestCard, type ConnectorCardActions, type ConnectorCardModel } from "./ConnectorRequestCard";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
 import { useHeldSettings } from "./useHeldSettings";
@@ -61,6 +62,7 @@ import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./u
 import { useChatModelWheel } from "./useChatModelWheel";
 import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
+import { useOrchestratorChat } from "./orchestratorChatContext";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
 import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
@@ -114,6 +116,7 @@ const steer = { ios: "arrow.turn.up.right", android: "turn_right" } as const;
 const queued = { ios: "arrow.turn.down.right", android: "subdirectory_arrow_right" } as const;
 /** Sent once the running turn ends. */
 const approvalGlyph = { ios: "shield", android: "shield" } as const;
+const connectorGlyph = { ios: "powerplug", android: "power" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
@@ -203,6 +206,8 @@ function Composer({
 	onShowRequest,
 	onDismissRequest,
 	onRestoreRequest,
+	connector,
+	connectorRestore,
 	openingTurnId,
 	startingAgentName,
 	idlePlaceholder,
@@ -289,7 +294,8 @@ function Composer({
 	 * timeline lays the message out for the keyboard's resting state.
 	 */
 	onSendStart?(closesKeyboard: boolean): void;
-	onSteer(text: string, typed?: string): Promise<string>;
+	/** `orSend`: goes as an ordinary message if the turn has just ended. */
+	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
@@ -334,6 +340,9 @@ function Composer({
 	onShowRequest(sequence: number): void;
 	onDismissRequest(): void;
 	onRestoreRequest(): void;
+	// Data, not a render function: StableChatComposer forwards function props, so a new one never redraws.
+	connector?: { model: ConnectorCardModel; actions: ConnectorCardActions; onDismiss(): void };
+	connectorRestore?: { title: string; onRestore(): void };
 	/** A starting session's brief, which the timeline shows as sent. */
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
@@ -389,7 +398,7 @@ function Composer({
 	// A blocking request takes the pill's place (requestCard), and the editor
 	// would sit over it: it closes, its edits already the composer's. So does a
 	// page opened over the chat (a notification's session, say).
-	const requestShown = Boolean(request && !requestDismissed);
+	const requestShown = Boolean((request && !requestDismissed) || connector);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
@@ -431,7 +440,7 @@ function Composer({
 	const quotaChip = quotaChipModel(snapshot.rateLimits);
 	// A blocking question is the next thing to do, so it takes the input's place
 	// rather than pointing at a card somewhere up the timeline.
-	const requestCard = request && !requestDismissed ? (
+	const requestCard = (request && !requestDismissed ? (
 		<RequestCard
 			key={request.sequence}
 			model={request}
@@ -442,7 +451,16 @@ function Composer({
 			onShow={onShowRequest}
 			onDismiss={onDismissRequest}
 		/>
-	) : null;
+	) : null) ?? (connector ? (
+		<ConnectorRequestCard
+			key={connector.model.kind === "request" ? connector.model.view.id : `${connector.model.kind}:${connector.model.key}`}
+			model={connector.model}
+			actions={connector.actions}
+			growth={fieldGrowth}
+			glide={cardGlide}
+			onDismiss={connector.onDismiss}
+		/>
+	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
@@ -490,9 +508,14 @@ function Composer({
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
-	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
+	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
+	const direct = Boolean(useOrchestratorChat().face);
+	// A message that switches its agent waits its turn.
+	const directSteer = direct && !otherAgents?.pending?.harness;
+	const primaryAction = composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
+	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -648,7 +671,8 @@ function Composer({
 		dismissAttachmentNotice();
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
-		const route = composerDeliveryRoute(intent, steerEligible);
+		// A steer stays with the agent running now, so a message that switches it waits its turn.
+		const route = composerDeliveryRoute(intent, steerEligible, direct && !receiving.current.switchTo);
 		// A plain message leaves the field the moment it is sent, as the
 		// conversation shows it at once (ChatTimeline's optimistic message); a send
 		// that fails puts it back. One with files or quotes stays until it lands,
@@ -683,7 +707,7 @@ function Composer({
 			const sentText = asksUltracode ? withUltracode(trimmed) : trimmed;
 			const typed: [] | [string] = sentText === trimmed ? [] : [trimmed];
 			const id = route === "steer"
-				? await onSteer(sentText, ...typed)
+				? await (direct && !switchTo ? onSteer(sentText, typed[0], true) : onSteer(sentText, ...typed))
 				: await onSend(sentText, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined, ...typed);
 			// The switch landed: Ultracode stays as picked for it for the messages
 			// after it, off for any agent but Claude Code, as desktop's switched()
@@ -740,7 +764,7 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
+	}, [quotes, attachments, steerEligible, direct, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
 	// The full-screen editor sends long after it opened: it calls the send that
 	// matches the draft as it is then, not as it was when the editor opened.
 	const latestSubmit = useRef(submit);
@@ -951,7 +975,8 @@ function Composer({
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
-	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
+	const fieldEditable = !stopped && !submitting && !locked;
+	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider], fieldEditable);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
 	// The PR list floats over the composer as the pickers do; each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
@@ -1054,7 +1079,7 @@ function Composer({
 				initialText: latestText.current,
 				placeholder,
 				fieldLabel: "Message the agent",
-				sendLabel: active || starting ? "Queue message" : "Send message",
+				sendLabel,
 				onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
 				onSend: () => { void latestSubmit.current("send"); },
 			});
@@ -1083,7 +1108,7 @@ function Composer({
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -1318,6 +1343,21 @@ function Composer({
 					<Button title="Answer" variant="secondary" onPress={onRestoreRequest} />
 				</View>
 			</View> : null}
+			{!request && !requestCard && connectorRestore ? <View
+				accessible
+				accessibilityRole="button"
+				accessibilityLabel={`${connectorRestore.title}. Answer it`}
+				accessibilityActions={[{ name: "activate", label: "Answer" }]}
+				onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "activate") connectorRestore.onRestore(); }}
+				onAccessibilityTap={connectorRestore.onRestore}
+				style={styles.restore}
+			>
+				<AppSymbol name={connectorGlyph} size={iconSize.xs} color={t.amber} />
+				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{connectorRestore.title}</Text>
+				<View importantForAccessibility="no-hide-descendants">
+					<Button title="Answer" variant="secondary" onPress={connectorRestore.onRestore} />
+				</View>
+			</View> : null}
 			{!requestCard && suggestion && showSuggestions ? <ComposerSuggestionPanel
 				kind={suggestion.kind}
 				items={suggestionItems}
@@ -1379,7 +1419,7 @@ function Composer({
 								onFieldLayout(event);
 							}}
 							accessibilityLabel="Message the agent"
-							editable={!stopped && !submitting && !locked}
+							editable={fieldEditable}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
 							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}

@@ -1612,6 +1612,26 @@ describe("the V1 → V2 marker", () => {
 		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
+	it("drops repeated empty round trips without changing the replies on either side", () => {
+		const back: ConversationActivity = { ...marker, id: "back", sequence: 13, detail: { event: "orchestrator.v1" } };
+		renderBotChat([
+			...items(), back, { ...marker, id: "again", sequence: 14 },
+			{ ...back, id: "back-again", sequence: 15 }, { ...marker, id: "again-2", sequence: 16 },
+			{ ...reply("t3", 9, "Shipped."), sequence: 17 },
+		]);
+		expect(screen.queryByRole("separator", { name: "Switched back to Orchestrator" })).toBeNull();
+		expect(screen.getAllByRole("separator", { name: "Switched to Juno" })).toHaveLength(1);
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipped.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("keeps the original reply style when the only switches cancel each other", () => {
+		const back: ConversationActivity = { ...marker, id: "back", sequence: 11, detail: { event: "orchestrator.v1" } };
+		renderBotChat([...items().slice(0, 3), back]);
+		expect(screen.queryByRole("separator", { name: /^Switched/ })).toBeNull();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+	});
+
 	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
 		renderBotChat(items());
 		const line = screen.getByRole("separator", { name: "Switched to Juno" });

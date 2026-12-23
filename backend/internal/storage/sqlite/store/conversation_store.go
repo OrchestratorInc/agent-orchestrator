@@ -44,10 +44,8 @@ const ReviewBodyDetailLimit = 200
 // draining, not a failure.
 var ErrNoQueuedTurn = domain.ErrNoQueuedTurn
 
-// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
-// absent from this conversation, no longer queued, or another promotion already
-// owns it. The caller must not contact the provider after this outcome.
-var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+// ErrQueuedTurnNotAvailable is domain.ErrQueuedTurnNotAvailable.
+var ErrQueuedTurnNotAvailable = domain.ErrQueuedTurnNotAvailable
 
 type conversationCreateOptions struct {
 	id            string
@@ -3523,9 +3521,8 @@ func (s *Store) CancelQueuedTurnByID(
 	return nil
 }
 
-// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
-// current undispatched queue exactly.
-var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+// ErrInvalidQueuedTurnOrder is domain.ErrInvalidQueuedTurnOrder.
+var ErrInvalidQueuedTurnOrder = domain.ErrInvalidQueuedTurnOrder
 
 // ReorderQueuedTurns permutes the durable queue order by reassigning existing
 // requested_at values. The caller must pass every currently queued turn id in
@@ -5896,8 +5893,8 @@ func (s *Store) RetryTurnIDForSource(ctx context.Context, conversationID, source
 	return row, true, nil
 }
 
-// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
-var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
+// ErrQueuedEditDeliveryConflict is domain.ErrQueuedEditDeliveryConflict.
+var ErrQueuedEditDeliveryConflict = domain.ErrQueuedEditDeliveryConflict
 
 // QueuedEditDelivery finds the fingerprint of an atomically accepted queue edit.
 func (s *Store) QueuedEditDelivery(ctx context.Context, conversationID, clientMessageID string) (string, bool, error) {
