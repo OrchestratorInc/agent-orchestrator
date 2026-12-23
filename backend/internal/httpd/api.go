@@ -49,6 +49,7 @@ type APIDeps struct {
 	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
 	// bar when hidden is true. Nil sends nothing.
 	SessionStatesQuit func(ctx context.Context, method string, hidden bool)
+	ActiveWorkers     func(context.Context) ([]string, error)
 	Awake             controllers.AwakeService
 	Agents            controllers.AgentCatalog
 	CodexAccounts     controllers.CodexAccountService

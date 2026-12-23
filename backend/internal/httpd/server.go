@@ -32,6 +32,8 @@ type Server struct {
 	shutdownRequested chan struct{}
 	shutdownOnce      sync.Once
 	stopAgents        atomic.Bool
+	forceStopWorkers  atomic.Bool
+	explicitStop      atomic.Bool
 }
 
 // NewWithDeps constructs a Server with API dependencies supplied by the daemon
@@ -74,6 +76,9 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		Handler: NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
 			RequestShutdown:      srv.requestShutdown,
 			RequestAgentShutdown: srv.requestAgentShutdown,
+			RequestForceStop:     srv.requestForceStop,
+			RequestExplicitStop:  srv.requestExplicitStop,
+			ActiveWorkers:        deps.ActiveWorkers,
 			IPv6Loopback:         srv.listen6 != nil,
 		}),
 		// ReadHeaderTimeout guards against slow-loris even on loopback;
@@ -253,3 +258,11 @@ func (s *Server) requestAgentShutdown(appRunID string) bool {
 
 // StopAgentsRequested distinguishes desktop exit from daemon replacement.
 func (s *Server) StopAgentsRequested() bool { return s.stopAgents.Load() }
+
+func (s *Server) requestForceStop() { s.forceStopWorkers.Store(true) }
+
+func (s *Server) ForceStopWorkersRequested() bool { return s.forceStopWorkers.Load() }
+
+func (s *Server) requestExplicitStop() { s.explicitStop.Store(true) }
+
+func (s *Server) ExplicitStopRequested() bool { return s.explicitStop.Load() }

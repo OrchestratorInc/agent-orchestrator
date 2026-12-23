@@ -1685,6 +1685,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+		ActiveWorkers: func(ctx context.Context) ([]string, error) {
+			ids, err := sessMgr.ActiveWorkerIDs(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]string, len(ids))
+			for i, id := range ids {
+				out[i] = string(id)
+			}
+			return out, nil
+		},
 
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -2116,7 +2127,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 	})
 
-	shutdownFields := map[string]any{"stopAgents": srv.StopAgentsRequested()}
+	shutdownFields := map[string]any{
+		"stopAgents":       srv.StopAgentsRequested(),
+		"forceStopWorkers": srv.ForceStopWorkersRequested(),
+	}
 	if cause := context.Cause(ctx); cause != nil && ctx.Err() != nil {
 		shutdownFields["cause"] = "signal"
 		shutdownFields["signal"] = cause.Error()
@@ -2184,18 +2198,32 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	chatStopTimeout := cfg.ShutdownTimeout
-	if srv.StopAgentsRequested() {
+	if srv.StopAgentsRequested() || srv.ForceStopWorkersRequested() || srv.ExplicitStopRequested() {
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
-	if srv.StopAgentsRequested() {
+	switch {
+	case srv.ForceStopWorkersRequested():
+		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (int, bool) {
+			return persistenthost.HostPID(cfg.DataDir, string(id))
+		}); err != nil {
+			log.Error("force stop worker shutdown", "err", err)
+		}
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("force stop chat shutdown", "err", err)
+		}
+	case srv.StopAgentsRequested():
 		if err := sessMgr.StopAgentsForQuit(chatStopCtx); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
 		}
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
-	} else {
+	case srv.ExplicitStopRequested():
+		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
+			log.Error("daemon stop chat shutdown", "err", err)
+		}
+	default:
 		chatSvc.StopAll(chatStopCtx)
 	}
 	chatCancel()

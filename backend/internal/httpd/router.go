@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,9 @@ import (
 type ControlDeps struct {
 	RequestShutdown      func()
 	RequestAgentShutdown func(appRunID string) bool
+	RequestForceStop     func()
+	RequestExplicitStop  func()
+	ActiveWorkers        func(context.Context) ([]string, error)
 	// IPv6Loopback reports that the daemon also serves [::1] at its port; the
 	// health probes carry it as ipv6Loopback.
 	IPv6Loopback bool
@@ -215,13 +219,38 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			return
 		}
 		var in struct {
-			StopAgents bool   `json:"stopAgents"`
-			AppRunID   string `json:"appRunId"`
+			StopAgents         bool   `json:"stopAgents"`
+			AppRunID           string `json:"appRunId"`
+			CheckActiveWorkers bool   `json:"checkActiveWorkers"`
+			Force              bool   `json:"force"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
 		if err := decoder.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid shutdown request", nil)
 			return
+		}
+		if in.CheckActiveWorkers {
+			if !in.Force {
+				if deps.ActiveWorkers != nil {
+					active, err := deps.ActiveWorkers(req.Context())
+					if err != nil {
+						envelope.WriteAPIError(w, req, http.StatusInternalServerError, "internal_error", "ACTIVE_WORKERS_CHECK_FAILED", "Could not inspect active worker sessions", nil)
+						return
+					}
+					if len(active) > 0 {
+						msg := "cannot stop daemon while worker sessions are active: " + strings.Join(active, ", ") + " (re-run with --force to terminate them)"
+						envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "ACTIVE_WORKERS_RUNNING", msg, map[string]any{
+							"activeSessions": active,
+						})
+						return
+					}
+				}
+				if deps.RequestExplicitStop != nil {
+					deps.RequestExplicitStop()
+				}
+			} else if deps.RequestForceStop != nil {
+				deps.RequestForceStop()
+			}
 		}
 		if in.StopAgents {
 			if deps.RequestAgentShutdown == nil {

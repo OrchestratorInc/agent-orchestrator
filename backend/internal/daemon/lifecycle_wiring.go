@@ -327,6 +327,8 @@ type sessionLifecycle interface {
 	WaitBackgroundWorkers(ctx context.Context) error
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
+	ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error)
+	ForceStopWorkersForShutdown(ctx context.Context, dataDir string, hostPID func(domain.SessionID) (int, bool)) ([]sessionmanager.TerminationReceipt, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
