@@ -277,6 +277,8 @@ describe("registerRemotesIpc", () => {
 			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => health });
 			const check = () => ipc.invoke("remotes:connect", "http://192.0.2.1:1");
 			await check();
+			now += 60_000;
+			await check();
 			health = "offline";
 			now += 39_000;
 			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox" });
@@ -284,13 +286,6 @@ describe("registerRemotesIpc", () => {
 			now += 39_000;
 			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox" });
 			now += 1_000;
-			await expect(check()).rejects.toThrow(/ is offline$/);
-			health = "online";
-			await check();
-			now += 3_600_000;
-			health = "offline";
-			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox" });
-			now += 40_000;
 			await expect(check()).rejects.toThrow(/ is offline$/);
 			health = "online";
 			await check();

@@ -416,7 +416,7 @@ export function registerRemotesIpc(
 			throw error;
 		}
 		if (health === "offline") {
-			const connected = registry.keepAfterFailedCheck(entry, OFFLINE_AFTER_SILENT_MS);
+			const connected = registry.heardWithin(entry, OFFLINE_AFTER_SILENT_MS);
 			if (connected && await accountID() === account) return connected;
 		}
 		let current = entry;
