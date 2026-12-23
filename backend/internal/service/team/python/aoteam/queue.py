@@ -504,7 +504,15 @@ class TaskQueue:
                     fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded, checked))
         for dep in after or ():
             add_edge(db, task, dep)
-        return self.record(db, decision, "created", task, parent=parent, after=after or [])
+        return self.record(db, decision, "created", task, parent=parent, after=after or []) | self.suggest(task, checked)
+
+    @staticmethod
+    def suggest(task, assessment):
+        """A large task needs a split before an agent claims it. Only a hint."""
+        if assessment and json.loads(assessment).get("scope") == "large":
+            return {"suggestions": [dict(task=task, action="split",
+                                         message="The scope is large. Split the task before an agent claims it.")]}
+        return {}
 
     def batch(self, db, tasks):
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 100:
@@ -529,6 +537,7 @@ class TaskQueue:
             return ref
 
         edges = {}
+        suggestions = []
         for row in tasks:
             item = dict(row)
             task = ids[item.pop("key")]
@@ -540,12 +549,12 @@ class TaskQueue:
             edges[task] = [resolve(ref) for ref in after]
             if len(set(edges[task])) != len(after):
                 raise ContractError("Duplicate prerequisite")
-            self.create(db, **item)
+            suggestions += self.create(db, **item).get("suggestions", [])
         for task, deps in edges.items():
             for dep in deps:
                 add_edge(db, task, dep)
         self.store.record(db, self.permit(db, "create"), "queue.planned", {"ids": ids, "after": edges})
-        return {"ids": ids}
+        return {"ids": ids} | ({"suggestions": suggestions} if suggestions else {})
 
     def plan(self, db, task, revision):
         item = get_task(db, task)

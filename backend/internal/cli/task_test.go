@@ -44,6 +44,8 @@ func TestTaskAgentCommands(t *testing.T) {
 	}{
 		{"create test --priority P0 --hosts pc,server --after T-1,T-2 --parent T-3 --review bob", `{"action":"create","title":"test","priority":"P0","hosts":["pc","server"],"after":["T-1","T-2"],"parent":"T-3","review":"bob"}`},
 		{"edit T-1 --rev 1 --definition {\"type\":\"discovery\"} --ste-reviewed", `{"action":"edit","task":"T-1","revision":1,"definition":{"type":"discovery"},"ste_reviewed":true}`},
+		{"create test --assessment {\"judgement\":\"low\",\"risk\":\"high\",\"scope\":\"large\",\"reason\":\"x\"}", `{"action":"create","title":"test","assessment":{"judgement":"low","risk":"high","scope":"large","reason":"x"}}`},
+		{"edit T-1 --rev 2 --assessment {\"risk\":\"high\"}", `{"action":"edit","task":"T-1","revision":2,"assessment":{"risk":"high"}}`},
 		{"create plan --summary", `{"action":"create","title":"plan","summary":true}`},
 		{"batch [{\"key\":\"a\",\"title\":\"plan\"}]", `{"action":"batch","tasks":[{"key":"a","title":"plan"}]}`},
 		{"tree T-1 --limit 10 --depth 2 --offset 1", `{"action":"tree","task":"T-1","limit":10,"depth":2,"offset":1}`},
@@ -103,7 +105,7 @@ func TestTaskAgentCommands(t *testing.T) {
 func TestTaskRejectsInvalidArguments(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "agent-1")
-	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task claim T-1 --host fake", "team act queue", "task role request codex-1 planner", "task role request codex-1", "task role approve"} {
+	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task create x --assessment []", "task edit T-1 --rev 1 --assessment nope", "task claim T-1 --host fake", "team act queue", "task role request codex-1 planner", "task role request codex-1", "task role approve"} {
 		_, _, err := executeCLI(t, Deps{}, strings.Fields(args)...)
 		var misuse usageError
 		if !errors.As(err, &misuse) {

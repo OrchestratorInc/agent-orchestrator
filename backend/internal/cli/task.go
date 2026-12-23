@@ -108,6 +108,13 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["definition"] = definition
 			}
+			if raw, ok := values["assessment"].(string); ok {
+				var assessment map[string]any
+				if err := json.Unmarshal([]byte(raw), &assessment); err != nil || assessment == nil {
+					return usageError{fmt.Errorf("--assessment requires a JSON object")}
+				}
+				values["assessment"] = assessment
+			}
 			if action == "batch" {
 				var tasks []map[string]any
 				if err := json.Unmarshal([]byte(values["tasks"].(string)), &tasks); err != nil || len(tasks) < 1 || len(tasks) > 100 {
@@ -115,7 +122,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["tasks"] = tasks
 			}
-			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil && values["definition"] == nil && values["review"] == nil {
+			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil && values["definition"] == nil && values["review"] == nil && values["assessment"] == nil {
 				return usageError{fmt.Errorf("specify a field to edit")}
 			}
 			if !sessionIDPattern.MatchString(strings.TrimSpace(os.Getenv("AO_SESSION_ID"))) {
@@ -159,8 +166,8 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 	)
 	root.AddCommand(deps, role,
 		command("batch JSON", "Create a plan atomically with @key references", "batch", []string{"tasks"}, "request-id"),
-		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
-		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
+		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "assessment", "brief", "acceptance", "source", "request-id"),
+		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "assessment", "brief", "acceptance", "source", "request-id"),
 		command("move TASK", "Change a task's parent without changing readiness", "move", id, "rev", "parent", "request-id"),
 		command("list", "List tasks in priority order", "list", nil, "state", "owner", "reviewer", "archive"),
 		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth", "include-archived"),
@@ -193,6 +200,7 @@ var taskFlagHelp = map[string]string{
 	"include-archived": "Include archived tasks in the tree",
 	"limit":            "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",
 	"definition":   "Complete JSON object with type execution (objective, inputs, implementation, deliverables, verification) or discovery (question, background, optional hypothesis, method, expected_output)",
+	"assessment":   "JSON object with judgement, risk (low, medium or high), scope (small, medium or large), reason (one sentence), and optional skills and allowed_agents lists. On edit, the given keys replace the old keys",
 	"ste-reviewed": "Confirm clear, jargon-free language and ASD-STE100 review for agent-written tasks",
 	"brief":        "Group or legacy task details", "acceptance": "Completion criteria", "source": "Source link or message reference",
 	"priority": "P0 (highest) through P3 (default P2)", "hosts": "Comma-separated allowed host names or any",

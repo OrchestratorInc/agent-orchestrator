@@ -169,6 +169,18 @@ class QueueTests(unittest.TestCase):
         edited = self.run_action("edit", None, task=task, revision=1, assessment=dict(allowed_agents=[]))["task"]
         self.assertNotIn("allowed_agents", edited["assessment"])
 
+    def test_large_scope_suggests_a_split(self):
+        row = self.run_action("create", title="Big", definition=EXECUTION, ste_reviewed=True,
+                              assessment=ASSESSED | {"scope": "large"})
+        self.assertEqual([(x["task"], x["action"]) for x in row["suggestions"]], [(row["task"]["id"], "split")])
+        small = self.run_action("create", title="Small", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED)
+        self.assertNotIn("suggestions", small)
+        self.assertNotIn("suggestions", self.run_action("create", title="Old", definition=EXECUTION, ste_reviewed=True))
+        batch = self.run_action("batch", tasks=[
+            dict(key="a", title="Big", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED | {"scope": "large"}),
+            dict(key="b", title="Small", definition=EXECUTION, ste_reviewed=True, assessment=ASSESSED)])
+        self.assertEqual([x["task"] for x in batch["suggestions"]], [batch["ids"]["a"]])
+
     def test_old_tasks_are_not_assessed(self):
         task = self.create()
         with self.store.connect(True) as db:
