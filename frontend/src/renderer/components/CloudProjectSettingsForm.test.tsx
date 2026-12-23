@@ -546,6 +546,13 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(toggle).not.toBeChecked());
 	});
 
+	it("locks default branch pushes for a member, who may not change it", async () => {
+		mocks.me.mockResolvedValue({ organizations: [{ id: "org", name: "Org", role: "member" }], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
+		mount("general");
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Allow agents to push to the default branch" })).toBeDisabled());
+		expect(screen.getByRole("switch", { name: "Add Orchestrator as a commit co-author" })).toBeEnabled();
+	});
+
 	it("puts issue intake back when the control plane does not support the label yet", async () => {
 		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));

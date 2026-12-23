@@ -76,7 +76,7 @@ type Capabilities = {
 	 */
 	orchestrator?: boolean;
 	coAuthorCommits?: boolean;
-	allowDefaultBranchPush?: boolean;
+	allowDefaultBranchPush?: boolean | "locked";
 	/** Shown while the Orchestrator attribution beta is on (Settings, Advanced). */
 	attribution?: boolean;
 	nameLimit?: number;
@@ -272,7 +272,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
-			{capabilities.allowDefaultBranchPush && settingRow("allowDefaultBranchPush", ["allowDefaultBranchPush"], <ProjectDefaultBranchPushToggle checked={draft.allowDefaultBranchPush ?? false} onCheckedChange={(allowDefaultBranchPush) => patch({ allowDefaultBranchPush })} />)}
+			{capabilities.allowDefaultBranchPush && settingRow("allowDefaultBranchPush", ["allowDefaultBranchPush"], <ProjectDefaultBranchPushToggle disabled={capabilities.allowDefaultBranchPush === "locked"} checked={draft.allowDefaultBranchPush ?? false} onCheckedChange={(allowDefaultBranchPush) => patch({ allowDefaultBranchPush })} />)}
 		</ProjectSettingsSection>
 		{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>
 			{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}

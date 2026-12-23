@@ -340,9 +340,9 @@ export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { che
 	return <ProjectToggleRow id="project-co-author-commits" label={t("settings.project.coAuthorCommitsToggle")} description={t("settings.project.coAuthorCommitsDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
-export function ProjectDefaultBranchPushToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+export function ProjectDefaultBranchPushToggle({ checked, disabled, onCheckedChange }: { checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
-	return <ProjectToggleRow id="project-default-branch-push" label={t("settings.project.defaultBranchPush")} description={t("settings.project.defaultBranchPushDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+	return <ProjectToggleRow id="project-default-branch-push" label={t("settings.project.defaultBranchPush")} description={t("settings.project.defaultBranchPushDescription")} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />;
 }
 
 /** The Orchestrator attribution beta's per-project switches. Both are on by default. */
@@ -354,12 +354,13 @@ export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }:
 	</>;
 }
 
-function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+function ProjectToggleRow({ id, label, description, checked, disabled, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; disabled?: boolean; onCheckedChange: (checked: boolean) => void }) {
 	return (
 		<SettingsRow label={label} description={description}>
 			<Switch
 				aria-label={label}
 				checked={checked}
+				disabled={disabled}
 				id={id}
 				onCheckedChange={onCheckedChange}
 			/>

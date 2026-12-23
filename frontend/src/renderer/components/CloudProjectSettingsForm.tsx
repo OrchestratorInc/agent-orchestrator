@@ -73,6 +73,8 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// stored on the project, else the org's default, and only while the org's
 	// offering includes coder. Any other project (and every B2C org) sees none.
 	const offering = useCloudOffering();
+	// A role not known yet leaves the decision to the server.
+	const mayAllowDefaultBranchPush = offering.org?.id !== project.orgId || offering.org.role === undefined || offering.canManageBilling;
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
@@ -99,23 +101,25 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 			// Shown at once: the rename stands even when the rest of the save fails.
 			publish(updated);
 		}
-		if (!asOrchestrator || Object.keys(patch).length > 0) try {
-			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
-		} catch (error) {
-			// A control plane from before the co-author or default-branch setting or
-			// the intake label rejects it. Save the rest and put the setting back, so later saves do
-			// not keep failing on it.
-			const unsupported = patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
-				: patch.config?.allowDefaultBranchPush !== undefined && configKeyUnsupported(error, "config.allowDefaultBranchPush") ? "allowDefaultBranchPush" as const
-				: patch.config?.trackerIntake?.label !== undefined && configKeyUnsupported(error, "trackerIntake.label") ? "trackerIntake" as const
-				: undefined;
-			if (!unsupported || !patch.config) throw error;
-			const { [unsupported]: _unsupported, ...config } = patch.config;
-			const rest: CloudCpProjectSettingsRequest = { ...patch };
-			if (Object.keys(config).length > 0) rest.config = config;
-			else delete rest.config;
-			if (Object.keys(rest).length > 0) updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
-			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : unsupported === "allowDefaultBranchPush" ? "settings.cloudProject.defaultBranchPushUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
+		if (!asOrchestrator || Object.keys(patch).length > 0) {
+			let rest: CloudCpProjectSettingsRequest = patch;
+			const unsupported: string[] = [];
+			do {
+				try {
+					updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
+					break;
+				} catch (error) {
+					// A control plane older than a setting rejects it. Save the rest and put
+					// the setting back, so later saves do not keep failing on it.
+					const rejected = NEWER_SETTINGS.find(({ key, rejects }) => rest.config?.[key] !== undefined && rejects(error));
+					if (!rejected || !rest.config) throw error;
+					const { [rejected.key]: _rejected, ...config } = rest.config;
+					rest = { ...rest, config };
+					if (Object.keys(config).length === 0) delete rest.config;
+					unsupported.push(t(rejected.message));
+				}
+			} while (Object.keys(rest).length > 0);
+			if (unsupported.length > 0) showGlobalToast(unsupported.join(" "), undefined, "error");
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
@@ -131,7 +135,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository && (mayAllowDefaultBranchPush || "locked"), orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -163,20 +167,22 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		save={save} onSaveState={onSaveState} />;
 }
 
-/**
- * A control plane that predates the co-author setting rejects it as an unknown
- * one, with exactly this answer. Any other failure, even one that names the
- * setting, is a failure to save and is reported as one.
- */
-function coAuthorCommitsUnsupported(error: unknown): boolean {
-	return configKeyUnsupported(error, "config.coAuthorCommits");
-}
-
 /** A control plane's answer to a settings key it does not know yet. */
 function configKeyUnsupported(error: unknown, path: string): boolean {
 	return error instanceof CloudCpError && error.status === 422 && error.code === "validation_error" &&
 		error.message === `unsupported or null ${path}`;
 }
+
+/**
+ * Settings a control plane may predate. It rejects one as an unknown setting,
+ * with exactly this answer. Any other failure, even one that names the
+ * setting, is a failure to save and is reported as one.
+ */
+const NEWER_SETTINGS = [
+	{ key: "coAuthorCommits", rejects: (error: unknown) => configKeyUnsupported(error, "config.coAuthorCommits"), message: "settings.cloudProject.coAuthorCommitsUnsupported" },
+	{ key: "allowDefaultBranchPush", rejects: (error: unknown) => configKeyUnsupported(error, "config.allowDefaultBranchPush"), message: "settings.cloudProject.defaultBranchPushUnsupported" },
+	{ key: "trackerIntake", rejects: (error: unknown) => configKeyUnsupported(error, "trackerIntake.label"), message: "settings.cloudProject.intakeLabelUnsupported" },
+] as const;
 
 type SandboxConfigKey = "sandboxDocker" | "agentsCanUseSudo";
 
