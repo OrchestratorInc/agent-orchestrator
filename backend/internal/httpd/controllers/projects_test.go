@@ -33,6 +33,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 // emptyGetManager returns a GetResult that sets neither Project nor Degraded —
@@ -289,7 +290,7 @@ func TestProjectsAPI_AddValidationAndConflicts(t *testing.T) {
 func TestProjectsAPI_Clone(t *testing.T) {
 	srv := newTestServer(t)
 	source := gitRepo(t, "clone-source")
-	remoteURL := (&url.URL{Scheme: "file", Path: source}).String()
+	remoteURL := (&url.URL{Scheme: "file", Path: testenv.URLPath(source)}).String()
 	destinationParent := t.TempDir()
 
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/projects/clone", `{"remoteUrl":`+quote(remoteURL)+`,"destinationParent":`+quote(destinationParent)+`}`)
