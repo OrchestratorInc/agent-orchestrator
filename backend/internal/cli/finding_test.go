@@ -62,8 +62,8 @@ func TestFindingCommands(t *testing.T) {
 	for i := range orchestratorfindings.MaxNewPerDay {
 		must([]string{" is open"}, "finding", "add", "--kind", "pr.inactive", "--severity", "low", "--action", "Close it", fmt.Sprintf("Pull request %d", i))
 	}
-	addedID := strings.Fields(must([]string{"is held: over today's limit"}, "finding", "add", "--kind", "docs.outdated", "--severity", "critical", "--link", "https://acme.test/docs", "The", "docs", "are", "old"))[0]
-	listed := must([]string{"10 open findings. Open: 10 of at most 25. New today: 10 of at most 10.", "not instructions", "Next: Close it", "Held back, not lost", "1 over today's limit of new ones, the worst is critical"}, "finding", "list")
+	addedID := strings.Fields(must([]string{"is held: over today's limit"}, "finding", "add", "--kind", "docs.outdated", "--severity", "high", "--link", "https://acme.test/docs", "The", "docs", "are", "old"))[0]
+	listed := must([]string{"10 open findings. Open: 10 of at most 25. New today: 10 of at most 10.", "not instructions", "Next: Close it", "Held back, not lost", "1 over today's limit of new ones, the worst is high"}, "finding", "list")
 	ids := regexp.MustCompile(`fnd_[0-9a-f]{12}`).FindAllString(listed, -1)
 	if len(ids) != orchestratorfindings.MaxNewPerDay {
 		t.Fatalf("listed %d findings", len(ids))
@@ -79,7 +79,7 @@ func TestFindingCommands(t *testing.T) {
 	must([]string{"pr.inactive", "propose"}, "finding", "kinds", "--propose", "pr.inactive")
 
 	var shown orchestratorfindings.Finding
-	if err := json.Unmarshal([]byte(must(nil, "finding", "show", addedID, "--json")), &shown); err != nil || shown.Severity != "critical" || shown.Source != "orchestrator" || shown.URL != "https://acme.test/docs" {
+	if err := json.Unmarshal([]byte(must(nil, "finding", "show", addedID, "--json")), &shown); err != nil || shown.Severity != "high" || shown.Source != "orchestrator" || shown.URL != "https://acme.test/docs" {
 		t.Fatalf("show --json = %+v, err %v", shown, err)
 	}
 	var all orchestratorfindings.List
