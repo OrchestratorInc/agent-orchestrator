@@ -1979,33 +1979,42 @@ export async function initTelemetry(): Promise<boolean> {
 		bindRendererErrorHandlers();
 		const storage = telemetryStorage();
 		if (bootstrap.daysSinceInstall === 0) void sendFirstOpen();
-		void localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS).then(() => startDailyActiveHeartbeat({
-			storage,
-			window,
-			document,
-			// Ride the batched request queue like every other renderer event
-			// (loaded, route_viewed). An earlier `send_instantly: true` here
-			// fired an immediate, un-retried send during init that never
-			// reached PostHog in packaged builds, so renderer app-active
-			// dropped to zero while batched events kept landing.
-			capture: async () => {
-				if (isDeniedEvent("ao.app.active")) return true;
-				return Boolean(
-					posthog.capture(
-						postHogEventName("ao.app.active"),
-						withTelemetryContext(
-							await sanitizeRendererProperties("ao.app.active", {
-								channel: "renderer",
-								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
-								archive_on_merge: archiveOnMergeSnapshot(),
-								orchestrator_mode: orchestratorModeSnapshot(),
-								...(await heartbeatSessionStates()),
-							}),
+		const captureActiveOnClose = () => {
+			const now = new Date();
+			if (analyticsOptedOut || isDeniedEvent("ao.app.active") || !reserveDailyActiveCapture(storage, now)) return;
+			if (!captureRendererEventOnUnload("ao.app.active")) releaseDailyActiveCapture(storage, now);
+		};
+		window.addEventListener("pagehide", captureActiveOnClose, { once: true });
+		void localSettingsRead(HEARTBEAT_SETTINGS_WAIT_MS).then(() => {
+			window.removeEventListener("pagehide", captureActiveOnClose);
+			startDailyActiveHeartbeat({
+				storage,
+				window,
+				document,
+				// Ride the batched request queue like every other renderer event
+				// (loaded, route_viewed). An earlier `send_instantly: true` here
+				// fired an immediate, un-retried send during init that never
+				// reached PostHog in packaged builds, so renderer app-active
+				// dropped to zero while batched events kept landing.
+				capture: async () => {
+					if (isDeniedEvent("ao.app.active")) return true;
+					return Boolean(
+						posthog.capture(
+							postHogEventName("ao.app.active"),
+							withTelemetryContext(
+								await sanitizeRendererProperties("ao.app.active", {
+									channel: "renderer",
+									project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+									archive_on_merge: archiveOnMergeSnapshot(),
+									orchestrator_mode: orchestratorModeSnapshot(),
+									...(await heartbeatSessionStates()),
+								}),
+							),
 						),
-					),
-				);
-			},
-		}));
+					);
+				},
+			});
+		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
 				postHogEventName("ao.app.loaded"),
@@ -2054,15 +2063,18 @@ export function clearRendererTelemetryQueues(): void {}
 export function applyRendererTelemetryPolicy(_enabled: boolean): void {}
 
 /**
- * Sends an onboarding or performance event from a `pagehide` listener. PostHog flushes its
+ * Sends an event from a `pagehide` listener. PostHog flushes its
  * queue from its own pagehide handler, registered at init and so before any
  * of ours; an event queued after it dies with the page. This path sanitizes
  * synchronously and sends at once with sendBeacon, which outlives the page.
  */
 export function captureRendererEventOnUnload(event: string, properties?: Record<string, unknown>): boolean {
-	const isPerformanceEvent = PERFORMANCE_EVENTS.has(event);
-	if (analyticsOptedOut || !posthogReady || !(ONBOARDING_EVENTS.has(event) || isPerformanceEvent) || isDeniedEvent(event)) return false;
-	const sanitizedProperties = isPerformanceEvent ? sanitizePerformanceProperties(event, properties) : sanitizeOnboardingProperties(event, properties);
+	if (analyticsOptedOut || !posthogReady || isDeniedEvent(event)) return false;
+	let sanitizedProperties: TelemetryProperties;
+	if (event === "ao.app.active") sanitizedProperties = { channel: "renderer" };
+	else if (PERFORMANCE_EVENTS.has(event)) sanitizedProperties = sanitizePerformanceProperties(event, properties);
+	else if (ONBOARDING_EVENTS.has(event)) sanitizedProperties = sanitizeOnboardingProperties(event, properties);
+	else return false;
 	if (!reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) return false;
 	try {
 		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(sanitizedProperties), { send_instantly: true, transport: "sendBeacon" }));
