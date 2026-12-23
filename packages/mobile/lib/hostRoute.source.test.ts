@@ -158,13 +158,13 @@ describe("retained-stack host routes", () => {
 	// screen that waited on it spun for good.
 	it("says a machine is offline or refused this phone only by the shared rule, never for a connection an app switch closed", () => {
 		const screens: [path: string, read: string, gate: string, state: string][] = [
-			["../app/preview/[id].tsx", "const app = useApp();", "const machine = !config ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifact/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
-			["../app/artifacts/[sessionId].tsx", "const app = useApp();", "const machine = !backend && !cloud ? machineState(app) : \"ok\";", "machine"],
+			["../app/preview/[id].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !config ? appMachine : \"ok\";", "machine"],
+			["../app/artifact/[sessionId].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend && !cloud ? appMachine : \"ok\";", "machine"],
+			["../app/artifacts/[sessionId].tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend && !cloud ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/index.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/folder.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
 			["../app/files/[sessionId]/file.tsx", "const appMachine = useAppSelector(machineState);", "const machine = !backend ? appMachine : \"ok\";", "machine"],
-			["../app/shell/[handleId].tsx", "const app = useApp();", "const state = !config && !opened ? machineState(app) : \"ok\";", "state"],
+			["../app/shell/[handleId].tsx", "const appMachine = useAppSelector(machineState);", "const state = !config && !opened ? appMachine : \"ok\";", "state"],
 		];
 		// A paired, reachable machine whose connection an app switch closed: the
 		// shared rule reads it as a reconnect, so neither of the branches below
@@ -191,8 +191,9 @@ describe("retained-stack host routes", () => {
 		// The live browser pane, kept on screen through an app switch.
 		const pane = source("./preview/BrowserLivePane.tsx");
 		expect(pane).not.toMatch(CLOSED_CONNECTION_CHECK);
-		expect(pane).toContain("const state = config ? \"ok\" : machineState(app);");
-		expect(pane).toContain("rejectedMachineLine(app.errorStatus)");
+		expect(pane).toContain("const appMachine = useAppSelector(machineState);");
+		expect(pane).toContain("const state = config ? \"ok\" : appMachine;");
+		expect(pane).toContain("rejectedMachineLine(errorStatus)");
 	});
 
 	// The board's copy and the repair Settings offers; never a Retry, which would

@@ -39,7 +39,7 @@ import { usePRDetails } from "../../lib/usePRDetails";
 import { latestAutoReviewFailure, previousRouteIsWorker, pullRequestSummaryForURL, reviewerControls, reviewerDestination, reviewForPullRequest, workerRouteForSession } from "../../lib/reviewView";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { type Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { AgentLogo } from "../../lib/AgentLogo";
@@ -58,6 +58,12 @@ export default function ReviewDetailScreen() {
 	return hostId ? <HostScope key={hostId} hostId={hostId}><ReviewDetailContent /></HostScope> : <ReviewDetailContent />;
 }
 
+function sameSessionRow<T>(a: T | undefined, b: T | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function ReviewDetailContent() {
 	const t = useTheme();
 	const insets = useSafeAreaInsets();
@@ -66,13 +72,17 @@ function ReviewDetailContent() {
 	const router = useRouter();
 	const openPage = useOpenPage();
 	const { sessionId, prUrl, prNumber, hostId: routeHostId } = useLocalSearchParams<{ sessionId: string; prUrl?: string; prNumber?: string; hostId?: string }>();
-	const { sessions, currentHostId, restore, refresh: refreshBoard } = useApp();
+	const getAppState = useAppSnapshot();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud worker.
 	const { backend, signedOut } = useReviewBackend();
 	// A guest in a shared Cloud session reads the review and asks the owner to merge; the rest is the owner's.
 	const guest = Boolean(backend?.guest);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const listedWorker = sessions.find((session) => session.id === sessionId);
+	const listedWorker = useAppSelector(
+		(state) => state.sessions.find((session) => session.id === sessionId),
+		sameSessionRow,
+	);
 	// The board poll holds live workers only on a daemon that pages its archive,
 	// so an archived worker is read from its machine. The listed copy wins, so the
 	// row flips to Open once a restore refreshes the host. The read is fresh each
@@ -311,7 +321,7 @@ function ReviewDetailContent() {
 		setMutation("restoreWorker");
 		setWorkerError("");
 		try {
-			await restore(worker.id, routeHostId ?? currentHostId ?? undefined);
+			await getAppState().restore(worker.id, routeHostId ?? currentHostId ?? undefined);
 		} catch (value) {
 			setWorkerError(userFacingError(value, "Could not restore the worker."));
 		} finally {
@@ -403,7 +413,7 @@ function ReviewDetailContent() {
 		// Joined the queue: read it again so the bar shows its place rather than a merge.
 		if (queued) await load(true);
 		// The board, and the PR list and worker rows drawn from it, show the merge now.
-		void refreshBoard().catch(() => {});
+		void getAppState().refresh().catch(() => {});
 		return true;
 	};
 	const confirmMerge = () => {
