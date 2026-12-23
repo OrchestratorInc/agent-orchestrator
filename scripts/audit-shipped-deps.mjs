@@ -28,7 +28,7 @@ const ACCEPTED = [
 export const SHIPPED = [
   { dir: 'frontend', args: ['--omit=dev'] },
   { dir: 'frontend', args: [], only: ['electron'] },
-  { dir: 'frontend/acp-runtime', args: ['--omit=dev'] },
+  { dir: 'frontend/acp-runtime', args: ['--omit=dev', '--omit=optional'] },
 ];
 
 // npm lists a package's affected copies together, not per advisory. An unreadable version or range counts as affected.
