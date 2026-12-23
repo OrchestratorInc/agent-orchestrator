@@ -1661,8 +1661,9 @@ function ReplyCodeCard({ line: command, plain = false, action }: { line: string;
 
 /** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
 function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
-	const sourceId = useCommandSourceId(start, plain ? undefined : "sh");
-	const command = commandToRun(block.split("\n").slice(1, -1).join("\n"));
+	const [fence = "", ...body] = block.split("\n");
+	const sourceId = useCommandSourceId(start, /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1]);
+	const command = commandToRun(body.slice(0, -1).join("\n"));
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>

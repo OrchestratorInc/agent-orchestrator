@@ -76,6 +76,18 @@ describe("running a command from chat", () => {
 		expect(within(await screen.findByRole("dialog")).getByTestId("command-to-run").textContent).toBe(COMMAND);
 	});
 
+	it.each([
+		["bash", "# Install dependencies\nnpm ci", undefined],
+		["bash", "docker run \\\n  -p 80:80 nginx", undefined],
+		["bash", "# Install\n$ npm ci", "# Install\nnpm ci"],
+		["Bash title=setup", "npm ci", undefined],
+	])("runs a short %s block that is not one command a line in a bubbles chat: %s", async (info, body, command = body) => {
+		mount({ bubbles: true, text: `\`\`\`json\n{}\n\`\`\`\n\n\`\`\`${info}\n${body}\n\`\`\`` });
+		fireEvent.click(await runButton());
+		expect(document.querySelectorAll("[data-reply-command]")).toHaveLength(body.split("\n").length + 1);
+		expect((await screen.findByTestId("command-to-run")).textContent).toBe(command);
+	});
+
 	it.each([false, true])("runs a prompted block without its prompts, and none that may hold output (bubbles: %s)", async (bubbles) => {
 		cloud.runCommand.mockImplementation(async (_org, _session, body) => run({ sourceId: body.sourceId, command: body.command, state: "exited", exitCode: 0, output: "built" }));
 		mount({ bubbles, text: "```bash\n$ npm ci\n$ npm test\n```\n\nIt prints:\n\n```bash\n$ ls\nREADME.md\n```" });
