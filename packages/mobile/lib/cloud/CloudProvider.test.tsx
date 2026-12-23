@@ -101,6 +101,16 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it.each(["expired", "signing-in", "sign-in-failed"])("forgets a %s account's drafts when someone else signs in", async (kind) => {
+		fixtures.accountState = { kind, account: { id: "u1", email: "u@example.com" } };
+		await mount();
+		expect(latest).toMatchObject({ status: "signed-out", account: null });
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(1);
+		expect(fixtures.forgetAccountState).toHaveBeenCalledWith("u1");
+	});
+
 	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
 		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
 		let answerMe!: (value: CloudMe) => void;
