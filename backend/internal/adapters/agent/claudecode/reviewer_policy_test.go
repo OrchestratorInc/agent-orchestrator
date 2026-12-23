@@ -51,7 +51,7 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 		{"rtk gh pr view 46 --json title", true},
 		{"rtk gh api repos/acme/app/compare/abc...def --jq '.files[].filename'", true},
 		{"rtk gh api repos/acme/app/pulls/46/files --paginate", true},
-		{"git diff abc...def", false}, // unrewritten reads are Claude Code's own check
+		{"git diff abc...def", false},
 		{"rtk git diff --output=/tmp/x abc...def", false},
 		{"rtk git diff --out /tmp/x", false},
 		{"rtk git diff -o /tmp/x", false},
@@ -82,6 +82,18 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 		{"rtk gh api repos/a/b/../../../gists", false},
 		{"rtk gh api repos/a/b/%2e%2e/%2E%2e/user", false},
 		{"rtk gh api repos/a/b/compare/abc...def", true},
+		{"rtk git diff --no-index a b", false},
+		{"rtk git diff --no-ind a b", false},
+		{"rtk git diff /etc/passwd /dev/null", false},
+		{"rtk git diff ../../secret a", false},
+		{"rtk git diff ~/.netrc a", false},
+		{"rtk git diff -w HEAD~1..HEAD -- backend/main.go", true},
+		{"rtk git show HEAD~1:backend/main.go", true},
+		{"rtk gh pr checks 46", true},
+		{"rtk gh pr checks 46 --watch", false},
+		{"rtk gh pr view 46 --web", false},
+		{"rtk gh pr view 46 --web=true", false},
+		{"rtk gh pr view 46 -cw", false},
 		{"rtk rm -rf /", false},
 		{"rtk git diff\ntouch /tmp/x", false},
 	}
@@ -93,7 +105,6 @@ func TestReviewerReadCommandAllowed(t *testing.T) {
 }
 
 func TestReviewerSubmitCommandRejectsRTKPrefix(t *testing.T) {
-	// A post must stay on the exact submit shape; the rtk prefix is for reads only.
 	post := `printf '%s' '{"event":"COMMENT","body":"ok"}' | rtk gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id'`
 	if ReviewerCommandAllowed(post, "w-1") {
 		t.Fatalf("rtk-prefixed review POST must be denied")

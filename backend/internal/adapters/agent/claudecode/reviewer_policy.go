@@ -3,6 +3,7 @@ package claudecode
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -106,69 +107,63 @@ const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
 
-// reviewerReadWord is an unquoted word with no shell metacharacter. Quotes are
-// not allowed in git/gh operands: the shell strips them, which would hide a
-// flag such as '--output=x' from the -o check below.
+// Unquoted only: the shell strips quotes, which would hide a flag such as '--output=x'.
 const reviewerReadWord = `[A-Za-z0-9_@%+=:,./~^-]+`
 
-// reviewerReadJQ is the only quoted operand: the value of --jq/-q.
 const reviewerReadJQ = `'[^'\n]*'`
 
-// reviewerRTKReadCommand matches the read-only commands RTK (a user-level
-// PreToolUse hook that compacts output) rewrites to `rtk <command>` before the
-// permission check sees them (#10685). Claude Code's own read-only check does
-// not recognise the `rtk` prefix, so the request reaches the PermissionRequest
-// hook, which would otherwise deny the diff reads the review task requires.
-// Operands are a conservative charset or a single-quoted literal, so no shell
-// metacharacter, substitution, redirect or chaining can pass.
+// RTK's PreToolUse hook rewrites read commands to `rtk <command>` before the permission check.
 var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
 	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadWord + `)*` +
 	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./=%:@~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadJQ + `))*` +
 	`)$`)
 
-// ReviewerReadCommandAllowed reports whether command is an RTK-rewritten
-// read-only git/gh command. It refuses git options that write a file
-// (--output) or run a configured helper program (--ext-diff, --textconv), in
-// any abbreviation git accepts, and a short -o option.
+// These write a file, run a helper, read outside the checkout, or never return.
+var reviewerReadBannedFlags = []string{"--output", "--ext-diff", "--textconv", "--no-index", "--watch", "--web"}
+
+// ReviewerReadCommandAllowed reports whether command is an RTK-rewritten read-only git or gh command.
 func ReviewerReadCommandAllowed(command string) bool {
 	command = strings.TrimSpace(command)
 	if !reviewerRTKReadCommand.MatchString(command) {
 		return false
 	}
-	if strings.HasPrefix(command, "rtk gh api ") {
-		// Keep the path under repos/<owner>/<repo>/: no dot-dot segment, plain or
-		// percent-encoded. (git ranges like a...b are not paths, so this is gh-only.)
-		path := strings.Fields(command)[3]
-		for _, seg := range strings.Split(path, "/") {
-			if seg == ".." || strings.Contains(strings.ToLower(seg), "%2e") {
+	words := strings.Fields(command)
+	if words[1] == "gh" && words[2] == "api" {
+		return !escapesDirectory(words[3]) && !strings.Contains(strings.ToLower(words[3]), "%2e")
+	}
+	for _, word := range words[3:] {
+		if !strings.HasPrefix(word, "-") {
+			// git diff compares files outside the checkout even without --no-index.
+			if words[1] == "git" && (strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || escapesDirectory(word)) {
 				return false
 			}
-		}
-	}
-	for _, tok := range strings.Fields(command) {
-		if strings.HasPrefix(tok, "-o") && !strings.HasPrefix(tok, "--") {
-			return false
-		}
-		if !strings.HasPrefix(tok, "--") {
 			continue
 		}
-		name, _, _ := strings.Cut(tok, "=")
+		if !strings.HasPrefix(word, "--") {
+			if strings.HasPrefix(word, "-o") || words[1] == "gh" && strings.Contains(word, "w") {
+				return false
+			}
+			continue
+		}
+		name, _, _ := strings.Cut(word, "=")
 		if strings.HasPrefix(name, "--output") {
 			return false
 		}
-		if len(name) >= 3 {
-			for _, banned := range []string{"--output", "--ext-diff", "--textconv"} {
-				if strings.HasPrefix(banned, name) {
-					return false
-				}
+		for _, banned := range reviewerReadBannedFlags {
+			// git accepts any unambiguous abbreviation of a flag.
+			if len(name) >= 3 && strings.HasPrefix(banned, name) {
+				return false
 			}
 		}
 	}
 	return true
 }
 
-// ReviewerCommandAllowed admits what a headless reviewer may run when Claude
-// Code asks: the exact submit shapes and RTK-rewritten read commands.
+func escapesDirectory(path string) bool {
+	return slices.Contains(strings.Split(path, "/"), "..")
+}
+
+// ReviewerCommandAllowed admits the exact submit shapes and RTK-rewritten read commands.
 func ReviewerCommandAllowed(command, workerSessionID string) bool {
 	return ReviewerReadCommandAllowed(command) || ReviewerSubmitCommandAllowed(command, workerSessionID)
 }
