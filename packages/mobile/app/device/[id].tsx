@@ -18,7 +18,7 @@ import { PlatformLogo } from "../../lib/PlatformLogo";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { startSerialPoll } from "../../lib/session/serialPoll";
 import { SettingsButtonRow, SettingsForm, SettingsSection } from "../../lib/SettingsForm";
-import { HostScope, useAppSelector, type useApp } from "../../lib/store";
+import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemeState, useThemedStyles } from "../../lib/ThemeProvider";
 import { iconSize, space, type } from "../../lib/tokens";
@@ -58,9 +58,8 @@ function SessionDeviceContent() {
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const config = useAppSelector((state) => state.config);
-	const currentHostId = useAppSelector((state) => state.currentHostId);
-	const connection = useAppSelector((state) => state.connection);
+	// Read via useApp() so device requests queue ahead of selector-driven covered chats on resume.
+	const { config, currentHostId, connection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);

@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useLayoutEffect } from "react";
+import { useLayoutEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { ReviewerComposer } from "../../lib/chat/ReviewerComposer";
@@ -10,7 +10,7 @@ import { useChatKeyboard } from "../../lib/chat/useChatKeyboard";
 import { useMobileConversation } from "../../lib/chat/useConversation";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { Spinner } from "../../lib/Spinner";
-import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
+import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useThemedStyles } from "../../lib/ThemeProvider";
 import { SYSTEM_GLASS_HEADER } from "../../lib/stackScreenOptions";
@@ -31,11 +31,8 @@ function ReviewerConversationContent() {
 	const { reviewId = "", sessionId = "", title, hostId: routeHostId } = useLocalSearchParams<{ reviewId: string; sessionId?: string; title?: string; hostId?: string }>();
 	const workerSessionId = sessionId.trim();
 	const navigation = useNavigation();
-	const getAppState = useAppSnapshot();
-	const config = useAppSelector((state) => state.config);
-	const machine = useAppSelector((state) => state.machine);
-	const currentHostId = useAppSelector((state) => state.currentHostId);
-	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
+	// Read via useApp() so reviewer chat requests queue ahead of selector-driven covered chats on resume.
+	const { config, machine, currentHostId, waitForConnection } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const styles = useThemedStyles(makeStyles);
 	// The review id owns the conversation routes; the worker id owns attachment
