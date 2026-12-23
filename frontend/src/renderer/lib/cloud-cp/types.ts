@@ -2512,6 +2512,8 @@ export interface CloudCpPersonalSkillLibrary {
 }
 
 export interface CloudCpChatModelsResponse {
+	/** What Cloud starts a new session on when nobody named a model; absent from a control plane that applies none. */
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 	modes?: string[];
 	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
@@ -3352,6 +3354,22 @@ export interface CloudCpTeamDetail {
 	team: CloudCpTeam;
 	members: CloudCpTeamMember[];
 	shares: CloudCpShareEntry[];
+	/** Shares members left, newest first; only for team managers and absent from older control planes. */
+	departures?: CloudCpTeamDeparture[];
+}
+
+/** A project, or one session, shared with a team that one person in it left. */
+export interface CloudCpTeamDeparture {
+	/** The person's team row (CloudCpTeamMember.id). */
+	memberId: string;
+	userId: string;
+	grantId: string;
+	scope: "project" | "session";
+	projectId: string;
+	projectName: string;
+	sessionId?: string;
+	sessionName?: string;
+	leftAt: string;
 }
 
 /** What removing someone, leaving, or deleting a team takes away. */
