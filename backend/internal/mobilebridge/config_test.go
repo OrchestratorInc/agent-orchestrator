@@ -55,3 +55,29 @@ func TestPasswordMatches(t *testing.T) {
 		t.Fatal("expected mismatch")
 	}
 }
+
+func TestRetiredPasswordStorage(t *testing.T) {
+	const pw = "old-test"
+	first, err := HashRetiredPassword(pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := HashRetiredPassword(pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("each rotation needs its own salt")
+	}
+	if RetiredPasswordMatches(first, "new-test") || RetiredPasswordMatches("malformed", pw) {
+		t.Fatal("unexpected stale match")
+	}
+}
+
+func TestTokenDigestCompatibility(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const stored = "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e"
+	if !TokenMatches(stored, token) || PasswordMatches(stored, token) {
+		t.Fatal("a stored token digest must match only as a token")
+	}
+}

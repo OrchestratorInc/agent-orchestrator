@@ -83,30 +83,31 @@ func (a *authState) currentHash() string {
 	return ""
 }
 
-// authenticate returns the credential tok matches. A pairing code counts only on
-// the pairing route. passwordRefused means tok is the password while it is off.
-func (a *authState) authenticate(tok string, pairing bool) (credential requestscope.Credential, ok, passwordRefused bool) {
-	if mobilebridge.PasswordMatches(a.currentHash(), tok) {
+// authenticate returns the matched credential and its digest, or an empty digest
+// on failure. Pairing codes count only on the pairing route. passwordRefused
+// means tok is the password while password login is off.
+func (a *authState) authenticate(tok string, pairing bool) (credential requestscope.Credential, digest string, passwordRefused bool) {
+	if hash := a.currentHash(); mobilebridge.PasswordMatches(hash, tok) {
 		if a.passwordOff.Load() {
-			return requestscope.Credential{}, false, true
+			return requestscope.Credential{}, "", true
 		}
-		return requestscope.Credential{Kind: requestscope.CredentialPassword}, true, false
+		return requestscope.Credential{Kind: requestscope.CredentialPassword}, hash, false
 	}
-	if mobilebridge.PasswordMatches(a.accountHash(), tok) {
-		return requestscope.Credential{Kind: requestscope.CredentialAccount}, true, false
+	if hash := a.accountHash(); mobilebridge.TokenMatches(hash, tok) {
+		return requestscope.Credential{Kind: requestscope.CredentialAccount}, hash, false
 	}
 	if a.devices != nil {
 		if device, found := a.devices.Match(tok); found {
-			return requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: device.ID}, true, false
+			return requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: device.ID}, device.TokenHash, false
 		}
 	}
 	if pairing && a.codes != nil && a.codes.Valid(tok) {
-		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, true, false
+		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, mobilebridge.HashPassword(tok), false
 	}
 	if token, found := a.agents.Match(tok, time.Now()); found {
-		return requestscope.Credential{Kind: requestscope.CredentialAgent, TokenID: token.ID}, true, false
+		return requestscope.Credential{Kind: requestscope.CredentialAgent, TokenID: token.ID}, token.TokenHash, false
 	}
-	return requestscope.Credential{}, false, false
+	return requestscope.Credential{}, "", false
 }
 
 func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
@@ -131,7 +132,7 @@ func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
 func (a *authState) retiredPasswordMatches(token string) bool {
 	if hashes := a.hashes.Load(); hashes != nil {
 		for _, hash := range hashes.retired {
-			if mobilebridge.PasswordMatches(hash, token) {
+			if mobilebridge.RetiredPasswordMatches(hash, token) {
 				return true
 			}
 		}
@@ -376,10 +377,11 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				conn.owner.mu.Lock()
 			}
 			// Record auth atomically with rotation's connection close.
-			credential, authenticated, passwordRefused := state.authenticate(tok, isDevicePairing(r))
+			credential, digest, passwordRefused := state.authenticate(tok, isDevicePairing(r))
+			authenticated := digest != ""
 			if conn != nil {
 				if authenticated {
-					conn.recordCredentialLocked(mobilebridge.HashPassword(tok))
+					conn.recordCredentialLocked(digest)
 				}
 				conn.owner.mu.Unlock()
 			}

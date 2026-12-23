@@ -15,7 +15,7 @@ const maxPairingCodes = 8
 type PairingCodes struct {
 	mu    sync.Mutex
 	now   func() time.Time
-	codes map[string]time.Time // SHA-256 of the code -> expiry
+	codes map[string]time.Time // Process-local digest of the code -> expiry
 }
 
 // NewPairingCodes returns an empty set; a nil clock is the wall clock.

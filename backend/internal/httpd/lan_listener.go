@@ -266,7 +266,7 @@ func (m *LANManager) SetPasswordLoginDisabled(off bool) {
 	m.DisconnectCredential(m.state.currentHash())
 }
 
-// DisconnectCredential closes the connections of the credential with this SHA-256.
+// DisconnectCredential closes the connections of the credential with this digest.
 func (m *LANManager) DisconnectCredential(hash string) {
 	if hash == "" {
 		return // closeConnections("") would close every connection
@@ -279,7 +279,7 @@ func (m *LANManager) DisconnectCredential(hash string) {
 	}
 }
 
-// ConnectedCredentials returns the SHA-256 of each credential with an open connection.
+// ConnectedCredentials returns the digest of each credential with an open connection.
 func (m *LANManager) ConnectedCredentials() map[string]bool {
 	m.mu.Lock()
 	ln := m.ln

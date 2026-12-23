@@ -312,7 +312,7 @@ func TestLANManagerAccountRotationClosesOnlyRetiredTokenWebSockets(t *testing.T)
 			}
 		}
 	}))
-	m.SetAccountTokenHash(mobilebridge.HashPassword("account-a"))
+	m.SetAccountTokenHash(mobilebridge.HashToken("account-a"))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	open := func(token string) *websocket.Conn {
@@ -327,7 +327,7 @@ func TestLANManagerAccountRotationClosesOnlyRetiredTokenWebSockets(t *testing.T)
 		return conn
 	}
 	retired, paired := open("account-a"), open("secret12")
-	m.SetAccountTokenHash(mobilebridge.HashPassword("account-b"))
+	m.SetAccountTokenHash(mobilebridge.HashToken("account-b"))
 	if _, _, err := retired.Read(ctx); err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("retired account WebSocket remained usable: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestRotatedPasswordStaysOutOfLockoutAfterDaemonRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.RetiredPasswordHash != mobilebridge.HashPassword("secret12") {
+	if !mobilebridge.RetiredPasswordMatches(state.RetiredPasswordHash, "secret12") {
 		t.Fatal("the rotated credential was not persisted as a retired hash")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

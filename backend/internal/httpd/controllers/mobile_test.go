@@ -147,7 +147,7 @@ func TestIssueAccountTokenRequiresPairingPasswordAndPersistsHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !mobilebridge.PasswordMatches(state.AccountTokenHash, issued.Token) || state.AccountToken != issued.Token || state.AccountTokenOwner != "user-a" || lan.accountHash != state.AccountTokenHash {
+	if !mobilebridge.TokenMatches(state.AccountTokenHash, issued.Token) || state.AccountToken != issued.Token || state.AccountTokenOwner != "user-a" || lan.accountHash != state.AccountTokenHash {
 		t.Fatal("account credential was not persisted and armed")
 	}
 	if state.Password != "secret12" {

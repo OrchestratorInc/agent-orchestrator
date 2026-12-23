@@ -120,7 +120,7 @@ func (r *AccessDevices) Issue(name, platform string, now time.Time) (AccessDevic
 		ID:         "dev_" + hex.EncodeToString(id),
 		Name:       cleanLabel(name, 64),
 		Platform:   cleanLabel(strings.ToLower(platform), 32),
-		TokenHash:  HashPassword(token),
+		TokenHash:  HashToken(token),
 		CreatedAt:  now.UTC(),
 		LastSeenAt: now.UTC(),
 	}
@@ -144,7 +144,7 @@ func (r *AccessDevices) Match(token string) (AccessDevice, bool) {
 	if !strings.HasPrefix(token, DeviceTokenPrefix) {
 		return AccessDevice{}, false
 	}
-	hash := HashPassword(token)
+	hash := HashToken(token)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	device, ok := r.devices[r.byHash[hash]]
