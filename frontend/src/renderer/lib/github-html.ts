@@ -37,6 +37,16 @@ function prepareComment(theme: string) {
 			return child.children.flatMap(prepare);
 		}
 		child.children = child.children.flatMap(prepare);
+		if (child.tagName === "blockquote") {
+			const paragraph = child.children.find((item) => item.type === "element" && item.tagName === "p");
+			if (paragraph?.type === "element") {
+				const [marker, lineBreak] = paragraph.children;
+				if (marker?.type === "text" && /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.test(marker.value)
+					&& lineBreak?.type === "element" && lineBreak.tagName === "br") {
+					paragraph.children[1] = { type: "text", value: "\n" };
+				}
+			}
+		}
 		return child.tagName === "p" && !child.children.length ? [] : [child];
 	}
 	return (tree: Root) => {

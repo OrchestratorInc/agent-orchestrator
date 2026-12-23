@@ -42,10 +42,13 @@ describe("PRMarkdown", () => {
 			">",
 			"> Processing changes.",
 			"",
+			"<blockquote><p>[!WARNING]<br>Keep this instruction.</p></blockquote>",
+			"",
 			"![Private](https://storage.googleapis.com/coderabbit_public_assets/../other/private.svg)",
 		].join("\n");
 		const { container } = render(<PRMarkdown body={body} />);
 		const alert = container.querySelector(".markdown-alert-note");
+		expect(container.querySelector(".markdown-alert-warning")).toHaveTextContent("Keep this instruction.");
 		expect(alert).toHaveTextContent("Processing changes.");
 		expect(alert?.querySelector("img")).toHaveAttribute("src", loading);
 		expect(container.querySelector("source")).toBeNull();

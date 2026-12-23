@@ -123,19 +123,33 @@ export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boole
 	);
 }
 
-const shouldClamp = (body: string) => !/<details[\s>]/i.test(body) && (body.length > 360 || body.split("\n").length > 6);
+const isLong = (body: string) => body.length > 360 || body.split("\n").length > 6;
 const clampClass = "line-clamp-6 max-h-[6lh] overflow-hidden";
 const roomyTextClass = "text-sm leading-[1.6]";
 
-/** A reply's text: rendered markdown, clamped to six lines until opened. */
+function useCommentFold(body: string) {
+	const [expanded, setExpanded] = useState<boolean>();
+	const open = expanded ?? /<details[\s>]/i.test(body);
+	const long = isLong(body);
+	const id = useId();
+	return {
+		long, open, id, setOpen: setExpanded,
+		contentProps: {
+			id,
+			className: cn("min-w-0", long && !open && clampClass),
+			onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => {
+				if (!open && event.target instanceof Element && event.target.closest("summary")) setExpanded(true);
+			},
+		},
+	};
+}
+
 export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = shouldClamp(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{long ? (
@@ -198,9 +212,7 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	status?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = shouldClamp(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
 		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
@@ -237,7 +249,7 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 					<span className="truncate">{location}</span>
 				</span>
 			) : null}
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{children}
