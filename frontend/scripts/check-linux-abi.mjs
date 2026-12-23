@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,11 +71,15 @@ export function collectElfFiles(targets) {
 }
 
 export function readElfVersionNeeds(filePath) {
-	const output = execFileSync("readelf", ["-V", "-W", filePath], {
+	const result = spawnSync("readelf", ["-V", "-W", filePath], {
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
 	});
-	return parseVersionNeeds(output);
+	// readelf exits 0 on a truncated file and only reports it on stderr.
+	if (result.error || result.status !== 0 || /\bError:/.test(result.stderr)) {
+		throw new Error(`readelf could not read ${filePath}: ${result.error?.message ?? result.stderr.trim()}`);
+	}
+	return parseVersionNeeds(result.stdout);
 }
 
 export function checkLinuxAbi({

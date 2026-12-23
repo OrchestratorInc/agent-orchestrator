@@ -250,9 +250,8 @@ run: |
   it("keeps Linux release and benchmark runners off retired ubuntu-22.04 while holding the 22.04 build container and ABI check", async () => {
     const workflows = await readWorkflows();
     for (const { name, contents } of workflows) {
-      expect(contents, `${name} still runs on ubuntu-22.04`).not.toMatch(
-        /(?:runs-on:\s*ubuntu-22\.04(?:-arm)?\b|\bos:\s*ubuntu-22\.04(?:-arm)?\b|"os"\s*:\s*"ubuntu-22\.04(?:-arm)?"|\[\s*[^\]]*\bubuntu-22\.04(?:-arm)?\b[^\]]*\])/,
-      );
+      const uncommented = contents.replace(/(^|\s)#.*$/gm, "$1");
+      expect(uncommented, `${name} still runs on ubuntu-22.04`).not.toMatch(/(?<![\w-])ubuntu-22\.04(?:-arm)?(?![\w-])/);
     }
 
     const builder = await readFile(artifactBuilder, "utf8");

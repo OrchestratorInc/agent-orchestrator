@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -95,5 +95,11 @@ Version needs section '.gnu.version_r' contains 2 entries:
 		const dir = makeTempDir();
 		writeFileSync(path.join(dir, "notes.txt"), "plain text");
 		expect(() => checkLinuxAbi({ targets: [dir] })).toThrow(/No ELF binaries found/);
+	});
+
+	it.skipIf(process.platform !== "linux")("fails closed when an ELF file is truncated", () => {
+		const file = path.join(makeTempDir(), "ao");
+		writeFileSync(file, readFileSync(process.execPath).subarray(0, 64));
+		expect(() => checkLinuxAbi({ targets: [file] })).toThrow(/readelf could not read/);
 	});
 });
