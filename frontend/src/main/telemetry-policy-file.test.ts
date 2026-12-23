@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { chmod, lstat, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,13 +12,33 @@ const makeDir = async () => {
 	return dir;
 };
 
+// These tests run the POSIX code path (platform: "linux") on the real file
+// system. Windows cannot sync a directory handle and has no POSIX permission
+// bits, so they run only on Linux and macOS.
+const itPosixFs = it.skipIf(process.platform === "win32");
+
+// Windows lets a user make a symbolic link only with Developer Mode or an admin
+// shell. Every other system can.
+const canSymlink = (() => {
+	const dir = mkdtempSync(path.join(os.tmpdir(), "ao-policy-link-"));
+	try {
+		writeFileSync(path.join(dir, "target"), "");
+		symlinkSync(path.join(dir, "target"), path.join(dir, "link"));
+		return true;
+	} catch {
+		return false;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+})();
+
 afterEach(async () => {
 	const { rm } = await import("node:fs/promises");
 	await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 describe("TelemetryPolicyAuthority", () => {
-	it("materializes the packaged default as an owner-only durable record", async () => {
+	itPosixFs("materializes the packaged default as an owner-only durable record", async () => {
 		const dataDir = await makeDir();
 		const authority = new TelemetryPolicyAuthority({ dataDir, packagedDefault: true, platform: "linux" });
 		const snapshot = await authority.load();
@@ -34,7 +55,7 @@ describe("TelemetryPolicyAuthority", () => {
 		});
 	});
 
-	it("keeps a version 1 opt-in enabled without rewriting it", async () => {
+	itPosixFs("keeps a version 1 opt-in enabled without rewriting it", async () => {
 		const dataDir = await makeDir();
 		const policyPath = path.join(dataDir, "telemetry_policy.json");
 		const raw = JSON.stringify({
@@ -49,7 +70,7 @@ describe("TelemetryPolicyAuthority", () => {
 		expect(await readFile(policyPath, "utf8")).toBe(raw);
 	});
 
-	it("keeps a legacy version 2 opt-out despite its obsolete production flag", async () => {
+	itPosixFs("keeps a legacy version 2 opt-out despite its obsolete production flag", async () => {
 		const dataDir = await makeDir();
 		await writeFile(path.join(dataDir, "telemetry_policy.json"), JSON.stringify({
 			schema_version: 2,
@@ -62,7 +83,7 @@ describe("TelemetryPolicyAuthority", () => {
 		expect(snapshot).toMatchObject({ eventsEnabled: false, acknowledged: true });
 	});
 
-	it.each(["symlink", "group-readable", "malformed"])("fails closed without replacing an unsafe %s authority", async (kind) => {
+	const failsClosed = async (kind: string) => {
 		const dataDir = await makeDir();
 		const policyPath = path.join(dataDir, "telemetry_policy.json");
 		if (kind === "symlink") {
@@ -84,7 +105,9 @@ describe("TelemetryPolicyAuthority", () => {
 		expect(snapshot.eventsEnabled).toBe(false);
 		expect(snapshot.acknowledged).toBe(false);
 		expect(await readFile(policyPath, "utf8")).toBe(before);
-	});
+	};
+	(canSymlink ? it : it.skip).each(["symlink"])("fails closed without replacing an unsafe %s authority", failsClosed);
+	it.each(["group-readable", "malformed"])("fails closed without replacing an unsafe %s authority", failsClosed);
 
 	it("does not acknowledge a replace until the containing directory is synced", async () => {
 		const dataDir = await makeDir();
@@ -100,7 +123,7 @@ describe("TelemetryPolicyAuthority", () => {
 		expect(authority.snapshot().acknowledged).toBe(false);
 	});
 
-	it("retries an unacknowledged replacement without changing its generation", async () => {
+	itPosixFs("retries an unacknowledged replacement without changing its generation", async () => {
 		const dataDir = await makeDir();
 		const base = nodeTelemetryPolicyFileSystem;
 		let syncAttempts = 0;
@@ -163,7 +186,7 @@ describe("TelemetryPolicyAuthority", () => {
 });
 
 it("resolves one absolute data directory against the daemon launch cwd", () => {
-	expect(resolveDesktopDataDir({ AO_DATA_DIR: "relative-data" }, "/home/ao", "/work/checkout", false)).toBe("/work/checkout/relative-data");
-	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", true)).toBe("/home/ao/.ao/data");
-	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", false)).toBe("/home/ao/.ao/dev/data");
+	expect(resolveDesktopDataDir({ AO_DATA_DIR: "relative-data" }, "/home/ao", "/work/checkout", false)).toBe(path.resolve("/work/checkout", "relative-data"));
+	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", true)).toBe(path.resolve("/home/ao", ".ao", "data"));
+	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", false)).toBe(path.resolve("/home/ao", ".ao", "dev", "data"));
 });
