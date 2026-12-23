@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -42,10 +41,7 @@ type movingRepo struct {
 	push          bool
 }
 
-const (
-	maxParallelMoveRepos   = 4
-	restoreBranchesTimeout = 30 * time.Second
-)
+const maxParallelMoveRepos = 4
 
 // movingRepos lists the checkouts a session's move carries, without reading them.
 func (s *Service) movingRepos(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]movingRepo, error) {
@@ -399,8 +395,6 @@ func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRec
 
 // restoreBranches undoes the placements of a move that failed partway. before holds one commit for each one made.
 func (s *Service) restoreBranches(ctx context.Context, matched []projectRepo, wanted []repoMatch, before []string, branch string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreBranchesTimeout)
-	defer cancel()
 	for i, commit := range before {
 		if err := sessionmove.RestoreBranch(ctx, matched[i].path, branch, wanted[i].want.Tip, commit); err != nil {
 			s.moveLog().WarnContext(ctx, "move: put a branch back after a failed move", "repo", matched[i].path, "branch", branch, "err", err)

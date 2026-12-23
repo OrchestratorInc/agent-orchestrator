@@ -1,10 +1,12 @@
 package sessionmove
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -174,6 +176,60 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 			t.Fatalf("err = %v, want ErrMissingCommit", err)
 		}
 	})
+}
+
+// Cancelling a move kills git, which can happen after it moved the branch but before it says so.
+func TestPlaceBranchCancelledLeavesTheBranch(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, hangAfter string
+		at              func(f fixture) string
+	}{
+		{"fast-forwarded", "update-ref", func(f fixture) string { return f.c1 }},
+		{"created", "update-ref", func(fixture) string { return "" }},
+		{"already there", "rev-parse", func(f fixture) string { return f.c2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			before := tc.at(f)
+			if before != "" {
+				g(t, f.src, "branch", "moved", before)
+			}
+			bin := t.TempDir()
+			hung := filepath.Join(bin, "hung")
+			script := `#!/bin/sh
+case " $* " in *" ` + tc.hangAfter + ` "*)
+	if [ ! -e "` + hung + `" ]; then
+		"` + realGit + `" "$@" >/dev/null
+		: >"` + hung + `"
+		exec sleep 30
+	fi ;;
+esac
+exec "` + realGit + `" "$@"
+`
+			writeFile(t, filepath.Join(bin, "git"), script, 0o755)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(hung); err == nil {
+						cancel()
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+			if _, err := PlaceBranch(ctx, f.src, "moved", f.c2); err == nil {
+				t.Fatal("a cancelled PlaceBranch reported success")
+			}
+			if got, _ := resolveRef(t.Context(), f.src, "refs/heads/moved"); got != before {
+				t.Fatalf("branch is at %q, want %q", got, before)
+			}
+		})
+	}
 }
 
 func TestCheckImportBranch(t *testing.T) {
