@@ -58,14 +58,14 @@ func TestCollectorBindsPiTranscriptsInPiAgentFolder(t *testing.T) {
 	const chatID = "pi-chat-session"
 	chat := collectorTestChatSession(t, store, domain.HarnessPi, chatID, false)
 	chatPath := filepath.Join(agentRoot, "--repo--", "2026-11-06T10-00-00-000Z_"+chatID+".jsonl")
-	writeUsageFixture(t, chatPath, `{"type":"session","id":"`+chatID+`","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, chatPath, `{"type":"session","id":"`+chatID+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	mustNoError(t, collector.ReconcilePath(ctx, chatPath))
 	assertSource(chat.ID, chatPath)
 
 	const restoredID = "pi-restored-session"
 	restored := collectorTestSession(t, store, domain.HarnessPi, restoredID, false)
 	restoredPath := filepath.Join(agentRoot, "--repo--", "2026-11-06T10-05-00-000Z_"+restoredID+".jsonl")
-	writeUsageFixture(t, restoredPath, `{"type":"session","id":"`+restoredID+`","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, restoredPath, `{"type":"session","id":"`+restoredID+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	mustNoError(t, collector.RecordHook(ctx, restored.ID, HookSignal{
 		Harness: domain.HarnessPi, Event: "session-start", NativeSessionID: restoredID, TranscriptPath: restoredPath,
 	}))
@@ -78,7 +78,7 @@ func TestCollectorDiscoversPiSessionByHeaderID(t *testing.T) {
 	session := collectorTestSession(t, store, domain.HarnessPi, nativeID, false)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "session.jsonl")
-	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	collector := NewCollector(store, SourceRoots{PiSessions: root}, nil)
 
 	mustNoError(t, collector.RecordHook(context.Background(), session.ID, HookSignal{
@@ -101,7 +101,7 @@ func TestCollectorDiscoversPiSessionInSessionDirRoot(t *testing.T) {
 	session := collectorTestSession(t, store, domain.HarnessPi, nativeID, false)
 	root := t.TempDir()
 	path := filepath.Join(root, "2026-11-04T02-54-10-307Z_"+nativeID+".jsonl")
-	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	collector := NewCollector(store, SourceRoots{PiSessions: root}, nil)
 
 	mustNoError(t, collector.RecordHook(context.Background(), session.ID, HookSignal{
@@ -132,7 +132,7 @@ func TestCollectorReconcilesPiTranscriptCreatedAfterHook(t *testing.T) {
 		t.Fatalf("binding before transcript = %+v, err=%v", bindings, err)
 	}
 	path := filepath.Join(root, "project", "session.jsonl")
-	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 
 	mustNoError(t, collector.ReconcileSources(context.Background(), 8))
 	sources, err := store.ListUsageSourcesForBinding(context.Background(), bindings[0].ID)
@@ -151,7 +151,7 @@ func TestCollectorReconcilePiPathMatchesDurableNativeID(t *testing.T) {
 	mustNoError(t, store.UpdateSession(context.Background(), session))
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "session.jsonl")
-	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"`+workspace+`","version":3}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"`+nativeID+`","cwd":"`+jsonString(workspace)+`","version":3}`+"\n")
 
 	collector := NewCollector(store, SourceRoots{PiSessions: root}, nil)
 	mustNoError(t, collector.ReconcilePath(context.Background(), path))
@@ -171,8 +171,8 @@ func TestCollectorPiBackfillRejectsUnrelatedSameWorkspaceSession(t *testing.T) {
 	root := t.TempDir()
 	currentPath := filepath.Join(root, "project", "current.jsonl")
 	manualPath := filepath.Join(root, "project", "manual.jsonl")
-	writeUsageFixture(t, currentPath, `{"type":"session","id":"pi-current","cwd":"`+workspace+`","version":3}`+"\n")
-	writeUsageFixture(t, manualPath, `{"type":"session","id":"pi-manual","cwd":"`+workspace+`","version":3}`+"\n")
+	writeUsageFixture(t, currentPath, `{"type":"session","id":"pi-current","cwd":"`+jsonString(workspace)+`","version":3}`+"\n")
+	writeUsageFixture(t, manualPath, `{"type":"session","id":"pi-manual","cwd":"`+jsonString(workspace)+`","version":3}`+"\n")
 
 	collector := NewCollector(store, SourceRoots{PiSessions: root}, nil)
 	mustNoError(t, collector.ReconcilePath(context.Background(), manualPath))
@@ -189,7 +189,7 @@ func TestCollectorPiBackfillRejectsUnrelatedSameWorkspaceSession(t *testing.T) {
 
 func TestReadPiSessionMetaHonorsCanceledContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	writeUsageFixture(t, path, `{"type":"session","id":"pi-context","timestamp":"2026-08-24T10:00:00Z","cwd":"/repo","version":3}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"pi-context","timestamp":"2026-08-24T10:00:00Z","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -201,7 +201,7 @@ func TestReadPiSessionMetaHonorsCanceledContext(t *testing.T) {
 func TestCollectorReconcilePiPathReturnsValidationAndCancellationErrors(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "invalid.txt")
-	writeUsageFixture(t, path, `{"type":"session","id":"pi-session","cwd":"/repo"}`+"\n")
+	writeUsageFixture(t, path, `{"type":"session","id":"pi-session","cwd":"`+jsonString(testRepo)+`"}`+"\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{PiSessions: root}, nil)
 	if err := collector.ReconcilePath(context.Background(), path); err == nil {
 		t.Fatal("invalid Pi transcript path was silently accepted")
@@ -223,7 +223,7 @@ func TestCollectorPiReconcileListsSessionsOnce(t *testing.T) {
 	for _, id := range []string{"pi-one", "pi-two"} {
 		collectorTestSession(t, baseStore, domain.HarnessPi, id, false)
 		path := filepath.Join(root, id+".jsonl")
-		writeUsageFixture(t, path, `{"type":"session","id":"`+id+`","cwd":"/repo","version":3}`+"\n")
+		writeUsageFixture(t, path, `{"type":"session","id":"`+id+`","cwd":"`+jsonString(testRepo)+`","version":3}`+"\n")
 	}
 	collector := NewCollector(store, SourceRoots{PiSessions: root}, nil)
 	mustNoError(t, collector.ReconcileSources(context.Background(), -1))

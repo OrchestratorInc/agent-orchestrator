@@ -19,7 +19,7 @@ const (
 )
 
 func piFamilyTestHeader(nativeID string) string {
-	return `{"type":"session","version":3,"id":"` + nativeID + `","timestamp":"2026-08-28T14:17:11.709Z","cwd":"/repo"}` + "\n"
+	return `{"type":"session","version":3,"id":"` + nativeID + `","timestamp":"2026-08-28T14:17:11.709Z","cwd":"` + jsonString(testRepo) + `"}` + "\n"
 }
 
 func TestDefaultSourceRootsResolvesOMPAndKimchiAgentDirs(t *testing.T) {
@@ -98,7 +98,7 @@ func TestCollectorBindsPrimeAgentTranscriptByWorkspace(t *testing.T) {
 	started := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	header := func(at time.Time, cwd string) string {
 		return `{"type":"session","version":3,"id":"` + nativeID + `","timestamp":"` +
-			at.Format(time.RFC3339Nano) + `","cwd":"` + cwd + `"}` + "\n"
+			at.Format(time.RFC3339Nano) + `","cwd":"` + jsonString(cwd) + `"}` + "\n"
 	}
 	tests := []struct {
 		name        string
@@ -158,7 +158,7 @@ func TestCollectorBindsDeepSeekSessionLogs(t *testing.T) {
 	started := time.Now().UTC().Add(-time.Minute)
 	header := func(cwd string) string {
 		return `{"type":"session","version":4,"id":"` + nativeID + `","createdAt":` +
-			strconv.FormatInt(started.Add(2*time.Second).UnixMilli(), 10) + `,"cwd":"` + cwd + `"}` + "\n"
+			strconv.FormatInt(started.Add(2*time.Second).UnixMilli(), 10) + `,"cwd":"` + jsonString(cwd) + `"}` + "\n"
 	}
 	writeLog := func(t *testing.T, path, content string) {
 		t.Helper()
