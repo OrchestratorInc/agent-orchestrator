@@ -7,7 +7,7 @@ import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, HideTurnChanges, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -76,6 +76,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
+			<HideTurnChanges.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
 				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
@@ -109,6 +110,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 					</HideLiveStartup.Provider>
 				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>
+			</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
 		</LiveWorkingMarkOverride.Provider>
