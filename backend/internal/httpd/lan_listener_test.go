@@ -344,6 +344,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/computer-use/status",
 		"/api/v1/dictation",
 		"/api/v1/dictation/stream",
+		"/api/v1/storage",
+		"/api/v1/storage/delete",
 		"/api/v1/computer-use/call",
 		"/api/v1/computer-use/remote",
 		"/api/v1/computer-use/remote/devices/dev-1",
