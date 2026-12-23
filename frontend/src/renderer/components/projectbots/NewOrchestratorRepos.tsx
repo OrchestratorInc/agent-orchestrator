@@ -34,7 +34,7 @@ import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { ProjectIcon } from "../ProjectIcon";
-import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
+import { type DirectoryDraft, RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
@@ -209,7 +209,6 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
 	const connections = useProviderConnections(cloud && !made);
-	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	// Back from Settings, an agent connected there is read again.
 	useEffect(() => useUiStore.subscribe((state, before) => {
@@ -233,7 +232,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const [urlError, setUrlError] = useState<string>();
 	const [cloneParent, setCloneParent] = useState(() => lastCloneParent(hostId).parent);
 	// On a self-hosted machine its own folders are browsed here: to add one, or to clone into.
-	const [browsing, setBrowsing] = useState<"repo" | "clone">();
+	const [browsing, setBrowsing] = useState<{ mode: "repo" | "clone"; draft?: DirectoryDraft }>();
 	// What each row is doing while Continue clones it, or why it can't join.
 	const [rowStatus, setRowStatus] = useState<Record<string, string>>({});
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
@@ -328,7 +327,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	};
 	const openLocalFolder = async () => {
 		if (hostId) {
-			setBrowsing("repo");
+			setBrowsing({ mode: "repo" });
 			return;
 		}
 		addFolders(await aoBridge.app.chooseDirectories(t("orchestratorView.chooseRepoFolder")));
@@ -634,7 +633,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
 								if (hostId) {
-									setBrowsing("clone");
+									setBrowsing({ mode: "clone" });
 									return;
 								}
 								void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
@@ -661,7 +660,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const shownError = !cloud && localRows.some((row) => row.path && blocked[row.path] === anyError) ? undefined : anyError;
 	// Shown once, on the row; said aloud here, since the row's mark is only read on focus.
 	const blockedSpoken = cloud ? [] : localRows.flatMap((row) => (row.path && blocked[row.path] ? [`${row.name}: ${blocked[row.path]}`] : []));
-	const dialog = (
+	return (
 		<OnboardingDialog
 			step="repos"
 			preview={<ReposPreview name={name} look={look} />}
@@ -753,32 +752,28 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
-			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
-			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
-		</OnboardingDialog>
-	);
-	return (
-		<>
-			{dialog}
 			{hostId && browsing ? (
 				<RemoteDirectoryPicker
-					open={!settingsOpen}
+					draft={browsing.draft}
+					onDraftChange={(draft) => setBrowsing({ mode: browsing.mode, draft })}
 					hostId={hostId}
 					hostLabel={hostLabel}
 					connected={hostReady}
-					initialPath={browsing === "clone" ? cloneParent : ""}
+					initialPath={browsing.mode === "clone" ? cloneParent : ""}
 					onClose={() => setBrowsing(undefined)}
 					onChoose={(path) => {
 						setBrowsing(undefined);
-						if (browsing === "clone") setCloneParent(path);
+						if (browsing.mode === "clone") setCloneParent(path);
 						else addFolders([path]);
 					}}
-					onChooseMany={browsing === "repo" ? (paths) => {
+					onChooseMany={browsing.mode === "repo" ? (paths) => {
 						setBrowsing(undefined);
 						addFolders(paths);
 					} : undefined}
 				/>
 			) : null}
-		</>
+			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
+			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
+		</OnboardingDialog>
 	);
 }
