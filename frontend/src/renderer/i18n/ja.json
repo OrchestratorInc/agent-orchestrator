@@ -1,4 +1,9 @@
 {
+	"wrapped.title": "Wrapped 2026",
+	"wrapped.empty": "まだ振り返る内容がありません",
+	"wrapped.start": "Orchestrator でセッションを開始してから戻ってください。",
+	"wrapped.error": "セッションを読み込めませんでした",
+	"wrapped.check": "このコンピューターにインストールした Orchestrator アプリを開いたことがあるか確認してください。",
 	"issueArtifact.add": "GitHub Issue に追加",
 	"issueArtifact.addLatest": "最新版を GitHub Issue に追加",
 	"issueArtifact.unconfirmed": "アップロードを確認できませんでした",

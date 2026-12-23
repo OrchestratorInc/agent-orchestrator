@@ -1,4 +1,9 @@
 {
+	"wrapped.title": "Wrapped 2026",
+	"wrapped.empty": "Henüz özetlenecek bir şey yok",
+	"wrapped.start": "Orchestrator’da bir oturum başlatıp buraya dönün.",
+	"wrapped.error": "Oturumlarınız okunamadı",
+	"wrapped.check": "Bu bilgisayarda yüklü Orchestrator uygulamasını daha önce açtığınızdan emin olun.",
 	"artifacts.find.label": "Çıktıda ara",
 	"artifacts.find.partial": "Arama tamamlanmadı. Bazı içeriklere erişilemiyor veya içerik önizleme boyutu sınırını aşıyor.",
 	"artifacts.find.unavailable": "Bu çıktı görünümünde arama kullanılamıyor.",

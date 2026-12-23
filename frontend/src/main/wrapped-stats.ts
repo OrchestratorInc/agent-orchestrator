@@ -33,7 +33,7 @@ const sum = <T>(items: Iterable<T>, of: (item: T) => number) => {
 export function readWrappedStats(file: string, year: number): WrappedStats | null {
 	const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 5_000 });
 	try {
-		return collect(db, year);
+		return db.transaction(() => collect(db, year))();
 	} finally {
 		db.close();
 	}
@@ -46,10 +46,15 @@ function collect(db: Database, year: number): WrappedStats | null {
 	const inYear = (date: Date | null): date is Date => date !== null && date.getFullYear() === year;
 
 	const sessionColumns = columns("sessions");
-	const started = all(
-		`select id, kind, project_id, created_at from sessions where created_at >= ? and created_at < ?${sessionColumns.has("is_task_preparation") ? " and is_task_preparation = 0" : ""}`,
-		...range,
-	)
+	const start = new Date(year, 0, 1).getTime();
+	const end = new Date(year + 1, 0, 1).getTime();
+	db.function("in_year", (value: unknown) => Number(inYear(parseStoredTime(value))));
+	const sessions = all(
+		`select id, kind, project_id, created_at from sessions where created_at < ?${sessionColumns.has("is_task_preparation") ? " and is_task_preparation = 0" : ""}`,
+		range[1],
+	);
+	const eligible = new Set(sessions.map((row) => String(row.id)));
+	const started = sessions
 		.map((row) => ({ id: String(row.id), kind: row.kind, project: row.project_id, at: parseStoredTime(row.created_at) }))
 		.filter((session): session is typeof session & { at: Date } => inYear(session.at))
 		.sort((a, b) => a.at.getTime() - b.at.getTime());
@@ -63,9 +68,9 @@ function collect(db: Database, year: number): WrappedStats | null {
 	const days = Array.from({ length: last - first + 1 }, (_, k): [string, number] => [isoOfDayNumber(first + k), perDay.get(first + k) ?? 0]);
 	const [busiest, busiestCount] = [...perDay].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
 
-	const turns = all("select handled_by_session_id sid, started_at a, completed_at b from conversation_turns where started_at >= ? and started_at < ?", ...range);
+	const turns = all("select handled_by_session_id sid, started_at a, completed_at b from conversation_turns where completed_at >= ? and started_at < ?", ...range);
 	if (columns("session_terminal_turns").has("responded_at")) {
-		turns.push(...all("select session_id sid, requested_at a, responded_at b from session_terminal_turns where requested_at >= ? and requested_at < ? and responded_at is not null", ...range));
+		for (const turn of all("select session_id sid, requested_at a, responded_at b from session_terminal_turns where responded_at >= ? and requested_at < ?", ...range)) turns.push(turn);
 	}
 	const edges: { at: Date; step: 1 | -1; sid: string }[] = [];
 	let worked = 0;
@@ -74,10 +79,13 @@ function collect(db: Database, year: number): WrappedStats | null {
 		const from = parseStoredTime(turn.a);
 		const to = parseStoredTime(turn.b);
 		const sid = String(turn.sid);
-		if (!inYear(from) || !to || to < from || !known.has(sid)) continue;
-		worked += to.getTime() - from.getTime();
-		longest = Math.max(longest, to.getTime() - from.getTime());
-		edges.push({ at: from, step: 1, sid }, { at: to, step: -1, sid });
+		if (!from || !to || !eligible.has(sid)) continue;
+		const begin = Math.max(start, from.getTime());
+		const finish = Math.min(end, to.getTime());
+		if (finish <= begin) continue;
+		worked += finish - begin;
+		longest = Math.max(longest, finish - begin);
+		edges.push({ at: new Date(begin), step: 1, sid }, { at: new Date(finish), step: -1, sid });
 	}
 	edges.sort((a, b) => a.at.getTime() - b.at.getTime() || a.step - b.step);
 	const live = new Map<string, number>();
@@ -96,12 +104,15 @@ function collect(db: Database, year: number): WrappedStats | null {
 	const commandRows = all(
 		`select coalesce(t.handled_by_session_id, c.session_id, c.current_session_id) sid, count(*) n
 		from conversation_activities a join conversations c on c.id = a.conversation_id left join conversation_turns t on t.id = a.turn_id
-		where a.kind = 'command' and a.created_at >= ? and a.created_at < ? group by 1`,
+		where a.kind = 'command' and a.created_at >= ? and a.created_at < ? and in_year(a.created_at) group by 1`,
 		...range,
-	);
+	).filter((row) => eligible.has(String(row.sid)));
 	const commands = new Map(commandRows.map((row) => [String(row.sid), num(row.n)]));
 
-	const prs = all("select session_id sid, is_merged merged, additions from pr").filter((row) => known.has(String(row.sid)));
+	const prs = all(
+		`select session_id sid, in_year(merged_at_provider) merged, additions from pr
+		where in_year(created_at_provider) or in_year(merged_at_provider)`,
+	).filter((row) => eligible.has(String(row.sid)));
 	const prState = new Map<string, "m" | "o">();
 	for (const pr of prs) if (pr.merged || !prState.has(String(pr.sid))) prState.set(String(pr.sid), pr.merged ? "m" : "o");
 
@@ -111,9 +122,9 @@ function collect(db: Database, year: number): WrappedStats | null {
 
 	const usage = all(
 		`select b.session_id sid, e.model_id model, sum(e.input_tokens) i, sum(e.cached_input_tokens) c, sum(e.output_tokens) o, sum(e.estimated_cost_nanos) cost
-		from model_usage_events e join usage_bindings b on b.id = e.binding_id where e.created_at >= ? and e.created_at < ? group by 1, 2`,
+		from model_usage_events e join usage_bindings b on b.id = e.binding_id where e.created_at >= ? and e.created_at < ? and in_year(e.created_at) group by 1, 2`,
 		...range,
-	).filter((row) => known.has(String(row.sid)));
+	).filter((row) => eligible.has(String(row.sid)));
 	const byModel = new Map<string, { tokens: number; cost: number }>();
 	const bySession = new Map<string, Map<string, number>>();
 	for (const row of usage) {
