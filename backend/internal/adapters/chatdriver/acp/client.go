@@ -87,7 +87,7 @@ func (c *conversation) RequestPermission(
 		// The provider runs ask-first here, so an allowed edit or command in a mode
 		// that accepts it runs without asking the user.
 		if (changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)) ||
-			(kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
+			(kind == acpsdk.ToolKindExecute && !c.isAgyMCPToolCall(params.ToolCall) && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
 			if allow, ok := allowOnceOption(params); ok {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 			}
@@ -147,29 +147,30 @@ func (c *conversation) RequestPermission(
 // executeCommand reads the shell command of an execute tool call: a string, or
 // an argv whose words are quoted back into one command.
 func executeCommand(raw any) (string, bool) {
+	if command := rawCommandFromInput(raw); command != "" {
+		return command, true
+	}
 	input, ok := raw.(map[string]any)
 	if !ok {
 		return "", false
 	}
-	switch command := input["command"].(type) {
-	case string:
-		return command, strings.TrimSpace(command) != ""
-	case []any:
-		words := make([]string, 0, len(command))
-		for _, word := range command {
-			text, ok := word.(string)
-			if !ok {
-				return "", false
-			}
-			quoted, err := syntax.Quote(text, syntax.LangBash)
-			if err != nil {
-				return "", false
-			}
-			words = append(words, quoted)
-		}
-		return strings.Join(words, " "), len(words) > 0
+	command, ok := input["command"].([]any)
+	if !ok {
+		return "", false
 	}
-	return "", false
+	words := make([]string, 0, len(command))
+	for _, word := range command {
+		text, ok := word.(string)
+		if !ok {
+			return "", false
+		}
+		quoted, err := syntax.Quote(text, syntax.LangBash)
+		if err != nil {
+			return "", false
+		}
+		words = append(words, quoted)
+	}
+	return strings.Join(words, " "), len(words) > 0
 }
 
 func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
@@ -261,6 +262,27 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 	return paths
 }
 
+var commandInputKeys = []string{"command", "cmd", "CommandLine"}
+
+// Antigravity labels MCP tool calls as kind execute with ServerName and ToolName.
+func (c *conversation) isAgyMCPToolCall(call acpsdk.ToolCallUpdate) bool {
+	if c.harness != domain.HarnessAgy || pointerValue(call.Kind) != acpsdk.ToolKindExecute {
+		return false
+	}
+	input, ok := call.RawInput.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, key := range commandInputKeys {
+		if _, exists := input[key]; exists {
+			return false
+		}
+	}
+	server, _ := input["ServerName"].(string)
+	tool, _ := input["ToolName"].(string)
+	return strings.TrimSpace(server) != "" && strings.TrimSpace(tool) != ""
+}
+
 // blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
 // An edit or a command whose target cannot be read is blocked too.
 func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy localshell.Policy) string {
@@ -281,7 +303,7 @@ func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy
 		if ok {
 			return policy.Command(command, "")
 		}
-		if kind == acpsdk.ToolKindExecute {
+		if kind == acpsdk.ToolKindExecute && !c.isAgyMCPToolCall(call) {
 			return "the command could not be read"
 		}
 	}
@@ -2143,7 +2165,7 @@ func rawCommandFromInput(raw any) string {
 		return ""
 	}
 	// Antigravity's run_command names its command line CommandLine.
-	for _, key := range []string{"command", "cmd", "CommandLine"} {
+	for _, key := range commandInputKeys {
 		if text, ok := value[key].(string); ok && strings.TrimSpace(text) != "" {
 			return text
 		}

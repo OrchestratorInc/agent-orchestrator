@@ -540,3 +540,204 @@ func TestACPNoFileEditsRefusesUnstoredOmittedKindUnderBypass(t *testing.T) {
 		})
 	}
 }
+
+func TestACPNoFileEditsHandlesAgyMCPAndCommandLine(t *testing.T) {
+	options := []acpsdk.PermissionOption{
+		{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "deny", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	for _, tc := range []struct {
+		name           string
+		harness        domain.AgentHarness
+		title          string
+		input          any
+		want           acpsdk.PermissionOptionId
+		wantUnreadable bool
+	}{
+		{
+			name:    "agy ao MCP session_spawn allowed",
+			harness: domain.HarnessAgy,
+			title:   "MCP Tool session_spawn",
+			input: map[string]any{
+				"ServerName": "ao",
+				"ToolName":   "session_spawn",
+				"Arguments":  map[string]any{"prompt": "test"},
+			},
+			want: "allow",
+		},
+		{
+			name:    "agy CommandLine ao session ls allowed",
+			harness: domain.HarnessAgy,
+			title:   "ao session ls",
+			input:   map[string]any{"CommandLine": "ao session ls", "WaitMsBeforeAsync": 5000},
+			want:    "allow",
+		},
+		{
+			name:    "agy CommandLine git status allowed",
+			harness: domain.HarnessAgy,
+			title:   "git status",
+			input:   map[string]any{"CommandLine": "git status", "WaitMsBeforeAsync": 5000},
+			want:    "allow",
+		},
+		{
+			name:    "agy CommandLine python3 pipe allowed",
+			harness: domain.HarnessAgy,
+			title:   "ao session ls --json | python3 -c 'import sys; print(sys.stdin.read())'",
+			input: map[string]any{
+				"CommandLine":       "ao session ls --json | python3 -c 'import sys; print(sys.stdin.read())'",
+				"WaitMsBeforeAsync": 10000,
+			},
+			want: "allow",
+		},
+		{
+			name:    "agy CommandLine git commit refused",
+			harness: domain.HarnessAgy,
+			title:   "git commit -am wip",
+			input:   map[string]any{"CommandLine": "git commit -am wip"},
+			want:    "deny",
+		},
+		{
+			name:    "agy CommandLine git push refused",
+			harness: domain.HarnessAgy,
+			title:   "git push origin main",
+			input:   map[string]any{"CommandLine": "git push origin main"},
+			want:    "deny",
+		},
+		{
+			name:    "agy CommandLine repo write refused",
+			harness: domain.HarnessAgy,
+			title:   "echo x > /repo/main.go",
+			input:   map[string]any{"CommandLine": "echo x > /repo/main.go"},
+			want:    "deny",
+		},
+		{
+			name:    "agy MCP fields with blocked CommandLine refused",
+			harness: domain.HarnessAgy,
+			title:   "MCP Tool session_spawn",
+			input: map[string]any{
+				"ServerName":  "ao",
+				"ToolName":    "session_spawn",
+				"CommandLine": "git push origin main",
+			},
+			want: "deny",
+		},
+		{
+			name:           "agy unreadable execute call refused",
+			harness:        domain.HarnessAgy,
+			title:          "unknown",
+			input:          map[string]any{"ServerName": "ao"},
+			want:           "deny",
+			wantUnreadable: true,
+		},
+		{
+			name:    "non-agy execute call with MCP fields refused",
+			harness: domain.HarnessClaudeCode,
+			title:   "MCP Tool session_spawn",
+			input: map[string]any{
+				"ServerName": "ao",
+				"ToolName":   "session_spawn",
+			},
+			want:           "deny",
+			wantUnreadable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := &conversation{
+				harness:        tc.harness,
+				noFileEdits:    true,
+				permissionMode: ports.PermissionModeBypassPermissions,
+				writableDir:    "/nonexistent-ao/artifacts/ao-1",
+				workDir:        "/repo",
+			}
+			response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+				ToolCall: acpsdk.ToolCallUpdate{
+					ToolCallId: "call-1",
+					Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+					Title:      acpsdk.Ptr(tc.title),
+					RawInput:   tc.input,
+				},
+				Options: options,
+			})
+			if err != nil {
+				t.Fatalf("RequestPermission: %v", err)
+			}
+			if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != tc.want {
+				got := acpsdk.PermissionOptionId("<cancelled>")
+				if response.Outcome.Selected != nil {
+					got = response.Outcome.Selected.OptionId
+				}
+				t.Fatalf("permission option = %q, want %q", got, tc.want)
+			}
+			if tc.want == "deny" {
+				reason, _ := response.Meta[denyReasonMeta].(string)
+				unreadable := strings.Contains(reason, "the command could not be read")
+				if reason == "" || unreadable != tc.wantUnreadable {
+					t.Fatalf("deny reason = %q, wantUnreadable = %v", reason, tc.wantUnreadable)
+				}
+			}
+		})
+	}
+}
+
+func TestACPNoFileEditsAgyMCPFollowsAutoModeLikeOtherMCPCalls(t *testing.T) {
+	options := []acpsdk.PermissionOption{
+		{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "deny", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
+	}
+	conv := newPermissionTestConversation()
+	conv.harness = domain.HarnessAgy
+	conv.noFileEdits = true
+	conv.writableDir = "/nonexistent-ao/artifacts/ao-1"
+	conv.workDir = "/repo"
+	conv.permissionMode = ports.PermissionModeAuto
+
+	done := make(chan acpsdk.RequestPermissionResponse, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		resp, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{
+				ToolCallId: "call-mcp",
+				Kind:       acpsdk.Ptr(acpsdk.ToolKindExecute),
+				Title:      acpsdk.Ptr("MCP Tool session_spawn"),
+				RawInput: map[string]any{
+					"ServerName": "ao",
+					"ToolName":   "session_spawn",
+					"Arguments":  map[string]any{"prompt": "test"},
+				},
+			},
+			Options: options,
+		})
+		if err != nil {
+			errCh <- err
+			return
+		}
+		done <- resp
+	}()
+
+	select {
+	case ev := <-conv.events:
+		if ev.Kind != ports.ChatEventApprovalRequested {
+			t.Fatalf("event = %v, want ChatEventApprovalRequested", ev.Kind)
+		}
+		if err := conv.ResolveRequest(context.Background(), ev.RequestID, ports.ChatDecision{ID: "allow"}); err != nil {
+			t.Fatalf("ResolveRequest: %v", err)
+		}
+	case resp := <-done:
+		t.Fatalf("resolved without prompting in auto mode: %#v", resp)
+	case err := <-errCh:
+		t.Fatalf("RequestPermission: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ChatEventApprovalRequested")
+	}
+
+	select {
+	case resp := <-done:
+		if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow" {
+			t.Fatalf("response = %#v, want allow", resp)
+		}
+	case err := <-errCh:
+		t.Fatalf("RequestPermission: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RequestPermission response")
+	}
+}
