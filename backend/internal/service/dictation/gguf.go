@@ -58,7 +58,7 @@ func (s *Service) installGGUF(ctx context.Context, m modelSpec) error {
 		}
 		step("Preparing local speech runtime")
 		stopEasing := s.easeStep(25 * time.Second)
-		err := s.run(ctx, uv, "venv", "--python", "3.12.15", root)
+		err := s.run(ctx, uv, "venv", "--python", "3.12.16", root)
 		if err == nil {
 			err = s.installPackages(ctx, uv, s.ggufPython(), ggufLock, false)
 		}
