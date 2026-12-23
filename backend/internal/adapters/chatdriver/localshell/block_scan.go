@@ -103,6 +103,7 @@ type scan struct {
 	steps  *int                    // shared with subshells
 	reason string
 	depth  int
+	input  string // what the command reads, as far as known
 
 	traps   []string // commands this shell runs on a signal or at its end
 	visited state    // its folders and functions since the first trap
@@ -303,12 +304,13 @@ func (s *scan) stmt(n *syntax.Stmt) (failed state, sure bool) {
 // redirected reads a statement. The shell opens its files before it runs it.
 func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
 	before, opens := s.at.clone(), true
+	defer func(input string) { s.input = input }(s.input)
 	for _, r := range n.Redirs {
 		s.substitutions(r)
 		s.redirect(r)
+		s.reads(r)
 		opens = opens && s.opens(r)
 	}
-	s.shellInput(n)
 	failed, sure = s.command(n.Cmd)
 	if !opens { // then the command does not run
 		return join(failed, before), false
@@ -496,7 +498,10 @@ func (s *scan) binary(n *syntax.BinaryCmd) (failed state, sure bool) {
 	// A pipe: zsh runs its last command in the shell itself, bash does not.
 	before := s.at.clone()
 	s.child(func(c *scan) { c.stmt(n.X) })
+	input := s.input
+	s.input = s.piped(n.X)
 	s.settle(s.stmt(n.Y))
+	s.input = input
 	s.at = join(before, s.at)
 	return s.at.clone(), false
 }

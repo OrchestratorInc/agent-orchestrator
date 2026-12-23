@@ -135,45 +135,87 @@ var ghWrites = map[string][]string{
 	"gpg-key":  {"add", "delete"},
 }
 
-func (s *scan) gh(args []value) {
-	ops := operands(args, "-R", "--repo")
+// glabWrites are the same for GitLab's glab.
+var glabWrites = map[string][]string{
+	"mr":           {"accept", "checkout", "create", "create-for", "delete", "for", "merge", "new", "new-for", "rebase"},
+	"repo":         {"create", "delete", "fork", "mirror", "new", "prune", "publish", "transfer", "update"},
+	"release":      {"create", "delete", "new", "upload"},
+	"ci":           {"create", "delete", "run", "run-trig", "trigger"},
+	"schedule":     {"create", "delete", "run", "update"},
+	"variable":     {"create", "delete", "import", "new", "remove", "set", "update"},
+	"securefile":   {"create", "remove", "rm", "update", "upload"},
+	"stack":        {"amend", "create", "delete", "first", "last", "move", "new", "next", "prev", "reorder", "save", "switch", "sync"},
+	"token":        {"create", "new", "revoke", "rotate"},
+	"deploy-token": {"create", "delete", "new", "revoke"},
+	"deploy-key":   {"add", "delete"},
+	"ssh-key":      {"add", "delete"},
+	"gpg-key":      {"add", "delete"},
+}
+
+// forgeAliases are the short names gh and glab come with.
+var forgeAliases = map[string][]string{
+	"gh co": {"pr", "checkout"}, "glab co": {"mr", "checkout"}, "glab pipe": {"ci"}, "glab pipeline": {"ci"}, "glab project": {"repo"},
+}
+
+// forge checks a gh or glab command.
+func (s *scan) forge(name string, args []value) {
+	valued := []string{"-R", "--repo"}
+	writes := ghWrites
+	if name == "glab" {
+		valued, writes = append(valued, "-g", "--group"), glabWrites
+	}
+	ops := operands(args, valued...)
 	if len(ops) == 0 {
 		return
+	}
+	if words, ok := forgeAliases[name+" "+ops[0].text]; ok && ops[0].known {
+		full := []value{}
+		for _, word := range words {
+			full = append(full, value{word, true})
+		}
+		ops = append(full, ops[1:]...)
 	}
 	group, action := ops[0], value{known: true}
 	if len(ops) > 1 {
 		action = ops[1]
 	}
 	if group.text == "api" {
-		s.ghAPI(args)
+		s.forgeAPI(name, args)
 		return
 	}
-	actions, ok := ghWrites[group.text]
+	actions, ok := writes[group.text]
 	if !group.known || (ok && !action.known) {
-		s.block("name the gh command directly")
+		s.block("name the " + name + " command directly")
 		return
 	}
 	if slices.Contains(actions, action.text) {
-		reason := "gh " + group.text + " " + action.text + " changes or publishes a repo, which an orchestrator can't do" + useWorker
-		if group.text == "pr" && action.text == "merge" {
+		reason := name + " " + group.text + " " + action.text + " changes or publishes a repo, which an orchestrator can't do" + useWorker
+		if name == "gh" && group.text == "pr" && action.text == "merge" {
 			reason = "merge pull requests with ao pr merge"
 		}
 		s.block(reason)
 		return
 	}
-	switch {
-	case group.text == "repo" && action.text == "clone":
+	folder := func(flags ...string) {
+		if dir, ok := flagValue(args, flags...); ok {
+			s.write(dir)
+		} else {
+			s.write(here)
+		}
+	}
+	switch group.text + " " + action.text {
+	case "repo clone", "repo archive": // gh's archive is a change, glab's a download
 		if len(ops) > 3 {
 			s.write(ops[3])
 		} else {
 			s.write(here)
 		}
-	case action.text == "download" && (group.text == "release" || group.text == "run"):
-		if dir, ok := flagValue(args, "-D", "--dir"); ok {
-			s.write(dir)
-		} else {
-			s.write(here)
-		}
+	case "release download", "run download":
+		folder("-D", "--dir")
+	case "job artifact", "ci artifact":
+		folder("-p", "--path")
+	case "securefile download":
+		folder("-p", "--path", "--output-dir")
 	}
 }
 
@@ -181,22 +223,30 @@ func (s *scan) gh(args []value) {
 var ghDiscussion = regexp.MustCompile(`^/(notifications|repos/[^/]+/[^/]+/(issues|labels|notifications|comments/[^/]+/reactions|commits/[^/]+/comments|` +
 	`pulls/comments/[^/]+|pulls/[^/]+/(comments|reviews|requested_reviewers)|releases/[^/]+/reactions))(/|$)`)
 
+// glabDiscussion is the same for GitLab.
+var glabDiscussion = regexp.MustCompile(`^/(todos|projects/[^/]+/(issues|labels|merge_requests/[^/]+/(approve|award_emoji|discussions|draft_notes|notes|unapprove)|` +
+	`repository/commits/[^/]+/(comments|discussions)))(/|$)`)
+
 // graphQLRead matches a query document written out in the command.
 var graphQLRead = regexp.MustCompile(`^(\s|#[^\n]*\n)*(query\b|fragment\b|\{)`)
 
-func (s *scan) ghAPI(args []value) {
+func (s *scan) forgeAPI(name string, args []value) {
+	discussion := ghDiscussion
+	if name == "glab" {
+		discussion = glabDiscussion
+	}
 	method, body, mutation, reads, endpoint := "", false, false, false, ""
 	opaque := false
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		mutation = mutation || strings.Contains(text, "mutation")
-		name, attached := text, ""
-		if flag, v, ok := strings.Cut(text, "="); ok && strings.HasPrefix(text, "--") {
-			name, attached = flag, v
+		flag, attached := text, ""
+		if long, v, ok := strings.Cut(text, "="); ok && strings.HasPrefix(text, "--") {
+			flag, attached = long, v
 		} else if len(text) > 2 && text[0] == '-' && text[1] != '-' {
-			name, attached = text[:2], strings.TrimPrefix(text[2:], "=")
-			if name == "-i" { // -iXPOST: -i takes no value
-				name = "-" + text[2:3]
+			flag, attached = text[:2], strings.TrimPrefix(text[2:], "=")
+			if flag == "-i" { // -iXPOST: -i takes no value
+				flag = "-" + text[2:3]
 				attached = text[3:]
 			}
 		}
@@ -207,15 +257,15 @@ func (s *scan) ghAPI(args []value) {
 			}
 			continue
 		}
-		body = body || slices.Contains([]string{"-f", "-F", "--field", "--raw-field", "--input"}, name)
+		body = body || slices.Contains([]string{"-f", "-F", "--field", "--raw-field", "--input", "--form"}, flag)
 		takesValue := slices.Contains([]string{"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input", "-H", "--header",
-			"-q", "--jq", "-t", "--template", "-p", "--preview", "--hostname", "--cache", "-R", "--repo"}, name)
+			"-q", "--jq", "-t", "--template", "-p", "--preview", "--hostname", "--cache", "-R", "--repo", "--form", "--output", "--placeholder"}, flag)
 		if takesValue && attached == "" && i+1 < len(args) {
 			i++
 			attached = args[i].text
 			mutation = mutation || strings.Contains(attached, "mutation")
 		}
-		switch name {
+		switch flag {
 		case "-X", "--method":
 			if method = strings.ToUpper(attached); method == "" {
 				method = "unread"
@@ -234,8 +284,8 @@ func (s *scan) ghAPI(args []value) {
 	case endpoint == "/graphql" && !mutation && reads && !opaque:
 	case endpoint == "/graphql" && !mutation:
 		s.block("can't tell whether this GraphQL call only reads; write the query out with -f query='query { ... }'")
-	case ghDiscussion.MatchString(endpoint) && !strings.Contains(endpoint, ".."):
+	case discussion.MatchString(endpoint) && !strings.Contains(endpoint, ".."):
 	default:
-		s.block("this gh api call can change a repo, which an orchestrator can't do" + useWorker)
+		s.block("this " + name + " api call can change a repo, which an orchestrator can't do" + useWorker)
 	}
 }

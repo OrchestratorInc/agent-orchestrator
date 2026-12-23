@@ -2,6 +2,7 @@ package localshell
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -199,40 +200,55 @@ func (s *scan) source(command string) (failed state, sure bool) {
 	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
-		// zsh-only syntax may still run; the shell reports a real mistake better.
-		s.unparsed(command)
+		s.block("this isn't plain bash syntax, so it can't be checked; write it in bash syntax, without zsh-only forms")
 		return s.at.clone(), false
 	}
 	return s.list(file.Stmts)
 }
 
-var unparsedWrite = regexp.MustCompile(`\bgit\b[^\n;|&]*\b(push|commit|checkout|reset|merge|rebase|apply|restore)\b`)
-
-func (s *scan) unparsed(command string) {
-	if unparsedWrite.MatchString(command) {
-		s.block("the command could not be parsed and seems to change a repo; write it more simply")
+// reads notes what r gives a command to read, in case that is a shell.
+func (s *scan) reads(r *syntax.Redirect) {
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc:
+		if s.input = ""; r.Hdoc != nil {
+			s.input = s.render(r.Hdoc)
+		}
+	case syntax.WordHdoc:
+		if text := s.word(r.Word); text.known {
+			s.input = text.text
+		} else {
+			s.input = s.render(r.Word)
+		}
+	case syntax.RdrIn:
+		s.input = ""
 	}
 }
 
-// shellInput checks a script given to a shell as a heredoc.
-func (s *scan) shellInput(stmt *syntax.Stmt) {
+// piped is the text stmt writes into a pipe, or "" when that can't be read.
+func (s *scan) piped(stmt *syntax.Stmt) string {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 || !slices.Contains(shells, filepath.Base(s.word(call.Args[0]).text)) {
-		return
+	if !ok || len(call.Args) == 0 {
+		return ""
 	}
-	for _, r := range stmt.Redirs {
-		if r.Hdoc != nil {
-			var script strings.Builder
-			for _, part := range r.Hdoc.Parts {
-				if lit, ok := part.(*syntax.Lit); ok {
-					script.WriteString(lit.Value)
-				} else {
-					script.WriteString("_")
-				}
+	switch call.Args[0].Lit() {
+	case "echo", "printf":
+		words := make([]string, 0, len(call.Args))
+		for _, word := range call.Args[1:] {
+			if text := s.render(word); !strings.HasPrefix(text, "-") {
+				words = append(words, strings.ReplaceAll(text, `\n`, "\n"))
 			}
-			s.program(func(c *scan) { c.source(script.String()) })
 		}
+		return strings.Join(words, " ")
+	case "cat":
+		c := *s
+		if c.input = ""; len(call.Args) == 1 {
+			for _, r := range stmt.Redirs {
+				c.reads(r)
+			}
+		}
+		return c.input
 	}
+	return ""
 }
 
 func (s *scan) redirect(r *syntax.Redirect) {
@@ -299,15 +315,43 @@ func (s *scan) part(b *strings.Builder, part syntax.WordPart) bool {
 		b.WriteString(text)
 		return ok
 	case *syntax.CmdSubst:
-		// A fresh temp file or folder.
-		if len(p.Stmts) == 1 {
-			if call, ok := p.Stmts[0].Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 && call.Args[0].Lit() == "mktemp" && b.Len() == 0 {
-				b.WriteString(freshTemp())
-				return true
+		if len(p.Stmts) == 1 && b.Len() == 0 {
+			if call, ok := p.Stmts[0].Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				text := lookedUp(call.Args)
+				if call.Args[0].Lit() == "mktemp" {
+					text = freshTemp()
+				}
+				b.WriteString(text)
+				return text != ""
 			}
 		}
 	}
 	return false
+}
+
+// lookedUp is the path that which, or command -v, prints for a program.
+func lookedUp(words []*syntax.Word) string {
+	finds := words[0].Lit() == "which"
+	name := ""
+	for _, word := range words[1:] {
+		text := word.Lit()
+		switch {
+		case text == "-v" || text == "-p" || text == "-P":
+			finds = finds || slices.Contains([]string{"command", "type", "whence"}, words[0].Lit())
+		case text == "" || text[0] == '-' || name != "":
+			return ""
+		default:
+			name = text
+		}
+	}
+	if !finds || name == "" || strings.Contains(name, "/") {
+		return ""
+	}
+	dir := "/usr/local/bin"
+	if path, err := exec.LookPath(name); err == nil {
+		dir = filepath.Dir(path)
+	}
+	return filepath.Join(dir, name)
 }
 
 func unescape(text string) string {
@@ -380,55 +424,186 @@ func (s *scan) tree(targets []value, depth int, whole bool) {
 	}
 }
 
-var shells = []string{"sh", "bash", "zsh", "dash", "ksh"}
-
-// wrappers run the command that follows their own flags.
-var wrappers = []string{
-	"arch", "builtin", "caffeinate", "command", "doas", "env", "exec", "gtimeout", "ionice", "nice", "nohup",
-	"setsid", "stdbuf", "sudo", "time", "timeout", "xargs",
+// shells read a script from -c, a file or their input. zsh, ksh and fish take an
+// option's value attached to its letter; sh, bash and dash only as the next word.
+var shells = map[string]grammar{
+	"sh": bashOptions, "bash": bashOptions, "dash": bashOptions,
+	"zsh": {short: "o"}, "ksh": {short: "o"},
+	"fish": {short: "cCdDfop", long: []string{"--command", "--init-command", "--debug", "--debug-output", "--features", "--profile", "--profile-startup"}},
 }
+
+var bashOptions = grammar{short: "oO", long: []string{"--rcfile", "--init-file"}, detached: true}
+
+// wrappers run the command that follows their own options.
+var wrappers = map[string]grammar{
+	"arch":       {long: []string{"-arch", "-d", "-e"}},
+	"builtin":    {},
+	"caffeinate": {short: "tw"},
+	"command":    {},
+	"doas":       {short: "Cu", assigns: true},
+	"env":        {short: "CPSau", long: []string{"--argv0", "--chdir", "--split-string", "--unset"}, assigns: true},
+	"exec":       {short: "a"},
+	"gtimeout":   timeoutOptions,
+	"ionice":     {short: "Pcnpu", long: []string{"--class", "--classdata", "--pgid", "--pid", "--uid"}},
+	"nice":       {short: "n", long: []string{"--adjustment"}},
+	"nocorrect":  {},
+	"noglob":     {},
+	"nohup":      {},
+	"repeat":     {count: true},
+	"setsid":     {},
+	"stdbuf":     {short: "eio", long: []string{"--error", "--input", "--output"}},
+	"sudo": {short: "CDRTUaghprtu", long: []string{
+		"--auth-type", "--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host", "--login-class", "--other-user",
+		"--prompt", "--role", "--type", "--user",
+	}, assigns: true},
+	"time":    {short: "fo", long: []string{"--format", "--output"}},
+	"timeout": timeoutOptions,
+	"xargs":   {short: "EIJLPRSadns", long: []string{"--arg-file", "--delimiter", "--max-args", "--max-chars", "--max-procs", "--process-slot-var"}},
+}
+
+var timeoutOptions = grammar{short: "ks", long: []string{"--kill-after", "--signal"}, count: true}
 
 var (
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	number     = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
 )
 
-// wrapped returns the command a wrapper runs.
-func wrapped(args []value) []value {
-	for i := 0; i < len(args); i++ {
-		text := args[i].text
+// grammar is how a program reads the options before its first operand.
+type grammar struct {
+	short    string   // letters that take a value
+	long     []string // whole words that take a value
+	detached bool     // a letter's value is always the next word
+	assigns  bool     // NAME=value may come before the command
+	count    bool     // a number or duration comes before the command
+}
+
+type option struct {
+	name  string
+	value value
+}
+
+func (g grammar) read(args []value) (given []option, rest []value) {
+	take := func(name string) {
+		next := value{}
+		if len(args) > 1 {
+			next, args = args[1], args[1:]
+		}
+		given = append(given, option{name, next})
+	}
+	for ; len(args) > 0; args = args[1:] {
+		arg := args[0]
+		name, attached, hasValue := strings.Cut(arg.text, "=")
 		switch {
-		case len(text) == 2 && text[0] == '-' && strings.IndexByte("uIdga", text[1]) >= 0:
-			i++ // the flag's value
-		case strings.HasPrefix(text, "-") || assignment.MatchString(text) || number.MatchString(text):
+		case arg.text == "--":
+			return given, args[1:]
+		case len(arg.text) < 2 || (arg.text[0] != '-' && arg.text[0] != '+'):
+			return given, args
+		case slices.Contains(g.long, name) && hasValue:
+			given = append(given, option{name, value{attached, arg.known}})
+		case slices.Contains(g.long, name):
+			take(name)
+		case strings.HasPrefix(name, "--"):
+			given = append(given, option{name: name})
 		default:
-			return args[i:]
+			for i := 1; i < len(arg.text); i++ {
+				letter := "-" + arg.text[i:i+1]
+				switch {
+				case !strings.Contains(g.short, letter[1:]):
+					given = append(given, option{name: letter})
+				case g.detached || i+1 == len(arg.text):
+					take(letter)
+				default:
+					given = append(given, option{letter, value{arg.text[i+1:], arg.known}})
+					i = len(arg.text)
+				}
+			}
 		}
 	}
-	return nil
+	return given, nil
+}
+
+// wrapped splits a wrapper's arguments into its options and the command it runs.
+func (g grammar) wrapped(args []value) (given []option, command []value) {
+	counted := !g.count
+	for {
+		more, rest := g.read(args)
+		given = append(given, more...)
+		if len(rest) == 0 {
+			return given, nil
+		}
+		first := rest[0]
+		switch {
+		case first.text == "" && !first.known: // options, or the count
+		case g.assigns && assignment.MatchString(first.text):
+		case !counted && (!first.known || number.MatchString(first.text)):
+			return given, rest[1:]
+		default:
+			return given, rest
+		}
+		args = rest[1:]
+	}
+}
+
+// split reads env -S, which splits text into more arguments for env.
+func (s *scan) split(text value, rest []value) {
+	if !text.known {
+		s.block("can't read the command env runs; write it out")
+		return
+	}
+	line := "env " + text.text
+	for _, a := range rest {
+		if quoted, err := syntax.Quote(a.text, syntax.LangBash); err == nil && a.known {
+			line += " " + quoted
+		} else {
+			line += " ${unread_part}"
+		}
+	}
+	s.source(line)
+}
+
+// wrapper reads the command a wrapper runs, in the folder the wrapper picks.
+func (s *scan) wrapper(name string, args []value) {
+	given, inner := wrappers[name].wrapped(args)
+	for _, o := range given {
+		switch {
+		case (name == "env" && (o.name == "-C" || o.name == "--chdir")) || (name == "sudo" && (o.name == "-D" || o.name == "--chdir")):
+			s.chdir(o.value, true)
+		case name == "time" && (o.name == "-o" || o.name == "--output"):
+			s.write(o.value)
+		}
+	}
+	split := slices.IndexFunc(given, func(o option) bool { return name == "env" && (o.name == "-S" || o.name == "--split-string") })
+	if split >= 0 {
+		s.split(given[split].value, inner)
+		return
+	}
+	if name == "xargs" {
+		s.input = ""
+		if len(inner) > 0 {
+			inner = append(slices.Clone(inner), value{}) // read from its input
+		}
+	}
+	s.call(inner)
 }
 
 func (s *scan) call(args []value) (failed state, sure bool) {
 	if s.reason != "" || len(args) == 0 {
 		return s.at.clone(), false
 	}
-	name, rest := filepath.Base(args[0].text), args[1:]
-	switch {
-	case slices.Contains(wrappers, name):
-		inner := wrapped(rest)
-		if name == "xargs" && len(inner) > 0 {
-			inner = append(slices.Clone(inner), value{}) // read from its input
-		}
+	name, rest := filepath.Base(strings.TrimPrefix(args[0].text, "=")), args[1:] // zsh: =git is git's path
+	if options, ok := wrappers[name]; ok {
 		if name == "command" && looksUp(rest) {
 			return s.at.clone(), false // only looks the command up
 		}
 		if name == "command" || name == "builtin" {
+			_, inner := options.wrapped(rest)
 			return s.call(inner)
 		}
-		s.program(func(c *scan) { c.call(inner) })
+		s.program(func(c *scan) { c.wrapper(name, rest) })
 		return s.at.clone(), false
-	case slices.Contains(shells, name):
-		s.shell(rest)
+	}
+	if _, ok := shells[name]; ok {
+		s.shell(name, rest)
 		return s.at.clone(), false
 	}
 	switch name {
@@ -461,8 +636,8 @@ func (s *scan) call(args []value) (failed state, sure bool) {
 		s.ao(rest)
 	case "git":
 		s.git(rest)
-	case "gh":
-		s.gh(rest)
+	case "gh", "glab":
+		s.forge(name, rest)
 	case "npm", "pnpm", "yarn", "bun", "cargo", "gem", "poetry", "twine", "docker", "podman":
 		if action := publishes(rest); action != "" {
 			s.block(name + " " + action + " publishes, which an orchestrator can't do" + useWorker)
@@ -505,19 +680,37 @@ func publishes(args []value) string {
 	return ""
 }
 
-func (s *scan) shell(args []value) {
-	for i, a := range args {
-		if !strings.HasPrefix(a.text, "-") {
-			return // a script file
+func (s *scan) shell(name string, args []value) {
+	given, rest := shells[name].read(args)
+	if len(rest) > 0 && rest[0].text == "-" {
+		rest = rest[1:]
+	}
+	var scripts []value
+	command, input := false, len(rest) == 0 || rest[0].text == "/dev/stdin"
+	for _, o := range given {
+		switch {
+		case name == "fish" && slices.Contains([]string{"-c", "--command", "-C", "--init-command"}, o.name):
+			scripts = append(scripts, o.value)
+			command = command || o.name == "-c" || o.name == "--command"
+		case o.name == "-c":
+			command = true
+			scripts = append(scripts, rest[:min(1, len(rest))]...)
+		case o.name == "-s":
+			input = true
 		}
-		if !strings.HasPrefix(a.text, "--") && strings.Contains(a.text, "c") && i+1 < len(args) {
-			if !args[i+1].known {
-				s.block("can't read the command the shell runs; write it out")
-				return
-			}
-			s.program(func(c *scan) { c.source(args[i+1].text) })
+	}
+	if !command && input {
+		scripts = append(scripts, value{s.input, true})
+	}
+	for _, script := range scripts {
+		if !script.known {
+			s.block("can't read the command the shell runs; write it out")
 			return
 		}
+		s.program(func(c *scan) {
+			c.input = ""
+			c.source(script.text)
+		})
 	}
 }
 

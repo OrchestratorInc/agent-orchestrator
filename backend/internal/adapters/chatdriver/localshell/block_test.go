@@ -67,6 +67,11 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
 		"cd /tmp && echo x > a.txt && sed -i '' s/a/b/ a.txt", "chmod 644 /NOTES/a.md", "tee /tmp/a /tmp/b < /REPO/a", "cp -R /REPO/src /tmp/src",
 		"(cd /tmp && echo x > a); echo done", "bash -lc 'git status'",
+		// Options with values, scripts a shell reads, looked-up programs and GitLab.
+		"bash -euo pipefail -c 'git status'", "bash -o pipefail /tmp/push.sh -c 'git push'", "bash \"$SCRIPT\" <<'EOF'\ngit push\nEOF", "timeout -s KILL 60 ls", "timeout -k 5 $T git status",
+		"sudo -u git ls", "nice -n 5 git log", "env -C /tmp touch a", "xargs -I {} -P 4 gh pr view {}", "bash <<< 'git status'", "cat <<< 'git push'", "echo 'git push' | grep push",
+		"fish -c 'git status'", "\"$(which git)\" status", "G=$(command -v gh); $G pr view 1", "rm $(mktemp)",
+		"glab mr list", "glab mr note 4 -m hi", "glab mr view 4 -R o/r", "glab ci status", "glab api projects/1/merge_requests/2/notes -f body=x", "glab api projects/1", "glab repo clone o/r /tmp/ao9-r",
 		// A folder that exists or that the command made; branches, loops and functions that stay outside.
 		"mkdir -p /NOTES/new/deep\ncd /NOTES/new/deep\necho x > a", "cd /missing && echo x > a", "cd /missing || exit 1; echo x > a",
 		"if cd /tmp; then echo x > a; fi", "cd /tmp; for i in 1 2; do echo $i >> out.txt; done", "cd /tmp; if true; then F=a; fi; echo x > b",
@@ -151,6 +156,24 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		"gh api -X PUT repos/comments/r/contents/a -f content=x": "gh api", "gh api -X PUT repos/o/issues/contents/a -f content=x": "gh api",
 		"gh api graphql --input /tmp/request.json": "GraphQL", "gh api graphql -F query=@/tmp/q.graphql": "GraphQL", "gh api graphql -F query=@-": "GraphQL", "gh api graphql -f query=\"$Q\"": "GraphQL",
 		"npm --access public publish": "publishes", "npm --access public --silent publish": "publishes", "docker --context x push o/r": "publishes",
+		// Options that take a value, before the command a shell or wrapper runs.
+		"bash -euo pipefail -c 'git push'": "can't push", "bash -ceuo pipefail 'git push'": "can't push", "bash -o errexit -O extglob -c -- 'git push'": "can't push",
+		"bash --rcfile /tmp/rc -c 'git push'": "can't push", "bash +o history -c 'git push'": "can't push", "zsh -oextendedglob -c 'git push'": "can't push", "bash -euo pipefail -c \"$CMD\"": "can't read",
+		"timeout -s KILL 60 git push": "can't push", "timeout -k 5 --signal KILL 60 git push": "can't push", "timeout --signal=KILL 60 git push": "can't push", "timeout \"$T\" git push": "can't push",
+		"gtimeout -sKILL 1m git push": "can't push", "nice -n 5 git push": "can't push", "ionice -c 2 -n 0 git push": "can't push", "stdbuf -o L git push": "can't push", "caffeinate -t 60 git push": "can't push",
+		"sudo -u root -p x git push": "can't push", "sudo --user root A=1 git push": "can't push", "env -u A B=1 git push": "can't push", "env -S 'git push'": "can't push", "env -S git push": "can't push", "env -S \"$X\"": "can't read",
+		"env -C /REPO touch a": "files in a repo", "xargs -I {} -P 4 git push {}": "can't push", "xargs --max-args 1 git push": "can't push", "exec -a x git push": "can't push", "arch -arch arm64 git push": "can't push",
+		"/usr/bin/time -o /REPO/t ls": "files in a repo", "timeout -s KILL 60 nice -n 5 bash -euo pipefail -c 'git push'": "can't push", "noglob git push": "can't push", "repeat 2 git push": "can't push",
+		// What a shell reads, other shells, and programs named another way.
+		"bash <<< 'git push'": "can't push", "bash -s <<< \"git push $X\"": "can't push", "sudo -n bash <<'EOF'\ngit push\nEOF": "can't push", "echo 'git push' | bash": "can't push", "printf 'ls\\ngit push\\n' | sh -e": "can't push",
+		"cat <<'EOF' | bash\ngit push\nEOF": "can't push", "fish -c 'git push'": "can't push", "fish --command='git push'": "can't push", "fish -C 'git push' -c ls": "can't push",
+		"\"$(which git)\" push": "can't push", "$(command -v git) push": "can't push", "`which gh` pr create": "gh pr create", "G=$(which git); $G push": "can't push", "timeout 5 $(type -P git) push": "can't push", "=git push": "can't push",
+		// Syntax this can't read.
+		"print -l ${(f)x}; gh pr create --fill": "bash syntax", "for f (*.go) rm $f": "bash syntax", "zsh -c 'print ${(f)x}; npm publish'": "bash syntax",
+		// Aliases and GitLab.
+		"gh co 123": "gh pr checkout", "gh -R o/r co 123": "gh pr checkout", "glab mr create --fill": "glab mr create", "glab mr merge 4": "glab mr merge", "glab -R o/r mr accept 4": "glab mr accept", "glab co 4": "glab mr checkout",
+		"glab release create v1": "glab release create", "glab pipeline run": "glab ci run", "glab project delete o/r": "glab repo delete", "glab mr $SUB": "directly", "glab repo clone o/r": "files in a repo",
+		"glab api -X PUT projects/1/merge_requests/2/merge": "glab api", "glab api projects/1/repository/commits -f branch=x": "glab api", "glab api projects/1/uploads --form file=@a": "glab api",
 		// ao commands that run a program, change this machine or grant access.
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",
