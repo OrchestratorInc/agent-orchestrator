@@ -18,7 +18,7 @@ func TestDescendantsIncludesGrandchildAndExcludesUnrelated(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
 
-	parent := exec.CommandContext(context.Background(), "sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")
+	parent := exec.CommandContext(context.Background(), "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "_", pidFile)
 	configureProcessGroup(parent)
 	if err := parent.Start(); err != nil {
 		t.Fatalf("start parent: %v", err)
