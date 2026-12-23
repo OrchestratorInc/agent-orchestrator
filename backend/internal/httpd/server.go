@@ -261,8 +261,10 @@ func (s *Server) StopAgentsRequested() bool { return s.stopAgents.Load() }
 
 func (s *Server) requestForceStop() { s.forceStopWorkers.Store(true) }
 
+// ForceStopWorkersRequested reports whether forced worker termination was requested.
 func (s *Server) ForceStopWorkersRequested() bool { return s.forceStopWorkers.Load() }
 
 func (s *Server) requestExplicitStop() { s.explicitStop.Store(true) }
 
+// ExplicitStopRequested reports whether an explicit CLI daemon stop was requested.
 func (s *Server) ExplicitStopRequested() bool { return s.explicitStop.Load() }

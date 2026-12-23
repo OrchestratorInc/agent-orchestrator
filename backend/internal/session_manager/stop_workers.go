@@ -16,6 +16,7 @@ import (
 
 const terminationReceiptsDirName = "terminations"
 
+// TerminationReceipt records the PIDs terminated for a session during forced daemon stop.
 type TerminationReceipt struct {
 	SessionID      domain.SessionID `json:"sessionId"`
 	Reason         string           `json:"reason"`
@@ -23,10 +24,12 @@ type TerminationReceipt struct {
 	TerminatedAt   time.Time        `json:"terminatedAt"`
 }
 
+// TerminationReceiptPath returns the on-disk JSON path for a session's termination receipt.
 func TerminationReceiptPath(dataDir string, sessionID domain.SessionID) string {
 	return filepath.Join(dataDir, terminationReceiptsDirName, string(sessionID)+".json")
 }
 
+// WriteTerminationReceipt atomically persists a session's termination receipt under dataDir.
 func WriteTerminationReceipt(dataDir string, receipt TerminationReceipt) error {
 	if dataDir == "" || receipt.SessionID == "" {
 		return nil
@@ -66,6 +69,7 @@ func WriteTerminationReceipt(dataDir string, receipt TerminationReceipt) error {
 	return nil
 }
 
+// ActiveWorkerIDs returns sorted IDs of active or blocked non-orchestrator worker sessions.
 func (m *Manager) ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
@@ -87,6 +91,7 @@ func (m *Manager) ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, erro
 	return active, nil
 }
 
+// ForceStopWorkersForShutdown terminates active worker process trees and writes termination receipts.
 func (m *Manager) ForceStopWorkersForShutdown(
 	ctx context.Context,
 	dataDir string,
