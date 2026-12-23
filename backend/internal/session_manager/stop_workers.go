@@ -114,6 +114,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		inspectErr error
 	}
 	var targets []target
+	var inspectFailures []error
 	for _, rec := range records {
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
@@ -124,7 +125,10 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		isActive := rec.HibernatedAt == nil &&
 			(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked)
 		pids, inspectErr := m.collectWorkerPIDs(ctx, rec, hostPID)
-		if !isActive && len(pids) == 0 && inspectErr == nil {
+		if !isActive && len(pids) == 0 {
+			if inspectErr != nil {
+				inspectFailures = append(inspectFailures, errors.Errorf("force stop worker %s: %w", rec.ID, inspectErr))
+			}
 			continue
 		}
 		targets = append(targets, target{rec: rec, pids: pids, inspectErr: inspectErr})
@@ -244,7 +248,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 		return 0
 	})
 
-	var failures []error
+	failures := inspectFailures
 	for err := range errs {
 		failures = append(failures, err)
 	}
