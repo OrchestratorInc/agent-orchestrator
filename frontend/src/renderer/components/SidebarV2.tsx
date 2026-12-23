@@ -1830,7 +1830,7 @@ function projectItemPropsEqual(previous: ProjectItemProps, next: ProjectItemProp
 
 function useProjectRowMenu({
 	workspace, v2Bot, hasOrchestrator, busy, isProjectRestarting, openOrchestrator, openBoard,
-	openSettings, isPinned, togglePinned, leaveOrgId, hideRow, onRemove,
+	openSettings, isPinned, togglePinned, leaveOrgId, onRemove,
 }: {
 	workspace: WorkspaceSummary;
 	v2Bot: boolean;
@@ -1843,7 +1843,6 @@ function useProjectRowMenu({
 	isPinned: boolean;
 	togglePinned?: () => void;
 	leaveOrgId?: string;
-	hideRow?: () => void;
 	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
@@ -1941,7 +1940,6 @@ function useProjectRowMenu({
 					accelerator: "p",
 				}]
 				: []),
-			...(hideRow ? [{ kind: "item" as const, id: "hide", label: t("shell.removeFromList"), onSelect: hideRow }] : []),
 			...(!isStandalone && !isAgent
 				? [
 					{
@@ -1958,7 +1956,7 @@ function useProjectRowMenu({
 						id: "remove",
 						icon: <Trash2 aria-hidden="true" />,
 						// A Cloud project is deleted for good; a local one only leaves the sidebar.
-						label: isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle"),
+						label: v2Bot ? t("shell.delete") : isCloudProject ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle"),
 						destructive: true,
 						onSelect: () => setConfirmOpen(true),
 					}]),
@@ -1991,7 +1989,7 @@ function useProjectRowMenu({
 		<ConfirmDialog
 			open={confirmOpen}
 			onOpenChange={setConfirmOpen}
-			title={isCloudProject ? t("shell.deleteCloudProjectTitle") : v2Bot ? t("shell.removeOrchestratorTitle") : t("shell.removeProjectTitle")}
+			title={v2Bot ? t("shell.deleteOrchestratorTitle") : isCloudProject ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 			description={
 				<>
 					<p className="text-sm font-medium text-foreground">
@@ -2008,7 +2006,8 @@ function useProjectRowMenu({
 					) : null}
 				</>
 			}
-			confirmLabel={isCloudProject ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
+			confirmLabel={isCloudProject ? t("shell.deleteCloudProjectConfirm") : v2Bot ? t("shell.delete") : t("shell.remove")}
+			initialFocus={v2Bot ? "cancel" : "confirm"}
 			destructive
 			onConfirm={handleConfirmRemove}
 		/>
@@ -2767,7 +2766,6 @@ function OrchestratorsSection({
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
-	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
@@ -2787,10 +2785,6 @@ function OrchestratorsSection({
 		}
 	}, []);
 	useEffect(() => clearDropTransitionFrame, [clearDropTransitionFrame]);
-
-	const handleRowRemove = useCallback((projectId: string) => {
-		removeOrchestrator(projectId, listedIds);
-	}, [listedIds, removeOrchestrator]);
 
 	const handleSortChange = useCallback((value: string) => {
 		const next = value as SidebarOrchestratorSort;
@@ -2901,7 +2895,6 @@ function OrchestratorsSection({
 										onActivity={touchOrchestrator}
 										onOpenSettings={onOpenSettings}
 										onPinnedChange={setOrchestratorPinned}
-										onRemove={handleRowRemove}
 										optimisticActivityAt={orchestratorActivityAt[key]}
 										pinned={pinnedIds.includes(key)}
 										project={project}
@@ -3103,7 +3096,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	workers,
 	onOpenEntry,
 	onRemoveProject,
-	onRemove,
 	pinned,
 	onPinnedChange,
 	consumeDragClick,
@@ -3124,7 +3116,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	workers?: SidebarListEntry[];
 	onOpenEntry: (entry: SidebarListEntry) => void;
 	onRemoveProject: (project: BotWorkspace) => void;
-	onRemove: (projectId: string) => void;
 	pinned: boolean;
 	onPinnedChange: (projectKey: string, pinned: boolean) => void;
 	consumeDragClick?: (id: string) => boolean;
@@ -3223,7 +3214,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		openSettings: () => onOpenSettings(project.id, project.cloudOrgId, project.hostId),
 		isPinned: pinned,
 		togglePinned: () => onPinnedChange(rowKey, !pinned),
-		hideRow: () => onRemove(rowKey),
 		onRemove: () => onRemoveProject(project),
 	});
 	const restingMarkClass = cn(

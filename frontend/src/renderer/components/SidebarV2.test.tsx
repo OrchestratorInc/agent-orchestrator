@@ -569,8 +569,7 @@ describe("Sessions view menu (group by, density)", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Open board" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, search: { cloud: false } });
 
-		await user.click(within(section).getByRole("button", { name: "Orchestrator actions for Nova" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+		act(() => useSidebarViewStore.setState({ orchestratorProjectIds: [] }));
 		expect(flatTitles()).toContain("Open Build release");
 	});
 
@@ -842,13 +841,13 @@ describe("Sessions view menu (group by, density)", () => {
 		});
 	});
 
-	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and removes rows via context menu", async () => {
+	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and warns before deletion from the context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
 		const nova: WorkspaceSummary = { ...workspace, identity, sessions: [{ ...session, isTerminated: true, status: "terminated" }] };
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "plain"] });
-		renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
+		const remove = renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
 		expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
@@ -866,12 +865,16 @@ describe("Sessions view menu (group by, density)", () => {
 
 		await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
 		expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
-		for (const name of ["New task", "Open orchestrator", "Open board", "Archived sessions, 1", "Copy path", "Remove orchestrator"]) {
+		for (const name of ["New task", "Open orchestrator", "Open board", "Archived sessions, 1", "Copy path", "Delete"]) {
 			expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
 		}
-		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
-		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["plain"]);
-		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
+		await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
+		expect(dialog).toHaveTextContent("stops its live sessions");
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		expect(remove).not.toHaveBeenCalled();
+		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
 	});
 
 	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
@@ -1000,7 +1003,7 @@ describe("Sessions view menu (group by, density)", () => {
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
 		});
 		useSidebarViewStore.setState({ orchestratorProjectIds: null, pinnedOrchestratorIds: ["proj-old"] });
-		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		const remove = renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-old", "proj-a"]);
 	});
 
@@ -1110,7 +1113,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(rows()).toEqual(["proj-0", "proj-1"]);
 	});
 
-	it("preloads the recently used orchestrators until the list is edited", async () => {
+	it("preloads recent orchestrators and confirms deletion from the actions menu", async () => {
 		const user = userEvent.setup();
 		const messaged = (id: string, at: string): WorkspaceSummary => ({
 			...botProject(id),
@@ -1119,15 +1122,16 @@ describe("Sessions view menu (group by, density)", () => {
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
 		});
 		useSidebarViewStore.setState({ orchestratorProjectIds: null });
-		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		const remove = renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		expect(rows()).toEqual(["proj-a", "proj-b"]);
 
 		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Orchestrator actions for proj-a" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
-
-		expect(rows()).toEqual(["proj-b"]);
-		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
+		await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
+		expect(remove).not.toHaveBeenCalled();
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		expect(remove).toHaveBeenCalledWith("proj-a", false);
 	});
 
 	it("keeps the toolbar destinations in the collapsed rail", () => {
