@@ -141,17 +141,24 @@ func TestUsageFlusherStampsOrchestratorModeOnOrchestratorBatchesOnly(t *testing.
 	if len(sink.events) != 2 {
 		t.Fatalf("events = %+v, want two batches", sink.events)
 	}
+	seen := map[any]int{}
 	for _, e := range sink.events {
 		mode, ok := e.Payload["orchestrator_mode"]
+		seen[e.Payload["kind"]]++
 		switch e.Payload["kind"] {
 		case "orchestrator":
 			if mode != "v2" {
 				t.Fatalf("orchestrator batch mode = %v", mode)
 			}
-		default:
+		case "worker":
 			if ok {
 				t.Fatalf("worker batch carried orchestrator_mode: %+v", e.Payload)
 			}
+		default:
+			t.Fatalf("unexpected batch kind: %+v", e.Payload)
 		}
+	}
+	if seen["orchestrator"] != 1 || seen["worker"] != 1 {
+		t.Fatalf("batches by kind = %v, want one orchestrator and one worker", seen)
 	}
 }
