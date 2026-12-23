@@ -68,6 +68,17 @@ function namesItTwice(view: DataView, at: number, length: number): boolean {
 	return false;
 }
 
+/**
+ * Whether JSZip would read the entry under another name: it drops a `.` or
+ * empty segment and resolves a `..` one, so `word/document.xml/.` becomes
+ * `word/document.xml`, which none of these checks would have seen. Office
+ * never writes one; a folder's trailing slash is fine.
+ */
+function renamedOnLoad(name: string): boolean {
+	const segments = name.split("/");
+	return segments.some((segment, index) => segment === "." || segment === ".." || (segment === "" && index !== 0 && index !== segments.length - 1));
+}
+
 function readDirectory(bytes: Uint8Array): Entry[] {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	let end = -1;
@@ -95,10 +106,12 @@ function readDirectory(bytes: Uint8Array): Entry[] {
 		const encrypted = (view.getUint16(at + 8, true) & 1) !== 0;
 		const method = view.getUint16(at + 10, true);
 		if (encrypted || (method !== 0 && method !== 8)) throw new OfficeZipError("Unsupported zip entry");
+		const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+		if (renamedOnLoad(name)) throw new OfficeZipError("Unsupported zip entry");
 		entries.push({
 			compressed: view.getUint32(at + 20, true),
 			method,
-			name: new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength)),
+			name,
 			offset: view.getUint32(at + 42, true),
 			size: view.getUint32(at + 24, true),
 		});
@@ -116,11 +129,13 @@ const TEXT_NAME = /\.(xml|rels|vml)$/i;
  * Whether bytes begin like XML. A part counts as text when it begins like XML
  * or either of the archive's two names for it says it is: a relationship may
  * call any part the document, and parsers pick some parts by name, decoding
- * them whatever they hold. Undefined until a byte that is not white space or
- * a byte order mark.
+ * them whatever they hold. XML in UTF-16 counts too: its byte order mark, or
+ * the zero byte of each character, comes before the `<`. Undefined until a
+ * byte that is not white space, a zero byte or a UTF-8 byte order mark.
  */
 function beginsLikeXml(bytes: Uint8Array): boolean | undefined {
-	const first = bytes.find((byte) => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0xef && byte !== 0xbb && byte !== 0xbf);
+	if (bytes.byteLength >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) return true;
+	const first = bytes.find((byte) => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0x00 && byte !== 0xef && byte !== 0xbb && byte !== 0xbf);
 	return first === undefined ? undefined : first === 0x3c;
 }
 

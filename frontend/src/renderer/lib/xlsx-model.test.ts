@@ -313,6 +313,55 @@ describe("readXlsx", () => {
 		expect(sheets.map((sheet) => [sheet.cells.map((cell) => cell.text), sheet.truncated])).toEqual([[["aaaa"], true], [[], true]]);
 	});
 
+	it("shows a formula's saved result of 0, FALSE or empty text, and the formula only when none was saved", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.addWorksheet("S").getCell("A1").value = 1;
+		}, {
+			patch: async (zip) => {
+				zip.file("xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">`
+					+ `<c r="A1"><f>B1-C1</f><v>0</v></c><c r="B1" t="b"><f>1=2</f><v>0</v></c><c r="C1" t="str"><f>IF(Z1="","",Z1)</f><v></v></c>`
+					+ `<c r="D1" t="str"><f>IF(Z1="","",Z1)</f><v/></c><c r="E1"><f>SUM(X1)</f></c><c r="F1" t="str"><f>"a"</f><v>a</v></c>`
+					+ `</row></sheetData></worksheet>`);
+			},
+		});
+		expect(sheet.cells.map(({ column, text }) => [column, text])).toEqual([[0, "0"], [1, "FALSE"], [4, "=SUM(X1)"], [5, "a"]]);
+	});
+
+	it("shows elapsed time in a workbook that counts days from 1904", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.properties.date1904 = true;
+			const ws = workbook.addWorksheet("S");
+			ws.getCell("A1").value = 1.5;
+			ws.getCell("A1").numFmt = "[h]:mm";
+			ws.getCell("B1").value = 0.75;
+			ws.getCell("B1").numFmt = "[mm]:ss";
+			ws.getCell("C1").value = 1.25;
+			ws.getCell("C1").numFmt = "h:mm";
+			ws.getCell("D1").value = new Date(Date.UTC(2026, 0, 1));
+			ws.getCell("D1").numFmt = "d mmm yyyy";
+		});
+		expect(sheet.cells.map((cell) => cell.text)).toEqual(["36:00", "1080:00", "6:00", "1 Jan 2026"]);
+	});
+
+	it("finds a sheet whose relationship names it relative to the workbook", async () => {
+		for (const target of ["./worksheets/sheet1.xml", "../xl/worksheets/sheet1.xml", "/xl/worksheets/sheet1.xml"]) {
+			const { sheets: [sheet] } = await read((workbook) => {
+				const ws = workbook.addWorksheet("S");
+				ws.getCell("A1").value = "merged";
+				ws.mergeCells("A1:B1");
+				ws.getColumn(1).width = 20;
+			}, {
+				patch: async (zip) => {
+					const rels = await zip.file("xl/_rels/workbook.xml.rels")!.async("string");
+					zip.file("xl/_rels/workbook.xml.rels", rels.replace(/Target="worksheets\/sheet1\.xml"/, `Target="${target}"`));
+				},
+			});
+			expect(sheet?.cells.map((cell) => cell.text), target).toEqual(["merged"]);
+			expect(sheet.merges, target).toEqual([{ top: 0, left: 0, bottom: 0, right: 1 }]);
+			expect(sheet.columnWidths[0], target).toBe(145);
+		}
+	});
+
 	it("rejects an archive that is not a workbook", async () => {
 		const zip = new JSZip();
 		zip.file("hello.txt", "hi");

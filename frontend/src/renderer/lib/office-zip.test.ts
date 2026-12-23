@@ -113,6 +113,29 @@ describe("checkOfficeZip", () => {
 		await expect(checkOfficeZip(storedWithExtra("word/document.xml", new TextEncoder().encode("<w/>"), other), limits)).resolves.toMatchObject({ oversized: [] });
 	});
 
+	it("refuses an entry named with dot or empty segments, which JSZip reads under another name", async () => {
+		const text = new TextEncoder().encode("not XML until JSZip renames it");
+		for (const name of ["word/document.xml/.", "a/../word/document.xml", "./word/document.xml", "word//document.xml", "word/document.xml/.."]) {
+			const bytes = storedWithExtra(name, text, new Uint8Array());
+			expect(Object.keys((await JSZip.loadAsync(bytes)).files), name).not.toContain(name);
+			await expect(checkOfficeZip(bytes, limits), name).rejects.toThrow("Unsupported zip entry");
+		}
+		await expect(checkOfficeZip(storedWithExtra("word/media/", new Uint8Array(), new Uint8Array()), limits)).resolves.toMatchObject({ xml: 0 });
+	});
+
+	it("counts a part in UTF-16 as text, whatever it is called", async () => {
+		const utf16 = (bom: number[], text: string, bigEndian: boolean) => {
+			const bytes = new Uint8Array(bom.length + text.length * 2);
+			bytes.set(bom);
+			for (let index = 0; index < text.length; index += 1) bytes[bom.length + index * 2 + (bigEndian ? 1 : 0)] = text.charCodeAt(index);
+			return bytes;
+		};
+		const xml = `<w>${"x".repeat(limits.xml)}</w>`;
+		for (const part of [utf16([0xff, 0xfe], xml, false), utf16([0xfe, 0xff], xml, true), utf16([], xml, true)]) {
+			await expect(checkOfficeZip(storedWithExtra("word/x.bin", part, new Uint8Array()), { ...limits, total: 10_000 })).rejects.toBeInstanceOf(OfficeTooLargeError);
+		}
+	});
+
 	it("blanks only pictures JSZip knows by the same name", async () => {
 		await expect(prepareOffice(await archive({ "ppt/media/a.png": "x" }), "pptx", { oversized: ["ppt/media/b.png"], xml: 0 })).rejects.toThrow("Corrupted zip entry");
 	});

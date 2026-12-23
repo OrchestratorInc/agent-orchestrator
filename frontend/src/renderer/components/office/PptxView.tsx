@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { PptxViewer } from "@aiden0z/pptx-renderer";
 import { isSystemBrowserLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { loadChunk } from "../../lib/office-chunk";
+import { escapeChartTooltipText } from "../../lib/pptx-chart-text";
 import { withoutExternalTargets } from "../../lib/pptx-external-targets";
 import { checkSlides, withChartsCapped } from "../../lib/pptx-limits";
 import { OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "../../lib/office-zip";
@@ -14,6 +15,9 @@ const RENDERER_ZIP_LIMITS = {
 	maxMediaBytes: OFFICE_ZIP_LIMITS.pptx.total,
 	maxConcurrency: 8,
 };
+// Slides are drawn in the app's own page: a chart's tooltip shows the file's text as text, never as markup.
+escapeChartTooltipText();
+
 const PANE_PADDING = 24;
 const MIN_SLIDE_WIDTH = 480;
 
