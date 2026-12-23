@@ -398,7 +398,7 @@ describe("orchestrator worker updates", () => {
 		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
 		expect(row).not.toHaveAttribute("aria-expanded");
 		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Open session" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open worker" })).toBeInTheDocument();
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -839,7 +839,7 @@ describe("background turns in the orchestrator chat", () => {
 		expect(row.tagName).toBe("DIV");
 		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
-		expect(screen.queryByRole("link", { name: "Open session" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Open worker" })).not.toBeInTheDocument();
 	});
 
 	it("keeps an ended worker's row while its turn is still the last", () => {

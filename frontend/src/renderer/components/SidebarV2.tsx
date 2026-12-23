@@ -1,3 +1,4 @@
+import { WorkerLabelContext, useWorkerLabels } from "./WorkerLabelContext";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
@@ -1322,6 +1323,7 @@ function useProjectRowMenu({
 	// project; nothing navigates. A store action, so the row takes no new prop.
 	// Closing it returns focus to the ⋮ trigger or the right-clicked row.
 	const openArchive = () => useUiStore.getState().openArchive({
+		scope: "workers",
 		projectId: workspace.id,
 		cloudProject: workspace.hostId ? undefined : isCloudProject,
 		hostId: workspace.hostId,
@@ -1374,9 +1376,9 @@ function useProjectRowMenu({
 					kind: "item" as const,
 					id: "archive",
 					icon: <Archive aria-hidden="true" />,
-					label: t("shell.archivedSessions"),
+					label: t("worker.archived"),
 					count: archivedCount,
-					ariaLabel: t("shell.archivedSessionsAria", { count: archivedCount }),
+					ariaLabel: t("worker.archivedCount", { count: archivedCount }),
 					onSelect: openArchive,
 				}]
 				: []),
@@ -1461,7 +1463,7 @@ function useProjectRowMenu({
 							: t("shell.removeProjectLead", { name: workspace.name })}
 					</p>
 					{/* The lead already says a Cloud project is deleted for good. */}
-					{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t("shell.removeProjectBody")}</p>}
+					{isCloudProject ? null : <p className="mt-1 text-xs text-muted-foreground">{t(v2Bot ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}</p>}
 					{openPullRequestCount > 0 ? (
 						<p className="mt-2 text-xs font-medium text-error">
 							{t(v2Bot ? "shell.removeOrchestratorOpenPrWarning" : "shell.removeProjectOpenPrWarning", { count: openPullRequestCount })}
@@ -1681,9 +1683,7 @@ function SessionsSectionHeader({
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const navigate = useNavigate();
 	const router = useRouter({ warn: false });
-	// The list holds every project's sessions, so its archive is the shell's
-	// archive modal with no project chosen: every project and the projectless ones.
-	const onOpenArchive = (hostId?: string) => useUiStore.getState().openArchive({ hostId, returnFocus: menuFocusReturnTarget() });
+	const onOpenArchive = (hostId?: string) => useUiStore.getState().openArchive({ hostId, scope: "all", returnFocus: menuFocusReturnTarget() });
 	// The list also holds connected computers' sessions; each keeps its own archive.
 	const archiveHosts = useMemo(() => {
 		const hosts = new Map<string, string>();
@@ -1696,13 +1696,13 @@ function SessionsSectionHeader({
 	// standalone agent is one session, so neither takes a new one.
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	return (
-		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
+		<SidebarSectionHeader data-sessions-header="" label={t("shell.standaloneSessions")}>
 			{/* A new chat in the project last worked in (Projectless when there is
 			    none); the chat page's picker changes it before the first message. */}
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button
-						aria-label={t("shell.newSession")}
+						aria-label={t("shell.newChat")}
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
 						onClick={() =>
@@ -1721,7 +1721,7 @@ function SessionsSectionHeader({
 						<Plus aria-hidden="true" />
 					</Button>
 				</TooltipTrigger>
-				<TooltipContent>{t("shell.newSession")}</TooltipContent>
+				<TooltipContent>{t("shell.newChat")}</TooltipContent>
 			</Tooltip>
 			<SessionsViewMenu
 				archiveHosts={archiveHosts}
@@ -2061,6 +2061,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		</ContextMenu>
 		{removeDialog}
 		{expanded && workers?.length ? (
+			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
 				<SidebarMenuSub className={cn(FLAT_LIST_CLASS, "-mt-1.5 pl-8", dragging && "invisible")}>
 					{workers.map((entry) => (
@@ -2074,6 +2075,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 					))}
 				</SidebarMenuSub>
 			</SessionRowDisplayContext.Provider>
+			</WorkerLabelContext.Provider>
 		) : null}
 		</>
 	);
@@ -2288,7 +2290,7 @@ function SessionsViewMenu({
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (
 					<DropdownMenuSub>
-						<DropdownMenuSubTrigger>{t("shell.archivedSessions")}</DropdownMenuSubTrigger>
+						<DropdownMenuSubTrigger>{t("column.archive")}</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent data-sessions-archive-hosts="">
 							<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("remote.thisComputer")}</DropdownMenuItem>
 							{archiveHosts.map((host) => (
@@ -2297,7 +2299,7 @@ function SessionsViewMenu({
 						</DropdownMenuSubContent>
 					</DropdownMenuSub>
 				) : (
-					<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("shell.archivedSessions")}</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("column.archive")}</DropdownMenuItem>
 				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -3101,6 +3103,7 @@ const SessionActions = memo(function SessionActions({
 	onKilled?: (session: WorkspaceSession) => void;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const mutations = useContext(SessionRowMutationsContext);
 	const { detailed } = useContext(SessionRowDisplayContext);
 	const isKilling = mutations?.killingSessionId === session.id;
@@ -3123,7 +3126,7 @@ const SessionActions = memo(function SessionActions({
 			size="icon-xs"
 			variant="quiet"
 			data-telemetry-id="sidebar.session_pin"
-			aria-label={pinned ? t("shell.unpinSession") : t("shell.pinSession")}
+			aria-label={pinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession")}
 			className={SESSION_ACTION_CLASS}
 			onClick={(event) => {
 				event.stopPropagation();
@@ -3169,7 +3172,7 @@ const SessionActions = memo(function SessionActions({
 											size="icon-xs"
 											variant="quiet"
 											data-telemetry-id="sidebar.session_archive"
-											aria-label={t("shell.archiveSession")}
+											aria-label={t(workerLabels ? "worker.archive" : "shell.archiveSession")}
 											className={SESSION_ACTION_CLASS}
 											disabled={isKilling}
 											onClick={handleArchive}
@@ -3179,7 +3182,7 @@ const SessionActions = memo(function SessionActions({
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="top" shortcut={active ? "archive-session" : undefined}>{t("shell.archiveSession")}</TooltipContent>
+								<TooltipContent side="top" shortcut={active ? "archive-session" : undefined}>{t(workerLabels ? "worker.archive" : "shell.archiveSession")}</TooltipContent>
 							</Tooltip>
 						}
 					/>
@@ -3193,7 +3196,7 @@ const SessionActions = memo(function SessionActions({
 								size="icon-xs"
 								variant="quiet"
 								data-telemetry-id="sidebar.session_more"
-								aria-label={t("shell.sessionActions")}
+								aria-label={t(workerLabels ? "worker.actions" : "shell.sessionActions")}
 								className={SESSION_ACTION_CLASS}
 								onClick={(event) => event.stopPropagation()}
 								type="button"

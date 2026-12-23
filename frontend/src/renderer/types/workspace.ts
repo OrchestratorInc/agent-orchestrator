@@ -728,6 +728,39 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
 }
 
 /**
+ * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
+ * bots, or a cloud one whose control plane offers orchestrators, as long as
+ * its orchestrator agent can run in Chat. A project on an agent with no Chat
+ * UI, a standalone agent and a project shared from another organization stay
+ * as they are.
+ */
+export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
+		&& (!workspace.shared || isGuestOrchestrator(workspace));
+}
+
+export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
+	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
+	const sameSource = (project: WorkspaceSummary) =>
+		(project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
+	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(candidate));
+	if (isScratchpadWorkspace(project)) return false;
+	if (project && isProjectBotWorkspace(project)) return true;
+	return Boolean(session.parentSessionId && projects.some((candidate) =>
+		sameSource(candidate) && isProjectBotWorkspace(candidate) &&
+		candidate.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent))));
+}
+
+/**
+ * A whole Cloud project shared from another organization that its creator
+ * switched to V2: the guest sees that orchestrator and talks to it, but can't
+ * start or change it. Single shared sessions stay in their project's list.
+ */
+export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
+	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
+}
+
+/**
  * The workspaces the Scratchpad lists: the local standalone sessions and the
  * person's own Cloud standalone agents. A standalone agent someone shared with
  * them stays with the other shared projects.

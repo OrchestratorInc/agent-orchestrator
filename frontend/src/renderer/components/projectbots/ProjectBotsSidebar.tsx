@@ -10,28 +10,9 @@ import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebar
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, isProjectBotWorkspace, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
-/**
- * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
- * bots, or a cloud one whose control plane offers orchestrators, as long as
- * its orchestrator agent can run in Chat. A project on an agent with no Chat
- * UI, a standalone agent and a project shared from another organization stay
- * as they are.
- */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
-		&& (!workspace.shared || isGuestOrchestrator(workspace));
-}
-
-/**
- * A whole Cloud project shared from another organization that its creator
- * switched to V2: the guest sees that orchestrator and talks to it, but can't
- * start or change it. Single shared sessions stay in their project's list.
- */
-export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
-	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
-}
+export { isGuestOrchestrator, isProjectBotWorkspace } from "../../types/workspace";
 
 /**
  * Whether a project shows as Orchestrator V2. A Cloud project its creator
