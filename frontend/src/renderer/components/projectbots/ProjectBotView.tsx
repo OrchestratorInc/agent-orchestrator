@@ -3,9 +3,13 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { useProviderConnections } from "../../hooks/useProviderConnections";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
+import { CloudCpError } from "../../lib/cloud-cp";
+import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
+import { useUiStore } from "../../stores/ui-store";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
@@ -92,6 +96,27 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const homeStillLive = workspace?.sessions.some((session) =>
 		session.id === homeId && session.kind === "orchestrator" && session.isTerminated !== true && session.mode === "chat") ?? false;
 	const refetchEnsure = ensure.refetch;
+	const startFailed = Boolean(ensure.error) || ensure.data?.state === "failed";
+	const connections = useProviderConnections(Boolean(target.cloudOrgId) && !guest && startFailed);
+	// Only a start the control plane refused can be for want of an agent; a server fault or a request that never arrived keeps its own error and Retry.
+	const startRefused = ensure.data?.state === "failed" || (ensure.error instanceof CloudCpError && ensure.error.status >= 400 && ensure.error.status < 500);
+	const agentConnected = connections.isSuccess && Boolean(selectCloudOrchestratorHarness(connections.data));
+	const agentMissing = Boolean(target.cloudOrgId) && !guest && startRefused && connections.isSuccess && !agentConnected;
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const agentWasMissing = useRef(false);
+	useEffect(() => {
+		agentWasMissing.current = false;
+	}, [projectId]);
+	useEffect(() => {
+		if (!startFailed) {
+			agentWasMissing.current = false;
+			return;
+		}
+		// A list that failed to refresh says nothing: what was seen last stands.
+		if (!connections.isSuccess) return;
+		if (agentWasMissing.current && agentConnected) void refetchEnsure();
+		agentWasMissing.current = agentMissing;
+	}, [agentConnected, agentMissing, connections.isSuccess, projectId, refetchEnsure, startFailed]);
 	const homeWasLive = useRef({ id: "", live: false });
 	useEffect(() => {
 		if (guest) return;
@@ -119,6 +144,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const noHome = guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
+	) : agentMissing ? (
+		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
+			{t("projectBots.create.cloudAgentNeeded")}
+		</BotNotice>
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : ensure.data?.state === "failed" ? (

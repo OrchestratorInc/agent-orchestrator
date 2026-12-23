@@ -216,7 +216,7 @@ export function useCreateOrchestratorProject(hostId?: string) {
 		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
 			const template = objectiveTemplate ? { objectiveTemplate } : {};
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
+				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
 			});
 			if (error) throw error;
 			return data.project.id;
