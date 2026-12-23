@@ -39,6 +39,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	remotehosts: "remoteHosts",
 	coder: "coder",
 	mobile: "mobile",
+	secrets: "secrets",
 	shortcuts: "shortcuts",
 	"keyboard-shortcuts": "shortcuts",
 	browser: "browserProfiles",
@@ -51,13 +52,13 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	help: "help",
 };
 
-const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "sharing"];
+const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "sharing"];
 /**
  * Project settings pages only a Cloud project has, and pages a remote host's
  * project lacks (SettingsDialog's list). Instructions can be on any project,
  * depending on the daemon; the dialog itself shows General when it is not.
  */
-const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "sharing"]);
+const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "sharing"]);
 const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);
 
 /** What a link needs to know about the project it names. */
@@ -204,10 +205,29 @@ export function anchorSpells(anchor: string, label: string): boolean {
  * Scroll to the section `anchor` names inside the root `getRoot` returns and
  * outline it briefly. Resolves false when it never appears.
  */
-export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, labels: readonly string[] = []): Promise<boolean> {
+let settingsNavigationSeq = 0;
+
+export function currentSettingsNavigation(): number {
+	return settingsNavigationSeq;
+}
+
+export function noteSettingsNavigation(): void {
+	settingsNavigationSeq += 1;
+}
+
+export function revealAnchor(
+	anchor: string,
+	getRoot: () => ParentNode | null,
+	labels: readonly string[] = [],
+	shouldContinue: () => boolean = () => true,
+): Promise<boolean> {
 	return new Promise((resolve) => {
 		let attempts = 0;
 		const attempt = () => {
+			if (!shouldContinue()) {
+				resolve(false);
+				return;
+			}
 			const root = getRoot();
 			const target = root ? findAnchorTarget(root, anchor, labels) : null;
 			if (target) {
@@ -215,7 +235,7 @@ export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, l
 				flashHighlight(target);
 				focusSection(target);
 				resolve(true);
-			} else if (++attempts < ANCHOR_ATTEMPTS) window.setTimeout(attempt, ANCHOR_RETRY_MS);
+			} else if (++attempts < ANCHOR_ATTEMPTS && shouldContinue()) window.setTimeout(attempt, ANCHOR_RETRY_MS);
 			else resolve(false);
 		};
 		// The first look waits a beat so a page that is switching is not read before it changes.
@@ -238,7 +258,7 @@ function focusSection(target: HTMLElement): void {
 }
 
 /**
- * The `ao app highlight` ring (#9724): a 2px accent ring 4px outside the
+ * The in-app link ring: a 2px accent ring 4px outside the
  * element, drawn on a layer above the app so no scroller clips it. Here it is
  * a brief "here it is": it fades in, holds, and fades out on opacity only
  * (none under reduced motion), and never takes a click.

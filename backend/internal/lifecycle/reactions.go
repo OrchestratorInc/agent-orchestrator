@@ -132,37 +132,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
-		rec, ok, err := m.store.GetSession(ctx, id)
-		if err != nil || !ok {
-			return err
-		}
-		if rec.IsTerminated || !rec.TerminateOnPRMerge {
-			return nil
-		}
-		// A merge must not race the still-working agent (#2879). A session whose
-		// agent is still ActivityActive is genuinely mid-climb: with one PR merged
-		// it is very likely raising the next PR in the same session, and
-		// flag-terminating it now (#2811's flag-only lane) would drop it from the
-		// SCM observer roster — the follow-up PR would never be attributed,
-		// enriched, or nudged alert. Defer the completed-session teardown until the
-		// agent has actually quiesced: the observer keeps polling this live session
-		// regardless because it is still observed, so the next observation of the
-		// still-merged PR re-runs this reaction after the agent exits and lands the
-		// termination then. The is_terminated / needs-input dead-session gates that
-		// the rest of reactions.go consults (see ApplyRuntimeObservation) still
-		// bound this lane at each poll; only the "sessionComplete reads PR rows"
-		// bar must additionally wait on genuine agent quiescence.
-		if rec.Activity.State == domain.ActivityActive {
-			return nil
-		}
-		done, err := m.sessionComplete(ctx, id)
-		if err != nil {
-			return err
-		}
-		if done {
-			return m.terminateCompletedSession(ctx, id)
-		}
-		return nil
+		_, err := m.archiveMerged(ctx, id)
+		return err
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -187,6 +158,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// shell — has nowhere to deliver any nudge, merge-conflict included, so
 	// return once the non-delivery re-arm above has run.
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		m.setHeldFeedback(o.URL, false, heldObservation{})
 		return rearmErr
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
@@ -212,7 +184,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// persisted their own dedup signature so the next poll retries only the rest.
 	ident := prIdentity(o)
 	var nudges []pendingNudge
-	var ciPolicyErr error
+	var ciPolicyErr, discussionErr error
+	var discussionHeld bool
 	// The observation facts every SCM feedback nudge carries to its send.
 	var base feedbackFacts
 	if scm != nil {
@@ -220,8 +193,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 
 	// The CI and review nudges are built even while the session needs input, so
-	// a held one can later report how long it waited; holdForInput below keeps
-	// them from being sent. While the session needs input a read failure is
+	// a held one can later report how long it waited; the session flush and its
+	// guard keep them from being sent. While the session needs input a read failure is
 	// ignored, as it was when nothing was built.
 	buildErr := func() error {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
@@ -291,7 +264,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 
 		if o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
-				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
+				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview ||
+					!contract.IsActionableReview(review.State, review.IsBot, review.Body) {
 					continue
 				}
 				msg := formatReviewChangesRequestedMessage(review)
@@ -305,13 +279,30 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
+		// Deferred like the CI policy error, so a failed discussion read cannot
+		// hold back the nudges already queued.
+		// The agent posts as the SCM viewer, which is not the PR author on a
+		// claimed PR; the author stands in only when the viewer is unknown.
+		self := prAuthor
+		if scm != nil && strings.TrimSpace(scm.Viewer) != "" {
+			self = scm.Viewer
+		}
+		feedback, held, err := m.discussionFeedbackNudges(ctx, rec, o.URL, self, reviews)
+		discussionErr, discussionHeld = err, held
+		for _, n := range feedback {
+			if ident != "your PR" {
+				n.msg = strings.Replace(n.msg, "your PR", ident, 1)
+			}
+			n.fb = base.with(deliverytelemetry.FeedbackReviewComment, n.fb.eventAt)
+			nudges = append(nudges, n)
+		}
 		return nil
 	}()
 	// Whether every nudge condition was read, kept before a needs-input session
 	// discards the policy error: an unread condition must not prune its hold.
-	builtAll := buildErr == nil && ciPolicyErr == nil
+	builtAll := buildErr == nil && ciPolicyErr == nil && discussionErr == nil
 	if needsInput {
-		ciPolicyErr = nil
+		ciPolicyErr, discussionErr = nil, nil
 	} else if buildErr != nil {
 		return buildErr
 	}
@@ -373,8 +364,11 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
-		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
+		m.recordInputHolds(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
+	// A review held for AO's running review pass is not queued, so the observer
+	// must run this again once the pass records its review.
+	m.setHeldFeedback(o.URL, discussionHeld && !o.Merged && !o.Closed, heldObservation{id: id, o: o, scm: scm})
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
 	// signature; rearmErr is surfaced at the end of this function alongside the
@@ -384,21 +378,18 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil {
 		return err
 	}
-	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb); err != nil {
-			return err
-		}
-	}
-	// After the review-feedback nudges above, so a "review done" notice
-	// follows the inline comments of the review it reports. A failure is left
-	// to the notice sweep rather than replaying this observation.
-	if err := m.DeliverReviewDoneNotices(ctx, id); err != nil {
-		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
+	// The session's flush sends these with its other PRs' feedback and any
+	// "review done" notice, which goes after the comments it reports on.
+	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
+		return err
 	}
 	// Surface deferred policy/parent-stack read errors only after independent
 	// nudges have been sent, so one failed lookup cannot hide another reaction.
 	if ciPolicyErr != nil {
 		return ciPolicyErr
+	}
+	if discussionErr != nil {
+		return discussionErr
 	}
 	if blockedCheckErr != nil {
 		return blockedCheckErr
@@ -465,6 +456,25 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 		}
 	}
 	return kept, nil
+}
+
+func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
+	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator
+}
+
+// ArchiveMergedWorkers archives the open, idle workers whose pull requests all
+// merged. It runs periodically and when Archive on merge is turned on: merges seen while it was
+// off are not reported again for an unchanged PR. Each goes through teardown
+// admission, so a worker that resumed after the list was read is left running;
+// one still working is archived when it goes idle.
+func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.SessionRecord) {
+	for _, rec := range sessions {
+		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+			continue
+		}
+		m.deferredWG.Add(1)
+		m.terminateDeferredMerge(ctx, rec.ID)
+	}
 }
 
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
@@ -1202,12 +1212,28 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if err != nil {
 		return sendOnceAccounted, err
 	}
-	if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") {
+	if strings.HasPrefix(key, "comment:") || strings.HasPrefix(key, "review:") {
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
 			return sendOnceSuppressed, err
 		}
-		if found && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if !found {
+			return sendOnceSuppressed, nil
+		}
+		if !rec.AutoInjectReview {
+			// Settle the key as seen so re-enabling AutoInjectReview later does
+			// not retro-inject suppressed comments or reviews in bulk.
+			m.react.mu.Lock()
+			defer m.react.mu.Unlock()
+			m.react.seen[key] = sig
+			if prURL != "" {
+				if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+					return sendOnceAccounted, err
+				}
+			}
+			return sendOnceAccounted, nil
+		}
+		if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			// A Chat relay queues a turn rather than pasting into a pane, and
 			// it settles a queued attempt before deciding to send. The key
 			// lock held above serializes that span; mu guards only the maps.
@@ -1217,12 +1243,18 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if !due {
 		return sendOnceAccounted, nil
 	}
-	// SCM feedback carries a client message id, so a Chat session can report
-	// when its agent picked the message up; a terminal session sends it as a
-	// plain message.
+	// A PR reaction nudge names its reaction key on the message, so a Chat
+	// session that queues it behind a running turn can ask QueuedNudgeStale
+	// before delivering it. Other SCM feedback carries its own id. Either id
+	// also lets a Chat session report when its agent picked the message up;
+	// a terminal session delivers at once and ignores it.
 	var clientID string
-	if fb.kind != "" {
+	if _, ok := parseNudgeKey(key); ok {
+		clientID = sendOnceNudgeClientID(key, sig)
+	} else if fb.kind != "" {
 		clientID = scmFeedbackClientID()
+	}
+	if clientID != "" {
 		ctx = ports.WithClientMessageID(ctx, clientID)
 	}
 	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)

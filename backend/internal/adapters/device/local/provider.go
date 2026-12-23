@@ -126,6 +126,7 @@ var (
 	_ ports.DeviceAgentActivity  = (*Provider)(nil)
 	_ ports.DeviceStreamRestorer = (*Provider)(nil)
 	_ ports.DeviceListReporter   = (*Provider)(nil)
+	_ ports.DeviceMaker          = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -368,6 +369,10 @@ func (p *Provider) startHub(ctx context.Context, nodePath, entry string) (*hubPr
 	// The SDK the daemon uses for adb is the one the hub must use too.
 	if sdk := androidSDK(); sdk != "" {
 		cmd.Env = append(cmd.Env, "ANDROID_HOME="+sdk, "ANDROID_SDK_ROOT="+sdk)
+	}
+	// So its avdmanager lists the AVDs the emulator can start (see avdmanager).
+	if home := avdHome(); home != "" && os.Getenv("ANDROID_USER_HOME") != "" {
+		cmd.Env = append(cmd.Env, "ANDROID_AVD_HOME="+home)
 	}
 	announced := newPortWatcher()
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(logFile, announced), logFile
@@ -889,9 +894,9 @@ func (p *Provider) adbPhones(ctx context.Context, listed []ports.DeviceInfo) ([]
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("adb devices did not answer within %s", p.adbListTimeout)
+			return nil, errors.Errorf("adb devices did not answer within %s", p.adbListTimeout)
 		}
-		return nil, fmt.Errorf("adb devices: %w", err)
+		return nil, errors.Errorf("adb devices: %w", err)
 	}
 	known := make(map[string]bool, len(listed))
 	for _, d := range listed {
@@ -1040,13 +1045,9 @@ func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
 // avdVersion reads the Android API level an AVD targets ("target=android-35"
 // in its .ini) as "API 35"; empty when it cannot.
 func avdVersion(name string) string {
-	home := os.Getenv("ANDROID_AVD_HOME")
+	home := avdHome()
 	if home == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		home = filepath.Join(user, ".android", "avd")
+		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(home, name+".ini"))
 	if err != nil {
@@ -1058,6 +1059,24 @@ func avdVersion(name string) string {
 		}
 	}
 	return ""
+}
+
+// avdHome is the folder the emulator reads AVDs from; empty when it cannot be
+// told.
+func avdHome() string {
+	if home := os.Getenv("ANDROID_AVD_HOME"); home != "" {
+		return home
+	}
+	for _, name := range []string{"ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME"} {
+		if root := os.Getenv(name); root != "" {
+			return filepath.Join(root, ".android", "avd")
+		}
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(user, ".android", "avd")
 }
 
 // iosRuntimeVersion turns "com.apple.CoreSimulator.SimRuntime.iOS-26-5" into
@@ -1256,6 +1275,7 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 	if device.Platform == ports.DevicePlatformAndroid && startedHere {
 		// The emulator process the hub just started: the boot AO started.
 		device.BootID = p.emulatorBoots(ctx)[device.Name]
+		p.awaitAndroid(ctx, device.ID)
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does

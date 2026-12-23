@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { Platform, Pressable, StyleSheet, type LayoutChangeEvent, type TextInput, type View } from "react-native";
+import { Platform, Pressable, StyleSheet, type LayoutChangeEvent, type TextInput, type View, type TextInputInstance, type ViewInstance } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
@@ -24,8 +24,8 @@ export type ComposerEditorDraft = Pick<ComposerEditorOpening, "initialText" | "p
  * the caret back to the composer's field (`inputRef`) when it was typing.
  */
 export function useComposerEditor({ inputRef, pillRef, allowed, onCursor }: {
-	inputRef: RefObject<Pick<TextInput, "focus" | "isFocused" | "setSelection"> | null>;
-	pillRef: RefObject<View | null>;
+	inputRef: RefObject<Pick<TextInputInstance, "focus" | "isFocused" | "setSelection"> | null>;
+	pillRef: RefObject<ViewInstance | null>;
 	allowed: boolean;
 	/** The caret the editor leaves the draft at, as it types and as it closes. */
 	onCursor?: (cursor: number) => void;

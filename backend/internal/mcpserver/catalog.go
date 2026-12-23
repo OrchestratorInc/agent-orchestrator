@@ -4,19 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -77,7 +76,7 @@ func (t catalogTool) definition() *mcp.Tool {
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
-	inSession, withToken := callerSession() != "", agentToken() != ""
+	inSession, withToken := s.cfg.callerSession() != "", s.cfg.agentToken() != ""
 	for _, t := range catalog {
 		if t.session && !inSession || t.noToken && withToken {
 			continue
@@ -96,7 +95,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
-			return mcpToolError(fmt.Errorf("invalid arguments: %w", err))
+			return mcpToolError(errors.Errorf("invalid arguments: %w", err))
 		}
 	}
 	if args == nil {
@@ -118,7 +117,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 				continue
 			}
 			if allowed, ok := prop["enum"].([]string); ok && valid && !slices.Contains(allowed, text) {
-				return mcpToolError(fmt.Errorf("%s must be one of: %s", name, strings.Join(allowed, ", ")))
+				return mcpToolError(errors.Errorf("%s must be one of: %s", name, strings.Join(allowed, ", ")))
 			}
 		case "integer":
 			var number float64
@@ -127,7 +126,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			minimum, _ := prop["minimum"].(int)
 			maximum, _ := prop["maximum"].(int)
 			if valid && (number < float64(minimum) || number > float64(maximum)) {
-				return mcpToolError(fmt.Errorf("%s must be %d to %d", name, minimum, maximum))
+				return mcpToolError(errors.Errorf("%s must be %d to %d", name, minimum, maximum))
 			}
 		case "boolean":
 			_, valid = value.(bool)
@@ -137,15 +136,15 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			_, valid = value.(map[string]any)
 		}
 		if !valid {
-			return mcpToolError(fmt.Errorf("%s must be of type %s", name, kind))
+			return mcpToolError(errors.Errorf("%s must be of type %s", name, kind))
 		}
 	}
 	for _, name := range t.required {
 		if _, ok := args[name]; !ok {
-			return mcpToolError(fmt.Errorf("%s is required", name))
+			return mcpToolError(errors.Errorf("%s is required", name))
 		}
 	}
-	if t.notSelf && args["sessionId"] == callerSession() {
+	if t.notSelf && args["sessionId"] == s.cfg.callerSession() {
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
 	}
 	if t.act && !t.ungated {
@@ -188,7 +187,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 }
 
 func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[string]any) bool {
-	id, caller := stringArg(args, "sessionId"), callerSession()
+	id, caller := stringArg(args, "sessionId"), s.cfg.callerSession()
 	if t.ownSubagent == nil || !t.ownSubagent(args) || id == "" || caller == "" {
 		return false
 	}
@@ -211,24 +210,21 @@ type callerSettings struct {
 }
 
 func (s *server) callerSettings(ctx context.Context) (settings callerSettings, session bool, err error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
-		if agentToken() != "" {
+		if s.cfg.agentToken() != "" {
 			return callerSettings{}, false, nil
 		}
 		return callerSettings{}, false, errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &settings); err != nil {
-		return callerSettings{}, false, fmt.Errorf("could not read this session's permission mode: %w", err)
+		return callerSettings{}, false, errors.Errorf("could not read this session's permission mode: %w", err)
 	}
 	return settings, true, nil
 }
 
 // requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
 func (s *server) requireSpawn(ctx context.Context) error {
-	if os.Getenv(sessionenv.EnvBotID) != "" {
-		return s.requireFullAccess(ctx)
-	}
 	conversation, session, err := s.callerSettings(ctx)
 	if err == nil && session && conversation.Settings.PlanMode {
 		return errPlanMode
@@ -243,12 +239,16 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err != nil || !session {
 		return err
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	harness := domain.AgentHarness(conversation.Harness)
+	mode := conversation.Settings.ApprovalMode
+	// Codex's default is full access, and agy chats run ACP yolo for auto.
+	fullAccess := string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) == fullAccessMode ||
+		(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto)
+	if !fullAccess {
 		if mode == "" {
 			mode = "not set"
 		}
-		return fmt.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
+		return errors.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
 			"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode)
 	}
 	if conversation.Settings.PlanMode {
@@ -258,7 +258,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 }
 
 func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	path := r.path
 	for _, name := range []string{"sessionId", "requestId", "automationId", "agent"} {
 		placeholder := "{" + name + "}"
@@ -270,7 +270,7 @@ func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (an
 			value = caller
 		}
 		if value == "" {
-			return nil, fmt.Errorf("%s is required", name)
+			return nil, errors.Errorf("%s is required", name)
 		}
 		path = strings.ReplaceAll(path, placeholder, url.PathEscape(value))
 		delete(args, name)
@@ -610,11 +610,15 @@ var catalog = []catalogTool{
 		desc: "Waits until every listed session stops working: it is idle, needs input, has exited, or failed to start. " +
 			"Use it instead of polling session_list. A timeout does not stop the sessions: timedOut is true and you can call it again. " +
 			"It follows a Chat session's turns exactly; for a Terminal session it reads activity, so check the result with session_read. " +
-			"A session that needs input is in the answer with status needs_input: read pending_list for it.",
+			"A session that needs input is in the answer with status needs_input: read pending_list for it. " +
+			"Use until \"done\" after you give a Chat session a task, to wait until the task is really finished: its turn, the workers it started, " +
+			"their reports to it and its answers to them, and background tasks. Each session then has taskStatus (done, failed or needs_input when the wait ends), " +
+			"reason, fix, and reply: the session's final answer when done.",
 		props: map[string]any{
 			"sessionIds": map[string]any{"type": "array", "minItems": 1, "maxItems": maxWaitSessions, "items": map[string]any{"type": "string"},
 				"description": "Sessions to wait for."},
 			"timeoutSec": intProp("Seconds to wait. Defaults to 50; 110 is the most one call can wait.", 1, maxWaitSeconds),
+			"until":      enumProp("settled (default): the session stops working. done: its latest task and the workers it started are finished, failed or need input.", "settled", "done"),
 		},
 		required: []string{"sessionIds"},
 		call:     callSessionWait,
@@ -667,8 +671,7 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
+			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),
@@ -796,11 +799,15 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
 	{
 		name: "report", title: "Report progress", act: true, ungated: true, session: true,
-		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
+		desc: "Records a report for this worker's orchestrator. Under Orchestrator V2 use done (finished), blocked (a question, or cannot proceed) " +
+			"or waiting (idle on purpose, such as for CI), each with a note; checkpoints and free-form messages are refused there. " +
+			"Elsewhere checkpoint, needs_input, stuck and done also work.",
 		props: map[string]any{
-			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
-			"note":    stringProp("What happened, in one or two sentences."),
-			"message": stringProp("A free-form message for the orchestrator."),
+			"state":      enumProp("What kind of report this is.", "done", "blocked", "waiting", "checkpoint", "needs_input", "stuck"),
+			"note":       stringProp("What happened, in one or two sentences."),
+			"message":    stringProp("A free-form message for the orchestrator. Not taken under Orchestrator V2."),
+			"waitingFor": stringProp("With waiting under Orchestrator V2: how long the wait should take, such as 30m (1m to 24h)."),
+			"followUpId": stringProp("Id of the orchestrator's follow-up this report answers; the report closes it."),
 		},
 		required: []string{"state"},
 		call:     callReport,
