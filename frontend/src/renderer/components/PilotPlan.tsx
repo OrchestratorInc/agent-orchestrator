@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { taskSections, type TaskDefinition, canPlan, type PilotTask, type PilotTree, type PlanChange, type TaskDetails } from "../../shared/pilot-tree";
+import {
+	AGENT_ENTRY, ASSESSMENT_LEVELS, ASSESSMENT_SCOPES, SKILL_TAG, taskSections, type TaskDefinition, canPlan, reviewOutcomeLabel,
+	type AssessmentChange, type PilotTask, type PilotTree, type PlanChange, type TaskDetails,
+} from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
@@ -37,6 +40,12 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 	const [kind, setKind] = useState<TaskDefinition["type"]>(current?.definition?.type ?? "execution");
 	const [values, setValues] = useState<Record<string, string>>(current?.definition ?? {});
 	const [review, setReview] = useState(false);
+	const [judgement, setJudgement] = useState(current?.assessment?.judgement ?? "");
+	const [risk, setRisk] = useState(current?.assessment?.risk ?? "");
+	const [scope, setScope] = useState(current?.assessment?.scope ?? "");
+	const [reason, setReason] = useState(current?.assessment?.reason ?? "");
+	const [skills, setSkills] = useState((current?.assessment?.skills ?? []).join(", "));
+	const [agents, setAgents] = useState((current?.assessment?.allowed_agents ?? []).join(", "));
 	const [body, setBody] = useState("");
 	const reviewing = current?.state === "review" && current.reviewer === "principal" && tree.actor === "principal";
 	const [priority, setPriority] = useState(current?.priority ?? "P2");
@@ -120,10 +129,23 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 		if (values[key]?.trim()) definition[key] = values[key].trim();
 	}
 	const total = sections.reduce((sum, [key]) => sum + (definition[key]?.length ?? 0), 0);
-	const incomplete = !summary && (total > 12000 || sections.some(([key]) => key !== "hypothesis" && !definition[key]));
+	const words = reason.trim() ? reason.trim().split(/\s+/).length : 0;
+	const skillList = skills.split(",").map(item => item.trim()).filter(Boolean);
+	const agentList = agents.split(",").map(item => item.trim()).filter(Boolean);
+	const assessed = !!(judgement || risk || scope || reason.trim() || skillList.length || agentList.length);
+	// A first assessment has the three levels and the reason. The lists are optional.
+	const assessmentError = !assessed || summary ? "" :
+		!judgement || !risk || !scope || !reason.trim() ? "Set the judgement, the risk, the scope and the reason, or clear them all." :
+		words > 25 || reason.length > 300 ? "Shorten the reason. Use one sentence of at most 25 words." :
+		skillList.length > 16 || agentList.length > 16 || new Set(skillList).size !== skillList.length || new Set(agentList).size !== agentList.length ||
+			skillList.some(item => !SKILL_TAG.test(item) || item.length > 40) || agentList.some(item => !AGENT_ENTRY.test(item) || item.length > 128) ?
+			"Skills use lowercase letters, digits and hyphens. Give at most 16 different items in each list." : "";
+	const incomplete = !summary && (total > 12000 || !!assessmentError || sections.some(([key]) => key !== "hypothesis" && !definition[key]));
 
 	function save() {
-		const fields = { title, priority, brief: summary ? brief : "", definition: summary ? undefined : definition, review: !summary && review, hosts: summary ? [] : placement.split(","), requestId: crypto.randomUUID() };
+		const assessment: AssessmentChange | undefined = assessed && !summary ?
+			{ judgement, risk, scope, reason: reason.trim(), skills: skillList, allowed_agents: agentList } : undefined;
+		const fields = { title, priority, brief: summary ? brief : "", definition: summary ? undefined : definition, assessment, review: !summary && review, hosts: summary ? [] : placement.split(","), requestId: crypto.randomUUID() };
 		if (current) void submit({ ...fields, kind: "edit", id: current.id, revision: current.revision });
 		else void submit({ ...fields, kind: "create", parent: parent || null, after: summary ? [] : after });
 	}
@@ -151,6 +173,30 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 						value={values[key] ?? ""} onChange={e => setValues({ ...values, [key]: e.target.value })} />
 				</label>)}
 				<small>{total} / 12000 characters</small>
+				<fieldset className="plan-assessment">
+					<legend>Assessment{!assessed && " · Not assessed"}</legend>
+					<div className="plan-grid">
+						<label>Judgement<select aria-label="Judgement" value={judgement} onChange={e => setJudgement(e.target.value)}>
+							<option value="">Not assessed</option>
+							{ASSESSMENT_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
+						</select><small>High: unclear needs, design choices or changes that are hard to undo.</small></label>
+						<label>Risk<select aria-label="Risk" value={risk} onChange={e => setRisk(e.target.value)}>
+							<option value="">Not assessed</option>
+							{ASSESSMENT_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
+						</select><small>High: security, data loss, shared contracts or migrations.</small></label>
+						<label>Scope<select aria-label="Scope" value={scope} onChange={e => setScope(e.target.value)}>
+							<option value="">Not assessed</option>
+							{ASSESSMENT_SCOPES.map(level => <option key={level} value={level}>{level}</option>)}
+						</select></label>
+					</div>
+					{scope === "large" && <p role="note">This task is large. Split it into smaller tasks before an agent claims it.</p>}
+					{risk === "high" && <p role="note">A high-risk task is reviewed by you, or by a reviewer that you select.</p>}
+					<label>Reason<input aria-label="Reason" value={reason} maxLength={300} placeholder="One sentence that explains the assessment" onChange={e => setReason(e.target.value)} /></label>
+					<label>Skills<input aria-label="Skills" value={skills} placeholder="For example frontend, go, desktop-verify" onChange={e => setSkills(e.target.value)} /></label>
+					<label>Allowed agents<input aria-label="Allowed agents" value={agents} placeholder="Empty allows every agent. Agent, provider, model or model family" onChange={e => setAgents(e.target.value)} /></label>
+					{current && <p>Review outcome · {reviewOutcomeLabel(current)}</p>}
+					{assessmentError && <p role="alert">{assessmentError}</p>}
+				</fieldset>
 				{current?.reviewer ? <p>Reviewer · {current.reviewer}</p> : tree.actor === "principal" &&
 					<label className="plan-review"><input type="checkbox" checked={review} onChange={e => setReview(e.target.checked)} />Require my review</label>}
 			</>}

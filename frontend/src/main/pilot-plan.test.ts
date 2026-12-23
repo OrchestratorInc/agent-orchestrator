@@ -58,3 +58,16 @@ it("builds role changes from structured values and refuses other roles and malfo
 	}
 	expect(() => roleArgs({ kind: "approve", request: "R-1", requestId: "x" })).toThrow();
 });
+
+it("passes the assessment as data and checks it again", () => {
+	const assessment = { judgement: "medium", risk: "high", scope: "small", reason: "The change touches a shared contract.",
+		skills: ["go", "desktop-verify"], allowed_agents: [] };
+	const args = planArgs({ ...create, brief: "", assessment });
+	expect(args).toContain("--assessment=" + JSON.stringify({ judgement: "medium", risk: "high", scope: "small",
+		reason: "The change touches a shared contract.", skills: ["go", "desktop-verify"], allowed_agents: null }));
+	expect(planArgs({ ...create, brief: "" })).not.toContain(expect.stringContaining("--assessment"));
+	for (const bad of [{ risk: "critical" }, { scope: "huge" }, { reason: " " }, { reason: "word ".repeat(26) },
+		{ reason: "One.\nTwo." }, { skills: ["Go Lang"] }, { skills: ["go", "go"] }, { allowed_agents: ["--x"] }, { skills: Array(17).fill("a").map((x, i) => x + i) }]) {
+		expect(() => planArgs({ ...create, brief: "", assessment: { ...assessment, ...bad } })).toThrow();
+	}
+});

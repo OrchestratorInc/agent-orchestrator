@@ -396,3 +396,58 @@ it("does not open a closed tab again when its URL arrives late", async () => {
 	expect(paneTabs()).toEqual([["Shared tasks"]]);
 	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
 });
+
+it("shows an old task as not assessed and an assessed task with its review outcome", async () => {
+	const assessed = { ...leaf, id: "T-4", parent: null, title: "Risky change", reviewer: "principal", review_outcome: "approved_after_return",
+		review_returns: 2, assessment: { judgement: "medium", risk: "high", scope: "large", reason: "It changes a shared contract.",
+			skills: ["go"], allowed_agents: ["claude-code"] } };
+	const old = { ...leaf, id: "T-5", parent: null, title: "Old task" };
+	mount(true, undefined, "principal", [assessed, old]);
+	await screen.findByText("Risky change");
+	for (const name of ["Risky change", "Old task"]) fireEvent.click(screen.getByText(name));
+	expect(screen.getByText("Judgement medium · Risk high · Scope large")).toBeTruthy();
+	expect(screen.getByText("It changes a shared contract.")).toBeTruthy();
+	expect(screen.getByText("Approved after 2 returns")).toBeTruthy();
+	expect(screen.getByText("Not assessed")).toBeTruthy();
+	expect(screen.getByText(/High risk/)).toBeTruthy();
+});
+
+it("lets the principal create an assessed task and change one attribute", async () => {
+	mount(true, undefined, "principal");
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: leaf });
+	await screen.findByText("Parent");
+	fireEvent.click(screen.getByText("New task"));
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Plan the move" } });
+	for (const label of ["Objective", "Inputs", "Implementation", "Deliverables", "Verification"]) {
+		fireEvent.change(screen.getByLabelText(label), { target: { value: label } });
+	}
+	// A part of an assessment is not enough.
+	fireEvent.change(screen.getByLabelText("Risk"), { target: { value: "high" } });
+	expect(screen.getByText(/Set the judgement, the risk, the scope and the reason/)).toBeTruthy();
+	expect((screen.getByRole("button", { name: "Create task" }) as HTMLButtonElement).disabled).toBe(true);
+	fireEvent.change(screen.getByLabelText("Judgement"), { target: { value: "low" } });
+	fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "large" } });
+	expect(screen.getByText(/This task is large/)).toBeTruthy();
+	expect(screen.getByText(/reviewed by you/)).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "It moves data." } });
+	fireEvent.change(screen.getByLabelText("Skills"), { target: { value: "go, desktop-verify" } });
+	fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", assessment: {
+		judgement: "low", risk: "high", scope: "large", reason: "It moves data.", skills: ["go", "desktop-verify"], allowed_agents: [],
+	} }), PILOT_PROJECT);
+});
+
+it("changes one attribute of an assessed task and keeps the others", async () => {
+	const task = { ...leaf, parent: null, title: "Assessed", revision: 3, creator: "principal", state: "open", owner: null, execution_host: null,
+		definition: { type: "execution" as const, objective: "O", inputs: "I", implementation: "M", deliverables: "D", verification: "V" },
+		assessment: { judgement: "low", risk: "low", scope: "small", reason: "The change is small.", skills: ["go"] } };
+	mount(true, undefined, "principal", [task]);
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task, dependencies: [], dependents: [] });
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task });
+	fireEvent.click(await screen.findByRole("button", { name: "Edit T-2" }));
+	fireEvent.change(await screen.findByLabelText("Risk"), { target: { value: "high" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "edit", id: "T-2", revision: 3, assessment: {
+		judgement: "low", risk: "high", scope: "small", reason: "The change is small.", skills: ["go"], allowed_agents: [],
+	} }), PILOT_PROJECT);
+});

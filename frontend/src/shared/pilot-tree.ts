@@ -22,6 +22,28 @@ export const taskSections = {
 } as const;
 export type TaskDefinition = { type: keyof typeof taskSections } & Record<string, string>;
 
+// Assessment of a task. The levels are coarse on purpose.
+export const ASSESSMENT_LEVELS = ["low", "medium", "high"] as const;
+export const ASSESSMENT_SCOPES = ["small", "medium", "large"] as const;
+export type Assessment = {
+	judgement: string; risk: string; scope: string; reason: string; skills?: string[]; allowed_agents?: string[];
+};
+// The values of the form. An empty list removes the field.
+export type AssessmentChange = Required<Assessment>;
+export const SKILL_TAG = /^[a-z0-9][a-z0-9-]*$/;
+export const AGENT_ENTRY = /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/;
+
+/** The review outcome of a task, for the principal to see if the levels were too low. */
+export function reviewOutcomeLabel(task: Pick<PilotTask, "review_outcome" | "review_returns">): string {
+	const returns = task.review_returns ?? 0;
+	switch (task.review_outcome) {
+		case "approved_first": return "Approved first time";
+		case "approved_after_return": return `Approved after ${returns} ${returns === 1 ? "return" : "returns"}`;
+		case "returned": return `Returned ${returns} ${returns === 1 ? "time" : "times"}`;
+		default: return "Not reviewed yet";
+	}
+}
+
 type Progress = { done: number; total: number };
 export type PilotTask = {
 	id: string;
@@ -42,6 +64,10 @@ export type PilotTask = {
 	acceptance?: string | null;
 	definition?: TaskDefinition | null;
 	reviewer?: string | null;
+	// null (or missing) means the task is not assessed.
+	assessment?: Assessment | null;
+	review_outcome?: string | null;
+	review_returns?: number;
 	feedback?: string | null;
 	result?: string | null;
 	evidence?: string | null;
@@ -56,7 +82,7 @@ export function canPlan(task: PilotTask, actor: string) {
 export type TaskEvent = Pick<PilotTask, "title" | "revision" | "state" | "definition" | "result" | "evidence" | "feedback"> &
 	{ action: "created" | "edited" | "submitted" | "reviewed" | "archived" | "restored"; actor: string; created_at: string };
 export type TaskDetails = { history?: TaskEvent[]; task: PilotTask; dependencies: string[]; dependents: string[] };
-export type PlanFields = { definition?: TaskDefinition; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
+export type PlanFields = { definition?: TaskDefinition; assessment?: AssessmentChange; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
 type Target = { id: string; revision: number };
 export type PlanChange = { requestId: string } & (
 	| ({ kind: "create"; parent: string | null; after: string[] } & PlanFields)

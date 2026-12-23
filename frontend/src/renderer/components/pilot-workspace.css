@@ -209,3 +209,5 @@
 .pilot-pane-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pilot-pane-body > .pilot-tree { flex: 1; min-height: 0; }
 .pilot-pane-empty { margin: auto; padding: 16px; font-size: var(--font-size-sm); color: var(--muted-foreground); text-align: center; }
+.pilot-plan fieldset.plan-assessment { border: 1px solid var(--border); border-radius: 7px; padding: 10px; overflow: visible; }
+.pilot-plan .plan-assessment legend { font-weight: 600; padding: 0 4px; }
