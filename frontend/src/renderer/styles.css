@@ -571,10 +571,6 @@ html[data-modal-handoff] .dialog-overlay,
 	letter-spacing: var(--tracking-settings-section);
 }
 
-@utility tracking-settings-mono {
-	letter-spacing: var(--tracking-settings-mono);
-}
-
 @utility border-settings {
 	border-color: var(--color-border-settings);
 }
@@ -1828,18 +1824,6 @@ button.settings-row-bar {
 	&[data-state="checked"] {
 		background-color: var(--color-bg-settings-menu-selected);
 		color: var(--color-text-settings-title);
-	}
-}
-
-@utility settings-mobile-steps {
-	list-style-type: decimal;
-	padding-left: var(--space-4);
-	font-size: var(--font-size-caption);
-	line-height: var(--leading-settings-mobile-hint);
-	color: var(--color-text-settings-muted);
-
-	& > li + li {
-		margin-top: calc(var(--spacing) * 1.5);
 	}
 }
 
