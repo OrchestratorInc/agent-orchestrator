@@ -1430,6 +1430,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read what is left of each agent login and the Cloud plan, which sessions use it, and what could be done; changes nothing */
+        post: operations["getBudget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud-spawns": {
         parameters: {
             query?: never;
@@ -8701,6 +8718,181 @@ export interface components {
             /** @enum {string} */
             transport: "electron-webcontents-debugger" | "chrome-extension";
         };
+        Budget: {
+            /** @description Most pressing first. Advice that only spends money comes last. */
+            advice: components["schemas"]["BudgetAdvice"][];
+            /** Format: date-time */
+            at: string;
+            cloud: components["schemas"]["BudgetCloud"];
+            logins: components["schemas"]["BudgetLogin"][];
+            projectId?: string;
+            /** @description Workers idle for over two hours, or done, that still hold an agent process or a Cloud machine. */
+            quiet: components["schemas"]["BudgetQuiet"][];
+            /** @description What is not shown, so its absence above means nothing: logins, logins_private (other people can use this orchestrator), processes, cloud_machines. */
+            unknown: string[];
+            usage: components["schemas"]["BudgetUsage"];
+        };
+        BudgetAdvice: {
+            accountId?: string;
+            /** @enum {string} */
+            code: "agent_limit_reached" | "cloud_limit_reached" | "agent_limit_near" | "cloud_limit_near" | "credits_available_unused" | "quiet_workers";
+            /** @description Free choices first; one that spends money comes last. */
+            options: components["schemas"]["BudgetOption"][];
+            sessionIds?: string[];
+            windowId?: string;
+        };
+        BudgetCloud: {
+            creditMinutesLeft?: null | number;
+            /** @description Work past the plan's limits runs on credits. */
+            creditsPastLimit?: null | boolean;
+            /** @description The plan runs Cloud sessions now. */
+            entitled?: null | boolean;
+            freeMinutesLeft?: null | number;
+            /** @description The plan has hour limits. */
+            limited?: null | boolean;
+            plan?: string;
+            /**
+             * @description Why the CLI's own sign-in could not read the plan.
+             * @enum {string}
+             */
+            problem?: "sign_in_expired" | "unreachable";
+            /** Format: date-time */
+            readAt?: null | string;
+            /** @enum {string} */
+            source?: "app" | "login" | "cloud";
+            /** @description The reading is over 15 minutes old. */
+            stale?: boolean;
+            /**
+             * @description open_app: the desktop app has not reported since the daemon started. not_reported: the app is signed in but has sent no plan. unread: the plan could not be read now.
+             * @enum {string}
+             */
+            status: "known" | "not_signed_in" | "open_app" | "not_reported" | "unread";
+            windows: components["schemas"]["BudgetWindow"][];
+        };
+        BudgetCloudBilling: {
+            /** @description The person's own Cloud workers whose machine runs while their agent is idle. */
+            machines?: components["schemas"]["BudgetCloudMachine"][];
+            /** @description The person's own Cloud sessions were read too, so machines lists every idle one. */
+            machinesRead?: boolean;
+            /**
+             * Format: date-time
+             * @description When Orchestrator Cloud answered, not when it was reported.
+             */
+            readAt: string;
+            /** @description The organization's billing summary, as Orchestrator Cloud sent it. */
+            summary: unknown;
+        };
+        BudgetCloudMachine: {
+            harness?: string;
+            /** Format: date-time */
+            idleSince: string;
+            sessionId: string;
+            title?: string;
+        };
+        BudgetLogin: {
+            accountId: string;
+            /** @description New sessions of this agent start on it. */
+            default: boolean;
+            /** @description The provider reported a limit it gave no value for. */
+            incomplete?: boolean;
+            label?: string;
+            /** @description Paid use past the plan is on, so work past a limit costs the person money. */
+            paidExtra?: boolean;
+            plan?: string;
+            /**
+             * @description Why the last check failed.
+             * @enum {string}
+             */
+            problem?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
+            /** @description claude, codex, agy, or another agent's name. */
+            provider: string;
+            /** Format: date-time */
+            readAt?: null | string;
+            /** @description The reading is over 15 minutes old. */
+            stale?: boolean;
+            /**
+             * @description per_token: billed for each token, so it has no limits.
+             * @enum {string}
+             */
+            status: "known" | "no_reading" | "signed_out" | "per_token";
+            windows: components["schemas"]["BudgetWindow"][];
+        };
+        BudgetOption: {
+            accountId?: string;
+            /** Format: date-time */
+            at?: null | string;
+            /** @enum {string} */
+            code: "stop_quiet_workers" | "use_other_login" | "run_locally" | "wait_for_reset" | "use_credits" | "change_plan";
+            /** @description It spends money: ask the person first, every time. */
+            needsYes?: boolean;
+        };
+        BudgetQuiet: {
+            harness?: string;
+            /** @enum {string} */
+            holds: "process" | "cloud_machine";
+            /** Format: date-time */
+            idleSince: string;
+            sessionId: string;
+            title: string;
+            /**
+             * @description done: its last report says it finished.
+             * @enum {string}
+             */
+            why: "idle" | "done";
+        };
+        BudgetRequest: {
+            /** @description What the caller read with its own sign-in. Used before the desktop app's last report. */
+            cloudBilling?: components["schemas"]["BudgetCloudBilling"];
+            /**
+             * @description Why the caller's own sign-in could not read it.
+             * @enum {string}
+             */
+            cloudBillingProblem?: "sign_in_expired" | "unreachable";
+            /** @description Only this project's sessions; every project when absent. */
+            projectId?: string;
+        };
+        BudgetSession: {
+            harness?: string;
+            /** @enum {string} */
+            kind?: "worker" | "orchestrator" | "subagent";
+            projectId?: string;
+            sessionId: string;
+            title: string;
+            /** @description Absent when none were measured, which is not the same as none used. */
+            tokens?: null | number;
+            /** @description Minutes a turn was running. Absent when no turn was recorded. */
+            workedMinutes?: null | number;
+        };
+        BudgetUsage: {
+            /** @description Sessions that also worked but are not listed. */
+            others: number;
+            /** @description The heaviest ten, by tokens and then by working time. */
+            sessions: components["schemas"]["BudgetSession"][];
+            /** Format: date-time */
+            since: string;
+        };
+        BudgetWindow: {
+            durationMinutes?: number;
+            id: string;
+            label: string;
+            limitMinutes?: number;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /**
+             * Format: date-time
+             * @description When it runs out at the pace so far. Absent when it lasts until the reset, or when there is too little to tell.
+             */
+            runsOutAt?: null | string;
+            /** @description The model this limit is for. Absent counts every model. */
+            scope?: string;
+            /**
+             * @description near: 80 percent or more. unknown: no value, or it reset after the last reading.
+             * @enum {string}
+             */
+            state: "ok" | "near" | "reached" | "unknown";
+            usedMinutes?: null | number;
+            usedPercent?: null | number;
+        };
         CancelReviewResponse: {
             reviewerHandleId: string;
             reviews: components["schemas"]["PRReviewState"][];
@@ -9074,6 +9266,8 @@ export interface components {
             thermal?: "nominal" | "fair" | "serious" | "critical";
         };
         CloudSuggestionStateRequest: {
+            /** @description The Cloud plan as the app last read it. Absent while signed out or not read yet. */
+            cloudBilling?: components["schemas"]["BudgetCloudBilling"];
             config: components["schemas"]["CloudSuggestionConfig"];
             sessions: components["schemas"]["CloudSuggestionSessionState"][];
             signals: components["schemas"]["CloudSuggestionSignals"];
@@ -20144,6 +20338,66 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

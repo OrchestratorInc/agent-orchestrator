@@ -45,7 +45,7 @@ var (
 )
 
 type cloudAccount struct {
-	root, token, orgID string
+	root, token, orgID, userID string
 }
 
 func (c *commandContext) onCloud() bool {
@@ -81,11 +81,14 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		account.orgID = c.cloud.orgID
+		account.orgID, account.userID = c.cloud.orgID, c.cloud.userID
 		c.cloud = account
 		return account, nil
 	}
 	var me struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
 		Organizations        []cloudOrg `json:"organizations"`
 		ActiveOrganizationID string     `json:"activeOrganizationId"`
 	}
@@ -116,7 +119,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		}
 		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
-	account.orgID = orgs[pick].ID
+	account.orgID, account.userID = orgs[pick].ID, me.User.ID
 	c.cloud = account
 	return account, nil
 }
@@ -299,6 +302,7 @@ type cloudSessionWire struct {
 	ID                     string  `json:"id"`
 	ProjectID              string  `json:"projectId"`
 	Kind                   string  `json:"kind"`
+	CreatedByUserID        string  `json:"createdByUserId"`
 	Harness                string  `json:"harness"`
 	DisplayName            string  `json:"displayName"`
 	Branch                 string  `json:"branch"`
