@@ -867,10 +867,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
 		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
 	}, []);
-	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => {
-		if (entry.id !== "summary") return t(entry.labelKey);
-		return summaryTab?.label ?? t(localSettings?.orchestratorMode === "v2" ? "inspector.details" : "inspector.summary");
-	};
+	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.label : t(entry.labelKey));
 	const iconOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.icon : entry.icon);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = labelOf(entry);
