@@ -18,7 +18,7 @@ import (
 // The argv each recipe builds was checked against the real CLI, with the prompt
 // on stdin: every flag parsed, and each run stopped only at the provider's own
 // login or API-key check (amp 0.0.x, crush 0.105.0, cn 1.5.47, codewhale
-// 0.10.4, mastracode 0.45.0, tau-ai 0.4.13).
+// 0.10.4, mastracode 0.45.0, tau-ai 0.4.13, perplexity 2026.12.23).
 func TestRecipeArgv(t *testing.T) {
 	state := t.TempDir()
 	for _, tt := range []struct {
@@ -43,6 +43,12 @@ func TestRecipeArgv(t *testing.T) {
 			[]string{"--output", "json", "--thread", "th", "--permission-mode", "deny", "--prompt", "-"}},
 		{domain.HarnessTau, Turn{Prompt: "hi", Cwd: "/w", NativeID: "s"},
 			[]string{"--print", "--mode", "json", "--cwd", "/w", "--session", "s", "--no-approve"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light"},
+			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--device", "here", "--no-project", "--cwd", "/w", "--model", "light", "-"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light", NativeID: "p1", NativeModel: "light"},
+			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--resume", "p1", "-"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "high", NativeID: "p1", NativeModel: "light"},
+			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--fork", "p1", "--model", "high", "-"}},
 	} {
 		recipe, err := RecipeFor(tt.harness)
 		if err != nil {

@@ -193,6 +193,7 @@ shims. Each CLI reads it from stdin, except Aider (`--message-file`) and memcode
 | Codewhale (0.10.4+) | `codewhale exec --output-format stream-json` | `--resume <session_capture.saved_session_id>` | JSON lines |
 | Mastra Code | `mastracode --output json --prompt -` | `--thread <thread>` | JSON document |
 | Tau | `tau --print --mode json --session-id <minted>` | `--session <id>` | Pi JSON events |
+| Perplexity | `perplexity computer exec --json --device here -` | `--resume <thread>`, or `--fork <thread>` after a model change | JSON lines |
 
 Bridge limitations: headless modes cannot ask the user, so the bridge reports no
 approvals capability, and AO's Chat admission floor
@@ -201,14 +202,16 @@ approvals capability, and AO's Chat admission floor
 permissive non-interactive flag: Amp `--dangerously-allow-all`, Continue `--auto`, Aider
 `--yes-always`, memcode `--allow-all` (memcode still asks about catastrophic
 commands, and the bridge refuses them), Codewhale `full-access`, Mastra
-`--permission-mode auto`, Tau `--approve`. Crush takes no flag: `crush run`
+`--permission-mode auto`, Tau `--approve`. Perplexity has no such flag and runs with
+`--on-interaction deny`. Crush takes no flag: `crush run`
 approves its own permission requests, and Crush 0.98 rejects `-y` beside `run`.
 Codewhale needs 0.10.4 or newer (older releases have neither stdin prompts nor
 `--permission-mode`); the bridge checks `codewhale --version` before launch. The recipes also map the other AO
 modes (Codewhale `ask`/`accept-edits`/`auto-review`, Mastra `deny`, Tau
 `--no-approve`) should the floor ever admit them. Text-only background calls
 (`DisableTools`) are refused because no recipe can switch off the CLI's tools.
-A model change applies to the next launch. memcode turns stay under its 1 MiB
+A model change applies to the next launch, except for Perplexity, whose recipe
+lists models and offers them in the running Chat. memcode turns stay under its 1 MiB
 message limit: after a restart the restored transcript keeps the first row (the
 user's first message, which carries AO's standing instructions) when it fits,
 then the newest rows that fit; user messages and replies are separate rows, so
@@ -228,7 +231,7 @@ Every recipe's argv was run against the real CLI with the prompt on stdin and
 stopped only at the provider's own login or API-key check. Full turns are
 covered with fake providers in `bridgeacp/server_test.go` and
 `bridgeacp/live_test.go`, and the parsers with recorded Codewhale output and
-Tau's event shapes in `bridgeacp/parse_test.go`.
+Tau's and Perplexity's event shapes in `bridgeacp/parse_test.go`.
 
 ## Not yet in Chat
 

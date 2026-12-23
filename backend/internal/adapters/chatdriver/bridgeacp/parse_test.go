@@ -152,6 +152,31 @@ func TestParseCodewhaleExecStream(t *testing.T) {
 }
 
 // Tau prints Pi's events (tau_agent/events.py, 0.4.13).
+func TestParsePerplexityEvents(t *testing.T) {
+	sink := &recordedSink{}
+	stream := `{"type":"session.started","thread_id":"93e8326d-08bb-4c33-97c5-5488b5f9881d"}
+{"type":"item.completed","item":{"id":"k/user","kind":"user_message","text":"hi"}}
+{"type":"item.started","item":{"id":"k/s1","kind":"step","title":"Running ls","status":"pending"}}
+{"type":"item.completed","item":{"id":"k/s1","kind":"step","title":"Running ls","status":"failed"}}
+{"type":"item.started","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Ban"}}
+{"type":"item.completed","item":{"id":"k/answer","kind":"answer_markdown","markdown":"- Banana"}}
+{"type":"interaction.requested","kind":"questions","questions":[{"prompt":"Which one?","options":[{"label":"Blue","description":"Calm"},{"label":"Red"}]}]}
+{"type":"error","error":"the session asked a question","code":"interaction_required"}`
+	if err := Parse(strings.NewReader(stream), FormatPerplexityEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tool:k/s1:Running ls", "done:k/s1:failed:", "text:- Ban", "text:ana", "text:\n\nWhich one?\n- Blue: Calm\n- Red"}
+	if !reflect.DeepEqual(sink.events, want) || sink.nativeID != "93e8326d-08bb-4c33-97c5-5488b5f9881d" || sink.failure != "" {
+		t.Fatalf("events = %q, id = %q, failure = %q", sink.events, sink.nativeID, sink.failure)
+	}
+	for _, line := range []string{`{"type":"error","error":"out of credits","code":"credits"}`, `{"type":"turn.failed","error":{"code":"credits","message":"out of credits"}}`} {
+		failed := &recordedSink{}
+		if err := Parse(strings.NewReader(line), FormatPerplexityEvents, failed); err != nil || failed.failure != "out of credits" {
+			t.Fatalf("%s: failure = %q, %v", line, failed.failure, err)
+		}
+	}
+}
+
 func TestParsePiEvents(t *testing.T) {
 	output := strings.Join([]string{
 		`{"type":"agent_start"}`,

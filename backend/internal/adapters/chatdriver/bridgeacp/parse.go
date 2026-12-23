@@ -38,6 +38,8 @@ const (
 	FormatJSONDocument
 	// FormatPiEvents is Pi's JSON event stream (message_update, tool_execution_*, message_end), which Tau prints.
 	FormatPiEvents
+	// FormatPerplexityEvents is the event stream of `perplexity computer exec --json`.
+	FormatPerplexityEvents
 )
 
 // maxLine bounds a single stdout line, and maxDocument a whole JSON-document result.
@@ -78,6 +80,14 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 		return scanLines(r, func(line string) {
 			var event map[string]any
 			if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) == nil {
+				p.event(event)
+			}
+		})
+	case FormatPerplexityEvents:
+		p := &perplexityParser{sink: sink, answers: map[string]string{}}
+		return scanLines(r, func(line string) {
+			var event perplexityEvent
+			if json.Unmarshal([]byte(line), &event) == nil {
 				p.event(event)
 			}
 		})
@@ -480,4 +490,129 @@ func (p *piParser) event(event map[string]any) {
 		result, _ := event["result"].(map[string]any)
 		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]))
 	}
+}
+
+type perplexityEvent struct {
+	Type     string          `json:"type"`
+	ThreadID string          `json:"thread_id"`
+	Code     string          `json:"code"`
+	Error    json.RawMessage `json:"error"`
+	Item     struct {
+		ID       string `json:"id"`
+		Kind     string `json:"kind"`
+		Title    string `json:"title"`
+		Status   string `json:"status"`
+		Markdown string `json:"markdown"`
+		Text     string `json:"text"`
+	} `json:"item"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Questions []struct {
+		Prompt  string `json:"prompt"`
+		Options []struct {
+			Label       string `json:"label"`
+			Description string `json:"description"`
+		} `json:"options"`
+	} `json:"questions"`
+}
+
+type perplexityParser struct {
+	sink    Sink
+	answers map[string]string
+	wrote   bool
+	asked   bool
+}
+
+func (p *perplexityParser) event(event perplexityEvent) {
+	switch event.Type {
+	case "session.started":
+		p.sink.NativeSession(event.ThreadID)
+	case "item.started", "item.updated", "item.completed":
+		p.item(event)
+	case "interaction.requested":
+		p.question(event)
+	case "turn.failed", "error":
+		// A question ends the run with interaction_required; the user's next message answers it.
+		if event.Code == "interaction_required" && p.asked {
+			return
+		}
+		p.sink.Failed(perplexityError(event.Error))
+	}
+}
+
+func (p *perplexityParser) item(event perplexityEvent) {
+	item := event.Item
+	switch item.Kind {
+	case "step":
+		switch event.Type {
+		case "item.started":
+			p.sink.ToolStarted(item.ID, firstNonEmpty(item.Title, "Step"), nil)
+		case "item.completed":
+			p.sink.ToolFinished(item.ID, "", item.Status == "failed")
+		}
+	case "answer_markdown":
+		p.answer(item.ID, item.Markdown, event.Type == "item.completed")
+	case "note":
+		if event.Type == "item.completed" {
+			p.sink.Thought(firstNonEmpty(item.Markdown, item.Text))
+		}
+	}
+}
+
+// answer turns an item's growing markdown into deltas; a rewritten answer is sent whole once it completes.
+func (p *perplexityParser) answer(id, markdown string, completed bool) {
+	sent := p.answers[id]
+	delta, grew := strings.CutPrefix(markdown, sent)
+	if !grew {
+		if !completed {
+			return
+		}
+		delta, sent = markdown, ""
+	}
+	if delta == "" {
+		return
+	}
+	p.answers[id] = markdown
+	p.text(delta, sent == "")
+}
+
+func (p *perplexityParser) text(text string, newBlock bool) {
+	if newBlock && p.wrote {
+		text = "\n\n" + text
+	}
+	p.wrote = true
+	p.sink.Text(text)
+}
+
+func (p *perplexityParser) question(event perplexityEvent) {
+	if len(event.Questions) == 0 {
+		return
+	}
+	p.asked = true
+	var b strings.Builder
+	for i, question := range event.Questions {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(question.Prompt)
+		for _, option := range question.Options {
+			b.WriteString("\n- " + option.Label)
+			if option.Description != "" {
+				b.WriteString(": " + option.Description)
+			}
+		}
+	}
+	p.text(b.String(), true)
+}
+
+func perplexityError(raw json.RawMessage) string {
+	var message string
+	if json.Unmarshal(raw, &message) == nil && message != "" {
+		return message
+	}
+	var detail struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(raw, &detail)
+	return firstNonEmpty(detail.Message, "Perplexity reported a failed turn")
 }

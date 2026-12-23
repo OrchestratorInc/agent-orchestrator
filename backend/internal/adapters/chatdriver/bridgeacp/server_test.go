@@ -206,6 +206,40 @@ func TestBridgeCancelStopsTheProvider(t *testing.T) {
 	}
 }
 
+func TestBridgeCloseWaitsUntilADetachedProviderSessionStopped(t *testing.T) {
+	provider, _ := fakeProvider(t, "echo '{\"type\":\"system\",\"session_id\":\"T-1\"}'\necho '{\"type\":\"text\",\"text\":\"working\"}'\nexec sleep 30\n")
+	updates := &recordingUpdater{}
+	a := newTestAgent(t, provider, t.TempDir(), updates)
+	stopped := make(chan string, 1)
+	a.cfg.Recipe.Stop = func(_ context.Context, _, nativeID, _ string) error {
+		time.Sleep(100 * time.Millisecond)
+		stopped <- nativeID
+		return nil
+	}
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")})
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && len(updates.texts()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := a.CloseSession(context.Background(), acpsdk.CloseSessionRequest{SessionId: created.SessionId}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-stopped:
+		if id != "T-1" {
+			t.Fatalf("stopped %q", id)
+		}
+	default:
+		t.Fatal("close returned while the provider session was still running")
+	}
+}
+
 func stringData(err *acpsdk.RequestError) string {
 	if data, ok := err.Data.(map[string]any); ok {
 		if text, ok := data["error"].(string); ok {
@@ -331,5 +365,36 @@ func TestBridgeSettlesWhenALeftoverProcessHoldsStdout(t *testing.T) {
 	}
 	if got := strings.Join(updates.texts(), ""); got != "agent:the answer\n" {
 		t.Fatalf("updates = %q", got)
+	}
+}
+
+func TestBridgeSwitchesModelsForRecipesThatListThem(t *testing.T) {
+	provider, argvLog := fakeProvider(t, `echo '{"type":"system","subtype":"init","session_id":"T-thread"}'`+"\n")
+	a := newTestAgent(t, provider, t.TempDir(), &recordingUpdater{})
+	a.cfg.Recipe.Models = func(context.Context, string) ([]ports.AgentModelInfo, error) {
+		return []ports.AgentModelInfo{{ID: "light"}, {ID: "standard", IsDefault: true}}, nil
+	}
+	ctx := context.Background()
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil || len(created.ConfigOptions) != 1 || created.ConfigOptions[0].Select.CurrentValue != "standard" {
+		t.Fatalf("options = %+v, %v", created.ConfigOptions, err)
+	}
+	set := func(model string) error {
+		_, err := a.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{ValueId: &acpsdk.SetSessionConfigOptionValueId{
+			SessionId: created.SessionId, ConfigId: modelOptionID, Value: acpsdk.SessionConfigValueId(model),
+		}})
+		return err
+	}
+	if set("unknown") == nil {
+		t.Fatal("an unlisted model was accepted")
+	}
+	if err := set("light"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt("hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if argv, _ := os.ReadFile(argvLog); !strings.Contains(string(argv), "--model light") {
+		t.Fatalf("argv = %s", argv)
 	}
 }

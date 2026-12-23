@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,8 +85,12 @@ type session struct {
 	state   sessionState
 	cwd     string
 	mode    ports.PermissionMode
+	model   string
+	models  []ports.AgentModelInfo
 	cancel  context.CancelFunc
 	running bool
+	// settled closes once the running turn has stopped its provider.
+	settled chan struct{}
 	// live is the session's provider process for Recipe.Live harnesses; closed stops a starting one from attaching.
 	live   *liveProcess
 	closed bool
@@ -93,10 +98,12 @@ type session struct {
 
 // sessionState is the durable record behind session/load.
 type sessionState struct {
-	ID         string          `json:"id"`
-	Cwd        string          `json:"cwd"`
-	NativeID   string          `json:"nativeId,omitempty"`
-	Transcript []transcriptRow `json:"transcript,omitempty"`
+	ID       string `json:"id"`
+	Cwd      string `json:"cwd"`
+	NativeID string `json:"nativeId,omitempty"`
+	// NativeModel is the model the provider session was started with.
+	NativeModel string          `json:"nativeModel,omitempty"`
+	Transcript  []transcriptRow `json:"transcript,omitempty"`
 }
 
 type transcriptRow struct {
@@ -110,6 +117,14 @@ func newAgent(cfg ServeConfig) *agent {
 
 var _ acpsdk.Agent = (*agent)(nil)
 var _ acpsdk.AgentLoader = (*agent)(nil)
+
+const (
+	providerInterruptGrace = 3 * time.Second
+	providerStopTimeout    = 20 * time.Second
+)
+
+// errProviderStop reports a cancelled turn whose provider may still be working.
+var errProviderStop = errors.New("the provider did not confirm it stopped")
 
 const (
 	modeDefault     = "default"
@@ -189,16 +204,16 @@ func (a *agent) Logout(context.Context, acpsdk.LogoutRequest) (acpsdk.LogoutResp
 // NewSession ignores params.McpServers, as LoadSession does: no recipe passes
 // AO's tool server or the project's connectors to the provider CLI yet (see
 // "Bridge limitations" in docs/harnesses/acp-bindings.md).
-func (a *agent) NewSession(_ context.Context, params acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
+func (a *agent) NewSession(ctx context.Context, params acpsdk.NewSessionRequest) (acpsdk.NewSessionResponse, error) {
 	id := uuid.NewString()
-	s := &session{state: sessionState{ID: id, Cwd: params.Cwd}, cwd: params.Cwd, mode: a.cfg.Mode}
+	s := &session{state: sessionState{ID: id, Cwd: params.Cwd}, cwd: params.Cwd, mode: a.cfg.Mode, model: a.cfg.Model, models: a.listModels(ctx)}
 	if err := a.save(s); err != nil {
 		return acpsdk.NewSessionResponse{}, err
 	}
 	a.mu.Lock()
 	a.sessions[acpsdk.SessionId(id)] = s
 	a.mu.Unlock()
-	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode)}, nil
+	return acpsdk.NewSessionResponse{SessionId: acpsdk.SessionId(id), Modes: a.modes(s.mode), ConfigOptions: modelOptions(s.models, s.model)}, nil
 }
 
 func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
@@ -210,17 +225,19 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	if cwd == "" {
 		cwd = state.Cwd
 	}
+	models := a.listModels(ctx)
 	a.mu.Lock()
 	s := a.sessions[params.SessionId]
 	if s == nil {
 		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
-		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode}
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: a.cfg.Model, models: models}
 		a.sessions[params.SessionId] = s
 	}
 	a.mu.Unlock()
 	s.mu.Lock()
 	state = s.state
 	mode := s.mode
+	options := modelOptions(s.models, firstNonEmpty(s.model, state.NativeModel))
 	s.mu.Unlock()
 	for _, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
@@ -231,7 +248,7 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{Modes: a.modes(mode)}, nil
+	return acpsdk.LoadSessionResponse{Modes: a.modes(mode), ConfigOptions: options}, nil
 }
 
 func (a *agent) ResumeSession(context.Context, acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
@@ -242,7 +259,7 @@ func (a *agent) ListSessions(context.Context, acpsdk.ListSessionsRequest) (acpsd
 	return acpsdk.ListSessionsResponse{}, nil
 }
 
-func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
+func (a *agent) CloseSession(ctx context.Context, params acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
 	a.mu.Lock()
 	s := a.sessions[params.SessionId]
 	delete(a.sessions, params.SessionId)
@@ -250,8 +267,15 @@ func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionReques
 	if s != nil {
 		s.mu.Lock()
 		s.closed = true
+		settled := s.settled
 		s.mu.Unlock()
 		s.stop()
+		if a.cfg.Recipe.Stop != nil && settled != nil {
+			select {
+			case <-settled:
+			case <-ctx.Done():
+			}
+		}
 		s.closeLive()
 	}
 	return acpsdk.CloseSessionResponse{}, nil
@@ -272,8 +296,57 @@ func (a *agent) SetSessionMode(_ context.Context, params acpsdk.SetSessionModeRe
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 
-func (a *agent) SetSessionConfigOption(context.Context, acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
-	return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewMethodNotFound("session/set_config_option")
+func (a *agent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
+	if a.cfg.Recipe.Models == nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewMethodNotFound("session/set_config_option")
+	}
+	if params.ValueId == nil || params.ValueId.ConfigId != modelOptionID {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "only the model can be changed"})
+	}
+	s, err := a.session(params.ValueId.SessionId)
+	if err != nil {
+		return acpsdk.SetSessionConfigOptionResponse{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	model := string(params.ValueId.Value)
+	if !slices.ContainsFunc(s.models, func(item ports.AgentModelInfo) bool { return item.ID == model }) {
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"value": model})
+	}
+	s.model = model
+	return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: modelOptions(s.models, model)}, nil
+}
+
+const modelOptionID = "model"
+
+// listModels returns nothing when the provider cannot list them: the Chat still works on its launch model.
+func (a *agent) listModels(ctx context.Context) []ports.AgentModelInfo {
+	if a.cfg.Recipe.Models == nil {
+		return nil
+	}
+	models, err := a.cfg.Recipe.Models(ctx, a.cfg.Provider)
+	if err != nil {
+		return nil
+	}
+	return models
+}
+
+func modelOptions(models []ports.AgentModelInfo, current string) []acpsdk.SessionConfigOption {
+	if len(models) == 0 {
+		return nil
+	}
+	choices := make(acpsdk.SessionConfigSelectOptionsUngrouped, 0, len(models))
+	for _, model := range models {
+		if current == "" && model.IsDefault {
+			current = model.ID
+		}
+		choices = append(choices, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(model.ID), Name: firstNonEmpty(model.Label, model.ID)})
+	}
+	return []acpsdk.SessionConfigOption{{Select: &acpsdk.SessionConfigOptionSelect{
+		Id: modelOptionID, Name: "Model", Type: "select", Category: ptr(acpsdk.SessionConfigOptionCategoryModel),
+		CurrentValue: acpsdk.SessionConfigValueId(firstNonEmpty(current, models[0].ID)),
+		Options:      acpsdk.SessionConfigSelectOptions{Ungrouped: &choices},
+	}}}
 }
 
 func (a *agent) Cancel(_ context.Context, params acpsdk.CancelNotification) error {
@@ -308,9 +381,11 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		return acpsdk.PromptResponse{}, acpsdk.NewInvalidRequest(map[string]any{"error": "a turn is already running"})
 	}
 	s.running = true
+	settled := make(chan struct{})
+	s.settled = settled
 	s.cancel = cancel
 	turn := Turn{
-		Prompt: text, NativeID: s.state.NativeID, Model: a.cfg.Model, Mode: s.mode,
+		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, Model: s.model, Mode: s.mode,
 		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
@@ -329,6 +404,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		s.running = false
 		s.cancel = nil
 		s.mu.Unlock()
+		close(settled)
 	}()
 
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
@@ -350,10 +426,13 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	} else if sink.mintedID != "" && (succeeded || (a.cfg.Recipe.Exists != nil && a.cfg.Recipe.Exists(turn, sink.mintedID))) {
 		s.state.NativeID = sink.mintedID
 	}
+	if s.state.NativeID != turn.NativeID {
+		s.state.NativeModel = turn.Model
+	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
 
-	if turnCtx.Err() != nil && ctx.Err() == nil {
+	if turnCtx.Err() != nil && ctx.Err() == nil && !errors.Is(runErr, errProviderStop) {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
 	}
 	if runErr != nil {
@@ -397,6 +476,9 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	// A process the provider leaves behind can hold inherited output pipes open after the provider exits. stdout
 	// is an os.Pipe AO owns, so the turn settles outputGrace after exit instead of waiting for that process.
 	cmd.WaitDelay = outputGrace
+	if a.cfg.Recipe.Stop != nil {
+		aoprocess.InterruptOnCancel(cmd, providerInterruptGrace)
+	}
 	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		return err
@@ -431,6 +513,10 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil // the provider exited cleanly; only a leftover process still held stderr
 	}
+	var exit *exec.ExitError
+	if code := a.cfg.Recipe.QuestionExitCode; code != 0 && errors.As(waitErr, &exit) && exit.ExitCode() == code {
+		waitErr = nil
+	}
 	var parseErr error
 	select {
 	case parseErr = <-parsed:
@@ -440,6 +526,13 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		<-parsed
 	}
 	if ctx.Err() != nil {
+		if id := firstNonEmpty(sink.nativeID, turn.NativeID); a.cfg.Recipe.Stop != nil && id != "" {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerStopTimeout)
+			defer cancel()
+			if err := a.cfg.Recipe.Stop(stopCtx, a.cfg.Provider, id, turn.Cwd); err != nil {
+				return errors.Errorf("%w: %w", errProviderStop, err)
+			}
+		}
 		return ctx.Err()
 	}
 	if parseErr != nil {
