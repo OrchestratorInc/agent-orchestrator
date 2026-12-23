@@ -1,11 +1,11 @@
-import { init, setPlatformAPI, use, type EChartsType } from "echarts/core";
+import { init, setPlatformAPI, type EChartsType, use as registerChartParts } from "echarts/core";
 import { ScatterChart } from "echarts/charts";
 import { TooltipComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { afterEach, describe, expect, it } from "vitest";
 import { escapeChartTooltipText } from "./pptx-chart-text";
 
-use([ScatterChart, TooltipComponent, SVGRenderer]);
+registerChartParts([ScatterChart, TooltipComponent, SVGRenderer]);
 // jsdom has no canvas to measure text with.
 setPlatformAPI({ measureText: (text = "") => ({ width: text.length * 6 }) });
 escapeChartTooltipText();
