@@ -137,7 +137,7 @@ func (s *Service) ResumeSideChats(ctx context.Context, hosts []string) error {
 	unfinished, err := m.store.Unfinished(ctx)
 	seen := map[string]bool{}
 	for _, side := range unfinished {
-		if s.sideSessionOpen(ctx, side) && m.resume(ctx, side) {
+		if s.sideSessionOpen(ctx, side) && m.resume(ctx, side, slices.Contains(hosts, side.ProviderHostID)) {
 			seen[side.ProviderHostID] = true
 		}
 	}
@@ -167,7 +167,7 @@ func (s *Service) sideSessionOpen(ctx context.Context, side domain.SideConversat
 // that were waiting. Questions behind a failed answer wait for the user. A
 // provider that may have a question it never confirmed is stopped, so that a
 // retry cannot run the question twice.
-func (m *sideManager) resume(ctx context.Context, side domain.SideConversation) bool {
+func (m *sideManager) resume(ctx context.Context, side domain.SideConversation, live bool) bool {
 	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
 	running, queued, held, unconfirmed := false, false, false, false
 	for _, turn := range turns {
@@ -182,8 +182,10 @@ func (m *sideManager) resume(ctx context.Context, side domain.SideConversation) 
 	case err != nil:
 	case unconfirmed:
 		err = m.stopSideHost(ctx, side)
-	case running:
+	case running && live:
 		err = m.startRestore(side, true)
+	case running:
+		m.disconnected(ctx, side)
 	case !queued || held || side.State == "failed" && side.ErrorMessage != sideOpeningInterrupted:
 		return false
 	default:
