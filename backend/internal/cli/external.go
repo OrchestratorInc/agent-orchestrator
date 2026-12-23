@@ -41,12 +41,12 @@ func externalCommand(root *cobra.Command, args []string) (string, []string, bool
 
 func runExternalCommand(path string, args []string) error {
 	if runtime.GOOS != "windows" {
-		if err := syscall.Exec(path, append([]string{filepath.Base(path)}, args...), os.Environ()); err != nil {
+		if err := syscall.Exec(path, append([]string{filepath.Base(path)}, args...), os.Environ()); err != nil { // #nosec G702 -- runs the ao-<name> the caller typed, found on PATH only
 			return fmt.Errorf("run %s: %w", path, err)
 		}
 		return nil
 	}
-	cmd := exec.Command(path, args...)
+	cmd := exec.Command(path, args...) // #nosec G702 -- runs the ao-<name> the caller typed, found on PATH only
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	signal.Ignore(os.Interrupt)
 	if err := cmd.Start(); err != nil {
