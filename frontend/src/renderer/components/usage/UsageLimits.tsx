@@ -222,7 +222,7 @@ function WindowCell({ window, account, fetchedAt, harness, now }: { window: Agen
 					{runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")}
 				</span>
 			) : countdown ? (
-				<span className="truncate text-xs tabular-nums text-passive">{t("usage.limits.resetsIn", { value: countdown })}</span>
+				<span className="text-xs tabular-nums text-passive">{t("usage.limits.resetsIn", { value: countdown })}</span>
 			) : null}
 		</div>
 	);
