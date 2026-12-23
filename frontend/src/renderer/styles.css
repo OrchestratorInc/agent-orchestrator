@@ -10874,7 +10874,8 @@ html[data-window-inactive="true"] :is(
 	.session-title[data-overflow],
 	.session-title[data-overflow] .session-title-track
 ),
-html[data-window-inactive="true"] .animate-attention-card-pulse::before {
+html[data-window-inactive="true"] .animate-attention-card-pulse::before,
+html[data-window-inactive="true"] .browser-panel__tab-agent-ring::before {
 	animation-play-state: paused !important;
 }
 
