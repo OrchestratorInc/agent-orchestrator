@@ -398,8 +398,6 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	state := s.State
 	switch {
-	case !s.Available:
-		state = "unavailable (devices are a Developer mode preview: turn on Developer mode in Orchestrator's Settings > General)"
 	case !s.Enabled:
 		state = "off (run `ao device setup` to turn it on)"
 	}

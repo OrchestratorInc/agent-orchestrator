@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -60,9 +59,6 @@ type Lease struct {
 
 // Status is the device picture shown in the Device tab.
 type Status struct {
-	// Available is false until the desktop app's Developer mode turns devices
-	// on; see SetAvailable.
-	Available bool
 	Enabled   bool
 	State     SetupState
 	Error     string
@@ -201,9 +197,6 @@ type Service struct {
 	// reaperDone closes when that loop has returned, so Shutdown can wait for
 	// a pass in flight to stop writing the lease file.
 	reaperDone chan struct{}
-	// available is the Developer mode gate, off on every daemon boot until the
-	// desktop app turns it on.
-	available atomic.Bool
 	// used is when each session last worked on its device through the daemon
 	// (an agent's open, install, launch or screenshot), seen when a person
 	// last looked at it (a stream, a touch socket, the Device tab opening or
@@ -223,9 +216,6 @@ type Service struct {
 	// pairing is the wireless pairing under way or last done, if any.
 	pairing *pairingRun
 }
-
-// errUnavailable refuses device work while the desktop app's Developer mode is off.
-var errUnavailable = apierr.Conflict("DEVICES_UNAVAILABLE", "Devices are a Developer mode preview. Turn on Developer mode in Orchestrator's Settings > General to use them.", nil)
 
 // reapEvery is how often leases of ended sessions are freed when nothing else
 // asks about them. A variable for tests.
@@ -571,7 +561,7 @@ func (s *Service) finishRelease(ctx context.Context, id domain.SessionID, device
 	return err
 }
 
-// New builds the service. Nothing starts until SetAvailable turns devices on.
+// New builds the service. Nothing starts until Start.
 func New(cfg Config) *Service {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -805,40 +795,23 @@ func (s *Service) idleLocked(key string) bool {
 	return !reserved && !s.booting[key] && s.releasing[key] == 0
 }
 
-// SetAvailable turns device support on or off for every client: the desktop
-// app sends its Developer mode here whenever it connects to the daemon. While
-// off, everything but reading status and releasing a device is refused, and
-// live streams end. Leases are kept, so turning it back on resumes them. When
-// the user already opted in, turning it on starts the provider in the
-// background so the first open does not pay for it.
-func (s *Service) SetAvailable(available bool) {
+// Start brings the device tools up in the background when the user has already
+// opted in, so the first open does not pay for it.
+func (s *Service) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.available.Store(available)
-	if !available {
-		for sl := range s.watches {
-			s.stopWatchLocked(sl)
-		}
-		return
-	}
 	if Enabled(s.cfg.DataDir) && s.state == SetupOff {
 		s.startLocked()
 	}
 }
 
-// Available reports whether device support is on (Developer mode).
-func (s *Service) Available() bool { return s.available.Load() }
-
-// Offered reports whether sessions should be told about the device tools:
-// devices are available and the user opted in.
-func (s *Service) Offered() bool { return s.Available() && Enabled(s.cfg.DataDir) }
+// Offered reports whether sessions should be told about the device tools: the
+// user opted in.
+func (s *Service) Offered() bool { return Enabled(s.cfg.DataDir) }
 
 // Setup records the opt-in and starts the provider. It returns at once; the
 // Device tab polls Status while tools install.
 func (s *Service) Setup(ctx context.Context) (Status, error) {
-	if !s.Available() {
-		return Status{}, errUnavailable
-	}
 	if err := nothingRuns(s.cfg.Provider.Platforms(ctx)); err != nil {
 		return Status{}, err
 	}
@@ -978,7 +951,7 @@ func (s *Service) rebindControls(ctx context.Context) {
 func (s *Service) Status(ctx context.Context) Status {
 	s.pruneEnded(ctx)
 	s.mu.Lock()
-	out := Status{Available: s.Available(), Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
+	out := Status{Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
 	s.mu.Unlock()
 	_, makes := s.cfg.Provider.(ports.DeviceMaker)
 	out.Platforms = slices.Clone(s.cfg.Provider.Platforms(ctx))
@@ -1003,7 +976,7 @@ func (s *Service) Status(ctx context.Context) Status {
 // device runs the driver, which the reaper and Status do.
 func (s *Service) Support(ctx context.Context) Status {
 	s.mu.Lock()
-	out := Status{Available: s.Available(), Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
+	out := Status{Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
 	s.mu.Unlock()
 	if s.cfg.Sessions == nil || len(out.Leases) == 0 {
 		return out
@@ -1099,9 +1072,6 @@ func (s *Service) sortedLeasesLocked() []Lease {
 
 // awaitReady waits for an in-flight setup and reports its outcome.
 func (s *Service) awaitReady(ctx context.Context) error {
-	if !s.Available() {
-		return errUnavailable
-	}
 	if !Enabled(s.cfg.DataDir) {
 		return apierr.Conflict("DEVICES_DISABLED", "Device support is off. Turn it on in the Device tab or run `ao device setup`.", nil)
 	}
@@ -2160,11 +2130,8 @@ func (s *Service) relistBehind() {
 }
 
 // requireLease returns the session's lease of platform for viewer work
-// (lenient: see slotLocked), which needs devices available.
+// (lenient: see slotLocked).
 func (s *Service) requireLease(id domain.SessionID, platform ports.DevicePlatform) (Lease, error) {
-	if !s.Available() {
-		return Lease{}, errUnavailable
-	}
 	l, ok := s.Lease(id, platform)
 	if !ok {
 		return Lease{}, errNoLease(platform)
@@ -2197,9 +2164,6 @@ func errAsleep(l Lease) error {
 // awake returns the session's lease for device work with its device running:
 // one put to sleep for going unused starts again first.
 func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) (Lease, error) {
-	if !s.Available() {
-		return Lease{}, errUnavailable
-	}
 	// Read and touched under one lock: no sleep begins after the touch, and one
 	// already under way is waited out by Open.
 	s.mu.Lock()

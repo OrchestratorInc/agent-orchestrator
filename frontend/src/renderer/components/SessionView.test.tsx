@@ -5918,14 +5918,7 @@ describe("SessionView", () => {
 		expect(chatSurfaceRenders).toHaveLength(rendersBeforeToggle);
 	});
 
-	it("keeps the device watcher off without Developer mode", () => {
-		useUiStore.setState({ developerMode: false });
-		render(<SessionView sessionId="sess-1" />);
-		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
-	});
-
 	it("opens the Device tab when the device watcher reveals a device", () => {
-		useUiStore.setState({ developerMode: true });
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: true, sessionId: "sess-1", terminated: false });
@@ -5938,7 +5931,6 @@ describe("SessionView", () => {
 	});
 
 	it("dismisses maximized Files when an agent's device reveals the Device tab", () => {
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(within(screen.getByTestId("panel-inspector")).getByRole("button", { name: "files rail" }));
@@ -5953,7 +5945,6 @@ describe("SessionView", () => {
 	it("keeps the device watcher off for cloud sessions", () => {
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		(worker as { cloud?: unknown }).cloud = { orgId: "cloud-org" };
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
 	});

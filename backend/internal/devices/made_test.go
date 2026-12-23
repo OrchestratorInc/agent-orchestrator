@@ -676,7 +676,6 @@ func TestSweepMadeRunsWithSupportOff(t *testing.T) {
 	lab.end("s1")
 	lab.pass(100 * time.Hour)
 	lab.start()
-	lab.svc.SetAvailable(false)
 	if err := os.Remove(markerPath(lab.dir)); err != nil {
 		t.Fatal(err)
 	}

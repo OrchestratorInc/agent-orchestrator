@@ -17,7 +17,6 @@ import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTime
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
 import { DevicePanel, useSessionDeviceOn } from "./DevicePanel";
-import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
@@ -320,7 +319,6 @@ export const SessionInspector = memo(function SessionInspector({
 	const browserUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen) : false,
 	);
-	const devicesEnabled = useDevicesEnabled();
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
@@ -619,9 +617,8 @@ export const SessionInspector = memo(function SessionInspector({
 	// show Summary through that gap but keep the PR view, so it opens once listed.
 	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
 	// Simulators and emulators run on this machine: the Device tab serves
-	// local worker sessions only until remote and cloud providers exist, and
-	// only with Developer mode on.
-	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// local worker sessions only until remote and cloud providers exist.
+	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
 	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
 	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(

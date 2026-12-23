@@ -668,8 +668,7 @@ type Manager struct {
 	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
 	aoMCPMu           sync.Mutex
 	aoMCP             func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
-	// devicesOffered reports whether devices are on (Developer mode) and the
-	// user opted in; nil is off.
+	// devicesOffered reports whether the user opted in to devices; nil is off.
 	devicesMu      sync.Mutex
 	devicesOffered func() bool
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
@@ -8561,10 +8560,9 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
 		m.browserSection()
-	// Device tools are described only while devices are on (the desktop's
-	// Developer mode) and the user turned device support on: describing tools
-	// that refuse every call would steer the agent away from the simctl/adb it
-	// still has.
+	// Device tools are described only once the user turned device support on:
+	// describing tools that refuse every call would steer the agent away from
+	// the simctl/adb it still has.
 	if m.devicesAreOffered() {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +

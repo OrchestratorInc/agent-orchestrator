@@ -4190,13 +4190,10 @@ describe("SessionInspector tabs", () => {
     expect(screen.queryByText("Pull request")).not.toBeInTheDocument();
   });
 
-  it("offers the Device tab to local worker sessions only with Developer mode on", async () => {
+  it("offers the Device tab to local worker sessions without Developer mode", async () => {
     mockCommonGets([], "", [reviewState(1, "needs_review")]);
     renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />);
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.queryByTestId("inspector-launcher-item-device")).not.toBeInTheDocument();
-
-    act(() => useUiStore.setState({ developerMode: true }));
     expect(screen.getByTestId("inspector-launcher-item-device")).toBeInTheDocument();
   });
 
@@ -4216,7 +4213,6 @@ describe("SessionInspector tabs", () => {
       if (path === "/api/v1/sessions/{sessionId}/device") return { data: { lease: held.at(-1) ?? null, leases: held } };
       return (common as (path: string, ...rest: unknown[]) => unknown)(path, ...rest);
     });
-    act(() => useUiStore.setState({ developerMode: true }));
     let client!: QueryClient;
     renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />, undefined, (c) => {
       client = c;
