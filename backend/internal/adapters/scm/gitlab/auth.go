@@ -195,21 +195,38 @@ func normalizeGLabHost(raw string) string {
 	return strings.ToLower(strings.TrimSpace(host))
 }
 
-func glabTargetHost() string {
+func glabTargetHosts() []string {
 	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
 		if host := normalizeGLabHost(os.Getenv(envKey)); host != "" {
-			return host
+			return []string{host}
 		}
 	}
-	return "gitlab.com"
+	hosts := []string{"gitlab.com"}
+	seen := map[string]bool{"gitlab.com": true}
+	for _, raw := range strings.Split(os.Getenv("AO_GITLAB_ALLOWED_HOSTS"), ",") {
+		host := normalizeGLabHost(raw)
+		if host != "" && !seen[host] {
+			seen[host] = true
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+func glabAuthArgs(hosts []string) []string {
+	args := []string{"auth", "status", "--show-token"}
+	if len(hosts) == 1 {
+		args = append(args, "--hostname", hosts[0])
+	}
+	return args
 }
 
 func glabAuthToken(ctx context.Context) (string, error) {
-	host := glabTargetHost()
+	args := glabAuthArgs(glabTargetHosts())
 	return glabAuthTokenWith(ctx, func(ctx context.Context) ([]byte, error) {
 		// glab writes auth status output to stderr, not stdout — use CombinedOutput
 		// to capture both streams so the token is not lost.
-		return aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token", "--hostname", host).CombinedOutput()
+		return aoprocess.CommandContext(ctx, "glab", args...).CombinedOutput()
 	}, glabConfigToken)
 }
 
@@ -219,7 +236,7 @@ func glabAuthTokenWith(
 	localFallback func() string,
 ) (string, error) {
 	out, err := run(ctx)
-	token := parseGLabTokenLineForHost(string(out), glabTargetHost())
+	token := parseGLabTokenLineForHosts(string(out), glabTargetHosts())
 	if token != "" {
 		return token, nil
 	}
@@ -326,41 +343,60 @@ func readGLabConfigToken(path string) string {
 		return strings.TrimSpace(entry.OAuthToken)
 	}
 
-	return pick(glabTargetHost())
+	for _, host := range glabTargetHosts() {
+		if tok := pick(host); tok != "" {
+			return tok
+		}
+	}
+	return ""
 }
 
 // parseGLabTokenLine extracts the token value from `glab auth status --show-token`
 // output. The token appears on a line whose label is "Token:" or "Token found:"
 // (e.g. "✓ Token found: glpat-xxx").
 func parseGLabTokenLine(output string) string {
-	return parseGLabTokenLineForHost(output, "")
+	return parseGLabTokenLineForHosts(output, nil)
 }
 
-func parseGLabTokenLineForHost(output, targetHost string) string {
+func parseGLabTokenLineForHosts(output string, targetHosts []string) string {
+	allowed := make(map[string]bool, len(targetHosts))
+	for _, h := range targetHosts {
+		allowed[strings.ToLower(h)] = true
+	}
+	byHost := make(map[string]string, len(targetHosts))
 	currentHost := ""
 	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimLeftFunc(strings.TrimSpace(line), func(r rune) bool {
 			return !unicode.IsLetter(r)
 		})
 		if rest, ok := strings.CutPrefix(trimmed, "Hostname:"); ok {
-			currentHost = strings.TrimSpace(rest)
+			currentHost = strings.ToLower(strings.TrimSpace(rest))
 			continue
 		}
 		if rest, ok := strings.CutPrefix(trimmed, "Logged in to "); ok {
 			if fields := strings.Fields(rest); len(fields) > 0 {
-				currentHost = fields[0]
+				currentHost = strings.ToLower(fields[0])
 			}
 			continue
 		}
 		if trimmed != "" && !strings.ContainsAny(trimmed, " \t:") && strings.Contains(trimmed, ".") {
-			currentHost = trimmed
+			currentHost = strings.ToLower(trimmed)
 			continue
 		}
 		if val := parseGLabTokenValue(trimmed); val != "" {
-			if targetHost != "" && currentHost != "" && !strings.EqualFold(currentHost, targetHost) {
-				continue
+			if len(targetHosts) == 0 || currentHost == "" {
+				return val
 			}
-			return val
+			if allowed[currentHost] {
+				if _, exists := byHost[currentHost]; !exists {
+					byHost[currentHost] = val
+				}
+			}
+		}
+	}
+	for _, h := range targetHosts {
+		if tok := byHost[strings.ToLower(h)]; tok != "" {
+			return tok
 		}
 	}
 	return ""

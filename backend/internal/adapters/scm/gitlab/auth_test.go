@@ -226,11 +226,30 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 	t.Run("non-zero exit with token for another host does not leak across hosts", func(t *testing.T) {
 		t.Setenv("GITLAB_HOST", "")
 		t.Setenv("GLAB_HOST", "")
+		t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "")
 		_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
 			return []byte("gitlab.internal\n  ✓ Token found: glpat-internal-only\ngitlab.com\n  x failed\n"), errors.New("exit status 1")
 		}, nil)
 		if err == nil || errors.Is(err, ErrNoToken) {
 			t.Fatalf("expected retryable probe error, got %v", err)
+		}
+	})
+
+	t.Run("self-managed host in AO_GITLAB_ALLOWED_HOSTS is found without GITLAB_HOST", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GLAB_HOST", "")
+		t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal")
+		if args := glabAuthArgs(glabTargetHosts()); strings.Contains(strings.Join(args, " "), "--hostname") {
+			t.Fatalf("expected --hostname to be omitted for multi-host probe, got %v", args)
+		}
+		tok, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte("gitlab.internal\n  ✓ Logged in to gitlab.internal as user\n  ✓ Token found in operating system keyring: glpat-self-managed\n"), nil
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if tok != "glpat-self-managed" {
+			t.Fatalf("tok = %q, want glpat-self-managed", tok)
 		}
 	})
 
@@ -321,9 +340,16 @@ func TestReadGLabConfigToken(t *testing.T) {
 	}
 	t.Setenv("GITLAB_HOST", "")
 	t.Setenv("GLAB_HOST", "")
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "")
 	if got := readGLabConfigToken(otherOnly); got != "" {
 		t.Fatalf("unmatched host token = %q, want empty", got)
 	}
+
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal")
+	if got := readGLabConfigToken(otherOnly); got != "glpat-internal" {
+		t.Fatalf("allowed self-managed host token = %q, want glpat-internal", got)
+	}
+	t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "")
 
 	// Oversized config files must be rejected rather than parsed from prefix.
 	oversized := filepath.Join(dir, "oversized.yml")
