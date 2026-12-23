@@ -5722,7 +5722,7 @@ export function Timeline({
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
 		const groups = withTurnCompactions(mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot))
-			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
+			.map((group, index) => openingPending && !group.outcome && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
@@ -5773,7 +5773,8 @@ export function Timeline({
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
 	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
-	const groups = useStableList(grouped, groupKey, sameGroup);
+	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped), [grouped]);
+	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
@@ -5824,7 +5825,7 @@ export function Timeline({
 		: undefined;
 	const rowStartup = startup ?? openingSetup;
 	const startupGroupKey = rowStartup && (openingSetup || showStartup)
-		? groups.find((group) => (openingTurnId ? group.turnId === openingTurnId : group.live))?.key
+		? (openingTurnId ? groups.findLast((group) => group.turnId === openingTurnId) : groups.find((group) => group.live))?.key
 		: undefined;
 	// Read by syncScrollLayout (a stable callback) so the initial snap only latches
 	// once real conversation content exists (history can load after the chat opens).
@@ -6111,8 +6112,8 @@ export function Timeline({
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
-		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), !botEraLook),
-		[groups, botEraLook],
+		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), tailBot ?? !botEraLook),
+		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
 		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]))) : undefined),
@@ -9411,22 +9412,15 @@ function endsOnOutcome(group: TimelineGroup) {
 	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
 }
 
-/**
- * The room above a turn in a bubbles chat. A turn that carries on from the one above sits
- * as close as bubbles in one turn do: 2px from the same side (the person's message right
- * after one of theirs, a bot's own turn after its last), 10px where the other side takes
- * over without a new prompt (a message sent under a reply). A new prompt after a reply,
- * and anything not drawn as bubbles, keeps the 18px between turns.
- */
 function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean): { gap: number; joined: boolean } {
 	if (!above) return { gap: 0, joined: false };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean);
 	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
-	if (first === "user" && last === "user") return { gap: 2, joined: true };
+	if (first === "user" && last === "user") return { gap: 4, joined: true };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };
-	return { gap: first === last ? 2 : 10, joined: false };
+	return { gap: first === last ? 4 : 12, joined: false };
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
@@ -9847,6 +9841,23 @@ function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: Readonl
 		runPullRequest = pullRequest;
 	}
 	return merged.length === groups.length ? groups : merged;
+}
+
+function collapseEmptyModeSwitches(groups: TimelineGroup[]) {
+	const modeOf = (group?: TimelineGroup) => group?.items[0] && orchestratorModeMarker(group.items[0]);
+	if (!groups.some(modeOf)) return { visibleGroups: groups, tailBot: undefined };
+
+	let mode: "v1" | "v2" | undefined;
+	const visibleGroups = groups.flatMap((group, index) => {
+		const target = modeOf(group);
+		if (!target) return [group];
+		mode ??= target === "v1" ? "v2" : "v1";
+		if (group.items.length === 1 && modeOf(groups[index + 1])) return [];
+		if (target === mode) return group.items.length === 1 ? [] : [{ ...group, items: group.items.slice(1) }];
+		mode = target;
+		return [group];
+	});
+	return { visibleGroups, tailBot: mode === "v2" };
 }
 
 /**

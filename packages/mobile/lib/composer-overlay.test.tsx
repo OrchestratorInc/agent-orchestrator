@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 } }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 } as { value: number; finish?: () => void }, keysUp: false, keysAsked: true, reduceMotion: false, keys: new Map<string, () => void>(), listeners: new Map<string, Set<() => void>>() }));
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock("react-native", async () => {
@@ -9,6 +9,15 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		DeviceEventEmitter: { addListener: () => ({ remove: () => {} }) },
+		Keyboard: {
+			isVisible: () => fixtures.keysUp,
+			addListener: (event: string, listener: () => void) => {
+				const all = fixtures.listeners.get(event) ?? new Set();
+				fixtures.listeners.set(event, all.add(listener));
+				fixtures.keys.set(event, () => { for (const each of [...all]) each(); });
+				return { remove: () => { all.delete(listener); if (!all.size) fixtures.keys.delete(event); } };
+			},
+		},
 		Platform: { get OS() { return fixtures.os; }, Version: 34 },
 		Pressable: host("Pressable"),
 		StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
@@ -23,7 +32,7 @@ vi.mock("react-native-gesture-handler", async () => {
 vi.mock("react-native-keyboard-controller", async () => {
 	const React = await import("react");
 	return {
-		OverKeyboardView: ({ children }: { children?: React.ReactNode }) => React.createElement("OverKeyboardView", null, children),
+		OverKeyboardView: ({ children, visible }: { children?: React.ReactNode; visible: boolean }) => React.createElement("OverKeyboardView", { visible }, children),
 		useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }),
 	};
 });
@@ -35,7 +44,8 @@ vi.mock("react-native-reanimated", async () => {
 		// The style's worklet itself, so a test can read it at any point of the reveal.
 		useAnimatedStyle: (style: () => unknown) => style,
 		useSharedValue: (value: number) => { fixtures.shown.value = value; return fixtures.shown; },
-		withTiming: (value: unknown) => value,
+		withTiming: (value: unknown, _timing: unknown, done?: (finished: boolean) => void) => { if (done) fixtures.shown.finish = () => done(true); return value; },
+		runOnJS: (run: unknown) => run,
 	};
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -43,12 +53,13 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./effort-slider-veil", () => ({ EffortSliderVeil: "EffortSliderVeil" }));
 vi.mock("./gradient-text", () => ({ GradientText: "GradientText" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
-vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
+vi.mock("./useKeysWithPickers", () => ({ keysWereAsked: () => fixtures.keysAsked, keysAreUp: () => fixtures.keysUp }));
+vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 
 import { ComposerOverlay, overlayStages, VEIL_LEAD } from "./composer-overlay";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.keysAsked = true; fixtures.reduceMotion = false; fixtures.keys.clear(); fixtures.listeners.clear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -65,6 +76,140 @@ describe("composer overlay over the keyboard", () => {
 		expect(onDismiss).toHaveBeenCalledOnce();
 		act(() => renderer!.update(<ComposerOverlay overKeyboard visible={false} onDismiss={onDismiss}><></></ComposerOverlay>));
 		expect(escapable()).toHaveLength(0);
+	});
+
+	describe("opened with the keyboard down", () => {
+		const overlay = (visible: boolean) => <ComposerOverlay overKeyboard visible={visible}><></></ComposerOverlay>;
+		const attached = () => renderer!.root.find((node) => hostType(node) === "OverKeyboardView").props.visible;
+		const open = () => {
+			act(() => { renderer = create(overlay(false)); });
+			act(() => renderer!.update(overlay(true)));
+		};
+		beforeEach(() => { vi.useFakeTimers(); });
+		// A keyboard showing up ends the short wait a test without one left behind.
+		afterEach(() => { act(() => fixtures.keys.get("keyboardDidShow")?.()); vi.useRealTimers(); });
+
+		it("attaches on iOS only once the keys start up, or they cover it", () => {
+			open();
+			expect(attached()).toBe(false);
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("waits for the keys too when it mounts already open", () => {
+			act(() => { renderer = create(overlay(true)); });
+			expect(attached()).toBe(false);
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("attaches when the keys were already on their way as it opened", () => {
+			open();
+			act(() => fixtures.keys.get("keyboardDidShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("keeps its deadline when reduced motion resolves during the wait", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(400); });
+			fixtures.reduceMotion = true;
+			act(() => renderer!.update(overlay(true)));
+			act(() => { vi.advanceTimersByTime(150); });
+			expect(attached()).toBe(true);
+		});
+
+		it("still attaches when no keyboard comes, as with a hardware one", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(attached()).toBe(true);
+		});
+
+		it("waits only briefly the next time when no keyboard came, until one shows again", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(700); });
+			const keyboardBack = fixtures.keys.get("keyboardDidShow")!;
+			const reopenFor = (ms: number) => {
+				act(() => renderer!.unmount());
+				open();
+				act(() => { vi.advanceTimersByTime(ms); });
+				return attached();
+			};
+			expect(reopenFor(200)).toBe(true);
+			act(() => keyboardBack());
+			expect(reopenFor(200)).toBe(false);
+		});
+
+		it("attaches at once when the field could not take the focus, as during a send", () => {
+			fixtures.keysAsked = false;
+			open();
+			expect(attached()).toBe(true);
+		});
+
+		it("puts itself away when the keyboard it opened with hides, taking its window", () => {
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			act(() => fixtures.keys.get("keyboardWillHide")!());
+			expect(onDismiss).toHaveBeenCalledOnce();
+		});
+
+		it("opens without waiting on, and stays up, when iOS says a hardware keyboard keeps the keys down", () => {
+			const onDismiss = vi.fn();
+			const picker = (visible: boolean) => <ComposerOverlay overKeyboard visible={visible} onDismiss={onDismiss}><></></ComposerOverlay>;
+			act(() => { renderer = create(picker(true)); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			act(() => renderer!.update(picker(false)));
+			act(() => fixtures.shown.finish!());
+			act(() => renderer!.update(picker(true)));
+			expect(attached()).toBe(false);
+			act(() => fixtures.keys.get("keyboardWillHide")!());
+			expect(attached()).toBe(true);
+			expect(onDismiss).not.toHaveBeenCalled();
+		});
+
+		it("opens over the keys brought back when it opens while they are sliding away", () => {
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardDidHide")?.());
+			expect(attached()).toBe(false);
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			act(() => fixtures.keys.get("keyboardDidHide")?.());
+			expect(attached()).toBe(true);
+			expect(onDismiss).not.toHaveBeenCalled();
+		});
+
+		it("stays up on a keyboard hide when it opened without one", () => {
+			fixtures.keysAsked = false;
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardWillHide")!());
+			expect(onDismiss).not.toHaveBeenCalled();
+		});
+
+		it("attaches again over keys that come after it opened without them, once", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(1000); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			expect(attached()).toBe(false);
+			act(() => { vi.advanceTimersByTime(60); });
+			expect(attached()).toBe(true);
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("does not attach once closed again while waiting", () => {
+			open();
+			act(() => renderer!.update(overlay(false)));
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(fixtures.keys.size).toBe(0);
+			expect(attached()).toBe(false);
+		});
+
+		it("attaches at once on Android, whose window is always above the keys", () => {
+			fixtures.os = "android";
+			open();
+			expect(attached()).toBe(true);
+		});
 	});
 });
 

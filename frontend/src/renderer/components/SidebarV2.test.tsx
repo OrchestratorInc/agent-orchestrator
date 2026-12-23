@@ -408,7 +408,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {} });
+	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -910,6 +910,57 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(rows()).toEqual(["proj-0", "proj-2", "proj-1"]);
 		await user.click(screen.getByRole("menuitemradio", { name: "Manual" }));
 		expect(rows()).toEqual(["proj-2", "proj-1", "proj-0"]);
+	});
+
+	it("pins orchestrators above the activity-ordered rest, newest pin first, from the row's ⋯ and context menus", async () => {
+		const user = userEvent.setup();
+		const orch = (id: string, at: string): WorkspaceSession => ({ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", status: "idle", updatedAt: at, lastInteractionAt: at, lastUserMessageAt: at });
+		const bot = (id: string, name: string, at: string): WorkspaceSummary => ({ ...botProject(name), id, path: `/tmp/${id}`, sessions: [orch(id, at)] });
+		useSidebarViewStore.setState({ orchestratorProjectIds: null, orchestratorSort: "recent" });
+		renderSidebar({ workspaces: [bot("proj-a", "Alpha", "2026-06-03T00:00:00Z"), bot("proj-b", "Bravo", "2026-06-02T00:00:00Z"), bot("proj-c", "Charlie", "2026-06-01T00:00:00Z"), adhoc] });
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		const row = (id: string) => document.querySelector<HTMLElement>(`[data-orchestrator-row="${id}"]`)!;
+		expect(rows()).toEqual(["proj-a", "proj-b", "proj-c"]);
+		expect(document.querySelector("[data-orchestrator-pin-mark]")).toBeNull();
+
+		await user.click(within(row("proj-c")).getByRole("button", { name: "Orchestrator actions for Charlie" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Pin to top" }));
+		expect(rows()).toEqual(["proj-c", "proj-a", "proj-b"]);
+		// The pin takes the time's place, as on a pinned session row.
+		expect(row("proj-c").querySelector("[data-orchestrator-pin-mark]")).not.toBeNull();
+		expect(row("proj-c").querySelector("[data-session-message-age]")).toBeNull();
+		expect(row("proj-a").querySelector("[data-session-message-age]")).not.toBeNull();
+
+		await user.pointer({ keys: "[MouseRight]", target: row("proj-b").querySelector<HTMLElement>("[data-orchestrator-open]")! });
+		await user.click(await screen.findByRole("menuitem", { name: "Pin to top" }));
+		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
+
+		// Newer activity does not lift a row past the pins, and drags keep the pin order.
+		act(() => useSidebarViewStore.getState().touchOrchestrator("proj-a", Date.parse("2026-06-09T00:00:00Z")));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-a" }, over: { id: "proj-b" } }));
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: "proj-c" }, over: { id: "proj-b" } }));
+		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
+		act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
+		expect(rows()).toEqual(["proj-b", "proj-c", "proj-a"]);
+		act(() => useSidebarViewStore.setState({ orchestratorSort: "recent" }));
+
+		await user.click(within(row("proj-b")).getByRole("button", { name: "Orchestrator actions for Bravo" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+		expect(rows()).toEqual(["proj-c", "proj-a", "proj-b"]);
+		expect(row("proj-b").querySelector("[data-orchestrator-pin-mark]")).toBeNull();
+		expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-c"]);
+	});
+
+	it("keeps a pinned orchestrator listed after it leaves the recently used ones", () => {
+		const messaged = (id: string, at: string): WorkspaceSummary => ({
+			...botProject(id),
+			id,
+			path: `/tmp/${id}`,
+			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
+		});
+		useSidebarViewStore.setState({ orchestratorProjectIds: null, pinnedOrchestratorIds: ["proj-old"] });
+		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
+		expect(Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"))).toEqual(["proj-old", "proj-a"]);
 	});
 
 	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {
