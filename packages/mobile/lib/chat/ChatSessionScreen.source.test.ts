@@ -28,7 +28,7 @@ describe("active turn controls", () => {
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
 		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
-		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments:");
 		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
@@ -64,7 +64,7 @@ describe("active turn controls", () => {
 	// PATCH. With the precedence inverted, renaming on the board changed the row
 	// and left this header showing the agent's auto-generated title.
 	it("prefers the session's name over the conversation title", () => {
-		expect(screenSource).toContain("const title = sessionName || conversation.snapshot?.title");
+		expect(screenSource).toContain("const title = orchestratorFace?.name || sessionName || conversation.snapshot?.title");
 	});
 
 	// The actions sheet holds only Shell, Preview, Artifacts, Pin, PR Review, Compact and Archive.
