@@ -31,6 +31,8 @@ const LEAD = /^(#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?)$/;
 const CONTINUES = /^(\s|[-*+]\s|\d+[.)]\s|>)/;
 const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
 const PROMPT = /^\s*\$\s+/;
+/** Ends in an unescaped backslash. A `#` that may open a comment before it rules it out: the shell ignores a comment's backslash. */
+const CONTINUED = /^(?!.*(?:^|[\s;&|()<>])#).*(?<!\\)(?:\\\\)*\\$/;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
@@ -108,7 +110,7 @@ export function commandToRun(body: string): string {
 	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) return body;
 	const commands: string[] = [];
 	for (const line of lines) {
-		if (!PROMPT.test(line) && !aside(line) && !commands.at(-1)?.endsWith("\\")) return "";
+		if (!PROMPT.test(line) && !aside(line) && !CONTINUED.test(commands.at(-1) ?? "")) return "";
 		commands.push(line.replace(PROMPT, ""));
 	}
 	return commands.join("\n");
