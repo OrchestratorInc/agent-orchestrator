@@ -885,6 +885,10 @@ type SpawnSessionRequest struct {
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// BrowserTemporary opens the session's browser signed out, separate from every
+	// other session, and cleared when the session ends. A profile the user picks
+	// for the session still wins.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task

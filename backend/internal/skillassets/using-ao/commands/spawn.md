@@ -38,6 +38,7 @@ ao spawn [flags]
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
+| `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
 | `--skip-agent-check` | Skip CLI readiness warnings; the daemon still validates launch readiness | - |
 | `--tracker-provider string` | Issue tracker provider: `github` or `gitlab` | `github` |
 
@@ -52,6 +53,24 @@ follow the error's own retry advice. Pass the session id to `ao session wait`.
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 
 `fx` is experimental.
+
+## Which browser a worker gets
+
+By default every session's browser uses the user's one signed-in profile, so
+workers share logins: signing in or out in one changes the others.
+
+- Pass `--temporary-browser` (`browserTemporary: true` on the `session_spawn`
+  tool) when a worker needs a clean or separate login, for example to test as a
+  second customer or to test a signed-out page. Pass it for each such worker: two
+  temporary browsers are also separate from each other.
+- Leave it out when the worker needs the user's sign-ins. A temporary browser has none.
+- It cannot be added to a running session. The user can still pick another
+  profile for that session, and their choice wins.
+- Tell the worker to run `ao browser status` before it relies on a separate
+  login. If that names a persistent profile, for example because an older
+  desktop app shows the browser, it must stop and say so.
+- It has no effect in Chrome mode, which is the user's own Chrome. A computer
+  whose sessions all share one remote browser refuses the option.
 
 ## Examples
 
@@ -88,4 +107,10 @@ ao spawn --standalone --agent claude-code --output artifact --name "q3-report" \
 # Associate a GitLab issue with a worker
 ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
+```
+
+```bash
+# Spawn two workers that must not share a login
+ao spawn --project shop --name "test-as-buyer" --temporary-browser --prompt "Sign up as a new buyer and place an order."
+ao spawn --project shop --name "test-as-seller" --temporary-browser --prompt "Sign up as a new seller and list an item."
 ```

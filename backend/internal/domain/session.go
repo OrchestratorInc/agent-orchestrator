@@ -489,8 +489,10 @@ type SessionRecord struct {
 	StartedByUser bool `json:"-"`
 	// CloudOrigin is the Cloud session that started this one on this computer.
 	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
-	OwnerID     string       `json:"-"`
-	OwnerName   string       `json:"ownerName,omitempty"`
+	// BrowserTemporary opens this session's browser signed out, with its own data.
+	BrowserTemporary bool   `json:"browserTemporary,omitempty"`
+	OwnerID          string `json:"-"`
+	OwnerName        string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.

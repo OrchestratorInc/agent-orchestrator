@@ -8105,6 +8105,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		OwnerID:             cfg.AutomationOwnerID,
 		OwnerName:           cfg.AutomationOwnerName,
 		CloudOrigin:         cfg.CloudOrigin,
+		BrowserTemporary:    cfg.BrowserTemporary,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
 		Kind:                cfg.Kind,

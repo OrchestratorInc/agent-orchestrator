@@ -376,7 +376,8 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 
 	// A session that moved from here to this Cloud session supplies what Cloud
 	// did not send: its name and its approval mode.
-	// It also supplies the tracker issue and the pull requests it had here.
+	// It also supplies the tracker issue, the pull requests and the browser choice it had here.
+	browserTemporary := false
 	if origin, ok := s.sessionMovedTo(ctx, m.SourceSessionID); ok {
 		if m.DisplayName == "" {
 			m.DisplayName = origin.DisplayName
@@ -387,6 +388,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		if m.IssueID == "" {
 			m.IssueID = origin.IssueID
 		}
+		browserTemporary = origin.BrowserTemporary
 		if len(m.PullRequests) == 0 {
 			if prs, err := s.openPullRequests(ctx, origin.ID); err == nil {
 				m.PullRequests = prs
@@ -405,10 +407,11 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
 		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true,
-		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
-		EffortOverride:  m.Effort != "",
-		RequestedMode:   m.Mode,
-		RequestedOutput: m.RequestedOutput,
+		AgentConfig:      domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
+		EffortOverride:   m.Effort != "",
+		RequestedMode:    m.Mode,
+		RequestedOutput:  m.RequestedOutput,
+		BrowserTemporary: browserTemporary,
 		// The session's own name outranks the title Claude Code gives its terminal.
 		DisplayName: m.DisplayName, KeepDisplayName: m.DisplayName != "", DisplayNameExplicit: m.DisplayName != "",
 	}

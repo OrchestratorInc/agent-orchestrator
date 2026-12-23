@@ -1741,6 +1741,7 @@ async function createWindowInternal(): Promise<void> {
 		browserProfileStore,
 		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
 			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+			hostApiBase: (hostId) => remoteRegistry.apiBase(hostId),
 		}),
 		browserHistoryStore,
 		browserDownloadManager: createBrowserDownloadManager({

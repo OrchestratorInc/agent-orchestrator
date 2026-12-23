@@ -973,7 +973,7 @@ func TestImportMoveKeepsTheIssueAndPullRequests(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, RepoOriginURL: "https://github.com/acme/app"}
 	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true, IssueID: "acme/app#42",
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true, IssueID: "acme/app#42", BrowserTemporary: true,
 		MovedTo: &domain.SessionMove{MoveID: "m-out", OrgID: "org-1", SessionID: "cloud-7"},
 	}
 	st.prs["mer-1"] = []domain.PullRequest{
@@ -993,6 +993,9 @@ func TestImportMoveKeepsTheIssueAndPullRequests(t *testing.T) {
 	}
 	if spawned.IssueID != "acme/app#42" {
 		t.Fatalf("spawned issue = %q, want acme/app#42", spawned.IssueID)
+	}
+	if !spawned.BrowserTemporary {
+		t.Fatal("the session that moved back opens the signed-in browser")
 	}
 	// The open pull request is claimed for the session (or its claim is warned
 	// about); the merged one is not.

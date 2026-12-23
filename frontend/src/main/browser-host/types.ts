@@ -381,7 +381,7 @@ export type BrowserViewHostOptions = {
   // Test hook: how long a tab's initial about:blank load may take before
   // awaiting callers get a typed failure instead of hanging forever.
   entryReadyTimeoutMs?: number;
-  // True when the session's project opts every session into Temporary. Asked
+  // True when the session, or every session of its project, starts in Temporary. Asked
   // once before a session's browser is created; a failure counts as false.
   isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
   // Test hook: how long a never-shown agent tab is put on screen (1px at the

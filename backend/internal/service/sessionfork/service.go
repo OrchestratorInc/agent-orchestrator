@@ -389,12 +389,13 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		AgentConfig: ports.AgentConfig{
 			Model: plan.source.Metadata.Model, Effort: plan.source.Metadata.Effort, Permissions: plan.source.Metadata.Permissions,
 		},
-		EffortOverride:  true,
-		RequestedMode:   domain.NormalizeSessionMode(plan.source.Mode),
-		DisplayName:     plan.name,
-		KeepDisplayName: true,
-		Async:           domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
-		Fork:            plan.spawnFork(),
+		EffortOverride:   true,
+		RequestedMode:    domain.NormalizeSessionMode(plan.source.Mode),
+		DisplayName:      plan.name,
+		KeepDisplayName:  true,
+		BrowserTemporary: plan.source.BrowserTemporary,
+		Async:            domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
+		Fork:             plan.spawnFork(),
 	}
 	if s.deps.Accounts != nil {
 		account, err := s.deps.Accounts.SessionAccountID(ctx, plan.source.ID, plan.source.Harness)

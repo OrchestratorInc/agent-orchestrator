@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { remoteBrowserSessionId } from "./browser-host/utils";
 import { createProjectBrowserTemporaryLookup } from "./browser-project-policy";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -42,6 +43,25 @@ describe("createProjectBrowserTemporaryLookup", () => {
 		const notReady = createProjectBrowserTemporaryLookup({ daemonPort: () => undefined, readyPollMs: 1, readyTimeoutMs: 10, fetch: fetchMock as unknown as typeof fetch });
 		expect(await notReady("s")).toBe(false);
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("honours the session's own choice without reading its project, on the session's own computer", async () => {
+		const fetchMock = vi.fn(async (url: string) =>
+			url.endsWith("/sessions/ao-7") ? jsonResponse({ session: { projectId: "p", browserTemporary: true } }) : jsonResponse({}, 404));
+		const lookup = createProjectBrowserTemporaryLookup({
+			daemonPort: () => 4321,
+			hostApiBase: (hostId) => (hostId === "h:1" ? "http://127.0.0.1:5000/token" : undefined),
+			fetch: fetchMock as unknown as typeof fetch,
+		});
+
+		expect(await lookup("ao-7")).toBe(true);
+		expect(await lookup(remoteBrowserSessionId("h:1", "ao-7"))).toBe(true);
+		expect(await lookup(remoteBrowserSessionId("h:1", "ao-8"))).toBe(false);
+		expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+			"http://127.0.0.1:4321/api/v1/sessions/ao-7",
+			"http://127.0.0.1:5000/token/api/v1/sessions/ao-7",
+			"http://127.0.0.1:5000/token/api/v1/sessions/ao-8",
+		]);
 	});
 
 	it("waits briefly for a daemon that is still starting instead of failing open", async () => {
