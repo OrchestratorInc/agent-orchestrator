@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { paths } from "../../../api/schema";
 import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
+import { appI18n } from "../../i18n";
 import { cloudWorkerStartingEnd, isCloudWorkerStarting, noteCloudWorkerAnswered, noteCloudWorkerStarting } from "../cloud-worker-starting";
 import { queryClient } from "../query-client";
 import { withApiErrorOwnership } from "../reported-errors";
@@ -47,6 +48,9 @@ async function cloudDaemonFetch(orgId: string, request: Request): Promise<Respon
 		if (error.code && PLAN_REFUSAL_CODES.has(error.code)) {
 			handlePlanRefusal(error.code, { method, path: `/orgs/${encodeURIComponent(orgId)}${session ? `/sessions/${session}` : ""}` });
 		}
-		return response;
+		if (error.code) return response;
+		// Only a route this control plane lacks answers 404 without a code.
+		const message = response.status === 404 ? appI18n.t("settings.project.sandbox.unsupported") : error.message;
+		return Response.json({ message }, { status: response.status });
 	}
 }

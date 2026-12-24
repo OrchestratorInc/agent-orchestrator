@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionWorkspaceFilesQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { baseUrlForHost, clientForSessionHost } from "../host-clients";
@@ -132,6 +133,14 @@ describe("a Cloud organization as a session host", () => {
 		request.mockResolvedValue(answer(402, { error: "payment_required", code: "FREE_CLOUD_USED", message: "Used." }));
 		await tree();
 		expect(freeCloudRefused("org_1", "ses_1")).toBe(true);
+	});
+
+	it.each([
+		["a control plane without the route", 404, "404 page not found\n", "Not supported by this Orchestrator Cloud server yet."],
+		["an empty answer", 502, "", "Cloud control plane request failed with status 502."],
+	])("never reads %s as an empty workspace", async (_name, status, body, message) => {
+		request.mockResolvedValue({ status, headers: { "content-type": "text/plain", "content-length": String(body.length) }, body });
+		await expect(sessionWorkspaceFilesQueryOptions("ses_1", undefined, HOST).queryFn!({ signal: new AbortController().signal } as never)).rejects.toThrow(message);
 	});
 
 	it("is not connected until the control plane is known", () => {
