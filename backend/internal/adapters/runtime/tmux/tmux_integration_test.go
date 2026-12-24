@@ -710,19 +710,22 @@ func TestSendMessageUsesBracketedPasteIntegration(t *testing.T) {
 		t.Fatalf("stand-in TUI never became ready; pane = %q", got)
 	}
 
-	if err := r.SendMessage(ctx, h, "line one\nline two"); err != nil {
-		t.Fatalf("SendMessage: %v", err)
+	framed := "\x1b[200~line one\nline two\x1b[201~"
+	for _, message := range []string{"line one\nline two", framed} {
+		if err := r.SendMessage(ctx, h, message); err != nil {
+			t.Fatalf("SendMessage: %v", err)
+		}
 	}
-	want := "\x1b[200~line one\nline two\x1b[201~\r"
+	want := framed + "\r" + framed + "\r"
 	var got string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		b, _ := os.ReadFile(out)
-		if got = string(b); strings.HasSuffix(got, "\r") {
+		if got = string(b); strings.Count(got, "\r") == 2 {
 			break
 		}
 	}
 	if got != want {
-		t.Fatalf("pane received %q, want %q (one bracketed paste, then Enter)", got, want)
+		t.Fatalf("pane received %q, want %q (one paste frame, then Enter, per send)", got, want)
 	}
 
 	users, partial, absent := id+"-users", id+"-partial", id+"-absent"
