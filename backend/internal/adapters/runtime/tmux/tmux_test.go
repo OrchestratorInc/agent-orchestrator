@@ -1619,15 +1619,39 @@ func TestIsSupervisedProcessAliveFindsExactDescendant(t *testing.T) {
 	}
 }
 
-func TestIsExactSupervisedProcessAliveTreatsMissingSessionAsDead(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{[]byte("can't find session: sess-1")}
-	fr.err = &exec.ExitError{}
-	alive, err := r.IsExactSupervisedProcessAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, ports.SupervisedProcessRef{
-		SessionID: "sess-1", LaunchID: "launch-1",
-	})
-	if err != nil || alive {
-		t.Fatalf("IsExactSupervisedProcessAlive = (%v, %v), want missing/dead", alive, err)
+func TestReviewerLivenessDistinguishesAbsentAndUnreachableTmux(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		output       string
+		inconclusive bool
+	}{
+		{name: "missing session", output: "can't find session: review-worker"},
+		{name: "absent server", output: "no server running on /tmp/tmux-1000/default"},
+		{name: "unreachable server", output: "error connecting to /tmp/tmux-1000/default (Connection refused)", inconclusive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, fr := newTestRuntime(0)
+			fr.outputs = [][]byte{[]byte(tc.output)}
+			fr.err = &exec.ExitError{}
+			ctx := t.Context()
+			handle := ports.RuntimeHandle{ID: "review-worker"}
+			ref := ports.SupervisedProcessRef{SessionID: "review-worker", LaunchID: "launch-1"}
+			probes := []struct {
+				name string
+				run  func() (bool, error)
+			}{
+				{"supervisor record", func() (bool, error) { return r.HasSupervisedProcessRecord(ctx, handle) }},
+				{"exact supervisor", func() (bool, error) { return r.IsExactSupervisedProcessAlive(ctx, handle, ref) }},
+				{"legacy reviewer", func() (bool, error) { return r.IsUnsupervisedReviewerAlive(ctx, handle) }},
+			}
+			for _, probe := range probes {
+				fr.outputs = [][]byte{[]byte(tc.output)}
+				found, err := probe.run()
+				if found || (tc.inconclusive && !errors.Is(err, ports.ErrRuntimeProbeInconclusive)) || (!tc.inconclusive && err != nil) {
+					t.Errorf("%s: (%v, %v), inconclusive=%v", probe.name, found, err, tc.inconclusive)
+				}
+			}
+		})
 	}
 }
 
