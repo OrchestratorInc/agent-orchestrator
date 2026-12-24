@@ -7,6 +7,7 @@ package openjarvis
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,8 +91,35 @@ func reportsPinnedVersion(output string) bool {
 func (*Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 	return agentbase.ModelConfigSpec(ctx, "Native --model override. Configure a compatible engine/provider using the OpenJarvis code-assistant preset first.")
 }
+
+const maxLineBytes = 3000
+
+// projectInstructions reads AGENTS.md, which the native CLI does not load, without following links out of the workspace.
+func projectInstructions(workspace string) (string, error) {
+	if workspace == "" {
+		return "", nil
+	}
+	f, err := os.OpenInRoot(workspace, "AGENTS.md")
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Errorf("openjarvis: read project AGENTS.md: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return "", errors.Errorf("openjarvis: read project AGENTS.md: %w", err)
+	}
+	return "Project instructions from AGENTS.md:\n" + string(b) + "\n\n", nil
+}
+
+func sessionDir(dataDir, sessionID string) string {
+	return filepath.Join(dataDir, "agents", "openjarvis", sessionID)
+}
+
 func validateLine(message string) error {
-	if !utf8.ValidString(message) || len(message) > 3000 {
+	if !utf8.ValidString(message) || len(message) > maxLineBytes {
 		return errors.Errorf("%w: openjarvis input must be valid UTF-8 and at most 3000 bytes", ports.ErrAgentInputRejected)
 	}
 	if strings.TrimSpace(message) != message || message == "" {
@@ -141,6 +169,29 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // GetPromptDeliveryStrategy implements the scoped native adapter contract.
 func (*Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchConfig) (ports.PromptDeliveryStrategy, error) {
 	return ports.PromptDeliveryAfterStart, ctx.Err()
+}
+
+// BuildAfterStartPrompt hands a task the one-line composer cannot take to the REPL as a private file.
+func (*Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	line := cfg.Prompt
+	if strings.ContainsAny(line, "\r\n") || len(line) > maxLineBytes {
+		dir := sessionDir(cfg.DataDir, cfg.SessionID)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		path := filepath.Join(dir, "task.md")
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			return "", err
+		}
+		line = fmt.Sprintf("Your task is in the file %q. Read it with file_read, then carry out every instruction in it.", path)
+	}
+	if line == "" {
+		return "", nil
+	}
+	return line, validateLine(line)
 }
 
 // PromptReadinessHints waits for the native composer. Its "You> " row is
@@ -207,6 +258,11 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if cfg.WorkspacePath != "" {
 		instructions += fmt.Sprintf("\n\nYour actual AO session workspace is %q. Use this workspace for coding and tool paths, rather than the original repository checkout. Verify current process cwd when reporting it.", cfg.WorkspacePath)
 	}
+	project, err := projectInstructions(cfg.WorkspacePath)
+	if err != nil {
+		return err
+	}
+	instructions = project + instructions
 	sp, _ := config["system_prompt"].(map[string]any)
 	if sp == nil {
 		sp = map[string]any{}
@@ -223,7 +279,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(cfg.DataDir, "agents", "openjarvis", cfg.SessionID)
+	dir := sessionDir(cfg.DataDir, cfg.SessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

@@ -54,6 +54,48 @@ func TestInputFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestProjectInstructionsStayInsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte("Project convention"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := projectInstructions(workspace); err != nil || !strings.Contains(got, "Project convention") {
+		t.Fatalf("instructions = %q, %v", got, err)
+	}
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escaping := t.TempDir()
+	if err := os.Symlink(secret, filepath.Join(escaping, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	if got, err := projectInstructions(escaping); err == nil || got != "" {
+		t.Fatalf("escaping link read: %q, %v", got, err)
+	}
+}
+
+func TestMultilineFirstTaskIsHandedOverAsPrivateFile(t *testing.T) {
+	task := "Fix the issue.\n\nDetails: keep You> and /slash as data."
+	cfg := ports.LaunchConfig{DataDir: t.TempDir(), SessionID: "ao-1", Prompt: task}
+	line, err := New().BuildAfterStartPrompt(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := New().ValidateTerminalMessage("You> ", line); err != nil {
+		t.Fatalf("pointer line refused: %v", err)
+	}
+	path := filepath.Join(cfg.DataDir, "agents", "openjarvis", "ao-1", "task.md")
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != task || !strings.Contains(line, path) {
+		t.Fatalf("task file = %q, %v; line = %q", b, err, line)
+	}
+	cfg.Prompt = "/clear"
+	if _, err := New().BuildAfterStartPrompt(context.Background(), cfg); !errors.Is(err, ports.ErrAgentInputRejected) {
+		t.Fatalf("single-line slash command = %v; want refusal", err)
+	}
+}
+
 func TestOverlayPreservesSecurityPersonaAndPrefix(t *testing.T) {
 	home := t.TempDir()
 	source := filepath.Join(home, "config.toml")
