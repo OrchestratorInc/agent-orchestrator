@@ -7,7 +7,7 @@
 // the user arrives as one `orchestrator_message` activity on that turn: a tell
 // (a short message, more under "Show more") or a digest (a few lines it held
 // back). The chat shows the user's own turns whole, and of each wake turn only
-// that message.
+// that message. A reply marked for the digest never shows.
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
@@ -74,6 +74,19 @@ export function isSettingUp(controller: ControllerState, turns: readonly Convers
 /** AO Cloud sends pull request feedback as GitHub; it reads as it is. */
 const CLOUD_PULL_REQUEST_SENDER = "GitHub";
 
+const DIGEST_MARKER = "[digest]";
+
+/**
+ * A reply the orchestrator marked for the digest (the daemon's DigestMarker, in
+ * any case, inside any Markdown marks). The daemon digests or drops it, so the
+ * chat never shows it; while it streams, a start that may become the marker counts.
+ */
+export function isDigestReply(item: ConversationItem): boolean {
+	if (item.kind !== "message" || item.role !== "assistant") return false;
+	const lead = item.text.replace(/^[\s*_>#~`-]+/, "").slice(0, DIGEST_MARKER.length).toLowerCase();
+	return lead === DIGEST_MARKER || (item.streaming && lead !== "" && DIGEST_MARKER.startsWith(lead));
+}
+
 /** A prompt AO wrote to open a turn: a wake, a batch of worker reports, a worker's message. */
 export function isDaemonLead(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "message" || item.role !== "user") return false;
@@ -138,7 +151,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			if (!isDaemonLead(item)) daemonTurns.delete(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
-		if (item.kind === "message" && item.role === "assistant") replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
+		if (item.kind === "message" && item.role === "assistant" && !isDigestReply(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
 	}
 	// A wake shown whole shows its replies, and its tell is usually the last of them again.
 	const repeatsReply = (item: ConversationItem) => {
@@ -154,6 +167,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (next && orchestratorEraMarker(next) === "v2" && item.kind === "activity" && item.detail?.event === "context.reset") return false;
 		if (!eras[index]) return true;
 		if (item.kind === "message" && item.role === "user" && !isUserWritten(item)) return false;
+		if (isDigestReply(item)) return false;
 		const turnId = item.turnId;
 		if (turnId && daemonTurns.has(turnId) && !yourTurns.has(turnId) && !accountFailure(turnById.get(turnId))) return isOrchestratorMessage(item);
 		if (turnId && daemonTurns.has(turnId) && repeatsReply(item)) return false;

@@ -45,6 +45,15 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	return options, nil
 }
 
+// ValidateModelSwitch checks whether switching to model is permitted before any
+// running turn is stopped for switch-and-continue.
+func (c *conversation) ValidateModelSwitch(ctx context.Context, model string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.checkModelSwitch(ctx, model)
+}
+
 // SetConfigOption applies exactly the type the provider advertised and replaces
 // the whole catalog from the response. A model switch can change the effort and
 // fast-mode options, so updating only the selected row would immediately make the
@@ -154,6 +163,12 @@ func (c *conversation) SetConfigOption(
 		// session opened on.
 		c.mu.Lock()
 		c.unofferedModel = ""
+		c.mu.Unlock()
+	}
+	if id == "effort" || option.Category == "thought_level" {
+		c.mu.Lock()
+		c.rejectedEffort = ""
+		c.restoredEffort = ""
 		c.mu.Unlock()
 	}
 	// ACP marks the response's configOptions required and defines it as the full
