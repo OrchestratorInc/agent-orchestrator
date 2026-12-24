@@ -260,6 +260,7 @@ export type ComposerTokenValue = string | ComposerMention | ComposerReference | 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
 const IMMEDIATE_SNAPSHOT_TAG = "ao:composer-immediate-snapshot";
+const KEEP_ATTACHMENTS_TAG = "ao:composer-keep-attachments";
 const FLUSH_BEFORE_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
 type SerializedComposerTokenNode = Spread<
@@ -950,6 +951,17 @@ function $hasStaleImageTokens(attached: string[]): boolean {
 	return false;
 }
 
+function $imageChipPaths(): Set<string> {
+	const paths = new Set<string>();
+	for (const paragraph of $getRoot().getChildren()) {
+		if (!$isElementNode(paragraph)) continue;
+		for (const child of paragraph.getChildren()) {
+			if (child instanceof ComposerTokenNode && child.__kind === "image" && child.__value) paths.add(child.__value);
+		}
+	}
+	return paths;
+}
+
 function $removeImageTokens(remove: (path: string) => boolean): void {
 	for (const paragraph of $getRoot().getChildren()) {
 		if (!$isElementNode(paragraph)) continue;
@@ -1167,6 +1179,7 @@ const EditorBridge = forwardRef<
 		onEmptyChange: (empty: boolean) => void;
 		/** Staged paths of the images attached right now. */
 		attachedImages: () => string[];
+		onImagesRemoved?: (paths: string[]) => void;
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
@@ -1175,10 +1188,26 @@ const EditorBridge = forwardRef<
 		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
->(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
+>(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, onImagesRemoved, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
+	const imagesRemovedRef = useRef(onImagesRemoved);
+	imagesRemovedRef.current = onImagesRemoved;
 	/** The dictated letters, after an empty anchor node. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; removedImages?: string[]; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	useEffect(() => editor.registerMutationListener(ComposerTokenNode, (mutations, { updateTags, prevEditorState }) => {
+		if (!imagesRemovedRef.current || updateTags.has(PROGRAMMATIC_TEXT_UPDATE_TAG) || updateTags.has(KEEP_ATTACHMENTS_TAG)) return;
+		const destroyed = prevEditorState.read(() => [...mutations].flatMap(([key, mutation]) => {
+			const node = mutation === "destroyed" ? $getNodeByKey(key) : null;
+			return node instanceof ComposerTokenNode && node.__kind === "image" && node.__value ? [node.__value] : [];
+		}));
+		if (destroyed.length === 0) return;
+		const kept = editor.getEditorState().read($imageChipPaths);
+		const removed = destroyed.filter((path) => !kept.has(path));
+		if (removed.length === 0) return;
+		const run = dictation.current;
+		if (run) run.removedImages = [...(run.removedImages ?? []), ...removed];
+		else imagesRemovedRef.current(removed);
+	}, { skipInitialization: true }), [editor]);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 	const trackCaretRef = useRef(Boolean(trackCaret));
@@ -1605,7 +1634,7 @@ const EditorBridge = forwardRef<
 				const editable = editor.isEditable();
 				// Reconcile the DOM caret too; read-only updates leave its old position behind.
 				editor.setEditable(true);
-				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); flushPendingRef.current(); return; }
+				if (!keep) { editor.setEditorState(run.original, { tag: KEEP_ATTACHMENTS_TAG }); editor.setEditable(editable); flushPendingRef.current(); return; }
 				editor.update(() => {
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
@@ -1626,6 +1655,11 @@ const EditorBridge = forwardRef<
 					}
 					for (const node of [anchor, ...letters]) if (node?.isAttached()) node.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
+				if (run.removedImages) {
+					const kept = editor.getEditorState().read($imageChipPaths);
+					const gone = run.removedImages.filter((path) => !kept.has(path));
+					if (gone.length > 0) imagesRemovedRef.current?.(gone);
+				}
 				editor.setEditable(editable);
 				flushPendingRef.current();
 			},
@@ -1668,12 +1702,12 @@ const EditorBridge = forwardRef<
 				flushPendingRef.current();
 			},
 			removeImage: (path) => {
-				editor.update(() => $removeImageTokens((candidate) => candidate === path), { discrete: true });
+				editor.update(() => $removeImageTokens((candidate) => candidate === path), { discrete: true, tag: KEEP_ATTACHMENTS_TAG });
 				flushPendingRef.current();
 			},
 			pruneImages: (attached) => {
 				if (!editor.getEditorState().read(() => $hasStaleImageTokens(attached))) return false;
-				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
+				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true, tag: KEEP_ATTACHMENTS_TAG });
 				flushPendingRef.current();
 				return true;
 			},
@@ -1967,6 +2001,7 @@ export const ComposerEditor = memo(forwardRef<
 		menuId: string;
 		activeIndex: number;
 		images?: ComposerImage[];
+		onImagesRemoved?: (paths: string[]) => void;
 		/** The mentions a restored draft held; read when text is set, not at render. */
 		savedMentions?: () => readonly ComposerMention[];
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
@@ -1995,6 +2030,7 @@ export const ComposerEditor = memo(forwardRef<
 		menuId,
 		activeIndex,
 		images = EMPTY_COMPOSER_IMAGES,
+		onImagesRemoved,
 		savedMentions,
 		compact = false,
 		trackCaret,
@@ -2134,6 +2170,7 @@ export const ComposerEditor = memo(forwardRef<
 					onDismissSuggestion={dismissSuggestion}
 					onEmptyChange={setEmpty}
 					attachedImages={attachedImages}
+					onImagesRemoved={onImagesRemoved}
 					savedMentions={readSavedMentions}
 					trackCaret={trackCaret}
 					flushPendingHandleRef={flushPendingSnapshotRef}
