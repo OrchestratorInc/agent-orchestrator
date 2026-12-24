@@ -21,6 +21,6 @@ describe("DaemonStartupLoader", () => {
 
 		const status = screen.getByRole("status", { name: "Orchestrator is starting" });
 		expect(status.textContent).toBe("");
-		expect(status.querySelector(".ao-startup-logo")).not.toBeNull();
+		expect(status.querySelector("img")).not.toBeNull();
 	});
 });

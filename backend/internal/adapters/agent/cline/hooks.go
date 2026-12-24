@@ -2,14 +2,13 @@ package cline
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -102,7 +101,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 
 	hooksDir := clineHooksDir(cfg.WorkspacePath)
 	if err := os.MkdirAll(hooksDir, 0o750); err != nil {
-		return fmt.Errorf("cline.GetAgentHooks: create hook dir: %w", err)
+		return errors.Errorf("cline.GetAgentHooks: create hook dir: %w", err)
 	}
 
 	// Only scripts AO actually wrote go into the workspace .gitignore: a
@@ -117,7 +116,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		}
 		script := renderClineHookScript(spec.Subcommand)
 		if err := hookutil.AtomicWriteFile(scriptPath, []byte(script), 0o700); err != nil {
-			return fmt.Errorf("cline.GetAgentHooks: write %s: %w", spec.Event, err)
+			return errors.Errorf("cline.GetAgentHooks: write %s: %w", spec.Event, err)
 		}
 		written = append(written, clineHookScriptName(spec.Event))
 	}
@@ -135,12 +134,12 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		legacyPath := filepath.Join(hooksDir, legacy)
 		if hookutil.FileExists(legacyPath) && isManagedClineHook(legacyPath) {
 			if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("cline.GetAgentHooks: remove legacy %s: %w", spec.Event, err)
+				return errors.Errorf("cline.GetAgentHooks: remove legacy %s: %w", spec.Event, err)
 			}
 		}
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(hooksDir, written...); err != nil {
-		return fmt.Errorf("cline.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("cline.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -168,7 +167,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 				continue
 			}
 			if err := os.Remove(scriptPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("cline.UninstallHooks: remove %s: %w", spec.Event, err)
+				return errors.Errorf("cline.UninstallHooks: remove %s: %w", spec.Event, err)
 			}
 		}
 	}

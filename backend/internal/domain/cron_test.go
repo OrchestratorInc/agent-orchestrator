@@ -1,0 +1,40 @@
+package domain
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCronNextCrossesDSTGapsWithoutStalling(t *testing.T) {
+	cases := []struct {
+		zone, schedule string
+		after, want    string
+	}{
+		{"America/New_York", "0 9 * * *", "2026-03-07T10:00:00", "2026-03-08T09:00:00"},
+		{"America/New_York", "30 2 * * *", "2026-03-07T10:00:00", "2026-03-09T02:30:00"},
+		{"America/Havana", "0 9 * * *", "2026-03-07T10:00:00", "2026-03-08T09:00:00"},
+		{"America/Havana", "0 0 * * *", "2026-03-07T10:00:00", "2026-03-09T00:00:00"},
+	}
+	for _, tc := range cases {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Skipf("time zone %s unavailable: %v", tc.zone, err)
+		}
+		schedule, err := ParseCron(tc.schedule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, _ := time.ParseInLocation("2006-01-02T15:04:05", tc.after, loc)
+		want, _ := time.ParseInLocation("2006-01-02T15:04:05", tc.want, loc)
+		got := make(chan time.Time, 1)
+		go func() { got <- schedule.Next(after) }()
+		select {
+		case next := <-got:
+			if !next.Equal(want) {
+				t.Errorf("%s %q after %s = %s, want %s", tc.zone, tc.schedule, tc.after, next, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s %q after %s never returned", tc.zone, tc.schedule, tc.after)
+		}
+	}
+}

@@ -5,8 +5,6 @@ package droid
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	workerdroid "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -106,7 +105,7 @@ func writeReviewerSettings(promptRoot string) (string, error) {
 		return "", errors.New("droid reviewer: absolute task prompt root is required")
 	}
 	if err := os.MkdirAll(promptRoot, 0o700); err != nil {
-		return "", fmt.Errorf("droid reviewer: create settings directory: %w", err)
+		return "", errors.Errorf("droid reviewer: create settings directory: %w", err)
 	}
 	settings := map[string]any{
 		"sessionDefaultSettings": map[string]any{
@@ -118,11 +117,11 @@ func writeReviewerSettings(promptRoot string) (string, error) {
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("droid reviewer: encode settings: %w", err)
+		return "", errors.Errorf("droid reviewer: encode settings: %w", err)
 	}
 	path := filepath.Join(promptRoot, settingsFilename)
 	if err := hookutil.AtomicWriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return "", fmt.Errorf("droid reviewer: write settings: %w", err)
+		return "", errors.Errorf("droid reviewer: write settings: %w", err)
 	}
 	return path, nil
 }

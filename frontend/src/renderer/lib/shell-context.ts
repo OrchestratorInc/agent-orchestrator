@@ -28,7 +28,7 @@ export type ShellContextValue = {
 	initializeProjectRepository: (path: string) => Promise<void>;
 	openRemoteProjectSettings: (hostId: string, projectId: string) => void;
 	remoteHosts?: RemoteHost[];
-	retryRemoteHosts?: () => void;
+	retryRemoteHosts?: () => Promise<void> | void;
 	/** Removes a project the way the sidebar's Remove project does, after its confirm. */
 	removeProject?: (projectId: string, cloud: boolean) => void;
 	/** Navigate to a project's board, e.g. a cloud project just created. */

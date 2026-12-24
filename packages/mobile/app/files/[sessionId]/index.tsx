@@ -3,10 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import { RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppSymbol } from "../../../lib/AppSymbol";
-import { hostRouteMatches } from "../../../lib/hostRoute";
+import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
+import { MachineOfflineState } from "../../../lib/MachineOfflineState";
+import { MachineRejectedState } from "../../../lib/MachineRejectedState";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
 import { Spinner } from "../../../lib/Spinner";
-import { HostScope, useApp } from "../../../lib/store";
+import { HostScope, useAppSelector } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { ToastHost } from "../../../lib/Toast";
@@ -48,6 +50,8 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 type Tab = "changes" | "all";
 
 /** The session's files: what the agent changed, and the whole worktree to browse. */
+const changeFileKey = (file: { path: string }) => file.path;
+
 export default function SessionFilesScreen() {
 	const { hostId } = useLocalSearchParams<{ hostId?: string }>();
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionFilesContent /></HostScope> : <SessionFilesContent />;
@@ -59,7 +63,10 @@ function SessionFilesContent() {
 	const id = String(sessionId ?? "");
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { currentHostId, connection, loading: appLoading, sessions } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appLoading = useAppSelector((state) => state.loading);
+	const appMachine = useAppSelector(machineState);
+	const sessionBranch = useAppSelector((state) => state.sessions.find((session) => session.id === id)?.branch);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, signedOut, unreachable } = useFilesBackend();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
@@ -96,7 +103,7 @@ function SessionFilesContent() {
 	const searchActive = search.active;
 	const groups = useMemo(() => list.groups ?? [], [list.groups]);
 	const base = compareBase(manifest);
-	const checkedOutName = branches?.branches.find((row) => row.checkedOut)?.name || sessions.find((session) => session.id === id)?.branch || undefined;
+	const checkedOutName = branches?.branches.find((row) => row.checkedOut)?.name || sessionBranch || undefined;
 	const chooseBranch = useCallback(() => {
 		router.push(filesBranchSheetRoute({ sessionId: id, hostId: routeHostId, selected: selection.branch, onSelect: (branch) => setPicked(selectionForBranch(branch)) }));
 	}, [id, routeHostId, router, selection.branch]);
@@ -129,6 +136,22 @@ function SessionFilesContent() {
 	const changeAction = useCallback((action: FileRowAction, file: ChangeEntry) => act(action, file), [act]);
 	const openPath = useCallback((path: string, changed: boolean) => openFile(path, changed ? "diff" : "file"), [openFile]);
 	const pathAction = useCallback((action: FileRowAction, path: string) => act(action, { path }), [act]);
+	const viewing = selection.branch.kind !== "checked_out";
+	const fromManifest = !viewing && !(selection.changes.kind === "commits" && selection.changes.sha);
+	const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
+	const changeSections = useMemo(
+		() => (busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))),
+		[busy, groups],
+	);
+	const renderChangeSectionHeader = useCallback(({ section }: { section: { title: string; data: readonly unknown[] } }) => (
+		<View style={styles.sectionHead}>
+			<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
+			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
+		</View>
+	), [styles]);
+	const renderChangeItem = useCallback(({ item }: { item: (typeof groups)[number]["files"][number] }) => (
+		<ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />
+	), [changeAction, commentsByPath, openChange]);
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="monitor" title="These files belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon="workers" onPress={() => router.dismissTo("/")} />} /></View>;
 	// A cold start (a deep link, a notification) lands before the saved pairing
@@ -136,11 +159,13 @@ function SessionFilesContent() {
 	if (signedOut) return <View style={styles.center}><EmptyState icon="cloud" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this session's files." /></View>;
 	if (unreachable) return <View style={styles.center}><EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" onPress={unreachable.retry} />} /></View>;
 	if (!backend && (appLoading || cloud)) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Connecting" /></View>;
-	if (!backend && connection === "closed") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Files load once the app reconnects." /></View>;
+	// Not for a connection an app switch closed: that one reconnects. A machine
+	// that refused this phone says so rather than spinning (see machineState).
+	const machine = !backend ? appMachine : "ok";
+	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
+	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Files load once the app reconnects." /></View>;
 
 	const summary = list.summary;
-	const viewing = selection.branch.kind !== "checked_out";
-	const fromManifest = !viewing && !(selection.changes.kind === "commits" && selection.changes.sha);
 	const shownBranch = branchLabel(selection.branch, checkedOutName);
 	const changesText = changesLabel(selection.changes, base);
 	const changesTrigger = {
@@ -183,23 +208,20 @@ function SessionFilesContent() {
 		// scroll view insets itself below the header and its search field, and a
 		// plain view there drew the tabs under the search field. A failed manifest
 		// read leaves a worktree pick without groups; show its error, not the spinner.
-		const busy = loading || (!list.groups && !list.error && !(error && fromManifest));
 		body = (
 			<SectionList
-				sections={busy ? [] : groups.map((group) => ({ key: group.key, title: group.title, data: group.files }))}
-				keyExtractor={(file) => file.path}
+				sections={changeSections}
+				keyExtractor={changeFileKey}
+				initialNumToRender={20}
+				maxToRenderPerBatch={16}
+				windowSize={7}
 				ListHeaderComponent={header}
 				contentInsetAdjustmentBehavior="automatic"
 				stickySectionHeadersEnabled={false}
 				contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => (
-					<View style={styles.sectionHead}>
-						<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionTitle}>{section.title}</Text>
-						<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{section.data.length}</Text>
-					</View>
-				)}
-				renderItem={({ item }) => <ChangeRow file={item} comments={commentsByPath.get(item.path) ?? 0} onPress={openChange} onAction={changeAction} />}
+				renderSectionHeader={renderChangeSectionHeader}
+				renderItem={renderChangeItem}
 				ItemSeparatorComponent={FileRowDivider}
 				ListEmptyComponent={busy ? (
 					<EmptyState busy title={viewing ? `Reading ${shownBranch}…` : "Reading the worktree…"} />

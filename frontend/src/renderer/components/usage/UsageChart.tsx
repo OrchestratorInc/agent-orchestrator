@@ -33,7 +33,7 @@ export function UsageBarChart({
 	return (
 		<figure aria-label={label} className="m-0 flex flex-col gap-2">
 			<div className="flex gap-3">
-				<div className="relative w-14 shrink-0 text-end text-2xs tabular-nums text-muted-foreground" style={{ height: CHART_HEIGHT }} aria-hidden="true">
+				<div className="relative w-14 shrink-0 text-end text-caption tabular-nums text-muted-foreground" style={{ height: CHART_HEIGHT }} aria-hidden="true">
 					{ticks.map((tick) => (
 						<span key={tick} className="absolute end-0" style={{ bottom: `${(tick / max) * 100}%`, transform: "translateY(50%)" }}>
 							{formatValue(tick)}
@@ -93,7 +93,7 @@ export function UsageBarChart({
 			</div>
 			<div className="flex gap-3" aria-hidden="true">
 				<div className="w-14 shrink-0" />
-				<div className="flex min-w-0 flex-1 gap-px text-2xs tabular-nums text-muted-foreground">
+				<div className="flex min-w-0 flex-1 gap-px text-caption tabular-nums text-muted-foreground">
 					{series.periods.map((period, index) => (
 						<span key={period} className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center">
 							{index % labelEvery === 0 || index === series.periods.length - 1 ? formatPeriod(period) : ""}

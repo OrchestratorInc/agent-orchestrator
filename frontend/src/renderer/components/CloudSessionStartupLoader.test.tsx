@@ -17,6 +17,29 @@ function mount(props: Parameters<typeof CloudSessionStartupLoader>[0]) {
 describe("CloudSessionStartupLoader", () => {
 	afterEach(() => vi.restoreAllMocks());
 
+	it("shows nothing about time while a start is quick", () => {
+		mount({ activeIndex: 1, startedAt: Date.now() - 5_000 });
+		expect(screen.queryByTestId("cloud-session-startup-elapsed")).toBeNull();
+	});
+
+	it("says how long a start has run, and past five minutes offers to archive it", async () => {
+		const onArchive = vi.fn();
+		const { rerender } = mount({ activeIndex: 1, startedAt: Date.now() - 90_000, onArchive });
+		expect(screen.getByRole("timer")).toHaveTextContent("Starting for 1m");
+		expect(screen.queryByRole("button", { name: "Archive session" })).toBeNull();
+
+		rerender(<TooltipProvider><CloudSessionStartupLoader activeIndex={1} startedAt={Date.now() - 6 * 60_000} onArchive={onArchive} /></TooltipProvider>);
+		expect(screen.getByRole("timer")).toHaveTextContent("Starting for 6m");
+		expect(screen.getByText(/taking longer than usual/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Archive session" }));
+		expect(onArchive).toHaveBeenCalledOnce();
+	});
+
+	it("stops timing once the start completes", () => {
+		mount({ activeIndex: 3, completed: true, startedAt: Date.now() - 6 * 60_000 });
+		expect(screen.queryByRole("timer")).toBeNull();
+	});
+
 	it("shows the running Setup log under the steps until the loader completes", () => {
 		const setupRun = groupScriptRuns([{
 			sessionId: "s", sequence: 1, type: "workspace.script.step", createdAt: "2026-10-18T10:00:00Z",

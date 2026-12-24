@@ -1,6 +1,6 @@
 # Daemon environment: the GUI-launch PATH/credentials problem
 
-Status: proposed
+Status: implemented in `frontend/src/shared/shell-env.ts`, used by `frontend/src/main.ts`
 Scope: desktop (Electron) launch of the AO daemon on macOS (and any GUI-launched
 desktop platform)
 

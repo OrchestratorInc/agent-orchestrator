@@ -3,19 +3,24 @@ package agent
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -583,8 +588,8 @@ func TestReadinessCoordinatorClassifiesTimeouts(t *testing.T) {
 	}
 }
 
-func TestReadinessCoordinatorAllowsOpenCodeVersionProbeBudget(t *testing.T) {
-	for _, id := range []string{"opencode", "opencode-v2"} {
+func TestReadinessCoordinatorAllowsSlowVersionProbeBudget(t *testing.T) {
+	for _, id := range []string{"opencode", "opencode-v2", "gemini"} {
 		t.Run(id, func(t *testing.T) {
 			agent := &readinessTestAgent{resolve: func(ctx context.Context) (string, error) {
 				deadline, ok := ctx.Deadline()
@@ -849,7 +854,7 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 			"goose",
 			domain.AgentReadinessPurposeLaunch,
 			readinessInvalidateInstallation,
-			true,
+			true, false,
 		)
 		findDone <- err
 	}()
@@ -867,7 +872,7 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 			"goose",
 			domain.AgentReadinessPurposeDisplay,
 			readinessInvalidateInstallation,
-			false,
+			false, false,
 		)
 		normalDone <- err
 	}()
@@ -1116,9 +1121,9 @@ func TestReadinessCoordinatorFindInstalledIsBoundedAndDoesNotWaitForAuth(t *test
 		Workers: 2,
 	})
 
-	found, ok := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "codex" {
-		t.Fatalf("FindInstalled() = (%#v, %v), want Codex", found, ok)
+	found, search := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch)
+	if search != PresenceFound || found.ID != "codex" {
+		t.Fatalf("FindInstalled() = (%#v, %v), want Codex", found, search)
 	}
 	if got := installed.authCalls.Load(); got != 0 {
 		t.Fatalf("authentication checks = %d, want none in startup presence path", got)
@@ -1162,9 +1167,122 @@ func TestReadinessCoordinatorFindInstalledDoesNotStarveLaterHarnesses(t *testing
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	found, ok := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "z" {
-		t.Fatalf("FindInstalled() = (%#v, %v), want Z", found, ok)
+	found, search := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
+	if search != PresenceFound || found.ID != "z" {
+		t.Fatalf("FindInstalled() = (%#v, %v), want Z", found, search)
+	}
+}
+
+// The startup gate may only report "no agent" when every installation check
+// finished and said so. A check that is still running, timed out, or failed is
+// not evidence of absence.
+func TestReadinessCoordinatorFindInstalledOnlyReportsMissingWhenEveryCheckSaysSo(t *testing.T) {
+	t.Parallel()
+	notInstalled := func(context.Context) (string, error) { return "", ports.ErrAgentBinaryNotFound }
+	noAuth := func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusUnknown, nil }
+	for _, tc := range []struct {
+		name    string
+		resolve func(context.Context) (string, error)
+		want    Presence
+	}{
+		{name: "every check says not installed", resolve: notInstalled, want: PresenceMissing},
+		{name: "a check is still running", resolve: func(ctx context.Context) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}, want: PresenceUnconfirmed},
+		{name: "a check timed out", resolve: func(context.Context) (string, error) {
+			return "", context.DeadlineExceeded
+		}, want: PresenceUnconfirmed},
+		{name: "a check failed", resolve: func(context.Context) (string, error) {
+			return "", errors.New("stat: access is denied")
+		}, want: PresenceUnconfirmed},
+		// Present but unverified is not absent: it must not be found, and it must
+		// not block startup either.
+		{name: "an executable's identity is not confirmed yet", resolve: func(context.Context) (string, error) {
+			return "", ports.ErrAgentBinaryIdentityUnknown
+		}, want: PresenceUnconfirmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			daemonCtx, cancelDaemon := context.WithCancel(context.Background())
+			defer cancelDaemon()
+			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+				Agents: []agentregistry.HarnessAgent{
+					readinessHarness("missing", "Missing", &readinessTestAgent{resolve: notInstalled, auth: noAuth}),
+					readinessHarness("other", "Other", &readinessTestAgent{resolve: tc.resolve, auth: noAuth}),
+				},
+				Context:        daemonCtx,
+				InstallTimeout: time.Second,
+				Workers:        2,
+			})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			if _, got := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch); got != tc.want {
+				t.Fatalf("FindInstalled() search = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Only a fresh, completed observation is a definite answer. A re-check in
+// flight, a stale result, or a failure can all show an earlier "not installed"
+// that proves nothing now.
+func TestInstallationSettledOnlyTrustsFreshCompletedAnswers(t *testing.T) {
+	t.Parallel()
+	notInstalled := func(freshness domain.AgentReadinessFreshness, code string) domain.AgentInstallationObservation {
+		return domain.AgentInstallationObservation{State: domain.AgentInstallationNotInstalled, Freshness: freshness, ReasonCode: code}
+	}
+	unknown := func(code string) domain.AgentInstallationObservation {
+		return domain.AgentInstallationObservation{State: domain.AgentInstallationUnknown, Freshness: domain.AgentReadinessFresh, ReasonCode: code}
+	}
+	for _, tc := range []struct {
+		name        string
+		observation domain.AgentInstallationObservation
+		want        bool
+	}{
+		{"fresh not installed", notInstalled(domain.AgentReadinessFresh, domain.AgentReadinessReasonNotInstalled), true},
+		{"no installation check", unknown(domain.AgentReadinessReasonInstallCheckUnsupported), true},
+		{"earlier absence while a re-check runs", notInstalled(domain.AgentReadinessChecking, domain.AgentReadinessReasonChecking), false},
+		{"earlier absence gone stale", notInstalled(domain.AgentReadinessStale, domain.AgentReadinessReasonNotInstalled), false},
+		{"earlier absence kept by a timed-out check", notInstalled(domain.AgentReadinessStale, domain.AgentReadinessReasonInstallCheckTimeout), false},
+		{"identity not confirmed yet", unknown(domain.AgentReadinessReasonInstallIdentityPending), false},
+	} {
+		if got := installationSettled(tc.observation); got != tc.want {
+			t.Errorf("installationSettled(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A failed re-check keeps the state an earlier check recorded, with the
+// failure as its reason. An earlier "not installed" must not turn that failure
+// into proof of absence.
+func TestReadinessCoordinatorFindInstalledDoesNotTrustAnEarlierAbsenceAfterAFailedCheck(t *testing.T) {
+	t.Parallel()
+	daemonCtx, cancelDaemon := context.WithCancel(context.Background())
+	defer cancelDaemon()
+	var fail atomic.Bool
+	agent := &readinessTestAgent{
+		resolve: func(context.Context) (string, error) {
+			if fail.Load() {
+				return "", context.DeadlineExceeded
+			}
+			return "", ports.ErrAgentBinaryNotFound
+		},
+		auth: func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusUnknown, nil },
+	}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents:  []agentregistry.HarnessAgent{readinessHarness("codex", "Codex", agent)},
+		Context: daemonCtx,
+	})
+
+	if _, got := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); got != PresenceMissing {
+		t.Fatalf("first FindInstalled() search = %v, want missing after a completed not-found check", got)
+	}
+	fail.Store(true)
+	coordinator.Invalidate("codex", readinessInvalidateInstallation)
+	if _, got := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); got != PresenceUnconfirmed {
+		t.Fatalf("FindInstalled() after a timed-out re-check = %v, want unconfirmed", got)
 	}
 }
 
@@ -1197,9 +1315,9 @@ func TestReadinessCoordinatorWarmFinishesPresenceBeforeAuthentication(t *testing
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	found, ok := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "codex" {
-		t.Fatalf("FindInstalled() while auth is running = (%#v, %v), want cached Codex presence", found, ok)
+	found, search := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
+	if search != PresenceFound || found.ID != "codex" {
+		t.Fatalf("FindInstalled() while auth is running = (%#v, %v), want cached Codex presence", found, search)
 	}
 	close(authRelease)
 }
@@ -1417,4 +1535,835 @@ func TestReadinessCoordinatorRetainsAuthDiagnosticWithoutInventingSignOut(t *tes
 	if previous.State != domain.AgentAuthenticationAuthorized || previous.Freshness != domain.AgentReadinessStale || len(previous.Diagnostics) != 1 || previous.CheckedAt != &checked {
 		t.Fatalf("previous=%+v", previous)
 	}
+}
+
+func TestOpenCodeV2DisplayAuth(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	config := filepath.Join(dir, "config.json")
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config-home"))
+	t.Setenv("OPENCODE_CONFIG", config)
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := filepath.Join(data, "opencode-v2-home", "opencode")
+	t.Setenv("OPENCODE_DB", filepath.Join(dir, "source.db"))
+	legacy := filepath.Join(data, "opencode")
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(legacy, "auth.json"), "{}")
+	write(filepath.Join(dir, "opencode"), `#!/bin/sh
+if [ "$1" = --version ]; then echo 2.0.0; exit; fi
+[ "$*" = 'auth list --standalone --format json' ] || exit 99
+[ "$OPENCODE_DB" = opencode.db ] || exit 97
+echo auth >> "$HOME/count"
+case "$XDG_DATA_HOME" in
+  "$HOME/data/opencode-v2-home")
+    /bin/cat "$HOME/response"
+    if [ -f "$HOME/login" ]; then
+      /bin/mv "$HOME/login" "$HOME/response"
+      /bin/mv "$HOME/login.db" "$XDG_DATA_HOME/opencode/opencode.db"
+    fi ;;
+  "$HOME/other/opencode-v2-home") echo '[]' ;;
+  *) exit 98 ;;
+esac
+`)
+	response := filepath.Join(dir, "response")
+	const connected = `[{"connections":[{"type":"credential"}]}]`
+	write(response, connected)
+	now := time.Unix(10000, 0)
+	ids := []string{string(domain.HarnessOpenCodeV2)}
+	svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness(ids[0], "OpenCode 2", opencodev2.New())})
+	svc.readiness.now = func() time.Time { return now }
+	svc.readiness.ctx = t.Context()
+	check := func(want int, state domain.AgentAuthenticationState, freshness domain.AgentReadinessFreshness) {
+		t.Helper()
+		calls, err := os.ReadFile(filepath.Join(dir, "count"))
+		auth := svc.readiness.Snapshot()[0].Authentication
+		if err != nil || bytes.Count(calls, []byte("auth")) != want || auth.State != state || auth.Freshness != freshness {
+			t.Fatalf("calls=%q err=%v auth=%+v, want %d %s %s", calls, err, auth, want, state, freshness)
+		}
+	}
+	ensure := func(targets []string, purpose domain.AgentReadinessPurpose) {
+		t.Helper()
+		if _, err := svc.EnsureReadiness(t.Context(), targets, purpose); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installed := svc.readiness.factory
+	svc.readiness.factory = func() []agentregistry.HarnessAgent {
+		missing := &readinessTestAgent{resolve: func(context.Context) (string, error) {
+			return "", ports.ErrAgentBinaryNotFound
+		}}
+		return []agentregistry.HarnessAgent{readinessHarness(ids[0], "OpenCode 2", missing)}
+	}
+	<-svc.WarmReadiness()
+	if got := svc.readiness.Snapshot()[0]; got.Authentication.ReasonCode != domain.AgentReadinessReasonAuthSkippedNotInstalled {
+		t.Fatalf("before install = %+v", got)
+	}
+	svc.readiness.factory = installed
+	svc.InvalidateAgentInstallation(ids[0])
+	prepared, resume := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	refreshCtx, cancelRefresh := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRefresh()
+	var samples atomic.Int32
+	svc.readiness.storeFingerprint = func(ctx context.Context) string {
+		switch samples.Add(1) {
+		case 2:
+			close(prepared)
+			<-resume
+		case 3:
+			cancel()
+		case 4:
+			cancelRefresh()
+		}
+		return opencodev2.AuthStoreFingerprint(ctx)
+	}
+	rechecked := make(chan error, 1)
+	go func() {
+		_, err := svc.EnsureReadiness(t.Context(), ids, domain.AgentReadinessPurposeDisplay)
+		rechecked <- err
+	}()
+	select {
+	case <-prepared:
+	case err := <-rechecked:
+		t.Fatalf("install recheck skipped migration: %v", err)
+	}
+	_, probeErr := svc.Probe(ctx, ids[0])
+	_, refreshErr := svc.Refresh(refreshCtx)
+	close(resume)
+	if err := <-rechecked; err != nil {
+		t.Fatal(err)
+	}
+	svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
+	if !errors.Is(probeErr, context.Canceled) {
+		t.Fatalf("verify during migration returned %v", probeErr)
+	}
+	if !errors.Is(refreshErr, context.Canceled) || svc.readiness.Snapshot()[0].Installation.Freshness != domain.AgentReadinessStale {
+		t.Fatalf("refresh during migration = %v, snapshot = %+v", refreshErr, svc.readiness.Snapshot())
+	}
+	check(1, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	for range 9 {
+		now = now.Add(6 * time.Minute)
+		ensure(nil, domain.AgentReadinessPurposeDisplay)
+	}
+	check(1, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	now = now.Add(6 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(2, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	now = now.Add(5 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	ensure(ids, domain.AgentReadinessPurposeDisplay)
+	check(3, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	now = now.Add(30 * time.Second)
+	ensure(ids, domain.AgentReadinessPurposeLaunch)
+	ensure(ids, domain.AgentReadinessPurposeLaunch)
+	check(4, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+
+	write(response, "[]")
+	if _, err := svc.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(5, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	if !svc.readiness.entries[ids[0]].nextRetryAt.IsZero() {
+		t.Fatal("empty connection list scheduled a retry")
+	}
+	write(response, connected)
+	if _, err := svc.Probe(t.Context(), ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	check(6, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "other"))
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(7, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	t.Setenv("XDG_DATA_HOME", data)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(8, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	login, err := sql.Open("sqlite", filepath.Join(dir, "login.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = login.Exec(`
+		CREATE TABLE credential (id TEXT, active INTEGER, time_updated INTEGER);
+		CREATE TABLE account (id TEXT, time_updated INTEGER);
+		CREATE TABLE control_account (active INTEGER, time_updated INTEGER);
+		CREATE TABLE account_state (active_account_id TEXT, active_org_id TEXT);
+		CREATE TABLE session_message (data TEXT);
+		INSERT INTO credential VALUES ('synthetic', 1, 1);`)
+	if closeErr := login.Close(); err != nil || closeErr != nil {
+		t.Fatalf("prepare login: %v, %v", err, closeErr)
+	}
+	write(response, "[]")
+	write(filepath.Join(dir, "login"), connected)
+	write(config, `{"provider":"one"}`)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(9, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
+	message := func() {
+		t.Helper()
+		if _, err := db.Exec("INSERT INTO session_message VALUES ('message')"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 37 {
+		message()
+		now = now.Add(10 * time.Second)
+		ensure(nil, domain.AgentReadinessPurposeDisplay)
+	}
+	check(10, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	write(response, "[]")
+	if _, err := db.Exec("DELETE FROM credential"); err != nil {
+		t.Fatal(err)
+	}
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(11, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	write(response, "invalid")
+	info, err := os.Stat(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := config + ".new"
+	write(replacement, `{"provider":"two"}`)
+	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, config); err != nil {
+		t.Fatal(err)
+	}
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	blockConfig := func() {
+		t.Helper()
+		if err := os.Rename(config, replacement); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restoreConfig := func() {
+		t.Helper()
+		if err := os.Remove(config); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blockConfig()
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	restoreConfig()
+	write(response, connected)
+	message()
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(12, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	ensure(ids, domain.AgentReadinessPurposeLaunch)
+	check(13, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	probe := func(first, second bool, want ports.AgentAuthStatus) {
+		t.Helper()
+		reads := 0
+		svc.readiness.storeFingerprint = func(ctx context.Context) string {
+			reads++
+			if (reads == 1 && !first) || (reads == 2 && !second) {
+				return ""
+			}
+			return opencodev2.AuthStoreFingerprint(ctx)
+		}
+		verified, err := svc.Probe(t.Context(), ids[0])
+		svc.readiness.storeFingerprint = opencodev2.AuthStoreFingerprint
+		if err != nil || verified.Agent.AuthStatus != want || reads != 2 {
+			t.Fatalf("verification = %+v, %v, reads = %d", verified, err, reads)
+		}
+	}
+	write(response, "invalid")
+	probe(false, true, ports.AgentAuthStatusUnknown)
+	ensure(ids, domain.AgentReadinessPurposeDisplay)
+	check(14, domain.AgentAuthenticationAuthorized, domain.AgentReadinessStale)
+	probe(true, false, ports.AgentAuthStatusUnknown)
+	ensure(ids, domain.AgentReadinessPurposeDisplay)
+	check(15, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	probe(false, false, ports.AgentAuthStatusUnknown)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(16, domain.AgentAuthenticationUnknown, domain.AgentReadinessStale)
+	if _, err := db.Exec("INSERT INTO credential VALUES ('new', 1, 2)"); err != nil {
+		t.Fatal(err)
+	}
+	write(response, connected)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(17, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	probe(true, false, ports.AgentAuthStatusAuthorized)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(18, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	write(response, "[]")
+	now = now.Add(5 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(19, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+	blockConfig()
+	write(response, connected)
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(20, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	restoreConfig()
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(20, domain.AgentAuthenticationAuthorized, domain.AgentReadinessFresh)
+	write(response, "[]")
+	now = now.Add(5 * time.Minute)
+	ensure(nil, domain.AgentReadinessPurposeDisplay)
+	check(21, domain.AgentAuthenticationUnknown, domain.AgentReadinessFresh)
+}
+
+func TestOpenCodeV2AuthRetriesStop(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{}
+		a.resolve = func(context.Context) (string, error) {
+			if a.resolveCalls.Load() <= 4 {
+				return "", errors.New("installation check failed")
+			}
+			return "/bin/opencode", nil
+		}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			return ports.AgentAuthStatusUnknown, errors.New("command failed")
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
+		})
+		<-c.Warm()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if got := a.authCalls.Load(); got != 4 {
+			t.Fatalf("auth calls = %d, want one failure and three retries after installation recovers", got)
+		}
+	})
+}
+
+func TestOpenCodeV2AuthInvalidationDuringProbe(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var calls int
+		a := &readinessTestAgent{
+			resolve: func(context.Context) (string, error) { return "/bin/opencode", nil },
+			auth: func(context.Context) (ports.AgentAuthStatus, error) {
+				calls++
+				if calls == 1 {
+					<-release
+					return ports.AgentAuthStatusAuthorized, nil
+				}
+				return ports.AgentAuthStatusUnknown, nil
+			},
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
+		})
+		warm := c.Warm()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		waiter := make(chan error, 1)
+		go func() {
+			_, err := c.Ensure(ctx, nil, domain.AgentReadinessPurposeLaunch)
+			waiter <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-waiter; !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiter returned %v", err)
+		}
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+		for range 5 {
+			go func() {
+				snapshots, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeLaunch)
+				if err != nil || snapshots[0].Authentication.State != domain.AgentAuthenticationUnknown ||
+					snapshots[0].Authentication.Freshness != domain.AgentReadinessFresh {
+					t.Errorf("new account readiness = %+v, %v", snapshots, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("concurrent probes = %d, want 1", calls)
+		}
+		close(release)
+		<-warm
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("probes = %d, want one per account", calls)
+		}
+	})
+}
+
+func TestOpenCodeV2TimeoutKeepsOnlyTheSameLogin(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		const timeout ports.AgentAuthStatus = "timeout"
+		replies := make(chan ports.AgentAuthStatus, 1)
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			status := <-replies
+			if status == timeout {
+				return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+			}
+			return status, nil
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		c := svc.readiness
+		c.ctx = t.Context()
+		replies <- ports.AgentAuthStatusAuthorized
+		<-svc.WarmReadiness()
+		fallback := c.Snapshot()[0]
+		fallback.ID = string(domain.HarnessAider)
+		time.Sleep(31 * time.Second)
+		replies <- timeout
+		got, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeLaunch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth := got[0].Authentication
+		if auth.CheckedAt == nil || !auth.CheckedAt.Equal(*fallback.Authentication.CheckedAt) || auth.Freshness != domain.AgentReadinessStale ||
+			domain.PreferredInstalledProjectAgent(append(got, fallback)) != domain.HarnessOpenCodeV2 {
+			t.Fatalf("timeout lost the previous login: %+v", auth)
+		}
+		replies <- ports.AgentAuthStatusAuthorized
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if a.authCalls.Load() != 3 || c.Snapshot()[0].Authentication.Freshness != domain.AgentReadinessFresh {
+			t.Fatal("authentication did not recover during the display interval")
+		}
+		const id = "opencode-v2"
+		verify := func(reply, want ports.AgentAuthStatus) domain.AgentAuthenticationObservation {
+			t.Helper()
+			replies <- reply
+			verified, err := svc.Probe(t.Context(), id)
+			if err != nil || verified.Agent.AuthStatus != want {
+				t.Fatalf("verification = %+v, %v, want %s", verified, err, want)
+			}
+			return c.Snapshot()[0].Authentication
+		}
+		checked := c.Snapshot()[0].Authentication.CheckedAt
+		auth = verify(timeout, ports.AgentAuthStatusUnknown)
+		if auth.CheckedAt == nil || !auth.CheckedAt.Equal(*checked) || auth.Freshness != domain.AgentReadinessStale ||
+			domain.PreferredInstalledProjectAgent(append(c.Snapshot(), fallback)) != domain.HarnessOpenCodeV2 {
+			t.Fatalf("verification lost the previous login: %+v", auth)
+		}
+		replies <- ports.AgentAuthStatusAuthorized
+		launch, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeLaunch)
+		if err != nil || launch.Authentication.Freshness != domain.AgentReadinessFresh {
+			t.Fatalf("launch did not retry verification: %+v, %v", launch, err)
+		}
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.CheckedAt != nil {
+			t.Fatalf("timeout reused a different login: %+v", auth)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		svc.InvalidateAgentAuthentication(id)
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.CheckedAt != nil {
+			t.Fatalf("timeout reused an invalidated login: %+v", auth)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		if auth = verify(ports.AgentAuthStatusUnknown, ports.AgentAuthStatusUnknown); auth.State != domain.AgentAuthenticationUnknown || auth.Freshness != domain.AgentReadinessFresh {
+			t.Fatalf("verification retained a signed-out login: %+v", auth)
+		}
+		config := filepath.Join(t.TempDir(), "config")
+		t.Setenv("OPENCODE_CONFIG", config)
+		if err := os.Mkdir(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		if err := os.Remove(config); err != nil {
+			t.Fatal(err)
+		}
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.CheckedAt != nil || auth.State != domain.AgentAuthenticationUnknown {
+			t.Errorf("timeout retained a login without a verified config: %+v", auth)
+		}
+		c.storeFingerprint = func(context.Context) string { return "" }
+		verify(ports.AgentAuthStatusAuthorized, ports.AgentAuthStatusAuthorized)
+		c.storeFingerprint = opencodev2.AuthStoreFingerprint
+		if auth = verify(timeout, ports.AgentAuthStatusUnknown); auth.CheckedAt != nil || auth.State != domain.AgentAuthenticationUnknown {
+			t.Errorf("timeout retained a login without a verified store: %+v", auth)
+		}
+	})
+}
+
+func TestOpenCodeV2DisplayJoinsLaunch(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load() == 1 {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			<-release
+			return ports.AgentAuthStatusUnknown, nil
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		c := svc.readiness
+		c.ctx = t.Context()
+		<-c.Warm()
+		time.Sleep(10 * time.Minute)
+		if _, err := c.EnsureInstallation(t.Context(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		check := func(purpose domain.AgentReadinessPurpose) {
+			items, err := c.Ensure(t.Context(), nil, purpose)
+			if err != nil || items[0].Authentication.State != domain.AgentAuthenticationUnknown ||
+				items[0].Authentication.Freshness != domain.AgentReadinessFresh {
+				t.Errorf("%s missed logout: %+v, %v", purpose, items, err)
+			}
+		}
+		go check(domain.AgentReadinessPurposeLaunch)
+		synctest.Wait()
+		go check(domain.AgentReadinessPurposeDisplay)
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancelled := make(chan error, 1)
+		go func() {
+			_, err := svc.Probe(ctx, "opencode-v2")
+			cancelled <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-cancelled; !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled Verify returned %v", err)
+		}
+		close(release)
+		synctest.Wait()
+		if got := a.authCalls.Load(); got != 2 {
+			t.Fatalf("got %d auth checks, want warm-up and one shared check", got)
+		}
+	})
+}
+
+func TestOpenCodeV2VerifyAfterMigration(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{
+			resolve: func(context.Context) (string, error) { return "/bin/opencode", nil },
+			auth: func(ctx context.Context) (ports.AgentAuthStatus, error) {
+				select {
+				case <-ctx.Done():
+					return ports.AgentAuthStatusUnknown, ctx.Err()
+				case <-time.After(35 * time.Second):
+					return ports.AgentAuthStatusAuthorized, nil
+				}
+			},
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)})
+		svc.readiness.ctx = t.Context()
+		start := time.Now()
+		var wait sync.WaitGroup
+		for range 2 {
+			wait.Go(func() {
+				verified, err := svc.Probe(t.Context(), "opencode-v2")
+				if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized {
+					t.Errorf("verification after migration = %+v, %v", verified, err)
+				}
+			})
+			synctest.Wait()
+		}
+		wait.Wait()
+		auth := svc.readiness.Snapshot()[0].Authentication
+		if a.authCalls.Load() != 1 || auth.AttemptedAt == nil || !auth.AttemptedAt.Equal(start) || auth.CheckedAt == nil || !auth.CheckedAt.Equal(time.Now()) {
+			t.Fatalf("got %d checks after migration: %+v", a.authCalls.Load(), auth)
+		}
+	})
+}
+
+func TestOpenCodeV2DelayedDisplay(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		openCode := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		openCode.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if openCode.authCalls.Load() == 1 {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			return ports.AgentAuthStatusUnknown, nil
+		}
+		slow := &readinessTestAgent{
+			resolve: func(context.Context) (string, error) { return "/bin/hermes", nil },
+			auth: func(context.Context) (ports.AgentAuthStatus, error) {
+				<-release
+				return ports.AgentAuthStatusAuthorized, nil
+			},
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents: []agentregistry.HarnessAgent{
+				readinessHarness("opencode-v2", "OpenCode 2", openCode),
+				readinessHarness("hermes", "Hermes", slow),
+			},
+		})
+		ids := []string{"opencode-v2"}
+		if _, err := c.Ensure(t.Context(), ids, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(6 * time.Minute)
+		go func() {
+			batch, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil || batch[1].Authentication.ReasonCode != domain.AgentReadinessReasonAuthNoConnections {
+				t.Errorf("delayed display missed logout: %+v, %v", batch, err)
+			}
+		}()
+		synctest.Wait()
+		if _, err := c.Ensure(t.Context(), ids, domain.AgentReadinessPurposeDisplay); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		synctest.Wait()
+	})
+}
+
+func TestOpenCodeV2DisplayWaitsForLateRetry(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, invalidate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("invalidate=%t", invalidate), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hermesDone, retryDone := make(chan struct{}), make(chan struct{})
+				openCode := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+				openCode.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+					if openCode.authCalls.Load() == 1 {
+						return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+					}
+					<-retryDone
+					return ports.AgentAuthStatusUnknown, nil
+				}
+				slow := &readinessTestAgent{
+					resolve: func(context.Context) (string, error) { return "/bin/hermes", nil },
+					auth: func(context.Context) (ports.AgentAuthStatus, error) {
+						<-hermesDone
+						return ports.AgentAuthStatusAuthorized, nil
+					},
+				}
+				c := newReadinessCoordinator(readinessCoordinatorConfig{
+					Context: t.Context(), RetryDelays: []time.Duration{time.Second},
+					Agents: []agentregistry.HarnessAgent{
+						readinessHarness("opencode-v2", "OpenCode 2", openCode),
+						readinessHarness("hermes", "Hermes", slow),
+					},
+				})
+				if _, err := c.Ensure(t.Context(), []string{"opencode-v2"}, domain.AgentReadinessPurposeDisplay); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				cancelled := make(chan error, 1)
+				go func() {
+					_, err := c.Ensure(ctx, nil, domain.AgentReadinessPurposeDisplay)
+					cancelled <- err
+				}()
+				go func() {
+					batch, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+					want := domain.AgentReadinessReasonAuthNoConnections
+					if invalidate {
+						want = domain.AgentReadinessReasonNotChecked
+					}
+					if err != nil || batch[1].Authentication.ReasonCode != want {
+						t.Errorf("late retry: %+v, %v, want %s", batch, err, want)
+					}
+				}()
+				synctest.Wait()
+				time.Sleep(time.Second)
+				synctest.Wait()
+				close(hermesDone)
+				synctest.Wait()
+				cancel()
+				if err := <-cancelled; !errors.Is(err, context.Canceled) {
+					t.Errorf("cancelled batch returned %v", err)
+				}
+				if _, err := c.Ensure(t.Context(), []string{"hermes"}, domain.AgentReadinessPurposeDisplay); err != nil {
+					t.Error(err)
+				}
+				if invalidate {
+					c.Invalidate("opencode-v2", readinessInvalidateAuthentication)
+					c.Invalidate("opencode-v2", readinessInvalidateAuthentication)
+				}
+				close(retryDone)
+				synctest.Wait()
+				if got := openCode.authCalls.Load(); got != 2 {
+					t.Fatalf("got %d probes, want only the first check and its retry", got)
+				}
+			})
+		})
+	}
+}
+
+func TestOpenCodeV2OlderStoreReadCannotInvalidateLogin(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load() == 1 {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+		}
+		c := newReadinessCoordinator(readinessCoordinatorConfig{
+			Context: t.Context(),
+			Agents:  []agentregistry.HarnessAgent{readinessHarness("opencode-v2", "OpenCode 2", a)},
+		})
+		release := make(chan struct{})
+		var reads atomic.Int32
+		c.storeFingerprint = func(context.Context) string {
+			if reads.Add(1) == 1 {
+				<-release
+				return "before-login"
+			}
+			return "after-login"
+		}
+		check := func() {
+			got, err := c.Ensure(t.Context(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil || got[0].Authentication.State != domain.AgentAuthenticationAuthorized {
+				t.Errorf("lost newer login: %+v, %v", got, err)
+			}
+		}
+		go check()
+		synctest.Wait()
+		check()
+		close(release)
+		synctest.Wait()
+		if a.authCalls.Load() != 1 {
+			t.Fatalf("got %d probes, want one", a.authCalls.Load())
+		}
+	})
+}
+
+func TestOpenCodeV2VerifyAfterBackgroundRetry(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, timeout := range []bool{false, true} {
+		t.Run(fmt.Sprintf("timeout=%t", timeout), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const id = "opencode-v2"
+				release := make(chan struct{})
+				a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+				a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+					switch a.authCalls.Load() {
+					case 1:
+						return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+					case 2:
+						<-release
+						return ports.AgentAuthStatusUnknown, nil
+					default:
+						if timeout && a.authCalls.Load() == 3 {
+							return ports.AgentAuthStatusUnknown, context.DeadlineExceeded
+						}
+						return ports.AgentAuthStatusAuthorized, nil
+					}
+				}
+				svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness(id, "OpenCode 2", a)})
+				svc.readiness.ctx = t.Context()
+				<-svc.WarmReadiness()
+				time.Sleep(15 * time.Second)
+				synctest.Wait()
+				wantStatus, wantReason := ports.AgentAuthStatusAuthorized, domain.AgentReadinessReasonAuthorized
+				if timeout {
+					wantStatus, wantReason = ports.AgentAuthStatusUnknown, domain.AgentReadinessReasonAuthCheckTimeout
+				}
+				var wait sync.WaitGroup
+				for range 2 {
+					wait.Go(func() {
+						verified, err := svc.Probe(t.Context(), id)
+						if err != nil || verified.Agent.AuthStatus != wantStatus {
+							t.Errorf("verify after plugin login = %+v, %v", verified, err)
+						}
+					})
+				}
+				synctest.Wait()
+				if a.authCalls.Load() != 2 {
+					t.Error("verification overlapped the retry")
+				}
+				close(release)
+				wait.Wait()
+				got, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeDisplay)
+				if err != nil || got.Authentication.ReasonCode != wantReason || a.authCalls.Load() != 3 {
+					t.Fatalf("display after verification = %+v, %v, probes = %d", got, err, a.authCalls.Load())
+				}
+				if timeout {
+					verified, err := svc.Probe(t.Context(), id)
+					if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized || a.authCalls.Load() != 4 {
+						t.Fatalf("next verification = %+v, %v, probes = %d", verified, err, a.authCalls.Load())
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestOpenCodeV2VerifyFollowsChangedInputs(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		const id = "opencode-v2"
+		old, current := make(chan struct{}), make(chan struct{})
+		a := &readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/opencode", nil }}
+		a.auth = func(context.Context) (ports.AgentAuthStatus, error) {
+			if a.authCalls.Load() == 1 {
+				<-old
+				return ports.AgentAuthStatusUnknown, nil
+			}
+			<-current
+			return ports.AgentAuthStatusAuthorized, nil
+		}
+		svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness(id, "OpenCode 2", a)})
+		svc.readiness.ctx = t.Context()
+		var wait sync.WaitGroup
+		for range 2 {
+			wait.Go(func() {
+				verified, err := svc.Probe(t.Context(), id)
+				if err != nil || verified.Agent.AuthStatus != ports.AgentAuthStatusAuthorized {
+					t.Errorf("verification of replacement = %+v, %v", verified, err)
+				}
+			})
+			synctest.Wait()
+		}
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+		wait.Go(func() {
+			got, err := svc.EnsureAgentReadiness(t.Context(), id, domain.AgentReadinessPurposeDisplay)
+			if err != nil || got.Authentication.State != domain.AgentAuthenticationAuthorized {
+				t.Errorf("replacement display = %+v, %v", got, err)
+			}
+		})
+		synctest.Wait()
+		close(old)
+		synctest.Wait()
+		close(current)
+		wait.Wait()
+		if a.authCalls.Load() != 2 {
+			t.Fatalf("got %d probes, want one per config", a.authCalls.Load())
+		}
+	})
 }

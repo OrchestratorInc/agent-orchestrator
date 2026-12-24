@@ -23,7 +23,7 @@ export function TableFileView({ content, path }: { content: string; path: string
 	if (header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;
 	const toggleSort = (column: number) => setSort((current) => nextTableSort(current, column));
 	return (
-		<div className="p-3" data-selection-feedback="">
+		<div className="p-3" data-selection-feedback="" data-table-sorted={sort ? "" : undefined}>
 			<Table className="text-xs">
 				<TableHeader>
 					<TableRow className="hover:bg-transparent">

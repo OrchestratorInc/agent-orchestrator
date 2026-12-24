@@ -134,7 +134,7 @@ func TestDiscoverJCodePathRejectsUnsafeIDsAndMissingSessions(t *testing.T) {
 	writeJCodeSession(t, jcodeHome, jcodeAssistant1)
 	collector := NewCollector(collectorTestStore(t), SourceRoots{JCodeHome: jcodeHome, JCodeLedger: ledgerRoot}, nil)
 	for _, id := range []string{"*", "../escape", "session_missing_1793375224099_0000000000000000", "fox"} {
-		path, err := collector.discoverPath(context.Background(), domain.HarnessJCode, id, "")
+		path, err := collector.discoverPath(context.Background(), domain.HarnessJCode, id, "", "", false)
 		if err != nil || path != "" {
 			t.Fatalf("discoverPath(%q) = %q, %v; want no source", id, path, err)
 		}

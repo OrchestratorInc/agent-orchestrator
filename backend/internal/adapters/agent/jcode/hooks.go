@@ -4,12 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -51,9 +52,9 @@ func overlayPath(workspace string) string {
 // lives under the AO data dir unless that path is too long for the daemon's
 // sockets (sun_path), in which case it is a private directory in the OS temp
 // dir, where AO keeps its own sockets too. Launch, hooks and Kill all derive
-// the same path from the session id.
+// the same path from the data dir and session id.
 func runtimeDir(dataDir, sessionID string) string {
-	sum := sha256.Sum256([]byte(sessionID))
+	sum := sha256.Sum256([]byte(dataDir + "\x00" + sessionID))
 	name := hex.EncodeToString(sum[:5])
 	dir := filepath.Join(dataDir, "jc", name)
 	if len(filepath.Join(dir, longestSocket)) <= maxSocketPath {
@@ -66,7 +67,7 @@ func runtimeDir(dataDir, sessionID string) string {
 // refuses one that is a symlink or not owned by this user.
 func prepareRuntimeDir(dir string) error {
 	if len(filepath.Join(dir, longestSocket)) > maxSocketPath {
-		return fmt.Errorf("no directory short enough for the jcode daemon socket (%s)", dir)
+		return errors.Errorf("no directory short enough for the jcode daemon socket (%s)", dir)
 	}
 	if err := os.MkdirAll(dir, runtimeDirMode); err != nil {
 		return err
@@ -76,7 +77,7 @@ func prepareRuntimeDir(dir string) error {
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ownedByCurrentUser(info) {
-		return fmt.Errorf("refusing jcode runtime dir %s: not a private directory", dir)
+		return errors.Errorf("refusing jcode runtime dir %s: not a private directory", dir)
 	}
 	return os.Chmod(dir, runtimeDirMode)
 }
@@ -95,11 +96,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.New("jcode.GetAgentHooks: DataDir and SessionID are required")
 	}
 	if err := prepareRuntimeDir(runtimeDir(cfg.DataDir, cfg.SessionID)); err != nil {
-		return fmt.Errorf("jcode.GetAgentHooks: runtime dir: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: runtime dir: %w", err)
 	}
 	instructions, err := systemPrompt(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
-		return fmt.Errorf("jcode.GetAgentHooks: read system prompt: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: read system prompt: %w", err)
 	}
 	return writeOverlay(cfg.WorkspacePath, instructions)
 }
@@ -120,15 +121,15 @@ func writeOverlay(workspace, instructions string) error {
 	path := overlayPath(workspace)
 	for _, candidate := range []string{filepath.Dir(path), path} {
 		if info, err := os.Lstat(candidate); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("jcode.GetAgentHooks: refusing to write instructions through symlink %s", candidate)
+			return errors.Errorf("jcode.GetAgentHooks: refusing to write instructions through symlink %s", candidate)
 		}
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // caller-owned workspace path, symlinks refused above
 	switch {
 	case err == nil && !strings.HasPrefix(string(data), overlaySentinel+"\n"):
-		return fmt.Errorf("jcode.GetAgentHooks: refusing to overwrite non-AO prompt overlay at %s", path)
+		return errors.Errorf("jcode.GetAgentHooks: refusing to overwrite non-AO prompt overlay at %s", path)
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("jcode.GetAgentHooks: read prompt overlay: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: read prompt overlay: %w", err)
 	}
 	if strings.TrimSpace(instructions) == "" {
 		if err == nil {
@@ -137,14 +138,14 @@ func writeOverlay(workspace, instructions string) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("jcode.GetAgentHooks: create .jcode: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: create .jcode: %w", err)
 	}
 	body := overlaySentinel + "\n\n" + strings.TrimSpace(instructions) + "\n"
 	if err := hookutil.AtomicWriteFile(path, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("jcode.GetAgentHooks: write prompt overlay: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: write prompt overlay: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), overlayFileName); err != nil {
-		return fmt.Errorf("jcode.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("jcode.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -265,7 +266,7 @@ func (p *Plugin) TerminateNativeSession(ctx context.Context, session ports.Sessi
 	cmd := process.CommandContext(stopCtx, binary, "--no-update", "server", "stop", "--force") //nolint:gosec // adapter-resolved binary, static args
 	cmd.Env = append(os.Environ(), "JCODE_RUNTIME_DIR="+dir, "JCODE_SOCKET="+socket, "JCODE_NON_INTERACTIVE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("jcode: stop session daemon: %w: %s", err, strings.TrimSpace(string(out)))
+		return errors.Errorf("jcode: stop session daemon: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

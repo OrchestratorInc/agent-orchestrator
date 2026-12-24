@@ -1,19 +1,21 @@
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Eye, FileCode2, FileText, GitCompareArrows, LoaderCircle, MessageSquarePlus, Pencil, Save, X } from "@/components/app-icons";
+import { Eye, FileCode2, GitCompareArrows, MessageSquarePlus, Pencil, Save, X } from "@/components/app-icons";
 import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
 import { EditProvider } from "@pierre/diffs/react";
 import {
 	sessionArtifactFileQueryOptions,
+	sessionMemoryFileQueryKey,
 	sessionWorkspaceFileQueryKey,
 	sessionSourceFileQueryOptions,
 	sessionSourceFileRevisionQueryOptions,
 	updateSessionArtifactFile,
+	updateSessionMemoryFile,
 	updateSessionWorkspaceFile,
 	type WorkspaceDiffScope,
 	type WorkspaceFileDetail,
@@ -21,11 +23,13 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
+import { officeKind } from "../lib/office-files";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -40,8 +44,9 @@ import {
 	RetryButton,
 	type FileAnnotationModel,
 } from "./WorkspaceDiffView";
-import { ReadOnlyFileView } from "./ReadOnlyFileView";
+import { BinaryArtifactPreview, ReadOnlyFileView } from "./ReadOnlyFileView";
 import { FileMediaPreview } from "./FileMediaPreview";
+import { OfficePreview } from "./office/OfficePreview";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { AoDiffFile } from "./diffs/AoDiffFile";
 import { AO_PIERRE_FILES_REVIEW_CSS } from "./diffs/pierreTheme";
@@ -57,6 +62,7 @@ import { MermaidBlock } from "./chat/MermaidBlock";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { VscodeGoToFileIcon } from "./icons/VscodeGoToFileIcon";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
+import { filePathBasename, splitFilePathSegments } from "../../shared/local-file";
 
 export type FileViewMode = FileDisplayMode;
 export type FileOpenOptions = { annotationRange?: FileAnnotationRange; source?: FilesSource; previousPath?: string; center?: boolean; commitSha?: string; editing?: boolean; line?: number; mode?: FileViewMode; scope?: WorkspaceDiffScope };
@@ -85,7 +91,8 @@ function canRenderMermaid(path: string, detail: WorkspaceFileDetail): boolean {
 export function FileContentPane({
 	onOpenInCenter,
 	active = true,
-	annotation,
+	nothingToSelect = false,
+	annotation: annotationProp,
 	initialEditing = false,
 	initialLine,
 	annotationRange,
@@ -111,6 +118,8 @@ export function FileContentPane({
 	annotation: FileAnnotationModel;
 	onOpenInCenter?: (mode: FileViewMode) => void;
 	active?: boolean;
+	/** The tree beside this preview is empty: show nothing rather than ask for a selection. */
+	nothingToSelect?: boolean;
 	initialEditing?: boolean;
 	initialLine?: number;
 	annotationRange?: FileAnnotationRange;
@@ -155,6 +164,18 @@ export function FileContentPane({
 	toolbar?: "tabs" | "compact";
 }) {
 	const { t } = useTranslation();
+	// An archived session's artifact takes no feedback: nothing starts or sends
+	// a comment, none shows, and the buttons that would are not offered.
+	const feedbackOff = (source.kind === "artifact" && source.noFeedback === true) || source.kind === "memory" || source.kind === "local";
+	const annotation = useMemo<FileAnnotationModel>(() => feedbackOff
+		? { ...annotationProp, targets: [], begin: () => {}, submit: async () => {} }
+		: annotationProp, [annotationProp, feedbackOff]);
+	// A comment already open on a file that no longer takes new ones is closed.
+	// Memory panes share the annotation store by path, so never let a memory
+	// pane cancel an open workspace comment on a same-named file.
+	useEffect(() => {
+		if (feedbackOff && path && source.kind !== "memory" && source.kind !== "local") cancelFileAnnotations(annotationProp, (target) => target.path === path);
+	}, [annotationProp, feedbackOff, path, source.kind]);
 	// The menu actions this render offers; published once it commits, and
 	// withdrawn while loading, on an error, or when the pane goes away.
 	const menuPublish = useRef<ArtifactMenuAction[]>([]);
@@ -168,7 +189,7 @@ export function FileContentPane({
 	const openInBrowser = useContext(AppBrowserLinkContext);
 	const setFileDisplayMode = useUiStore((state) => state.setFileDisplayMode);
 	const uiSessionId = sessionUiKey(sessionId,hostId);
- const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : path;
+ const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : source.kind === "memory" ? `memory:${source.rootId ?? ""}:${path}` : source.kind === "local" ? `local:${path}` : path;
 	// A mode picked in the toolbar outlives the pane: switching sessions
 	// unmounts it, and coming back should not drop Rich preview.
 	const restoredMode = () =>
@@ -180,6 +201,7 @@ export function FileContentPane({
 	const [editing, setEditing] = useState(false);
 	useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
 	const [draft, setDraft] = useState("");
+	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
 	// Warm syntax highlighting without withholding readable file contents.
@@ -188,6 +210,12 @@ export function FileContentPane({
 		if (!path || source.kind !== "workspace" || commitSha) return;
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
+	const mediaArtifact = source.kind === "artifact" && Boolean(fileMediaKind(path ?? ""));
+	const followsArtifactEvents = mediaArtifact && !source.cloud && !hostId;
+	useEffect(() => {
+		if (!followsArtifactEvents || !active) return;
+		return subscribeArtifactFileChanges(sessionId, queryClient);
+	}, [active, followsArtifactEvents, queryClient, sessionId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
@@ -199,7 +227,8 @@ export function FileContentPane({
 	const outsideWorkspace = source.kind === "workspace" && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
-		refetchOnWindowFocus: true,
+		// Remote hosts send no artifact events, so focus still refreshes their media.
+		refetchOnWindowFocus: !mediaArtifact || Boolean(hostId),
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };
@@ -249,8 +278,9 @@ export function FileContentPane({
 	}, [onContentReady, query.data, sourceHighlightReady]);
 	useEffect(() => {
 		setMode(restoredMode());
-		setEditing(initialEditing && source.kind !== "snapshot");
+		setEditing(initialEditing && source.kind !== "snapshot" && source.kind !== "local");
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -258,24 +288,28 @@ export function FileContentPane({
 		if (rememberDisplayMode && path) setFileDisplayMode(uiSessionId, displayModePath!, next, initialRequestKey);
 	};
 	useEffect(() => {
-		if (initialEditing && query.data) setDraft(query.data.content);
-	}, [initialEditing, initialRequestKey, path, query.data]);
+		if (initialEditing && query.data && !draftFingerprint) {
+			setDraft(query.data.content);
+			setDraftFingerprint(query.data.fileFingerprint ?? "");
+		}
+	}, [draftFingerprint, initialEditing, initialRequestKey, path, query.data]);
 	useEffect(() => {
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
-		if (source.kind === "snapshot" || !path || !detail?.fileFingerprint || saving) return;
+		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
+		if (source.kind === "snapshot" || source.kind === "local" || !path || !expectedFileFingerprint || saving) return;
 		setSaving(true);
 		setSaveError("");
 		try {
 			if (source.kind === "artifact") {
 				const saved = source.save
-					? await source.save({ content: draft, expectedFileFingerprint: detail.fileFingerprint, path })
+					? await source.save({ content: draft, expectedFileFingerprint, path })
 					: await updateSessionArtifactFile({
 						content: draft,
-						expectedFileFingerprint: detail.fileFingerprint,
+						expectedFileFingerprint,
 						path,
 						sessionId,
 						hostId,
@@ -290,12 +324,28 @@ export function FileContentPane({
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				setEditing(false);
 				setDraft("");
+				setDraftFingerprint("");
 				setMode(initialMode);
+				return;
+			}
+			if (source.kind === "memory") {
+				const saved = await updateSessionMemoryFile({
+					content: draft,
+					expectedFileFingerprint,
+					path,
+					rootId: source.rootId,
+					sessionId,
+					hostId,
+				});
+				queryClient.setQueryData(sessionMemoryFileQueryKey(sessionId, path, hostId, source.rootId), saved);
+				setEditing(false);
+				setDraft("");
+				setDraftFingerprint("");
 				return;
 			}
 			const saved = await updateSessionWorkspaceFile({
 				content: draft,
-				expectedFileFingerprint: detail.fileFingerprint,
+				expectedFileFingerprint,
 				path,
 				sessionId,
 				hostId,
@@ -315,12 +365,21 @@ export function FileContentPane({
 			});
 			setEditing(false);
 			setDraft("");
+			setDraftFingerprint("");
 		} catch (error) {
+			const errObj = error as { code?: string; status?: number } | null;
+			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			if (isConflict) {
+				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
+				if (refreshed?.data?.fileFingerprint) {
+					setDraftFingerprint(refreshed.data.fileFingerprint);
+				}
+			}
 			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -340,7 +399,8 @@ export function FileContentPane({
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
 	if (!path) {
-		return <EmptyMessage icon={FileText} title={t("files.explorer.selectFile")} />;
+		// With no file in the tree either, the tree's empty-folder drawing is the only one.
+		return nothingToSelect ? null : <EmptyMessage scene="selectFile" title={t("files.explorer.selectFile")} />;
 	}
 	if (outsideWorkspace) {
 		return <PanelMessage>{t("files.error.outsideWorkspace")}</PanelMessage>;
@@ -359,7 +419,7 @@ export function FileContentPane({
 		};
 		return <div ref={selectionPane} data-selection-toolbar-scope="" className="flex min-h-0 flex-1 flex-col overflow-auto">
 			<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1 text-xs" title={path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={path.split("/").pop() ?? path} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={path.split("/").pop() ?? path} />
 				<span className="truncate">{path}</span>
 			</div>
 			<ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady} source={source} commitSha={commitSha} annotation={{ ...annotation, begin: () => {} }} detail={preview} sessionId={sessionId} hostId={hostId} scope={scope} onContentReady={onContentReady} revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined} onRevealLineConsumed={onInitialLineConsumed} />
@@ -387,21 +447,24 @@ export function FileContentPane({
 
 	const detail = query.data;
 	// A historical/staged view must never show the current worktree's media.
-	const mediaKind = (source.kind === "snapshot" && fileMediaKind(path)==="image") || source.kind === "artifact" || (source.kind === "workspace" && !commitSha && !detail.deleted && detail.binary && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked"))
+	const mediaKind = (source.kind === "snapshot" && fileMediaKind(path)==="image") || source.kind === "artifact" || (source.kind === "local" && !detail.deleted && detail.binary) || (source.kind === "workspace" && !commitSha && !detail.deleted && detail.binary && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked"))
 		? fileMediaKind(path) : undefined;
 	const mediaOnly = Boolean(mediaKind && !detail.imageMediaType);
 	const markdownAvailable = canRenderMarkdown(path, detail);
 	const renderedAvailable = markdownAvailable || canRenderSvg(path, detail) || canRenderTable(path, detail) || canRenderMermaid(path, detail);
 	const hasDisplayModeChoice = !singleView && !mediaOnly && (detail.status !== "unmodified" || renderedAvailable);
-	const fileName = path.split("/").pop() || path;
+	const fileName = filePathBasename(path);
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
-	const editable = source.kind !== "snapshot" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
+	// How many lines the file has, drawn or not: a comment on a later one is on a line since deleted.
+	const lineCount = displayDetail.contentTruncated || displayDetail.binary ? undefined : displayDetail.content.replace(/\n$/, "").split("\n").length;
+	const editable = source.kind !== "snapshot" && source.kind !== "local" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
 	const effectiveMode =
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
 			? "file"
 			: mode;
-	const mediaPreview = mediaKind && !editing && effectiveMode === "file";
+	const officePreview = source.kind === "artifact" && detail.binary && officeKind(path) !== undefined;
+	const mediaPreview = (mediaKind || officePreview) && !editing && effectiveMode === "file";
 	const fileView = (
 		<>
 			{source.kind === "snapshot" && detail.deleted ? (
@@ -409,7 +472,7 @@ export function FileContentPane({
 					{t("files.previousVersionAt", { revision: detail.compareBaseSha?.slice(0, 12) ?? "base" })}
 				</p>
 			) : null}
-			<CompleteFileView annotationRange={annotationRange} annotationReady={annotationReady}
+			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
 				detail={displayDetail}
 				editing={editing && effectiveMode === "file"}
@@ -433,17 +496,21 @@ export function FileContentPane({
 		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
-		: <SvgFileView content={detail.content} path={path} />;
+		: <SvgFileView content={detail.content} notes={source.kind === "artifact" && source.savedVersion === undefined} path={path} />;
 	const beginEditing = () => {
 		setMode("file");
-		cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
+		if (source.kind !== "memory") {
+			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
+		}
 		setDraft(detail.content);
+		setDraftFingerprint(detail.fileFingerprint ?? "");
 		setSaveError("");
 		setEditing(true);
 	};
 	const cancelEditing = () => {
 		setEditing(false);
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 		if (singleView) setMode(initialMode);
 	};
@@ -458,7 +525,8 @@ export function FileContentPane({
 		&& target.path === detail.path
 		&& target.side === "file"
 		&& target.line == null
-		&& target.quote == null);
+		&& target.quote == null
+		&& target.element == null);
 	const compactModeButton = (mode: FileViewMode, label: string, icon: React.ReactNode) => (
 		<Tooltip key={mode}>
 			<TooltipTrigger asChild>
@@ -477,7 +545,7 @@ export function FileContentPane({
 			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
-	const pathSegments = detail.path.split("/");
+	const pathSegments = splitFilePathSegments(detail.path);
 	// HTML has no Rich preview here: its rendered view is the session's Browser,
 	// which serves the live workspace file, so not for a commit or deleted file.
 	const browserPage = openInBrowser && source.kind === "workspace" && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);
@@ -501,7 +569,7 @@ export function FileContentPane({
 			{editing ? (
 				<div className="flex shrink-0 items-center gap-1">
 					<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-					<Button aria-label={t("files.saveFile")} disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}{t("files.saveFile")}</Button>
+					<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 				</div>
 			) : (
 				<div className="flex shrink-0 items-center gap-0.5">
@@ -513,7 +581,7 @@ export function FileContentPane({
 					) : source.kind === "snapshot" ? (
       <Tooltip><TooltipTrigger asChild><span tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">{t("files.readOnlySnapshot")}</TooltipContent></Tooltip>
      ) : null}
-     <Tooltip>
+     {feedbackOff ? null : <Tooltip>
 						<TooltipTrigger asChild>
 							<Button
 								aria-label={t("files.addFeedback")}
@@ -527,7 +595,7 @@ export function FileContentPane({
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("files.addFeedback")}</TooltipContent>
-					</Tooltip>
+					</Tooltip>}
 				</div>
 			)}
 		</div>
@@ -542,7 +610,7 @@ export function FileContentPane({
 				id: `mode:${id}`, label, icon, disabled: editing, mode: { checked: effectiveMode === id }, onSelect: () => selectMode(id),
 			})) : []),
 			...(!editing && editable ? [{ id: "edit", label: t("files.editFile"), icon: <Pencil aria-hidden="true" />, onSelect: beginEditing }] : []),
-			...(!editing ? [{
+			...(!editing && !feedbackOff ? [{
 				id: "feedback",
 				label: t("files.addFeedback"),
 				icon: <MessageSquarePlus aria-hidden="true" />,
@@ -558,13 +626,13 @@ export function FileContentPane({
 	const headerActions = menuActions ? (editing ? (
 		<div className="flex shrink-0 items-center gap-1">
 			<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-			<Button aria-label={t("files.saveFile")} disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}{t("files.saveFile")}</Button>
+			<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 		</div>
 	) : null) : toolbarActions;
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
 		<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1">
 			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
-				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={fileName} />
+				<WorkspaceEntryIcon className="size-icon-md" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center text-xs">
 					{pathSegments.slice(0, -1).map((segment, index) => (
 						<span className="flex min-w-0 shrink items-center text-muted-foreground" key={`${index}:${segment}`}>
@@ -650,7 +718,7 @@ export function FileContentPane({
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
 			<EditProvider createEditor={createReviewEditor}>
-			{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}
+			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
 			{sendBar}
@@ -669,14 +737,19 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 	}
 }
 
-function CompleteFileView({ annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
+function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
-	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
+	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && source.kind !== "local" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),
 		enabled: needsRevision,
 	});
-	if (mediaKind && !editing) return <FileMediaPreview hostId={hostId} kind={mediaKind} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
+	const office = source.kind === "artifact" && detail.binary && !editing ? officeKind(detail.path) : undefined;
+	if (office && source.kind === "artifact") {
+		const local = !hostId && !source.cloud;
+		return <OfficePreview fallback={<BinaryArtifactPreview local={local} path={detail.path} sessionId={sessionId} />} key={`${sessionId}:${detail.path}`} kind={office} local={local} path={detail.path} sessionId={sessionId} size={detail.size} source={source} version={version} />;
+	}
+	if (mediaKind && !editing) return <FileMediaPreview active={active} hostId={hostId} kind={mediaKind} mediaUrl={detail.mediaUrl} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	const retryRevision = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void revision.refetch({ cancelRefetch: false })} /></span>;
 	if (needsRevision && revision.error) return <PanelMessage action={retryRevision}>{revision.error.message}</PanelMessage>;

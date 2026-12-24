@@ -62,7 +62,7 @@ var agyCatalogAliases = map[string]string{
 	"gemini-3.1-pro": "gemini-3.1-pro-preview",
 }
 
-var agyThinkingSuffixes = []string{"-extra-low", "-minimal", "-low", "-medium", "-high"}
+var agyThinkingSuffixes = []string{"-extra-low", "-minimal", "-low", "-medium", "-xhigh", "-high"}
 
 type agyCallRecord struct {
 	Model          string `json:"model"`

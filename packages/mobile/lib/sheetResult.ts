@@ -42,7 +42,8 @@ export function resetSheetResults(): void {
 // can't forget to park the callback, and so the string encoding of each param
 // (route params are strings) lives in one place rather than at every call site.
 
-export function agentSheetRoute(opts: { selected: string; onSelect: (id: string) => void; allowed?: string[]; mode?: "chat" | "tui" }) {
+/** The agent sheet; `hostId` names the machine whose agents it lists, else the current one's. */
+export function agentSheetRoute(opts: { selected: string; onSelect: (id: string) => void; allowed?: string[]; mode?: "chat" | "tui"; hostId?: string }) {
 	return {
 		pathname: "/sheets/agent" as const,
 		params: {
@@ -50,11 +51,12 @@ export function agentSheetRoute(opts: { selected: string; onSelect: (id: string)
 			selected: opts.selected,
 			...(opts.allowed ? { allowed: opts.allowed.join("|") } : {}),
 			...(opts.mode ? { mode: opts.mode } : {}),
+			...(opts.hostId ? { hostId: opts.hostId } : {}),
 		},
 	};
 }
 
-/** The model sheet; `hostId` names Orchestrator Cloud when its catalog is the one to browse. */
+/** The model sheet; `hostId` names the machine, or Orchestrator Cloud, whose catalog it browses, else the current machine's. */
 export function modelSheetRoute(opts: { agentId: string; projectId: string; selected: string; hostId?: string; onSelect: (id: string) => void }) {
 	return {
 		pathname: "/sheets/model" as const,
@@ -68,12 +70,18 @@ export function modelSheetRoute(opts: { agentId: string; projectId: string; sele
 	};
 }
 
-export function connectRoute(onConnected: () => void, hostId?: string) {
+/**
+ * Opens the manual connection page. `fromOnboarding` travels with it so the
+ * page can report the pairing itself: its result callback is released when the
+ * person leaves mid-connect, and the pairing still happened.
+ */
+export function connectRoute(onConnected: () => void, hostId?: string, fromOnboarding = false) {
 	return {
 		pathname: "/connect" as const,
 		params: {
 			resultKey: parkSheetResult(onConnected),
 			...(hostId ? { hostId } : {}),
+			...(fromOnboarding ? { from: "onboarding" } : {}),
 		},
 	};
 }

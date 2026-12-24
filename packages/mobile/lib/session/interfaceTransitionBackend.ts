@@ -10,7 +10,12 @@ import {
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 
-export type InterfaceSwitchSettings = { model?: string; reasoningEffort?: string };
+export type InterfaceSwitchSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	/** Switches the session's agent to this harness (Cloud only); `model` and `reasoningEffort` are then the new agent's. */
+	targetHarness?: string;
+};
 
 /**
  * Where a session's switch between Chat and Terminal UI is asked for: a

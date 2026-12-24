@@ -5,6 +5,7 @@
 // choice. The switch runs with the next message: one POST to
 // /sessions/{id}/provider-switch that switches the agent and then sends.
 import type { RankedAgent } from "./agentPicker";
+import type { ApprovalMode } from "./chat/types";
 
 /** The menu's default-model row (spawn's "__auto__"): send no model, the agent picks. */
 export const AUTOMATIC_MODEL = "__auto__";
@@ -16,7 +17,53 @@ export type PendingAgentSwitch = {
 	model?: string;
 	/** What the capsule shows for that model. */
 	modelLabel: string;
+	/** Start the agent in Fast mode, where that model has one (Codex's fast tier). */
+	fastMode?: boolean;
+	/**
+	 * Ask for Claude Code's Ultracode, in the message that runs the switch and
+	 * in every one after it (desktop's pending switch). Claude Code only.
+	 */
+	ultracode?: boolean;
+	/**
+	 * The permission mode picked for that agent (desktop's pending switch).
+	 * Empty keeps the chat's, where the agent runs in it.
+	 */
+	approvalMode?: ApprovalMode;
 };
+
+/**
+ * An agent's models that run in Fast mode, from its catalog's `supportsFast`,
+ * and whether its default model does (the pick that names no model).
+ */
+export type AgentFastModels = { models: readonly string[]; byDefault: boolean };
+
+/**
+ * Whether the switch picked can start in Fast mode: its model, or the
+ * agent's default when it names none, has a fast tier. Desktop offers Fast for
+ * a pending switch the same way, and the daemon refuses it for any other.
+ */
+export function switchOffersFast(pick: PendingAgentSwitch, fast: Readonly<Record<string, AgentFastModels>> | undefined): boolean {
+	const list = fast?.[pick.harness];
+	if (!list) return false;
+	const model = requestedSwitchModel(pick.model);
+	return model ? list.models.includes(model) : list.byDefault;
+}
+
+/**
+ * Another model picked for the same switch keeps what was turned on for it,
+ * as desktop's otherAgentSource keeps it: Fast mode only where the new model
+ * has it too, and Ultracode, which works on every Claude Code model. A pick of
+ * another agent starts with neither.
+ */
+export function repickedSwitch(next: PendingAgentSwitch, held: PendingAgentSwitch | undefined, fast: Readonly<Record<string, AgentFastModels>> | undefined): PendingAgentSwitch {
+	if (!held || held.harness !== next.harness) return next;
+	return {
+		...next,
+		...(held.fastMode && switchOffersFast(next, fast) ? { fastMode: true } : {}),
+		...(held.ultracode ? { ultracode: true } : {}),
+		...(held.approvalMode ? { approvalMode: held.approvalMode } : {}),
+	};
+}
 
 export type AgentSwitchTarget = { id: string; label: string };
 

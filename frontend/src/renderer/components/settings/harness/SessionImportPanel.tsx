@@ -35,7 +35,6 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 	const navigate = useNavigate();
 	const navigateToSession = useNavigateToSession();
 	const closeSettings = useUiStore((state) => state.closeSettings);
-	const closeSessionImportOffer = useUiStore((state) => state.closeSessionImportOffer);
 	const workspaces = useQuery(workspaceQueryOptions);
 	const projects = useMemo(
 		() =>
@@ -119,7 +118,6 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 			const imported = await importChats(queryClient, "settings", ids, newFolders);
 			setResults(imported);
 			setSelected(new Set(imported.filter((r) => r.status === "failed").map((r) => r.id)));
-			if (imported.some((r) => r.status === "created")) closeSessionImportOffer();
 		} catch (err) {
 			setError(
 				err instanceof Error ? err.message : t("sessionImport.failed"),
@@ -178,7 +176,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 				</p>
 				{preview.isFetching ? (
 					<p role="status" className="flex items-center gap-2 text-sm">
-						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+						<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 						{t("sessionImport.reading")}
 					</p>
 				) : null}
@@ -281,12 +279,11 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 							{t("sessionImport.scanAgain")}
 						</Button>
 						<Button
+							loading={importing} loadingLabel={t("sessionImport.importing")}
 							onClick={() => void importSelected()}
-							disabled={!selectedVisible.length || importing}
+							disabled={!selectedVisible.length}
 						>
-							{importing
-								? t("sessionImport.importing")
-								: t("sessionImport.import", { count: selectedVisible.length })}
+							{t("sessionImport.import", { count: selectedVisible.length })}
 						</Button>
 					</div>
 				</div>
@@ -318,7 +315,7 @@ function ImportRow({
 	);
 	const sessionId = c.sessionId || (result?.status !== "failed" ? result?.sessionId : undefined);
 	return (
-		<label className="flex cursor-pointer items-start gap-3 border-b border-border px-3 py-3 last:border-0">
+		<label className="flex items-start gap-3 border-b border-border px-3 py-3 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: c.title })}
 				className="mt-0.5"

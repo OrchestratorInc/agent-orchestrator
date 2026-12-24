@@ -16,6 +16,8 @@ type CloudFileTreeProps = {
 	filterText?: string;
 	onOpenFile: (path: string) => void;
 	selectedPath?: string | null;
+	/** False while the session's workspace cannot answer yet (useCloudWorkspaceReady): reads wait, and what was read before stays. */
+	ready?: boolean;
 };
 
 const statusLabel: Partial<Record<CloudCpWorkspaceReviewStatus, string>> = {
@@ -31,7 +33,7 @@ export function CloudFileTree(props: CloudFileTreeProps) {
 function CloudTreeLevel(props: CloudFileTreeProps & { path: string; depth: number }) {
 	const { t } = useTranslation();
 	const query = useQuery(cloudWorkspaceReviewTreeQueryOptions({
-		client: props.client, baseUrl: props.baseUrl, orgId: props.orgId, sessionId: props.sessionId, path: props.path || undefined,
+		client: props.client, baseUrl: props.baseUrl, orgId: props.orgId, sessionId: props.sessionId, path: props.path || undefined, enabled: props.ready,
 	}));
 	if (query.isPending) return props.depth === 0 ? <PanelMessage>{t("files.loading")}</PanelMessage> : null;
 	if (query.isError) return props.depth === 0 ? <PanelMessage action={<RetryButton onClick={() => void query.refetch()} />}>{query.error.message}</PanelMessage> : null;
@@ -50,7 +52,7 @@ function CloudTreeLevel(props: CloudFileTreeProps & { path: string; depth: numbe
 				>
 					<File aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<span className="min-w-0 flex-1 truncate">{entry.name}</span>
-					{entry.status && entry.status !== "unmodified" ? <span className="text-2xs text-warning">{statusLabel[entry.status]}</span> : null}
+					{entry.status && entry.status !== "unmodified" ? <span className="text-caption text-warning">{statusLabel[entry.status]}</span> : null}
 				</Pressable>
 			))}
 		</div>
@@ -68,7 +70,7 @@ function CloudDirectory({ entry, ...props }: CloudFileTreeProps & { depth: numbe
 				role="treeitem"
 				style={{ paddingLeft: `${6 + props.depth * 14}px` }}
 			>
-				{expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+				{expanded ? <ChevronDown className="size-icon-xs" /> : <ChevronRight className="size-icon-xs" />}
 				<Folder aria-hidden="true" className="size-icon-sm text-passive" />
 				<span className="min-w-0 flex-1 truncate">{entry.name}</span>
 				{entry.hasChanges ? <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" /> : null}
@@ -83,7 +85,7 @@ function CloudFileSearchResults(props: CloudFileTreeProps & { filterText: string
 	const query = useQuery({
 		...cloudWorkspaceReviewSearchQueryOptions({
 			client: props.client, baseUrl: props.baseUrl, orgId: props.orgId, sessionId: props.sessionId,
-			query: { query: props.filterText, limit: 100 },
+			query: { query: props.filterText, limit: 100 }, enabled: props.ready,
 		}),
 	});
 	if (query.isPending) return <PanelMessage>{t("files.loading")}</PanelMessage>;
@@ -93,7 +95,7 @@ function CloudFileSearchResults(props: CloudFileTreeProps & { filterText: string
 			{query.data?.results.map((file) => (
 				<Pressable className="flex h-7 w-full items-center gap-1.5 px-2 font-mono text-xs hover:bg-muted" key={file.path} onClick={() => props.onOpenFile(file.path)} role="treeitem">
 					<File className="size-icon-sm text-passive" /><span className="min-w-0 flex-1 truncate">{file.path}</span>
-					{file.status !== "unmodified" ? <span className="text-2xs text-warning">{statusLabel[file.status]}</span> : null}
+					{file.status !== "unmodified" ? <span className="text-caption text-warning">{statusLabel[file.status]}</span> : null}
 				</Pressable>
 			))}
 		</div>

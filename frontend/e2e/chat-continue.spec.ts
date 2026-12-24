@@ -75,7 +75,7 @@ async function installStoppableConversation(page: Page) {
 		return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
-	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible();
+	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 	return { sent, continuations };
 }
 

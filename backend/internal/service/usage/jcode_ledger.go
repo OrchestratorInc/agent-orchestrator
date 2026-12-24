@@ -6,13 +6,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -95,7 +95,7 @@ func (c *Collector) syncJCodeLedger(ctx context.Context, nativeID string, sessio
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read jcode session: %w", err)
+		return "", errors.Errorf("read jcode session: %w", err)
 	}
 	journalInfo, err := jcodeFileInfo(ctx, journalPath)
 	if err != nil {
@@ -116,7 +116,7 @@ func (c *Collector) syncJCodeLedger(ctx context.Context, nativeID string, sessio
 	if state == nil || !sameJCodeFile(state.snapshotInfo, snapshotInfo) {
 		native, err := readJCodeSession(ctx, snapshotPath)
 		if err != nil {
-			return "", fmt.Errorf("read jcode session: %w", err)
+			return "", errors.Errorf("read jcode session: %w", err)
 		}
 		if native.ID != nativeID {
 			return "", nil
@@ -130,11 +130,11 @@ func (c *Collector) syncJCodeLedger(ctx context.Context, nativeID string, sessio
 	}
 	state.journalOffset, err = applyJCodeJournal(ctx, journalPath, &state.native, state.journalOffset)
 	if err != nil {
-		return "", fmt.Errorf("read jcode session journal: %w", err)
+		return "", errors.Errorf("read jcode session journal: %w", err)
 	}
 	state.journalInfo = journalInfo
 	if err := os.MkdirAll(c.roots.JCodeLedger, 0o700); err != nil {
-		return "", fmt.Errorf("create jcode usage ledger dir: %w", err)
+		return "", errors.Errorf("create jcode usage ledger dir: %w", err)
 	}
 	if state.exported == nil || !sameJCodeFile(state.ledgerInfo, ledgerInfo) {
 		state.exported, err = ledgerMessageIDs(path)
@@ -194,12 +194,12 @@ func (c *Collector) syncJCodeLedger(ctx context.Context, nativeID string, sessio
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // AO-owned ledger path from a validated id
 	if err != nil {
-		return "", fmt.Errorf("open jcode usage ledger: %w", err)
+		return "", errors.Errorf("open jcode usage ledger: %w", err)
 	}
 	if _, err := file.Write(lines.Bytes()); err != nil {
 		_ = file.Close()
 		state.exported = nil // a partial write must be reconciled from disk
-		return "", fmt.Errorf("append jcode usage ledger: %w", err)
+		return "", errors.Errorf("append jcode usage ledger: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		state.exported = nil
@@ -234,7 +234,7 @@ func (c *Collector) jcodeHomeForSession(ctx context.Context, id domain.SessionID
 		return "", err
 	}
 	if !ok {
-		return "", fmt.Errorf("jcode usage project %s is missing", session.ProjectID)
+		return "", errors.Errorf("jcode usage project %s is missing", session.ProjectID)
 	}
 	if home, configured := project.Config.Env["JCODE_HOME"]; configured {
 		if home = strings.TrimSpace(home); home != "" {

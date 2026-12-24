@@ -10,12 +10,12 @@ function Bone({ className }: { className?: string }) {
 	return <Skeleton className={cn("motion-reduce:animate-none", className)} />;
 }
 
-export function UsageSkeleton({ view }: { view: "spend" | "limits" | "windows" }) {
+export function UsageSkeleton({ view }: { view: "spend" | "limits" }) {
 	const { t } = useTranslation();
 	return (
 		<div role="status" aria-busy="true">
 			<span className="sr-only">{t("usage.loading")}</span>
-			{view === "limits" ? <LimitsSkeleton /> : view === "windows" ? <WindowsSkeleton /> : <SpendSkeleton />}
+			{view === "limits" ? <LimitsSkeleton /> : <SpendSkeleton />}
 		</div>
 	);
 }
@@ -92,30 +92,3 @@ function LimitsSkeleton() {
 	);
 }
 
-function WindowsSkeleton() {
-	return (
-		<div className="flex flex-col gap-10">
-			<Bone className="h-3 w-2/3 max-w-md" />
-			<div className="flex flex-col gap-3">
-				<Bone className="h-4 w-32" />
-				<div className="grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)] gap-x-4 gap-y-2">
-					{PAIR.map((row) => (
-						<div key={row} className="contents">
-							<div className="flex flex-col justify-center gap-1.5">
-								<Bone className="h-3.5 w-28" />
-								<Bone className="h-3 w-20" />
-							</div>
-							<Bone className="h-11" />
-						</div>
-					))}
-				</div>
-			</div>
-			<div className="flex flex-col gap-4">
-				<Bone className="h-4 w-36" />
-				<div className="grid gap-8 lg:grid-cols-2">
-					{PAIR.map((card) => <Bone key={card} className="h-28" />)}
-				</div>
-			</div>
-		</div>
-	);
-}

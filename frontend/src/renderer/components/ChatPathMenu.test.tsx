@@ -218,4 +218,18 @@ describe("chat path menus", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Reveal in Finder" }));
 		await waitFor(() => expect(toast).toHaveBeenCalledWith("Could not complete the path action", "That path no longer exists.", "error"));
 	});
+
+	it.each(["inline", "link"])("routes Cmd-click on %s file paths to the default app instead of opening a tab", (kind) => {
+		const openFile = vi.fn();
+		const openFileDefault = vi.fn();
+		render(
+			<ChatLinkProvider sessionId="session-1" onFileOpen={openFile} onFileOpenDefault={openFileDefault} workspacePaths={paths}>
+				<ChatMarkdown text={kind === "inline" ? "`src/a file.ts:12`" : "[shot](/tmp/01-shot.png)"} />
+			</ChatLinkProvider>,
+		);
+		const target = kind === "inline" ? screen.getByRole("button") : screen.getByRole("link", { name: "shot" });
+		fireEvent.click(target, { metaKey: true });
+		expect(openFileDefault).toHaveBeenCalledExactlyOnceWith(kind === "inline" ? "src/a file.ts" : "/tmp/01-shot.png");
+		expect(openFile).not.toHaveBeenCalled();
+	});
 });

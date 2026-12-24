@@ -274,7 +274,7 @@ describe("global board first launch", () => {
 
 		expect(await screen.findByText("New project")).toBeInTheDocument();
 		expect(screen.getByText("How do you want to start?")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Import a repo" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open a workspace" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
 		expect(columnCount()).toBe(0);
@@ -489,7 +489,7 @@ describe("project board with no sessions", () => {
 		respondWith([project], []);
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		expect(await screen.findByText("No worker sessions yet")).toBeInTheDocument();
+		expect(await screen.findByText("No tasks yet")).toBeInTheDocument();
 		// Both launchers remain reachable from the empty-state invitation.
 		expect(screen.getAllByRole("button", { name: "Spawn orchestrator agent" }).length).toBeGreaterThan(0);
 		expect(screen.getAllByRole("button", { name: "New task" }).length).toBeGreaterThan(0);
@@ -502,7 +502,7 @@ describe("project board with no sessions", () => {
 		spawnOrchestratorMock.mockRejectedValue(new Error("branch is already checked out in another worktree"));
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 
@@ -517,7 +517,7 @@ describe("project board with no sessions", () => {
 		spawnOrchestratorMock.mockRejectedValueOnce(preflightError).mockResolvedValueOnce("proj-1-orchestrator");
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 		await userEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
@@ -526,18 +526,17 @@ describe("project board with no sessions", () => {
 		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(2, "proj-1", "board", false, "tui");
 	});
 
-	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
+	it("starts the orchestrator of a project with no orchestrator agent instead of opening settings", async () => {
 		const unconfiguredProject = { ...project, orchestratorAgent: undefined };
 		respondWith([unconfiguredProject], []);
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(spawnOrchestratorMock).not.toHaveBeenCalled();
+		await waitFor(() => expect(spawnOrchestratorMock).toHaveBeenCalledWith("proj-1", "board", false, undefined));
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
 	it("shows the project creation startup error after navigating to the project board", async () => {
@@ -611,7 +610,7 @@ describe("project board with no sessions", () => {
 			</QueryClientProvider>,
 		);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["proj-1"]).toBeUndefined());
 		expect(screen.queryByText(/Project added, but orchestrator did not start/)).not.toBeInTheDocument();
 	});
@@ -626,7 +625,7 @@ describe("project board with no sessions", () => {
 			);
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["proj-1"]).toBeUndefined());
 		expect(screen.queryByText(/Project added, but orchestrator did not start/)).not.toBeInTheDocument();
 	});
@@ -637,7 +636,7 @@ describe("project board with no sessions", () => {
 		spawnOrchestratorMock.mockRejectedValue(new Error("branch is already checked out in another worktree"));
 		const { rerender } = renderBoard(<SessionsBoard projectId="proj-1" />);
 
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 		await screen.findByText(/branch is already checked out/);
@@ -649,7 +648,7 @@ describe("project board with no sessions", () => {
 				</ShellProvider>
 			</QueryClientProvider>,
 		);
-		await screen.findByText("No worker sessions yet");
+		await screen.findByText("No tasks yet");
 		expect(screen.queryByText(/branch is already checked out/)).not.toBeInTheDocument();
 	});
 
@@ -658,7 +657,7 @@ describe("project board with no sessions", () => {
 		renderBoard(<SessionsBoard projectId="proj-1" />);
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
-		expect(screen.queryByText("No worker sessions yet")).not.toBeInTheDocument();
+		expect(screen.queryByText("No tasks yet")).not.toBeInTheDocument();
 		expect(columnCount()).toBe(4);
 	});
 });

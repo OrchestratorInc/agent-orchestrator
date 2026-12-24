@@ -1,0 +1,227 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
+
+const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
+vi.mock("../lib/api-client", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/api-client")>(),
+	apiClient: { GET: getMock, PATCH: patchMock },
+}));
+
+function renderInstructions(projectId = "p", onSaveState?: (state: ProjectSettingsSaveState) => void) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(
+		<QueryClientProvider client={client}>
+			<ProjectInstructionsSettings projectId={projectId} onSaveState={onSaveState} />
+		</QueryClientProvider>,
+	);
+}
+
+describe("ProjectInstructionsSettings", () => {
+	beforeEach(() => {
+		let storedProject = {
+			id: "p",
+			name: "Example",
+			kind: "git",
+			config: {
+				agentRules: "Skip local full builds.",
+				agentRulesFile: "docs/worker.md",
+				orchestratorRules: "Keep PRs small.",
+				autoReview: true,
+				env: { KEEP: "1" },
+			} as Record<string, unknown>,
+		};
+		getMock.mockReset().mockImplementation(async () => ({
+			data: { status: "ok", project: storedProject },
+		}));
+		patchMock.mockReset().mockImplementation(async (_path: unknown, init?: { body?: { agentRules?: string; orchestratorRules?: string } }) => {
+			const nextConfig = { ...storedProject.config };
+			if (init?.body?.agentRules !== undefined) {
+				if (init.body.agentRules === "") delete nextConfig.agentRules;
+				else nextConfig.agentRules = init.body.agentRules;
+			}
+			if (init?.body?.orchestratorRules !== undefined) {
+				if (init.body.orchestratorRules === "") delete nextConfig.orchestratorRules;
+				else nextConfig.orchestratorRules = init.body.orchestratorRules;
+			}
+			storedProject = { ...storedProject, config: nextConfig };
+			return { data: { project: storedProject } };
+		});
+	});
+
+	it("loads worker and orchestrator instructions and patches updates atomically", async () => {
+		const onSaveState = vi.fn();
+		renderInstructions("p", onSaveState);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		const orchRules = screen.getByLabelText("Orchestrator instructions");
+
+		expect(workerRules).toHaveValue("Skip local full builds.");
+		expect(orchRules).toHaveValue("Keep PRs small.");
+		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Do not run local CI checks.");
+		await userEvent.clear(orchRules);
+
+		const saveButton = screen.getByRole("button", { name: "Save changes" });
+		expect(saveButton).toBeEnabled();
+		await userEvent.click(saveButton);
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: {
+				agentRules: "Do not run local CI checks.",
+				orchestratorRules: "",
+			},
+		});
+		await waitFor(() => expect(workerRules).toHaveValue("Do not run local CI checks."));
+		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false }));
+	});
+
+	it("shows an error alert when saving fails", async () => {
+		patchMock.mockResolvedValue({ error: { error: { code: "INVALID_PROJECT_INSTRUCTIONS", message: "invalid project instructions" } } });
+		renderInstructions("p");
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.type(workerRules, " Extra.");
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("invalid project instructions");
+	});
+
+	it("ignores whitespace-only changes on empty rules and resets save state on unmount", async () => {
+		getMock.mockResolvedValue({
+			data: { status: "ok", project: { id: "p", name: "Example", kind: "git", config: {} } },
+		});
+		const onSaveState = vi.fn();
+		const { unmount } = renderInstructions("p", onSaveState);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.type(workerRules, "   ");
+		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+		await userEvent.type(workerRules, "Avoid local builds.");
+		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true }));
+
+		unmount();
+		expect(onSaveState).toHaveBeenLastCalledWith({ phase: "idle" });
+	});
+
+	it("syncs fresher server instructions after a background refetch when the form is clean", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ProjectInstructionsSettings projectId="p" />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByLabelText("Worker instructions")).toHaveValue("Skip local full builds.");
+
+		getMock.mockResolvedValue({
+			data: {
+				status: "ok",
+				project: {
+					id: "p",
+					name: "Example",
+					kind: "git",
+					config: { agentRules: "Updated from CLI." },
+				},
+			},
+		});
+		await client.invalidateQueries({ queryKey: ["project", "p"] });
+
+		await waitFor(() => expect(screen.getByLabelText("Worker instructions")).toHaveValue("Updated from CLI."));
+	});
+
+	it("keeps the editor mounted and preserves drafts when a background refetch fails", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const onSaveState = vi.fn();
+		render(
+			<QueryClientProvider client={client}>
+				<ProjectInstructionsSettings projectId="p" onSaveState={onSaveState} />
+			</QueryClientProvider>,
+		);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.type(workerRules, " Unsaved edit.");
+		expect(workerRules).toHaveValue("Skip local full builds. Unsaved edit.");
+
+		getMock.mockResolvedValue({ error: { error: { code: "DAEMON_UNAVAILABLE", message: "daemon offline" } } });
+		await client.invalidateQueries({ queryKey: ["project", "p"] });
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("daemon offline");
+		expect(screen.getByLabelText("Worker instructions")).toHaveValue("Skip local full builds. Unsaved edit.");
+		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true }));
+	});
+
+	it("applies a deferred upstream update once the user reverts a dirty edit", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ProjectInstructionsSettings projectId="p" />
+			</QueryClientProvider>,
+		);
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Local draft.");
+
+		getMock.mockResolvedValue({
+			data: {
+				status: "ok",
+				project: {
+					id: "p",
+					name: "Example",
+					kind: "git",
+					config: { agentRules: "Remote update.", orchestratorRules: "Keep PRs small." },
+				},
+			},
+		});
+		await client.invalidateQueries({ queryKey: ["project", "p"] });
+		// Dirty edit stays intact while user is still editing.
+		expect(workerRules).toHaveValue("Local draft.");
+
+		// Reverting to the previously saved value makes the form clean, so the deferred remote update now applies.
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Skip local full builds.");
+		await waitFor(() => expect(workerRules).toHaveValue("Remote update."));
+	});
+
+	it("omits unchanged fields on save so a worker-only edit preserves a concurrent orchestrator update", async () => {
+		renderInstructions("p");
+
+		const workerRules = await screen.findByLabelText("Worker instructions");
+		const orchRules = screen.getByLabelText("Orchestrator instructions");
+		expect(orchRules).toHaveValue("Keep PRs small.");
+
+		// Simulate MCP updating orchestrator rules on the server while the user only edits worker rules.
+		const concurrentProject = {
+			id: "p",
+			name: "Example",
+			kind: "git",
+			config: {
+				agentRules: "Only worker changed.",
+				orchestratorRules: "Updated via MCP.",
+			},
+		};
+		patchMock.mockResolvedValueOnce({ data: { project: concurrentProject } });
+		getMock.mockResolvedValue({ data: { status: "ok", project: concurrentProject } });
+
+		await userEvent.clear(workerRules);
+		await userEvent.type(workerRules, "Only worker changed.");
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { agentRules: "Only worker changed." },
+		});
+		await waitFor(() => expect(orchRules).toHaveValue("Updated via MCP."));
+		expect(workerRules).toHaveValue("Only worker changed.");
+	});
+});

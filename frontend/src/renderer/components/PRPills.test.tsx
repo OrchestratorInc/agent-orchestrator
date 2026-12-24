@@ -37,8 +37,26 @@ describe("PR pills", () => {
 		expect(prStatusDot(pr(2, { ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } })).labelKey).toBe("pr.card.checksFailing");
 		expect(prStatusDot(pr(3, { review: { decision: "changes_requested", hasUnresolvedHumanComments: false, unresolvedBy: [] } })).labelKey).toBe("pr.review.changesRequested");
 		expect(prStatusDot(pr(4)).labelKey).toBe("pr.card.readyToMerge");
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		expect(prStatusDot(pr(4, { mergeAccess: { permission: "read", via: "none" } }))).toMatchObject({ className: "bg-passive", labelKey: "pr.card.readyForMaintainer" });
+		expect(prStatusDot(pr(4, { mergeAccess: { permission: "write", via: "github" } })).labelKey).toBe("pr.card.readyToMerge");
 		expect(prStatusDot(pr(5, { ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [] } }))).toMatchObject({ labelKey: "pr.card.checksPending", breathe: true });
 		expect(prStatusDot(pr(6, { state: "merged" })).labelKey).toBe("pr.state.merged");
+	});
+
+	it("shows each pill's number only, leaving the title to the tooltip and screen readers", () => {
+		const undo = pr(48, { title: "feat: add taskr undo" });
+		const clearDone = pr(46, { title: "Add taskr clear-done command" });
+		render(<PRPills focused={undo} onFocus={() => {}} prs={[undo, clearDone]} />);
+		const pills = within(screen.getByTestId("pr-pills"));
+		const pressed = pills.getByRole("button", { pressed: true });
+		// Visible text is the number; the card below the pills shows the full title.
+		expect(within(pressed).getByText("#48")).toBeVisible();
+		expect(within(pressed).queryByText("feat: add taskr undo")).toBeNull();
+		expect(pressed.getAttribute("title")).toContain("feat: add taskr undo");
+		// Screen readers still hear which PR each pill is.
+		expect(pressed).toHaveAccessibleName(expect.stringContaining("feat: add taskr undo"));
+		expect(pills.getByRole("button", { pressed: false })).toHaveAccessibleName(expect.stringContaining("Add taskr clear-done command"));
 	});
 
 	it("names a PR in another repository by its short name, which gives way before it can cover the earlier menu", () => {

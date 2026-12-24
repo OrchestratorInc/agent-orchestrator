@@ -323,7 +323,7 @@ func TestClaudeDelayedStartAfterSnapshotIsSuppressed(t *testing.T) {
 		Metadata: domain.SessionMetadata{ClaudeActivityFacts: string(encoded)},
 	}
 	for _, event := range []string{"subagent-start", "subagent-stop"} {
-		sig, facts, err := reduceSubagentActivity(rec, ports.ActivitySignal{
+		sig, facts, _, err := reduceSubagentActivity(rec, ports.ActivitySignal{
 			Event: event, SubagentID: "late-child", LaunchID: "launch-1",
 			Timestamp: start.Add(10 * time.Second),
 		}, start.Add(time.Minute))
@@ -343,7 +343,7 @@ func TestClaudeCorruptActivityFactsRecoverOnNextStop(t *testing.T) {
 		Metadata: domain.SessionMetadata{ClaudeActivityFacts: "{broken"},
 	}
 	empty := []string{}
-	sig, facts, err := reduceSubagentActivity(rec, ports.ActivitySignal{
+	sig, facts, _, err := reduceSubagentActivity(rec, ports.ActivitySignal{
 		Valid: true, State: domain.ActivityIdle, Event: "stop", LaunchID: "launch-1",
 		RunningSubagentIDs: &empty,
 	}, time.Now().UTC())

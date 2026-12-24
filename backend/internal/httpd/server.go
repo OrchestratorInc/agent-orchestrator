@@ -2,8 +2,6 @@ package httpd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -52,12 +51,12 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		if !isAddrInUse(err) {
-			return nil, fmt.Errorf("bind %s: %w", cfg.Addr(), err)
+			return nil, errors.Errorf("bind %s: %w", cfg.Addr(), err)
 		}
 		// Configured port is taken by a non-AO process: retry on an ephemeral port.
 		fallback, ferr := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
 		if ferr != nil {
-			return nil, fmt.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
+			return nil, errors.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
 		}
 		log.Warn("configured port in use; bound an ephemeral port instead",
 			"configured", cfg.Addr(), "bound", fallback.Addr().String())
@@ -157,7 +156,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		if s.listen6 != nil {
 			_ = s.listen6.Close()
 		}
-		return fmt.Errorf("write run-file: %w", err)
+		return errors.Errorf("write run-file: %w", err)
 	}
 	defer func() {
 		if err := runfile.RemoveIfOwned(s.cfg.RunFilePath, info.PID); err != nil {
@@ -209,7 +208,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		// The deadline elapsed with connections still open; force them closed.
 		s.log.Warn("graceful shutdown timed out, forcing close", "err", err)
 		_ = s.http.Close()
-		return fmt.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
+		return errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
 	}
 
 	s.log.Info("daemon stopped cleanly")

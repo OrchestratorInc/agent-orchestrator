@@ -1,0 +1,141 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      root:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      root-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      desktop:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend/acp-runtime
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      acp-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend/src/docs
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      next-swc:
+        patterns: ["next", "@lingui/swc-plugin"]
+      docs:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      next-swc-security:
+        applies-to: security-updates
+        patterns: ["next", "@lingui/swc-plugin"]
+      docs-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /packages/cloud-client
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cloud-client:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      cloud-client-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /packages/mobile
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: expo
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@expo/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: babel-preset-expo
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-test-renderer
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@types/react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@types/react-test-renderer"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: react-native
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "react-native-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@react-native/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@react-native-async-storage/async-storage"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@sentry/react-native"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+    groups:
+      mobile:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      mobile-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /packages/product-ui
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      product-ui:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      product-ui-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /scripts
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      scripts:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      scripts-security:
+        applies-to: security-updates
+        patterns: ["*"]

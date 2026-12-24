@@ -5,12 +5,14 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	haptics: { tap: vi.fn(), select: vi.fn() },
 	dismissKeyboard: vi.fn(),
+	platform: { OS: "android" },
 }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: host("TextInput"), View: host("View") };
+	const input = React.forwardRef((props: object, ref) => React.createElement("TextInput", { ...props, ref }));
+	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Platform: fixtures.platform, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: input, View: host("View") };
 });
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
@@ -98,6 +100,40 @@ describe("the terminal composer", () => {
 		expect(fixtures.haptics.tap).not.toHaveBeenCalled();
 	});
 
+	it("sends what was typed, not the iOS inline prediction, and keeps the keyboard up", async () => {
+		fixtures.platform.OS = "ios";
+		const onSend = vi.fn();
+		const field = () => renderer!.root.findByProps({ accessibilityLabel: "Message the agent" }).props;
+		const main = { isFocused: () => true, blur: vi.fn(), focus: vi.fn() };
+		const holder = { focus: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+		const props = { value: "Is there a way for it to", onChangeText: vi.fn(), onSend, sending: false, target: "agent" as const, onTargetChange: vi.fn(), voice, keyboardVisible: true, onDismissKeyboard: vi.fn() };
+		await act(async () => { renderer = create(<Composer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? (element.props as { accessibilityLabel?: string }).accessibilityLabel ? main : holder : null }); });
+		await act(async () => renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.onPress());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+		fixtures.platform.OS = "android";
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("Is there a way for it ");
+		expect(main.blur).not.toHaveBeenCalled();
+		expect(main.focus).toHaveBeenCalledOnce();
+	});
+
+	it("sends on the route chosen at the tap, even if it changes while the field settles", async () => {
+		fixtures.platform.OS = "ios";
+		const toAgent = vi.fn();
+		const toTerminal = vi.fn();
+		const field = () => renderer!.root.findByProps({ accessibilityLabel: "Message the agent" }).props;
+		let settled!: () => void;
+		const holder = { focus: () => { settled = () => act(() => field().onBlur()); } };
+		const props = { value: "ls", onChangeText: vi.fn(), onSend: toAgent, sending: false, target: "agent" as const, onTargetChange: vi.fn(), voice, keyboardVisible: true, onDismissKeyboard: vi.fn() };
+		const main = { isFocused: () => true, blur: vi.fn(), focus: vi.fn() };
+		await act(async () => { renderer = create(<Composer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? (element.props as { accessibilityLabel?: string }).accessibilityLabel ? main : holder : null }); });
+		await act(async () => renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.onPress());
+		await act(async () => renderer!.update(<Composer {...props} onSend={toTerminal} />));
+		settled();
+		fixtures.platform.OS = "android";
+		expect(toAgent).toHaveBeenCalledExactlyOnceWith("ls");
+		expect(toTerminal).not.toHaveBeenCalled();
+	});
+
 	it("cannot send an empty field or while a send is running", async () => {
 		await render({ value: "  ", voice: { ...voice, state: "unavailable" } });
 		expect(renderer!.root.findByProps({ accessibilityLabel: "Send" }).props.disabled).toBe(true);
@@ -143,6 +179,18 @@ describe("the terminal composer", () => {
 		expect(renderer!.root.findAllByProps({ accessibilityLabel: "Send" })).toHaveLength(0);
 		act(() => renderer!.root.findByProps({ accessibilityLabel: "Dictate a message" }).props.onPress());
 		expect(fixtures.dismissKeyboard).toHaveBeenCalledOnce();
+		expect(voice.toggleLatched).toHaveBeenCalledOnce();
+	});
+
+	// With access off it keeps the mic, crossed out, rather than an empty Send:
+	// the tap is how the user gets to Settings to turn it back on.
+	it("keeps a crossed-out mic that goes to Settings while access is off", async () => {
+		await render({ voice: { ...voice, state: "denied" } });
+		expect(renderer!.root.findAllByProps({ accessibilityLabel: "Send" })).toHaveLength(0);
+		const mic = renderer!.root.findByProps({ accessibilityLabel: "Turn on microphone access in Settings" });
+		expect(mic.props.disabled).toBe(false);
+		expect(mic.findByProps({ name: "micOff" })).toBeTruthy();
+		act(() => mic.props.onPress());
 		expect(voice.toggleLatched).toHaveBeenCalledOnce();
 	});
 

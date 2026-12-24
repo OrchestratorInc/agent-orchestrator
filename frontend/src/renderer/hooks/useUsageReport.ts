@@ -3,7 +3,6 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { UsageReport } from "../lib/usage-report";
-import type { UsageLimitWindows } from "../lib/usage-limits";
 
 export const usageReportQueryKey = ["usage", "report"] as const;
 
@@ -11,7 +10,7 @@ export function localTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-export function useUsageReport(days: number, offset: number, projectId: string | undefined) {
+export function useUsageReport(days: number, offset: number, projectId: string | undefined, enabled = true) {
 	const timeZone = localTimeZone();
 	return useQuery({
 		queryKey: [...usageReportQueryKey, days, offset, timeZone, projectId ?? ""],
@@ -24,19 +23,7 @@ export function useUsageReport(days: number, offset: number, projectId: string |
 		},
 		placeholderData: keepPreviousData,
 		refetchInterval: 60_000,
-	});
-}
-
-export function useUsageLimitWindows(days: number, enabled: boolean) {
-	return useQuery({
-		queryKey: [...usageReportQueryKey, "limit-windows", days],
-		queryFn: async (): Promise<UsageLimitWindows> => {
-			const { data, error } = await apiClient.GET("/api/v1/usage/limit-windows", { params: { query: { days } } });
-			if (error) throw apiErrorException(error);
-			return data as UsageLimitWindows;
-		},
 		enabled,
-		refetchInterval: 60_000,
 	});
 }
 

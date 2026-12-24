@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -28,7 +30,7 @@ func (s *Service) findSessionShell(ctx context.Context, sessionID domain.Session
 	}
 	records, err := s.store.SelectRestorableShellTerminals(ctx, s.appRunID)
 	if err != nil {
-		return ports.RuntimeHandle{}, fmt.Errorf("find session terminal: %w", err)
+		return ports.RuntimeHandle{}, errors.Errorf("find session terminal: %w", err)
 	}
 	for _, rec := range records {
 		if rec.HandleID == handleID && rec.SessionID == sessionID {

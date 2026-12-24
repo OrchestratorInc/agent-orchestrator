@@ -1,13 +1,14 @@
 package domain
 
 import (
-	"fmt"
 	"hash/fnv"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/kljensen/snowball/english"
 )
@@ -385,6 +386,9 @@ type SessionSearchHit struct {
 	// MatchTotalCapped reports that the ranking stage hit its candidate cap,
 	// so MatchTotal is a floor and the exact total needs a count.
 	MatchTotalCapped bool
+	// NamedForQuery reports that the session's name holds every typed word:
+	// the ranking's name tier, which put the session ahead of any bm25 score.
+	NamedForQuery bool
 }
 
 // SessionSearchHighlight is one matched span in a snippet, in UTF-16 code units:
@@ -424,6 +428,11 @@ type SessionSearchResult struct {
 	// ReviewID is set when the match is in one of the session's reviewer chats,
 	// which is where opening the result goes.
 	ReviewID string `json:"reviewId,omitempty"`
+	// NamedForQuery reports that the session's name holds every typed word,
+	// which is why it ranks first. A desktop merging several machines' lists
+	// keeps such sessions first: unlike bm25 scores, which depend on each
+	// machine's own index, a name match means the same thing on every machine.
+	NamedForQuery bool `json:"namedForQuery,omitempty"`
 }
 
 // SessionSearchCoverage says what the index can and cannot see.
@@ -1198,11 +1207,11 @@ func SessionSearchResumeCommand(sessionID, state string) string {
 // clamping, so the API can answer 400 instead of guessing.
 func (q SessionSearchParsedQuery) Validate() error {
 	if len(q.InvalidOperators) > 0 {
-		return fmt.Errorf("could not read %s; use a date, a range like 2026-01-01..2026-06-01, or * for an open end",
+		return errors.Errorf("could not read %s; use a date, a range like 2026-01-01..2026-06-01, or * for an open end",
 			strings.Join(q.InvalidOperators, ", "))
 	}
 	if q.From != nil && q.To != nil && q.From.After(*q.To) {
-		return fmt.Errorf("the date range starts after it ends")
+		return errors.Errorf("the date range starts after it ends")
 	}
 	return nil
 }

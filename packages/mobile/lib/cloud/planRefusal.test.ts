@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudClient } from "./client";
-import { CloudError } from "./errors";
+import { CloudError, cloudErrorMessage, isPlanRefusal } from "./errors";
+import { creditsRequiredMessage } from "./plan";
 import { PLAN_SHEET_COOLDOWN_MS, presentPlanRefusal, resetPlanRefusalCooldown } from "./planRefusal";
 import { clearCloudPlan, loadCloudPlan } from "./planStore";
 
@@ -34,5 +35,16 @@ describe("presentPlanRefusal", () => {
 		presentPlanRefusal(weekly, vi.fn(), 2_000);
 		await loadCloudPlan(client, "o");
 		expect(getBilling).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("presentPlanRefusal for credits", () => {
+	it("opens the plan sheet for credits that can't pay, in the phone's words rather than Cloud's ask to top up", () => {
+		const open = vi.fn();
+		const refusal = new CloudError("Not enough credits. Top up to continue.", { status: 402, code: "CREDITS_REQUIRED", details: { usage: "overflow", balanceMinutes: 0, neededMinutes: 10 } });
+		expect(isPlanRefusal(refusal)).toBe(true);
+		presentPlanRefusal(refusal, open, 1_000);
+		expect(open).toHaveBeenCalledExactlyOnceWith({ code: "CREDITS_REQUIRED", message: creditsRequiredMessage("overflow") });
+		expect(cloudErrorMessage(refusal)).toBe(creditsRequiredMessage("overflow"));
 	});
 });

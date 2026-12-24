@@ -24,14 +24,14 @@ package jcode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
@@ -102,7 +102,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 func unsupportedTuning(cfg ports.AgentConfig, allowed, disallowed []string) error {
 	if strings.TrimSpace(cfg.Effort) != "" {
-		return fmt.Errorf("jcode: reasoning effort is configured per provider, not per launch: %w", ports.ErrUnsupportedEffort)
+		return errors.Errorf("jcode: reasoning effort is configured per provider, not per launch: %w", ports.ErrUnsupportedEffort)
 	}
 	if strings.TrimSpace(cfg.Mode) != "" {
 		return errors.New("jcode: mode overrides are not supported")

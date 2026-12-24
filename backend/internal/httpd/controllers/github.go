@@ -3,14 +3,17 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 )
 
@@ -33,9 +36,26 @@ type GitHubStatusResponse struct {
 	Login     string `json:"login,omitempty" description:"GitHub username AO is signed in as, from a stored token or the gh CLI; absent when it could not be resolved."`
 }
 
+// GitHubRepositoryQuery names the repository GET /github/repository looks up.
+type GitHubRepositoryQuery struct {
+	URL string `query:"url" required:"true" description:"Repository URL or Git SSH remote, such as a Cloud project's repository."`
+}
+
+// GitHubRepositoryResponse is GitHub's current identity for a github.com
+// repository, as project details report it for a local project's origin.
+// Both fields are absent when the URL is on another host or GitHub does not
+// know the repository.
+type GitHubRepositoryResponse struct {
+	Repo           string `json:"repo,omitempty" description:"GitHub's current owner/name, which differs from the URL's after a rename or transfer."`
+	OwnerAvatarURL string `json:"ownerAvatarUrl,omitempty" description:"The owner's id-based avatar on avatars.githubusercontent.com."`
+}
+
 // GitHubController owns the local GitHub PAT + repos routes.
 type GitHubController struct {
 	Svc GitHubPATService
+	// Repos resolves a github.com repository to its current identity with
+	// AO's GitHub auth. Left nil, GET /github/repository reports nothing.
+	Repos ports.GitHubRepositoryResolver
 }
 
 // Register mounts the GitHub routes on the supplied router.
@@ -44,6 +64,7 @@ func (c *GitHubController) Register(r chi.Router) {
 	r.Delete("/github/pat", c.deletePAT)
 	r.Get("/github/status", c.status)
 	r.Get("/github/repos", c.listRepos)
+	r.Get("/github/repository", c.repository)
 }
 
 // PutGitHubPATRequest is the request body for storing a GitHub PAT. For an
@@ -125,4 +146,34 @@ func (c *GitHubController) listRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, map[string]any{"repos": repos})
+}
+
+// repository resolves a repository URL that is not a local project's origin
+// (a Cloud project's repository) the way project details resolve one, so its
+// owner avatar matches a local project's.
+func (c *GitHubController) repository(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_REQUEST", "A non-empty 'url' query parameter is required.", nil)
+		return
+	}
+	// Only github.com is looked up: sending a self-hosted remote's host or
+	// owner to GitHub would leak internal names.
+	id, err := domain.ParseRepositoryIdentity(raw)
+	if c.Repos == nil || err != nil || id.Host != "github.com" {
+		envelope.WriteJSON(w, http.StatusOK, GitHubRepositoryResponse{})
+		return
+	}
+	repo, err := c.Repos.ResolveGitHubRepository(r.Context(), id.Namespace, id.Name)
+	if errors.Is(err, ports.ErrSCMNotFound) {
+		envelope.WriteJSON(w, http.StatusOK, GitHubRepositoryResponse{})
+		return
+	}
+	if err != nil {
+		// Offline, rate limited or a GitHub outage: an error, not an empty
+		// answer, so the renderer keeps the avatar it already has.
+		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "GITHUB_REPOSITORY_UNAVAILABLE", "GitHub could not be reached to look up the repository.", nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, GitHubRepositoryResponse{Repo: repo.FullName, OwnerAvatarURL: repo.OwnerAvatarURL})
 }

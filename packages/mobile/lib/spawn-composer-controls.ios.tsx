@@ -1,6 +1,4 @@
-import { Host } from "@expo/ui";
-import { Asset } from "expo-asset";
-import { Button, Divider, HStack, Image, Label, Menu, RNHostView, Section, Spacer, Text, VStack } from "@expo/ui/swift-ui";
+import { Button, Divider, HStack, Image, Menu, RNHostView, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityIdentifier,
 	accessibilityLabel,
@@ -15,21 +13,23 @@ import {
 	tint,
 	truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { hasLogo, logoKey } from "./harnessLogo";
-import { logoFor } from "./harnessLogoAssets";
-import { EffortGaugeButton } from "./effort-gauge";
-import { EffortSliderOverlay } from "./effort-slider";
-import { useEffortSliderOpen } from "./useEffortSlider";
-import { ApprovalMenu, Choice, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { logoKey } from "./harnessLogo";
+import { hasMenuIcon } from "./harnessMenuIcons";
+import { effortGaugeToggles } from "./effort-gauge";
+import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
+import { haptics } from "./haptics";
+import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } from "./model-controls.ios";
+import { ModelWheelHost } from "./model-wheel";
+import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
-import { defaultModelChoice, listedModels } from "./spawnModel";
-import { approvalSymbol } from "./approvalSymbol";
+import { useSpawnPickers } from "./spawnPickers";
 import type { IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 /**
  * Spawn's selectors and composer. The selectors are SwiftUI menus whose options
@@ -46,12 +46,8 @@ export function SpawnComposerControls({
 	projects,
 	projectId,
 	onSelectProject,
-	accounts = [],
-	accountId,
-	onSelectAccount,
 	agents,
 	harness,
-	onSelectHarness,
 	agentModels,
 	modelSelection,
 	modelLabel,
@@ -63,57 +59,42 @@ export function SpawnComposerControls({
 	onSelectApprovalMode,
 	effortChoices,
 	onSelectEffort,
+	fast,
+	ultracode,
+	settingsTemplate,
+	focused,
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
+	attachDisabled,
 	voice,
 	prompt,
 	onChangePrompt,
+	onLoadSkills,
 	placeholder,
 	attachments,
 	onSpawn,
 	busy,
 	disabled,
+	sendLabel,
+	hideRunSettings,
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const effortSlider = useEffortSliderOpen(effortChoices, busy);
-	const [composerHeight, setComposerHeight] = useState(0);
-	// Typing is a tap outside the slider that the keyboard, not the app, hears.
-	useEffect(() => { effortSlider.close(); }, [prompt, effortSlider.close]);
+	// The chat's own effort slider and permission picker, over the keyboard;
+	// typing puts them away.
+	const pickers = useSpawnPickers({ agents, agentModels, harness, modelSelection, onSelectAgentModel, onBrowseModels, approvalModes, approvalMode, onSelectApprovalMode, prompt, settingsTemplate, focused });
+	const effortSlider = pickers.effortSlider;
+	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
-	const accountLabel = accounts.find((account) => account.id === accountId)?.label ?? "Default account";
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose harness";
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
 	const agentTitle = usesDefaultModel ? agentModels[harness]?.defaultLabel ?? harnessLabel : modelLabel;
-	// An agent's models as menu choices: the default first, named when the
-	// catalog says which it is; then the newest of each family, older versions
-	// one level down as in chat; then the whole catalog.
-	const modelChoice = (agentId: string) => (model: { id: string; label: string }) => (
-		<Choice
-			key={model.id}
-			label={model.label}
-			selected={agentId === harness && model.id === modelSelection}
-			onChoose={() => onSelectAgentModel(agentId, model.id)}
-		/>
-	);
-	const modelChoices = (agentId: string) => (
-		<>
-			{[{ id: "__auto__", label: defaultModelChoice(agentModels[agentId]?.defaultLabel) }, ...(agentModels[agentId]?.models ?? [])].map(modelChoice(agentId))}
-			{agentModels[agentId]?.older?.length ? (
-				<Menu label="Older models" systemImage="clock.arrow.circlepath">
-					{agentModels[agentId]!.older!.map(modelChoice(agentId))}
-				</Menu>
-			) : null}
-			{(agentModels[agentId]?.total ?? 0) > listedModels(agentModels[agentId]) ? (
-				<Button label={`All models (${agentModels[agentId]!.total.toLocaleString()})`} systemImage="magnifyingglass" onPress={() => onBrowseModels(agentId)} />
-			) : null}
-		</>
-	);
-
+	// With no agent to list, the wheels show nothing: the capsule waits until one arrives.
+	const capsuleModifiers = useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy || !pickers.model.agents.length });
 	return (
 		<View style={styles.stack}>
 			{/* Where the task runs as plain rows above the composer, one line
@@ -126,7 +107,7 @@ export function SpawnComposerControls({
 			    transform, so SwiftUI places this host under the keyboard and
 			    would lift its rows by the overlap, over whatever the page shows
 			    above them (a notice, a button); it keeps out of the safe area. */}
-			<Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme} style={styles.host}>
+			<InlineHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.host}>
 				<VStack alignment="leading" spacing={space.none} modifiers={[padding({ horizontal: space.xs })]}>
 					<HStack>
 						<Menu
@@ -134,7 +115,7 @@ export function SpawnComposerControls({
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityLabel(`Run on ${hostLabel}`), accessibilityIdentifier("spawn-host")]}
 						>
 							{/* Each machine with its glyph, as each project has its folder: a computer, or Cloud's cloud. */}
-							{hosts.map((host) => <Choice key={host.id} label={host.label} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
+							{hosts.map((host) => <Choice key={host.id} label={host.label} detail={host.detail} systemImage={hostSystemImage(host)} selected={host.id === hostId} onChoose={() => onSelectHost(host.id)} />)}
 						</Menu>
 						<Spacer minLength={0} />
 					</HStack>
@@ -152,86 +133,67 @@ export function SpawnComposerControls({
 						<Spacer minLength={0} />
 					</HStack>
 
-					{accounts.length > 1 && onSelectAccount ? (
-						<HStack>
-							<Menu
-								label={<SelectorLabel icon={<SelectorGlyph name="person.crop.circle" />} title={accountLabel} />}
-								modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityLabel(`Account, ${accountLabel}`), accessibilityIdentifier("spawn-account")]}
-							>
-								{accounts.map((account) => <Choice key={account.id} label={account.label} selected={account.id === accountId} onChoose={() => onSelectAccount?.(account.id)} />)}
-							</Menu>
-							<Spacer minLength={0} />
-						</HStack>
-					) : null}
 				</VStack>
-			</Host>
+			</InlineHost>
 
-			{/* The effort slider floats just above the composer, over the rows. */}
-			{effortSlider.open ? <EffortSliderOverlay choices={effortChoices} onChoose={onSelectEffort} bottom={composerHeight} /> : null}
+			{/* The chat's pickers, over the keyboard in a window of their own. */}
+			<EffortSliderHost slider={effortSlider} choices={effortChoices} busy={busy} onChoose={onSelectEffort} fast={fast} ultracode={ultracode} overKeyboard />
+			<PermissionPickerHost slider={pickers.permissions.slider} choices={pickers.permissions.choices} busy={busy} onChoose={pickers.permissions.choose} />
+			<ModelWheelHost {...pickers.model} busy={busy} />
 
-			<View onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
+			<View onLayout={(event) => effortSlider.setBottom(event.nativeEvent.layout.height)}>
 				<SpawnComposer
 					prompt={prompt}
 					attachments={attachments}
 					onChangePrompt={onChangePrompt}
+					pickers={pickerSwitches}
+					onLoadSkills={onLoadSkills}
 					placeholder={placeholder}
 					onChoosePhoto={onChoosePhoto}
 					onChooseFile={onChooseFile}
 					onPasteImages={onPasteImages}
+					attachDisabled={attachDisabled}
 					voice={voice}
 					onSpawn={onSpawn}
 					busy={busy}
 					disabled={disabled}
+					sendLabel={sendLabel}
+					hideSettings={hideRunSettings}
 					settings={
 						// The chat's controls row (see model-controls): who runs the task
 						// and its effort at the start beside attach, how freely at the
 						// end beside the round button; the space between gives way first.
-						<Host ignoreSafeArea="all" colorScheme={scheme} style={styles.settingsHost}>
-							<HStack spacing={space.none}>
+						<InlineHost colorScheme={scheme} style={styles.settingsHost}>
+							<HStack spacing={space.none} modifiers={[controlsRowTypeSize()]}>
 								{/* The harness's mark and the model it runs (the harness's
-								    name only when the catalog names no default). Each agent in
-								    its menu opens one level down onto its models, so this is
-								    also where the task's agent is switched. */}
-								<Menu
-									label={<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />}
-									modifiers={useTriggerModifiers({ label: agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`, id: "spawn-harness", disabled: busy })}
+								    name only when the catalog names no default). A tap opens the
+								    model wheel, where the task's agent and model are both picked. */}
+								<Button
+									onPress={() => {
+										haptics.tap();
+										pickers.closeAllBut("model");
+										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
+									}}
+									modifiers={capsuleModifiers}
 								>
-									{/* The task's own agent's models at the top, the current one
-									    checked, so changing just the model is one tap; the other
-									    agents below, each opening one level down. */}
-									<Section title={harnessLabel}>
-										{modelChoices(harness)}
-									</Section>
-									{agents.some((agent) => agent.id !== harness) ? (
-										<Section title="Other agents">
-											{agents.filter((agent) => agent.id !== harness).map((agent) => (
-												<Menu
-													key={agent.id}
-													label={<Label title={agent.label} icon={<HarnessImage harness={agent.id} />} />}
-													modifiers={[accessibilityIdentifier(`spawn-model-${agent.id}`)]}
-												>
-													{modelChoices(agent.id)}
-												</Menu>
-											))}
-										</Section>
-									) : null}
-								</Menu>
+									<ModelCapsuleLabel mark={<HarnessImage harness={harness} />} title={agentTitle} />
+								</Button>
 								{/* The effort as a speedometer lit to the chosen level; a tap
-								    opens the effort slider above the composer. */}
-								{effortChoices.length ? (
+								    opens the effort slider over the keyboard. A model with no
+								    levels still has it while the slider carries a switch. */}
+								{effortChoices.length || fast || ultracode ? (
 									<RNHostView matchContents>
-										<EffortGaugeButton choices={effortChoices} open={effortSlider.open} onPress={effortSlider.toggle} disabled={busy} testID="spawn-effort" />
+										<EffortSliderGauge slider={effortSlider} choices={effortChoices} toggles={effortGaugeToggles(fast, ultracode)} disabled={busy} onPress={() => pickers.closeAllBut("effort")} testID="spawn-effort" />
 									</RNHostView>
 								) : null}
 								<Spacer minLength={0} />
-								<ApprovalMenu
-									choices={approvalModes.map((mode) => ({ value: mode.id, label: mode.label, symbol: approvalSymbol(mode.id, harness), selected: mode.id === approvalMode }))}
-									onChoose={onSelectApprovalMode}
-									disabled={busy}
-									id="spawn-approval"
-								/>
+								{/* The approval mode as its own icon; a tap opens the chat's
+								    permission picker. */}
+								<RNHostView matchContents>
+									<PermissionPickerButton slider={pickers.permissions.slider} choices={pickers.permissions.choices} disabled={busy} onPress={() => pickers.closeAllBut("permissions")} testID="spawn-approval" />
+								</RNHostView>
 							</HStack>
-						</Host>
+						</InlineHost>
 					}
 				/>
 			</View>
@@ -276,37 +238,19 @@ const styles = StyleSheet.create({
 
 /**
  * A harness's mark in its own colours, from the app's asset catalog: a 20pt
- * image set with its chip baked in where it needs one (see
- * scripts/generate-harness-menu-icons.mjs). Drawn by name, it keeps its size
+ * image set whose dark appearance is the brand's dark mark, where it ships one
+ * (see scripts/sync-harness-logos.mjs). Drawn by name, it keeps its size
  * wherever SwiftUI puts it, an open submenu's header included, which ignores
- * any frame. `uri` is the bundled PNG a caller may still pass; the asset wins.
+ * any frame. Only marks the installed binary's catalog has are drawn by name
+ * (see harnessMenuIcons.ts); a missing asset would draw an empty slot.
  */
-export function HarnessImage({ harness }: { uri?: string; harness: string }) {
+export function HarnessImage({ harness }: { harness: string }) {
 	// One slot for every harness, so switching to one without a mark (drawn as
 	// the terminal symbol) never resizes the row it sits in.
 	const slot = frame({ width: HARNESS_MARK, height: HARNESS_MARK });
-	if (!hasLogo(harness)) return <Image systemName="terminal" modifiers={[font({ textStyle: "subheadline" }), slot]} />;
+	if (!hasMenuIcon(harness)) return <Image systemName="terminal" modifiers={[font({ textStyle: "subheadline" }), slot]} />;
 	return <Image assetName={`HarnessLogo-${logoKey(harness)}`} modifiers={[slot]} />;
 }
 
 /** The marks' image sets are drawn at this many points. */
 const HARNESS_MARK = 20;
-
-export function useHarnessLogoUris(agents: readonly SpawnComposerOption[]) {
-	const ids = useMemo(() => agents.map((agent) => agent.id), [agents]);
-	const [uris, setUris] = useState<Record<string, string>>({});
-	useEffect(() => {
-		let cancelled = false;
-		void Promise.all(ids.map(async (id) => {
-			const source = logoFor(id);
-			if (!source) return [id, ""] as const;
-			const asset = Asset.fromModule(source);
-			await asset.downloadAsync();
-			return [id, asset.localUri ?? asset.uri] as const;
-		})).then((entries) => {
-			if (!cancelled) setUris(Object.fromEntries(entries.filter(([, uri]) => Boolean(uri))));
-		});
-		return () => { cancelled = true; };
-	}, [ids]);
-	return uris;
-}

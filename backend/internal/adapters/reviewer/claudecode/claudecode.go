@@ -9,7 +9,6 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -34,6 +34,10 @@ func New() *Reviewer {
 func (r *Reviewer) Harness() domain.ReviewerHarness {
 	return domain.ReviewerClaudeCode
 }
+
+// ReviewActivityHooks reports that the reviewer installs AO's Claude Code
+// hooks before every launch, so its active and idle signals are reliable.
+func (r *Reviewer) ReviewActivityHooks() bool { return true }
 
 // InvalidateBinaryResolution forgets the worker plugin's cached executable, so
 // the next review runs the release an install just switched to.
@@ -105,7 +109,7 @@ func pinDefaultMode(argv []string) ([]string, error) {
 	if i := slices.Index(argv[:end], "--settings"); i >= 0 && i+1 < end {
 		settings := map[string]any{}
 		if err := json.Unmarshal([]byte(argv[i+1]), &settings); err != nil {
-			return nil, fmt.Errorf("claude-code reviewer: read launch settings: %w", err)
+			return nil, errors.Errorf("claude-code reviewer: read launch settings: %w", err)
 		}
 		permissions, _ := settings["permissions"].(map[string]any)
 		if permissions == nil {
@@ -115,7 +119,7 @@ func pinDefaultMode(argv []string) ([]string, error) {
 		settings["permissions"] = permissions
 		encoded, err := json.Marshal(settings)
 		if err != nil {
-			return nil, fmt.Errorf("claude-code reviewer: write launch settings: %w", err)
+			return nil, errors.Errorf("claude-code reviewer: write launch settings: %w", err)
 		}
 		argv[i+1] = string(encoded)
 	} else {

@@ -51,6 +51,7 @@ vi.mock("./FileTree", () => ({
 		filterText,
 		onSelectPath,
 		onPrefetchPath,
+		onEmptyChange,
 	}: {
 		changedOnly: boolean;
 		changedOnlyData: TreeNode[];
@@ -58,6 +59,7 @@ vi.mock("./FileTree", () => ({
 		filterText: string;
 		onSelectPath: (node: { path: string; type: "file" }) => void;
 		onPrefetchPath?: (node: TreeNode) => void;
+		onEmptyChange?: (empty: boolean) => void;
 	}) => {
 		const [expanded, setExpanded] = useState(false);
 		const filePaths = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => node.children ? filePaths(node.children) : [node.path]);
@@ -67,6 +69,7 @@ vi.mock("./FileTree", () => ({
 			<span data-testid="tree-files">{filePaths(changedOnlyData).join(" ")}</span>
 			<span data-testid="tree-filter">{filterText}</span>
 			<button onClick={() => setExpanded((current) => !current)} type="button">expand src</button>
+			<button onClick={() => onEmptyChange?.(true)} type="button">report empty tree</button>
 			{expanded ? <span>src directory expanded</span> : null}
 			<button onPointerEnter={() => onPrefetchPath?.({ name: selectablePath.split("/").pop()!, path: selectablePath, type: "file" })} onClick={() => onSelectPath({ path: selectablePath, type: "file" })} type="button">
 				select {selectablePath}
@@ -84,7 +87,7 @@ vi.mock("./diffs/WorkspaceReviewPane", () => ({
 		<div data-testid="review-pane">
 			<span data-testid="review-filter">{filter}</span>
 			<span data-testid="review-scroll">{scrollRequest ? `${scrollRequest.path}:${scrollRequest.key}` : ""}</span>
-			<span data-testid="review-target">{target.key}</span>
+			<span data-state={target.state} data-testid="review-target">{target.key}</span>
 			<span data-testid="review-collapse">{collapseRequest ? `${collapseRequest.expand ? "expand" : "collapse"}:${collapseRequest.key}` : ""}</span>
 			<button onClick={() => onAllCollapsedChange?.(true)} type="button">Report all collapsed</button>
 			<button onClick={() => onAllCollapsedChange?.(false)} type="button">Report an expanded file</button>
@@ -127,6 +130,12 @@ describe("SessionFileExplorer", () => {
 		postMock.mockReset();
 		hostAGetMock.mockReset();
 		hostBGetMock.mockReset();
+	});
+
+	it("waits for a starting session's worktree instead of reading it and showing an error", () => {
+		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
+		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();
+		expect(getMock).not.toHaveBeenCalled();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
@@ -235,6 +244,21 @@ describe("SessionFileExplorer", () => {
 		widthSpy.mockRestore();
 	});
 
+	it("makes the split inert under the full-view empty state", async () => {
+		const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+		useUiStore.getState().setFilesChangedOnly("sess-explorer-empty-max", false);
+		const { container } = renderWithQuery(<SessionFileExplorer isMaximized sessionId="sess-explorer-empty-max" />);
+		const split = () => container.querySelector('[data-slot="resizable-panel-group"]');
+		await waitFor(() => expect(split()).toBeInTheDocument());
+		expect(split()).not.toHaveAttribute("inert");
+
+		fireEvent.click(screen.getByRole("button", { name: "report empty tree" }));
+
+		expect(await screen.findByRole("heading", { name: "This folder is empty" })).toBeVisible();
+		expect(split()).toHaveAttribute("inert");
+		widthSpy.mockRestore();
+	});
+
 	it("offers the diff layout in All files only while the maximized preview shows a changed file", async () => {
 		useUiStore.getState().setFilesChangedOnly("sess-layout-docked", false);
 		const docked = renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} sessionId="sess-layout-docked" />);
@@ -316,6 +340,47 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
+	it("lays the whole header out in the inspector's toolbar row, with the filter behind a search button", async () => {
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		const actionsHost = document.createElement("div");
+		document.body.append(rowHost, actionsHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<FilesActionsHostContext.Provider value={actionsHost}>
+					<SessionFileExplorer onToggleMaximized={vi.fn()} sessionId="sess-explorer-row" />
+				</FilesActionsHostContext.Provider>
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		// One row: the Changes / Files switch first, the layout toggle after it, no header of its own.
+		const changes = screen.getByRole("tab", { name: "Changes" });
+		const layout = screen.getByRole("button", { name: "Split diff view" });
+		expect(rowHost).toContainElement(changes);
+		expect(rowHost).toContainElement(layout);
+		expect(changes.closest("header")).toBeNull();
+		expect(changes.compareDocumentPosition(layout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(actionsHost).toContainElement(screen.getByRole("button", { name: "Maximize" }));
+
+		// The filter opens from its button, and closes again once it is cleared.
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Filter files" }));
+		const filter = screen.getByRole("textbox", { name: "Filter files" });
+		expect(rowHost).toContainElement(filter);
+		expect(filter).toHaveFocus();
+		await userEvent.type(filter, "src");
+		await userEvent.tab();
+		expect(screen.getByRole("textbox", { name: "Filter files" })).toHaveValue("src");
+		await userEvent.click(screen.getByRole("textbox", { name: "Filter files" }));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("textbox", { name: "Filter files" })).not.toBeInTheDocument();
+		// Focus lands on the search button that replaced the field, not on the page.
+		expect(screen.getByRole("button", { name: "Filter files" })).toHaveFocus();
+		rowHost.remove();
+		actionsHost.remove();
+	});
+
 	it("defaults to the continuous changes review and can switch to the full file tree", async () => {
 		const sessionId = "sess-explorer-2";
 		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
@@ -358,6 +423,27 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
 		expect(container.querySelector("header")).toBeNull();
 		titlebar.remove();
+	});
+
+	it("hands a View in diff request back when there is nothing to review", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-clean",
+				files: [],
+				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				commits: [],
+				summary: { additions: 0, deletions: 0, files: 0 },
+				truncated: false,
+				workspaceVersion: "clean-1",
+			},
+		});
+		const onThreadRequestHandled = vi.fn();
+		const onThreadRequestMissed = vi.fn();
+		renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} onThreadRequestHandled={onThreadRequestHandled} onThreadRequestMissed={onThreadRequestMissed} sessionId="sess-clean" threadRequest={{ threadId: "T1", key: 1 }} />);
+		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(1));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+		expect(onThreadRequestHandled).toHaveBeenCalledOnce();
 	});
 
 	it("shows only the tree beside the preview when a maximized session has nothing to review", async () => {
@@ -733,6 +819,30 @@ describe("SessionFileExplorer review pickers", () => {
 			expect.stringMatching(/^fix\/crash.*Pull request #42 · Updated/),
 		]);
 		expect(rows[0]).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("reviews the branch's commits from the manifest while its history loads, and browses their snapshot once it lands", async () => {
+		const sessionId = "sess-all-commits";
+		const committed = { ...manifest, files: [changed], sections: { uncommitted: [], committed: [changed], staged: [], unstaged: [], untracked: [] }, summary: { additions: 1, deletions: 0, files: 1 } };
+		let resolveHistory: (value: { data: WorkspaceHistoryResponse }) => void = () => {};
+		getMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/workspace/manifest")) return { data: { ...committed, sessionId } };
+			if (path.endsWith("/workspace/branches")) return { data: { ...branchList, sessionId } };
+			if (path.endsWith("/workspace/history")) return new Promise((resolve) => { resolveHistory = resolve; });
+			throw new Error(`Unexpected GET ${path}`);
+		});
+		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
+
+		// The manifest lists the whole range's files, so the review needs no second round trip.
+		expect(await screen.findByTestId("review-target")).toHaveAttribute("data-state", "ready");
+		expect(screen.getByTestId("review-target")).toHaveTextContent("committed");
+		// Browsing that range's snapshot waits for the tip its history fences it to.
+		await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+		expect(screen.queryByTestId("tree-changed-only")).not.toBeInTheDocument();
+		await act(async () => resolveHistory({ data: { ...checkedOutHistory, sessionId } }));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(screen.queryByText("Loading files...")).not.toBeInTheDocument();
 	});
 
 	it("picking another branch offers only commits, hides the view tabs, and sends only read requests", async () => {

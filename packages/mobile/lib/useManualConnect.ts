@@ -13,11 +13,14 @@ import { pairThisDevice } from "./deviceTokenRuntime";
 import { setLocalNetworkConfirmed } from "./localNetworkStore";
 import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
-import { MOBILE_EVENTS } from "./telemetry/events";
-import { mobileTelemetry } from "./telemetry/runtime";
+import { isTimeoutError } from "./request";
 
 export type ManualConnectProps = {
-	onConnected: () => void;
+	/**
+	 * A new pairing passes the connection it made (with the machine's id when
+	 * it said one), for whatever follows a pairing; an edit passes nothing.
+	 */
+	onConnected: (connection?: ServerConfig) => void;
 	/** Told when a connect or save starts and ends, so the route can hold its sheet. */
 	onBusyChange?: (busy: boolean) => void;
 	editingHost?: Host;
@@ -42,11 +45,13 @@ export type ManualConnectFailure = {
  * legacy mux port is unused against the Go daemon, so it stays hidden.
  */
 export function useManualConnect({ onConnected, onBusyChange, editingHost, editingEndpointIndex = 0 }: ManualConnectProps) {
-	// New pairings start blank; editing preloads only the pairing the user selected.
-	const [cfg, setCfg] = useState<ServerConfig>(() => {
-		const endpoint = editingHost?.endpoints[editingEndpointIndex];
-		return endpoint ? configForEndpoint(endpoint, editingHost.token, editingHost.id) : { ...DEFAULT_CONFIG, password: editingHost?.token ?? "" };
-	});
+	// New pairings start blank, the port too: an empty port follows the address
+	// (443 for TLS, the Connect Mobile port otherwise). Editing preloads only the
+	// pairing the user selected, and an unchanged address keeps how it connects.
+	const saved = editingHost?.endpoints[editingEndpointIndex];
+	const [cfg, setCfg] = useState<ServerConfig>(() => saved && editingHost
+		? configForEndpoint(saved, editingHost.token, editingHost.id)
+		: { ...DEFAULT_CONFIG, httpPort: "", password: editingHost?.token ?? "" });
 	const [machineName, setMachineName] = useState(editingHost?.name ?? "");
 	const [busy, setBusy] = useState(false);
 	useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
@@ -57,20 +62,15 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 		setCfg((prev) => ({ ...prev, [key]: value }));
 		setFailure(null);
 	};
-	const setSecure = (secure: boolean) => {
-		setCfg((prev) => ({ ...prev, secure }));
-		setFailure(null);
-	};
-
 	async function connect() {
-		const address = resolveManualAddress(cfg.host, cfg.httpPort, cfg.secure);
+		const address = resolveManualAddress(cfg.host, cfg.httpPort, saved);
 		if (!address.ok) return;
 		setBusy(true);
 		setFailure(null);
-		const target = { ...cfg, host: address.host, httpPort: address.port };
+		const target = { ...cfg, host: address.host, httpPort: address.port, secure: address.secure };
 		try {
 			if (editingHost) {
-				await persistManualHostEdit(editingHost, target, machineName, editingEndpointIndex, {
+				await persistManualHostEdit(editingHost, cfg, machineName, editingEndpointIndex, {
 					probe: (endpoint) => probeEndpoint(endpoint, new AbortController().signal),
 					ping: pingServer,
 					saveHost,
@@ -85,7 +85,15 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 			// Identity is public; reject unsupported hosts before presenting a password.
 			let hostId = "";
 			try { hostId = await probeIdentity(target); }
-			catch (error) { if (error instanceof IncompatibleHostVersionError) throw error; }
+			catch (error) {
+				if (error instanceof IncompatibleHostVersionError) throw error;
+				// Nothing answered at that address within the slow-link bound. The
+				// pairing and password checks below go to the same address and would
+				// each wait as long again, about half a minute in all, to end in the
+				// same "reached nothing". An address that answered with an error (an
+				// older daemon without /identity) still goes on to them.
+				if (isTimeoutError(error)) throw error;
+			}
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,
@@ -114,9 +122,8 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				saveHost,
 				setActiveHost,
 			}, machineName, fallbackToken);
-			mobileTelemetry()?.capture(MOBILE_EVENTS.paired, { method: "manual" });
 			haptics.success();
-			onConnected();
+			onConnected(hostId ? { ...connection, hostId } : connection);
 		} catch (e) {
 			haptics.warning();
 			const failed = connectFailure(e, target, Boolean(editingHost));
@@ -129,23 +136,21 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 		}
 	}
 
-	const address = resolveManualAddress(cfg.host, cfg.httpPort, cfg.secure);
+	const address = resolveManualAddress(cfg.host, cfg.httpPort, saved);
 	const canConnect = !!machineName.trim() && address.ok;
 	const editing = !!editingHost;
 	// What Connect is waiting for, said beside it: a disabled button alone does
 	// not say a name is required. A bad port or address has its own error.
-	const missingPort = !address.ok && address.incomplete && !!cfg.host.trim();
-	const missing = [!machineName.trim() && "a name", !cfg.host.trim() && "a host", missingPort && "a port (or turn on Use TLS for 443)"].filter(Boolean);
+	const missing = [!machineName.trim() && "a name", !cfg.host.trim() && "a host"].filter(Boolean);
 	const connectHint = missing.length ? `Add ${missing.join(" and ")} to ${editing ? "save" : "connect"}.` : undefined;
 	return {
 		cfg,
 		setField,
-		setSecure,
 		machineName,
 		setMachineName,
 		busy,
 		failure,
-		portError: manualAddressError(cfg.host, cfg.httpPort, cfg.secure),
+		portError: manualAddressError(cfg.host, cfg.httpPort, saved),
 		canConnect,
 		connectHint,
 		connect,
@@ -165,9 +170,16 @@ function connectFailure(error: unknown, target: ServerConfig, editing: boolean):
 		host: target.host,
 		port: target.httpPort,
 		platform: Platform.OS,
+		secure: target.secure,
 	});
+	// The shared rejection copy is about a pairing the machine dropped ("It was
+	// removed from that machine…"). Typed into a new pairing, the likelier cause
+	// is a mistyped code, which is fixed by checking it, not by a new scan.
+	const rejected = editing
+		? "That code or password was rejected. Get a new code and try again."
+		: "That code or password didn't match. Check it under Settings → Connect Mobile on your computer.";
 	return {
-		message: editing && kind === "auth" ? "That code or password was rejected. Get a new code and try again." : copy.message,
+		message: kind === "auth" ? rejected : copy.message,
 		field: kind === "auth" ? "password" : "host",
 		showLocalNetworkHint: copy.showLocalNetworkHint,
 	};

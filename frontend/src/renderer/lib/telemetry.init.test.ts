@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const posthogStub = {
 	init: vi.fn(),
 	register: vi.fn(),
-	capture: vi.fn((_event?: string, _properties?: Record<string, unknown>): object | undefined => ({})),
+	capture: vi.fn((_event?: string, _properties?: Record<string, unknown>, _options?: Record<string, unknown>): object | undefined => ({})),
 	captureException: vi.fn(),
 	addExceptionStep: vi.fn(),
 	identify: vi.fn(),
@@ -18,6 +18,10 @@ const posthogStub = {
 	opt_out_capturing: vi.fn(),
 	set_config: vi.fn(),
 	reloadFeatureFlags: vi.fn(),
+	stopSessionRecording: vi.fn(),
+	startSessionRecording: vi.fn(),
+	isFeatureEnabled: vi.fn(),
+	onFeatureFlags: vi.fn(() => () => {}),
 };
 
 function mockPosthog() {
@@ -27,10 +31,23 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
+	});
+
+	it("does not create an SDK client or send when the build has no key", async () => {
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "");
+		mockPosthog();
+		const { initTelemetry, captureRendererEvent } = await import("./telemetry");
+		expect(await initTelemetry()).toBe(false);
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	async function initializedUpdateCapture() {
@@ -47,6 +64,8 @@ describe("initTelemetry recovery", () => {
 		}));
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
+		// Let the launch heartbeat (which reads session counts first) land.
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		posthogStub.capture.mockClear();
 		return captureRendererEvent;
 	}
@@ -61,6 +80,43 @@ describe("initTelemetry recovery", () => {
 		}
 		const legacy = new Set(Object.values(LEGACY_EVENT_NAMES).flat());
 		expect(posthogStub.capture.mock.calls.some(([event]) => legacy.has(String(event)))).toBe(false);
+	});
+
+	it("never drops a notification send to the minute cap, while other names stay capped", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		const sends = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+			captureRendererEvent("ao.notifications.sent", { type: "needs_input", channel: "desktop_os", notification_id: `ntf_${i}`, held_out: false })));
+		expect(sends.every(Boolean)).toBe(true);
+		const reads = await Promise.all(Array.from({ length: 20 }, () => captureRendererEvent("ao.notifications.read", { scope: "single" })));
+		expect(reads.filter(Boolean).length).toBeLessThan(20);
+	});
+
+	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
+		await initializedUpdateCapture();
+		const { captureRendererEventOnUnload } = await import("./telemetry");
+		expect(captureRendererEventOnUnload("ao.onboarding.abandoned", { step: "tools", run_kind: "first_run", duration_ms: 60_000, path: "/Users/me/repo" })).toBe(true);
+		expect(posthogStub.capture).toHaveBeenCalledTimes(1);
+		const [event, properties, options] = posthogStub.capture.mock.calls[0]!;
+		expect(event).toBe("ao.onboarding.abandoned");
+		expect(properties).toMatchObject({ step: "tools", step_index: 3, run_kind: "first_run", duration_ms: 60_000 });
+		expect(properties).not.toHaveProperty("path");
+		expect(options).toEqual({ send_instantly: true, transport: "sendBeacon" });
+	});
+
+	it("sends nothing from a closing window for other events or once opted out", async () => {
+		await initializedUpdateCapture();
+		const { applyAnalyticsOptOut, captureRendererEventOnUnload } = await import("./telemetry");
+		expect(captureRendererEventOnUnload("ao.app.loaded")).toBe(false);
+		await applyAnalyticsOptOut(true);
+		expect(captureRendererEventOnUnload("ao.onboarding.step_abandoned", { step: "tools" })).toBe(false);
+		expect(posthogStub.capture).not.toHaveBeenCalled();
+	});
+
+	it("sends nothing from a closing window before PostHog is ready", async () => {
+		mockPosthog();
+		const { captureRendererEventOnUnload } = await import("./telemetry");
+		expect(captureRendererEventOnUnload("ao.onboarding.abandoned", { step: "tools" })).toBe(false);
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	it("writes log-only events to the console instead of PostHog", async () => {
@@ -190,6 +246,48 @@ describe("initTelemetry recovery", () => {
 		}
 	});
 
+	async function initializedWithLaunchStart() {
+		localStorage.clear();
+		mockPosthog();
+		vi.doMock("./bridge", () => ({
+			aoBridge: {
+				telemetry: {
+					getBootstrap: vi.fn(async () => ({
+						appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test",
+						disabledEvents: [], eventsEnabled: true, consentGeneration: "generation-1",
+					})),
+					takeLaunchStart: vi.fn(async () => ({ kind: "cold", startedAtMs: Date.now() - 500 })),
+				},
+				updateSettings: { get: vi.fn(async () => ({})) },
+			},
+		}));
+		const telemetry = await import("./telemetry");
+		const launch = await import("./launch-telemetry");
+		expect(await telemetry.initTelemetry()).toBe(true);
+		return { ...telemetry, markLaunchUsable: launch.markLaunchUsable };
+	}
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+	const launchTimedCaptures = () => posthogStub.capture.mock.calls.filter(([event]) => event === "ao.launches.timed");
+
+	it("sends launch timings once the window is usable", async () => {
+		const { markLaunchUsable } = await initializedWithLaunchStart();
+		markLaunchUsable();
+		await settle();
+		await settle();
+		expect(launchTimedCaptures()).toHaveLength(1);
+		expect(launchTimedCaptures()[0]![1]).toMatchObject({ launch_kind: "cold" });
+	});
+
+	it("does not send a launch measured before an opt-out after a later opt-in", async () => {
+		const { applyAnalyticsOptOut, markLaunchUsable } = await initializedWithLaunchStart();
+		await applyAnalyticsOptOut(true);
+		await applyAnalyticsOptOut(false);
+		markLaunchUsable();
+		await settle();
+		await settle();
+		expect(launchTimedCaptures()).toHaveLength(0);
+	});
+
 	it("does not export updater failures counted while opted out", async () => {
 		const captureRendererEvent = await initializedUpdateCapture();
 		const { applyAnalyticsOptOut } = await import("./telemetry");
@@ -249,12 +347,12 @@ describe("initTelemetry recovery", () => {
 describe("PostHog identity and opt-out", () => {
 	const bootstrap = { appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test", installId: "ins_test", disabledEvents: [], eventsEnabled: true, consentGeneration: "g" };
 
-	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible") {
+	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible", claimWebDownload: () => Promise<unknown> = async () => null) {
 		mockPosthog();
 		const capture = vi.fn(async () => true);
 		vi.doMock("./bridge", () => ({
 			aoBridge: {
-				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), claimFirstOpen, capture },
+				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), getAnalyticsOptOut: vi.fn(async () => false), claimFirstOpen, claimWebDownload, capture },
 				updateSettings: { get: vi.fn(async () => ({})) },
 			},
 		}));
@@ -306,6 +404,40 @@ describe("PostHog identity and opt-out", () => {
 		expect(claim).not.toHaveBeenCalled();
 	});
 
+	it("asks once for a website download match after the first open, and sends the website id on a hit", async () => {
+		localStorage.clear();
+		const match = { websiteDistinctId: "019a0b1c-2d3e-7f40-8a5b-6c7d8e9f0a1b", minutesSinceDownload: 4 };
+		const claimWebDownload = vi.fn(async () => match);
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0, lifetimeSessions: 0 }), async () => "claimed", claimWebDownload);
+		const { initTelemetry } = await import("./telemetry");
+		await initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(claimWebDownload).toHaveBeenCalledTimes(1);
+		const sent = posthogStub.capture.mock.calls.filter(([name]) => name === "ao.app.web_download_matched");
+		expect(sent).toHaveLength(1);
+		expect(sent[0][1]).toEqual(expect.objectContaining({
+			website_distinct_id: match.websiteDistinctId,
+			minutes_since_download: 4,
+			match_method: "network_build_6h",
+		}));
+	});
+
+	it("never asks for a website download match without a first open, or when the event is on the kill switch", async () => {
+		localStorage.clear();
+		const claimWebDownload = vi.fn(async () => ({ websiteDistinctId: "visitor", minutesSinceDownload: 1 }));
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0 }), async () => "ineligible", claimWebDownload);
+		const first = await import("./telemetry");
+		await first.initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		vi.resetModules();
+		mockBridge(async () => ({ ...bootstrap, daysSinceInstall: 0, lifetimeSessions: 0, disabledEvents: ["ao.app.web_download_matched"] }), async () => "claimed", claimWebDownload);
+		const second = await import("./telemetry");
+		await second.initTelemetry();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(claimWebDownload).not.toHaveBeenCalled();
+		expect(posthogStub.capture.mock.calls.some(([name]) => name === "ao.app.web_download_matched")).toBe(false);
+	});
+
 	it("refreshes lifetime_sessions after the desktop creates a session", async () => {
 		localStorage.clear();
 		mockPosthog();
@@ -321,6 +453,79 @@ describe("PostHog identity and opt-out", () => {
 		expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 0);
 		await captureRendererEvent("ao.tasks.created", {});
 		await vi.waitFor(() => expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 1));
+	});
+
+	it("reports project_click_opens_orchestrator on ao.app.loaded and ao.app.active", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const first = await import("./telemetry");
+		expect(await first.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: true }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: true }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+		mockBridge(async () => bootstrap);
+		const second = await import("./telemetry");
+		expect(await second.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const third = await import("./telemetry");
+		third.setProjectClickOpensOrchestratorSnapshot(false);
+		expect(await third.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
+	});
+
+	it("reports archive_on_merge on ao.app.active once settings were read, and leaves it out before", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const unread = await import("./telemetry");
+		expect(await unread.initTelemetry()).toBe(true);
+		await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer" })));
+		expect(posthogStub.capture).not.toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ archive_on_merge: expect.anything() }));
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const read = await import("./telemetry");
+		(await import("./archive-on-merge-snapshot")).setArchiveOnMergeSnapshot(false);
+		expect(await read.initTelemetry()).toBe(true);
+		await vi.waitFor(() =>
+			expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer", archive_on_merge: false })),
+		);
 	});
 
 	it("refreshes install age on captures from a long-lived renderer", async () => {
@@ -412,6 +617,32 @@ describe("PostHog identity and opt-out", () => {
 		}
 	});
 
+	it("stamps the connected daemon's version and rereads it when the daemon reconnects", async () => {
+		localStorage.clear();
+		vi.useFakeTimers();
+		try {
+			mockPosthog();
+			let onStatus: ((status: { state: string }) => void) | undefined;
+			const getDaemonVersion = vi.fn().mockResolvedValueOnce("0.11.0").mockResolvedValue("0.12.0-nightly.4");
+			vi.doMock("./bridge", () => ({
+				aoBridge: {
+					telemetry: { getBootstrap: vi.fn(async () => bootstrap), getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => 1), getDaemonVersion },
+					daemon: { onStatus: (listener: (status: { state: string }) => void) => { onStatus = listener; return () => undefined; } },
+					updateSettings: { get: vi.fn(async () => ({})) },
+				},
+			}));
+			const { initTelemetry, withTelemetryContext } = await import("./telemetry");
+			await initTelemetry();
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.11.0");
+			onStatus?.({ state: "ready" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.12.0-nightly.4");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("pauses feature flag reloads on an in-session analytics opt-out and resumes on opt-in", async () => {
 		localStorage.clear();
 		mockBridge(async () => bootstrap);
@@ -435,6 +666,16 @@ describe("PostHog identity and opt-out", () => {
 		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", true);
 		clearCloudUser();
 		expect(withTelemetryContext({})).toHaveProperty("is_signed_in", false);
+	});
+
+	it("stamps first_app_version on events and sets it once on the identified person", async () => {
+		mockBridge(async () => ({ ...bootstrap, firstAppVersion: "0.15.2" }));
+		const { identifyCloudUser, captureRendererEvent } = await import("./telemetry");
+		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
+		expect(posthogStub.identify).toHaveBeenCalledWith("user_01H", expect.objectContaining({ ao_cloud_user_id: "user_01H" }), { first_app_version: "0.15.2" });
+		await captureRendererEvent("ao.support.opened");
+		const captured = posthogStub.capture.mock.calls.at(-1) as unknown as [string, Record<string, unknown>];
+		expect(captured[1].first_app_version).toBe("0.15.2");
 	});
 
 	it("identifies the WorkOS user once with email as a person property, never as a super property", async () => {
@@ -814,5 +1055,71 @@ describe("linking a website visit at sign-in", () => {
 		const stored = [localStorage, sessionStorage].flatMap((storage) =>
 			Array.from({ length: storage.length }, (_, index) => `${storage.key(index)}=${storage.getItem(storage.key(index) ?? "")}`));
 		expect(stored.join("\n")).not.toContain(VISITOR);
+	});
+});
+
+// Uses the real SDK through initTelemetry and identifyCloudUser. $identify is
+// sent in its own request at once with the event's Date timestamp still on it,
+// so before_send must leave that Date intact for PostHog to accept the event.
+describe("sign-in $identify request with the real SDK", () => {
+	beforeEach(() => {
+		vi.resetModules();
+		vi.clearAllMocks();
+	});
+
+	it("sends $identify with an ISO timestamp and batched events with a numeric offset", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+		localStorage.clear();
+		const requests: Array<{ url: string; data: unknown }> = [];
+		vi.doMock("posthog-js/dist/module.full.no-external", async (importOriginal) => {
+			const actual = await importOriginal<typeof import("posthog-js/dist/module.full.no-external")>();
+			const client = new actual.PostHog();
+			(client as unknown as { _send_request: (options: { url: string; data?: unknown }) => void })._send_request = (options) => {
+				requests.push({ url: options.url, data: options.data });
+			};
+			return { ...actual, default: client };
+		});
+		vi.doMock("./bridge", () => ({
+			aoBridge: {
+				telemetry: {
+					getBootstrap: vi.fn(async () => ({
+						appVersion: "1.2.3", platform: "darwin", distinctId: "ins_identify-test",
+						disabledEvents: [], eventsEnabled: true, consentGeneration: "generation-1",
+					})),
+					getGithubLogin: vi.fn(async () => null),
+					getLifetimeSessions: vi.fn(async () => undefined),
+					claimFirstOpen: vi.fn(async () => false),
+				},
+				updateSettings: { get: vi.fn(async () => ({})) },
+			},
+		}));
+		try {
+			const { identifyCloudUser, initTelemetry } = await import("./telemetry");
+			expect(await initTelemetry()).toBe(true);
+			// Let ao.app.loaded go out in its batch first, as it does before a sign-in.
+			await vi.advanceTimersByTimeAsync(5_000);
+			await identifyCloudUser({ id: "user_cloud_1", email: "dev@example.com" });
+			await vi.advanceTimersByTimeAsync(5_000);
+
+			const events = requests
+				.filter((request) => request.data !== undefined && !request.url.includes("/flags"))
+				.flatMap((request) => (Array.isArray(request.data) ? request.data : [request.data])) as Array<Record<string, unknown>>;
+			const batched = events.find((event) => event.event === "ao.app.loaded");
+			const identify = events.find((event) => event.event === "$identify");
+			expect(batched, JSON.stringify(events)).toBeDefined();
+			expect(identify, JSON.stringify(events)).toBeDefined();
+
+			const identifyProperties = identify!.properties as Record<string, unknown>;
+			expect(identifyProperties.distinct_id).toBe("user_cloud_1");
+			expect(identifyProperties.$anon_distinct_id).toBe("ins_identify-test");
+			const identifyBody = JSON.parse(JSON.stringify(identify)) as Record<string, unknown>;
+			expect(typeof identifyBody.timestamp, JSON.stringify(identifyBody.timestamp)).toBe("string");
+			expect(new Date(identifyBody.timestamp as string).toISOString()).toBe(identifyBody.timestamp);
+
+			const batchedBody = JSON.parse(JSON.stringify(batched)) as Record<string, unknown>;
+			expect(typeof batchedBody.offset, JSON.stringify(batchedBody.offset)).toBe("number");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

@@ -120,11 +120,18 @@ WHERE ub.state = 'finalizing'
 ORDER BY us.id;
 
 -- name: HasPendingUsageDiscovery :one
+-- Only bindings that ListUsageDiscoveryBindings would revisit count. A settled
+-- binding with a missing transcript is never rediscovered, so counting it kept
+-- discovery pending, and retrying, for as long as its session lived.
 SELECT CAST(EXISTS (
     SELECT 1
     FROM usage_bindings ub
     JOIN sessions s ON s.id = ub.session_id
     WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+      AND (
+          ub.state IN ('discovering', 'active', 'finalizing')
+          OR (ub.state = 'partial' AND ub.last_error_code = 'codex_source_budget_exceeded')
+      )
       AND (
           ub.harness IN ('kimi', 'qwen')
           OR ub.state = 'discovering'
@@ -318,8 +325,7 @@ UPDATE usage_sources SET
 WHERE id = sqlc.arg(id);
 
 -- name: UpdateUsageBinding :execrows
--- Every binding row update emits a session_updated change event, and
--- reconciliation re-asserts the same state on every pass, so a write that would
+-- Reconciliation re-asserts the same state on every pass, so a write that would
 -- change neither the state nor the error code is skipped.
 UPDATE usage_bindings SET
     state = CASE
@@ -807,6 +813,6 @@ FROM model_usage_events
 JOIN usage_bindings ON usage_bindings.id = model_usage_events.binding_id
 JOIN sessions ON sessions.id = usage_bindings.session_id
 WHERE model_usage_events.created_at IS NOT NULL
-  AND substr(model_usage_events.created_at, 1, 19) >= CAST(sqlc.arg(since_utc) AS TEXT)
-  AND substr(model_usage_events.created_at, 1, 19) < CAST(sqlc.arg(until_utc) AS TEXT)
+  AND model_usage_events.created_at >= sqlc.arg(since_utc)
+  AND model_usage_events.created_at < sqlc.arg(until_utc)
 ORDER BY model_usage_events.id;

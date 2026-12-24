@@ -3,14 +3,14 @@ package jcode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // jcode's keyless Ollama mode (`jcode login ollama` without a key) talks to
@@ -84,7 +84,7 @@ func InstalledOllamaModels(ctx context.Context, inventoryURL string) ([]string, 
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ollama model inventory: HTTP %d", response.StatusCode)
+		return nil, errors.Errorf("ollama model inventory: HTTP %d", response.StatusCode)
 	}
 	var tags struct {
 		Models *[]struct {
@@ -93,7 +93,7 @@ func InstalledOllamaModels(ctx context.Context, inventoryURL string) ([]string, 
 		} `json:"models"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&tags); err != nil {
-		return nil, fmt.Errorf("ollama model inventory: %w", err)
+		return nil, errors.Errorf("ollama model inventory: %w", err)
 	}
 	if tags.Models == nil {
 		return nil, errors.New("ollama model inventory: no models field")

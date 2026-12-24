@@ -16,13 +16,13 @@ package dockerreap
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -58,7 +58,7 @@ func (execRunner) Output(ctx context.Context, name string, args ...string) ([]by
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		return stdout.Bytes(), errors.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
 }
@@ -102,7 +102,7 @@ func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID)
 		if isDockerUnavailable(err) {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("dockerreap: list containers for session %s: %w", sessionID, err)
+		return 0, errors.Errorf("dockerreap: list containers for session %s: %w", sessionID, err)
 	}
 
 	removed := 0
@@ -127,7 +127,7 @@ func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID)
 			// single stuck/permission-denied container never leaks its siblings;
 			// the caller sees the joined error plus the true partial-removal
 			// count.
-			errs = append(errs, fmt.Errorf("dockerreap: remove container %s (session %s): %w", containerID, sessionID, err))
+			errs = append(errs, errors.Errorf("dockerreap: remove container %s (session %s): %w", containerID, sessionID, err))
 			continue
 		}
 		removed++

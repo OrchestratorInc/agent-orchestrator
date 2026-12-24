@@ -1,11 +1,17 @@
 package copilotacp
 
 import (
-	"fmt"
+	"context"
+	"regexp"
 	"strconv"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Copilot CLI identifies itself as "Copilot" in the ACP handshake. 1.0.93 is
@@ -20,21 +26,44 @@ const (
 // `copilot --version`, which would start a second CLI process per probe.
 func validateInitialize(init acpsdk.InitializeResponse) error {
 	if init.AgentInfo == nil {
-		return fmt.Errorf("ACP agent did not identify itself; Orchestrator requires GitHub Copilot CLI %s or newer",
+		return errors.Errorf("ACP agent did not identify itself; Orchestrator requires GitHub Copilot CLI %s or newer",
 			minimumCopilotVersion)
 	}
 	if init.AgentInfo.Name != copilotAgentName {
-		return fmt.Errorf("ACP agent %q is not GitHub Copilot CLI", init.AgentInfo.Name)
+		return errors.Errorf("ACP agent %q is not GitHub Copilot CLI", init.AgentInfo.Name)
 	}
 	installed, ok := parseVersion(init.AgentInfo.Version)
 	if !ok {
-		return fmt.Errorf("unrecognized GitHub Copilot CLI version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized GitHub Copilot CLI version %q (Orchestrator requires %s or newer)",
 			init.AgentInfo.Version, minimumCopilotVersion)
 	}
+	return checkVersion(installed, init.AgentInfo.Version)
+}
+
+var versionOutputPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+\b`)
+
+// versionProbe refuses a Copilot older than the verified version before a
+// session starts. Output it cannot read leaves the handshake to decide.
+func versionProbe(ctx context.Context, bin string) error {
+	output, _ := aoprocess.CommandContext(ctx, bin, "--version").Output()
+	return checkVersionOutput(string(output))
+}
+
+func checkVersionOutput(output string) error {
+	found := versionOutputPattern.FindString(output)
+	installed, ok := parseVersion(found)
+	if !ok {
+		return nil
+	}
+	return checkVersion(installed, found)
+}
+
+func checkVersion(installed version, label string) error {
 	minimum, _ := parseVersion(minimumCopilotVersion)
 	if installed.less(minimum) {
-		return fmt.Errorf("GitHub Copilot CLI %s is older than Orchestrator's tested minimum %s",
-			init.AgentInfo.Version, minimumCopilotVersion)
+		return errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessCopilot, Product: "GitHub Copilot CLI", Installed: label, Minimum: minimumCopilotVersion,
+		})
 	}
 	return nil
 }

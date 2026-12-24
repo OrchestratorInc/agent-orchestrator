@@ -3,6 +3,7 @@ package mobilebridge
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"testing"
 )
 
@@ -54,6 +55,28 @@ func TestQueryTailscaleFailuresYieldZero(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := queryTailscale(context.Background(), fixedRunner(tc.out, tc.err)); got.Name != "" {
 				t.Errorf("Name = %q, want empty", got.Name)
+			}
+		})
+	}
+}
+
+func TestTailscaleBlockerOrder(t *testing.T) {
+	cases := map[string]struct {
+		out  string
+		err  error
+		want string
+	}{
+		"not installed": {"", &exec.Error{Name: "tailscale", Err: exec.ErrNotFound}, "not_installed"},
+		"daemon down":   {"", errors.New("exit status 1: failed to connect to local tailscaled"), "not_running"},
+		"signed out":    {`{"BackendState":"NeedsLogin","Self":{"DNSName":"host.tail1.ts.net."},"CertDomains":["x"]}`, nil, "not_running"},
+		"magicdns off":  {`{"BackendState":"Running","Self":{"DNSName":"host.tail1.ts.net."},"CurrentTailnet":{"MagicDNSEnabled":false},"CertDomains":[]}`, nil, "no_magicdns"},
+		"certs off":     {`{"BackendState":"Running","Self":{"DNSName":"host.tail1.ts.net."},"CurrentTailnet":{"MagicDNSEnabled":true},"CertDomains":[]}`, nil, "no_certs"},
+		"ready":         {`{"BackendState":"Running","Self":{"DNSName":"host.tail1.ts.net."},"CurrentTailnet":{"MagicDNSEnabled":true},"CertDomains":["host.tail1.ts.net"]}`, nil, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := queryTailscale(context.Background(), fixedRunner(tc.out, tc.err)).Blocker(); got != tc.want {
+				t.Errorf("Blocker = %q, want %q", got, tc.want)
 			}
 		})
 	}

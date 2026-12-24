@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"math/big"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -34,7 +34,7 @@ func (s *Snapshot) ValidatePriceOverride(override domain.UsagePriceOverride) err
 	}
 	if target := strings.TrimSpace(override.PriceAs); target != "" {
 		if _, _, ok := s.priceAsRow(target); !ok {
-			return fmt.Errorf("no catalog prices %q; write it as provider/model", target)
+			return errors.Errorf("no catalog prices %q; write it as provider/model", target)
 		}
 	}
 	return nil
@@ -71,7 +71,7 @@ func parseOverride(override domain.UsagePriceOverride) (modelOverride, error) {
 			continue
 		}
 		if !overrideRatePattern.MatchString(field.value) {
-			return modelOverride{}, fmt.Errorf("price %q is not a decimal number of dollars", field.value)
+			return modelOverride{}, errors.Errorf("price %q is not a decimal number of dollars", field.value)
 		}
 		rate, _ := new(big.Rat).SetString(field.value)
 		*field.target = rate.Quo(rate, perMillion)
@@ -131,7 +131,7 @@ func (m *Manager) SetPriceOverrides(ctx context.Context, overrides []domain.Usag
 	for _, override := range overrides {
 		value, err := parseOverride(override)
 		if err != nil {
-			return nil, fmt.Errorf("price override for %q: %w", override.ModelID, err)
+			return nil, errors.Errorf("price override for %q: %w", override.ModelID, err)
 		}
 		parsed[strings.TrimSpace(override.ModelID)] = value
 	}

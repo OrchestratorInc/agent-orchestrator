@@ -3,8 +3,9 @@
 package agentauth
 
 import (
-	"errors"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/unix"
 )

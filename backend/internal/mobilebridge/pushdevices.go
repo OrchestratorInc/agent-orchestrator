@@ -2,7 +2,6 @@ package mobilebridge
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,7 +11,24 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/google/uuid"
+)
+
+const (
+	maxPushDevices        = 64
+	maxPushTokenBytes     = 512
+	maxPushPlatformBytes  = 32
+	maxPushInstallIDBytes = 256
+	maxPushNameBytes      = 256
+)
+
+var (
+	// ErrPushFieldTooLong indicates oversized registration metadata.
+	ErrPushFieldTooLong = errors.New("push device field exceeds its size limit")
+	// ErrPushRegistryFull indicates that only existing devices can be updated.
+	ErrPushRegistryFull = errors.New("push device registry is full")
 )
 
 // PushDevice is one registered phone that should receive push notifications.
@@ -27,6 +43,7 @@ type PushDevice struct {
 	Platform   string    `json:"platform,omitempty"`
 	DeviceName string    `json:"deviceName,omitempty"`
 	HostName   string    `json:"hostName,omitempty"`
+	OnlyHost   bool      `json:"onlyHost,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 }
@@ -42,8 +59,7 @@ type pushDevicesFile struct {
 // expoPushTokenRE matches the two Expo push-token spellings with a non-empty body.
 var expoPushTokenRE = regexp.MustCompile(`^Expo(nent)?PushToken\[[^\]]+\]$`)
 
-// ValidPushToken reports whether tok is a well-formed Expo push token. The daemon
-// rejects anything else before storing so garbage can't accumulate in the registry.
+// ValidPushToken checks the Expo token format. Upsert limits the size of new tokens.
 func ValidPushToken(tok string) bool {
 	return expoPushTokenRE.MatchString(tok)
 }
@@ -81,11 +97,11 @@ func LoadRegistry(path string) (*DeviceRegistry, error) {
 		return reg, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read push devices: %w", err)
+		return nil, errors.Errorf("read push devices: %w", err)
 	}
 	var file pushDevicesFile
 	if err := json.Unmarshal(b, &file); err != nil {
-		return nil, fmt.Errorf("parse push devices: %w", err)
+		return nil, errors.Errorf("parse push devices: %w", err)
 	}
 	migrated := false
 	for _, d := range file.Devices {
@@ -110,7 +126,7 @@ func LoadRegistry(path string) (*DeviceRegistry, error) {
 		err := reg.persistLocked()
 		reg.mu.Unlock()
 		if err != nil {
-			return nil, fmt.Errorf("persist migrated push devices: %w", err)
+			return nil, errors.Errorf("persist migrated push devices: %w", err)
 		}
 	}
 	return reg, nil
@@ -144,42 +160,53 @@ func LoadRegistry(path string) (*DeviceRegistry, error) {
 // When non-empty it must still be a well-formed Expo push token.
 func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 	if dev.Token != "" && !ValidPushToken(dev.Token) {
-		return fmt.Errorf("invalid push token %q", dev.Token)
+		return errors.New("invalid push token")
 	}
 	if dev.InstallID == "" {
-		return fmt.Errorf("install id required")
+		return errors.Errorf("install id required")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	byInstall, hasInstall := r.devices[dev.InstallID]
 	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
+	existing := byInstall
+	if !hasInstall {
+		existing = byToken
+	}
+	merged := existing
+	if hasInstall && hasToken {
+		merged = mergeIdentities(byInstall, byToken)
+	}
+	if dev.HostName == "" {
+		dev.HostName = merged.HostName
+	}
+	// An announce carries no token and does not say how many hosts the phone has.
+	if dev.Token == "" {
+		dev.OnlyHost = merged.OnlyHost
+	}
+	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
+		oversizedPushField(dev.Token, existing.Token, maxPushTokenBytes) ||
+		oversizedPushField(dev.Platform, existing.Platform, maxPushPlatformBytes) ||
+		oversizedPushField(dev.DeviceName, existing.DeviceName, maxPushNameBytes) ||
+		oversizedPushField(dev.HostName, existing.HostName, maxPushNameBytes) {
+		return ErrPushFieldTooLong
+	}
+	if !hasInstall && !hasToken && len(r.devices) >= maxPushDevices {
+		return ErrPushRegistryFull
+	}
 
+	dev.CreatedAt, dev.Token = carryOver(merged, dev)
 	return r.commitLocked(func() {
-		switch {
-		case hasInstall && hasToken:
-			// Same phone, two identities. Fold them together before writing, so the
-			// token is never left behind on the row being abandoned.
-			merged := mergeIdentities(byInstall, byToken)
-			dev.CreatedAt, dev.Token = carryOver(merged, dev)
-			if dev.HostName == "" {
-				dev.HostName = merged.HostName
-			}
+		if hasToken {
 			delete(r.devices, tokenKey)
-		case hasInstall:
-			dev.CreatedAt, dev.Token = carryOver(byInstall, dev)
-			if dev.HostName == "" {
-				dev.HostName = byInstall.HostName
-			}
-		case hasToken:
-			dev.CreatedAt, dev.Token = carryOver(byToken, dev)
-			if dev.HostName == "" {
-				dev.HostName = byToken.HostName
-			}
-			delete(r.devices, tokenKey) // re-key from the legacy/synthesized id
 		}
 		r.devices[dev.InstallID] = dev
 	})
+}
+
+func oversizedPushField(value, existing string, limit int) bool {
+	return len(value) > limit && value != existing
 }
 
 // findByTokenLocked returns the row holding token, ignoring the row already
@@ -369,7 +396,7 @@ func (r *DeviceRegistry) persistLocked() error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(r.path), 0o700); err != nil {
-		return fmt.Errorf("mkdir mobile dir: %w", err)
+		return errors.Errorf("mkdir mobile dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(r.path), ".push-devices-*.tmp")
 	if err != nil {

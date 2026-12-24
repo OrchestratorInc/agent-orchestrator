@@ -2,14 +2,13 @@ package omp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -32,7 +31,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir, err := nativeconfig.Resolve(env, ompConfigDirEnv, filepath.Join(".omp", "agent"))
 	if err != nil {
-		return "", fmt.Errorf("omp: resolve config dir: %w", err)
+		return "", errors.Errorf("omp: resolve config dir: %w", err)
 	}
 	return dir, nil
 }
@@ -65,7 +64,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return strings.HasSuffix(name, suffix)
 	})
 	if err != nil {
-		return "", false, fmt.Errorf("omp: scan transcripts: %w", err)
+		return "", false, errors.Errorf("omp: scan transcripts: %w", err)
 	}
 	return path, found, nil
 }

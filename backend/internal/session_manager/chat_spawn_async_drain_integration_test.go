@@ -33,7 +33,7 @@ func (*failedClientRequestCommitStore) CommitClientRequestSession(context.Contex
 	return errors.New("first agent startup interrupted before request commit")
 }
 
-func (l realQueueDrainLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (l realQueueDrainLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	turn, err := l.service.QueueUserMessage(ctx, id, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
 	return turn.ID, err
 }

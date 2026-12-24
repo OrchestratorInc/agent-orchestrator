@@ -3,8 +3,6 @@ package codewhale
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -15,6 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -66,7 +66,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 	cmd = append(cmd, "--fresh")
-	return cmd, nil
+	return providerenv.Command(cmd, cfg.Env), nil
 }
 
 // GetPromptDeliveryStrategy keeps the TUI alive while AO sends its first task.
@@ -104,14 +104,25 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 	if !nativeSessionIDPattern.MatchString(nativeID) {
-		return nil, false, fmt.Errorf("codewhale: invalid native session id %q", nativeID)
+		return nil, false, errors.Errorf("codewhale: invalid native session id %q", nativeID)
 	}
 	cmd, err := p.baseCommand(ctx, cfg.Session.WorkspacePath, cfg.Config, cfg.Permissions)
 	if err != nil {
 		return nil, false, err
 	}
+	if root := cfg.Session.Metadata[ports.MetadataKeyImportConfigDir]; root != "" {
+		_, err := readNativeResumeSnapshot(ctx, root, nativeID)
+		if err != nil {
+			return nil, false, err
+		}
+	}
 	cmd = append(cmd, "--resume", nativeID)
-	return cmd, true, nil
+	return providerenv.Command(cmd, cfg.Env), true, nil
+}
+
+// AugmentRuntimeEnv preserves explicit provider overrides across shell startup.
+func (p *Plugin) AugmentRuntimeEnv(env map[string]string, _ string) {
+	providerenv.Capture(env)
 }
 
 func (p *Plugin) baseCommand(ctx context.Context, workspace string, cfg ports.AgentConfig, permissions ports.PermissionMode) ([]string, error) {
@@ -203,7 +214,7 @@ func (p *Plugin) codewhaleBinary(ctx context.Context) (string, error) {
 	if runtime.GOOS != "windows" {
 		binary, err = filepath.Abs(binary)
 		if err != nil {
-			return "", fmt.Errorf("codewhale: resolve binary path: %w", err)
+			return "", errors.Errorf("codewhale: resolve binary path: %w", err)
 		}
 	}
 	p.resolvedBinary = binary

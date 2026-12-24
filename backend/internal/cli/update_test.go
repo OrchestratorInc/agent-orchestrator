@@ -1,0 +1,103 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the CLI installer supports macOS and Linux")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	release := filepath.Join(home, ".ao", "host", "releases", "20261211000000-1")
+	daemonDir := filepath.Join(release, "resources", "daemon")
+	if err := os.MkdirAll(daemonDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(daemonDir, "ao"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(home, ".ao", "host", "current")
+	if err := os.Symlink(release, current); err != nil {
+		t.Fatal(err)
+	}
+	appAO := filepath.Join(home, "app-ao")
+	if err := os.WriteFile(appAO, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retainedAO := filepath.Join(home, ".ao", "host", "releases", "20261210000000-1", "resources", "daemon", "ao")
+	if err := os.MkdirAll(filepath.Dir(retainedAO), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(retainedAO, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostAO := filepath.Join(current, "resources", "daemon", "ao")
+
+	service := filepath.Join(home, ".config", "systemd", "user", "ao-self-hosted.service")
+	if runtime.GOOS == "darwin" {
+		service = filepath.Join(home, "Library", "LaunchAgents", "dev.aoagents.self-hosted.plist")
+	}
+
+	for _, tc := range []struct {
+		name, exe, version string
+		selfHosted         bool
+		want               []string
+		wantErr            string
+	}{
+		{"stable", hostAO, "0.15.20", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}, ""},
+		{"nightly", hostAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
+		{"retained release of a nightly", retainedAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
+		{"app", appAO, "0.15.20", false, nil, "update the app"},
+		{"self-hosted", hostAO, "0.15.20", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}, ""},
+		{"self-hosted nightly", hostAO, "0.15.20-nightly.202612110641", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade", "--nightly"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.selfHosted {
+				if err := os.MkdirAll(filepath.Dir(service), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(service, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(service) })
+			}
+			var got []string
+			err := executeWithDeps(Deps{
+				Out:        io.Discard,
+				Err:        io.Discard,
+				Executable: func() (string, error) { return tc.exe, nil },
+				CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+					if name != hostAO {
+						t.Errorf("read the version of %q, want %q", name, hostAO)
+					}
+					return []byte(tc.version), nil
+				},
+				RunInteractiveCommand: func(_ context.Context, name, _ string, args []string, _ io.Reader, _, _ io.Writer) error {
+					if name != "sh" {
+						t.Errorf("ran %q, want sh", name)
+					}
+					got = args
+					return nil
+				},
+			}, []string{"update"})
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("args = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

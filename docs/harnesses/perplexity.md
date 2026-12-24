@@ -1,0 +1,98 @@
+# Perplexity Adapter
+
+The official [Perplexity CLI](https://github.com/perplexityai/perplexity) runs
+in Agent Orchestrator as an interactive Terminal UI harness and in Chat. AO
+launches the user's own `perplexity` binary, and Computer works on this device
+inside the session worktree. Qualified against 2026.12.23 on Linux x86_64.
+
+## Install and log in
+
+AO's installer runs Perplexity's own script: `https://releases.perplexity.ai/install.sh`
+on macOS and Linux, `install.ps1` on Windows. Update uses `perplexity update`.
+AO resolves `perplexity` from `PATH`, `/usr/local/bin`, `/opt/homebrew/bin` and
+`~/.local/bin`, and accepts a candidate only when `perplexity --version` prints
+`perplexity <version>`.
+
+Settings → Agents → Log in runs `perplexity login`. AO reads the result from
+`perplexity account status --json`, which asks Perplexity's service, and shows
+the account's email and plan. Computer has to be available on the account.
+
+The computer AO runs on must also be connected: run `perplexity connect` in a
+terminal once. It is separate from signing in, keeps running in the background,
+and also lets the account's sessions on the web use that computer, so AO does not
+run it for the user. Signing in again
+[can stop it](https://github.com/perplexityai/perplexity/blob/main/docs/troubleshooting/troubleshooting.md).
+AO's login check also reads `perplexity device status --json`: when it says
+`offline`, Settings shows "Not connected" with the command. A Chat turn without
+the connection fails with a message naming it too.
+
+## Terminal UI
+
+```bash
+perplexity computer --device here --no-project --cwd <worktree> [--model <model>] [--effort <level>] --prompt=<task>
+perplexity computer --resume <session id>
+```
+
+- **Models** come from `perplexity computer models --efforts --json`: modes
+  (Light, Standard, ...) and single models, with their Fast variants. Modes take
+  no reasoning effort; Perplexity rejects the combination.
+- **Standing instructions.** The CLI has no system-prompt option, so AO writes
+  them to `.agents/skills/ao-standing-instructions/SKILL.md` in the worktree,
+  which Git ignores, and starts the first prompt with
+  `/ao-standing-instructions`. The skill's description also asks the agent to
+  load it, which covers a session that starts without a prompt. The repository's
+  own `AGENTS.md` still applies. `AGENTS.override.md` was not used: it replaces
+  the repository's file, and long text in it is cut off.
+- **Activity.** The CLI has no hooks. AO reads the status file Perplexity keeps
+  for each open terminal (`runtime/*/sessions/<pid>.json`) and the prompts and
+  replies in its local transcript. A question or approval card is read from the
+  rendered screen and shows as blocked.
+- **Stop turn** sends Escape twice as key codes (`CSI 27 u`). The CLI ignores two
+  bare Escape bytes that arrive in one write. The turn stops, but a shell
+  command it had already started runs on until it ends or the session is killed.
+- **Session identity.** AO sets `PERPLEXITY_PANE_ID` per launch, and Perplexity
+  records that terminal's session in
+  `~/.perplexity/computer/runtime/*/panes.jsonl` (under `PPLX_HOME` when set).
+  AO reads the entry of its own launch only. `session show last` is not used
+  before the first prompt, since it then answers with another session of the
+  same folder.
+- **Resume** checks the session with `session show` first. An unknown session
+  starts fresh; an outage fails the restore, so history is not dropped.
+- **Kill.** A session belongs to Perplexity's device service and keeps working
+  after its terminal closes. AO runs `session stop`, then ends the commands
+  Perplexity left running in the session's folder. A command carries
+  `PERPLEXITY_TASK_ID`, but that is not the session id, so AO matches the folder
+  and leaves commands alone while another Perplexity terminal or
+  `computer exec` run uses the same folder, or one above or below it. When Perplexity cannot be reached
+  (offline, signed out, CLI removed), AO logs that and still removes the session;
+  it may keep working on Perplexity's side. A stop Perplexity refuses fails Kill.
+
+## Chat
+
+Chat runs behind `ao chat-bridge`, one `perplexity computer exec --json` per
+turn; see [acp-bindings.md](acp-bindings.md). It opens in auto and in bypass
+permissions, which run the same command; with any other approval setting, a Chat
+preference opens the terminal instead. `--resume` keeps a session's model and
+effort, so changing either in the running Chat continues in a fork of the
+session, with its history. The fork always names the model: `--effort` alone
+moves it to another mode. Modes (Light, Standard, ...) show no effort. A question
+from the agent ends the turn and is shown as text; the next message answers it.
+Requests that need an approval are declined.
+
+## Limits
+
+- **Shell commands run without asking**, in the terminal and in Chat, whatever
+  AO's approval setting is, and also outside the worktree. A live test deleted a
+  folder outside it unprompted. AO's menu says so for Auto-approve.
+- Perplexity has no permission flags. Its own account and device settings decide
+  what needs approval, whatever AO's permission mode is. Per-launch tool
+  restrictions are refused.
+- A restored terminal session keeps the model it started with.
+- Perplexity reports credits, not tokens, so AO shows no token usage.
+- A command that changed folder more than once before it started is not found by
+  Kill. macOS uses `kern.procargs2` for the lookup, which was not tested live.
+- On Windows, commands already running when a session is killed run to their end.
+- Set `PPLX_HOME` for the whole app, not for one project: the stop command runs
+  in the daemon's environment.
+- Two sessions in the same folder share the standing-instructions file, and the
+  latest launch's text wins.

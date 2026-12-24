@@ -999,7 +999,7 @@ func TestStashUncommittedClassifiesNotGitRepositoryAsStale(t *testing.T) {
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "status --porcelain"):
+		case strings.Contains(joined, "rev-parse --absolute-git-dir"):
 			return nil, commandError{args: append([]string{binary}, args...), output: "fatal: not a git repository", err: errors.New("exit status 128")}
 		default:
 			return nil, nil
@@ -1168,6 +1168,8 @@ func TestAddWorktreeReportsBranchNotFetched(t *testing.T) {
 			return nil, nil
 		case strings.Contains(joined, "rev-parse"):
 			return nil, commandError{args: args, err: exitOne}
+		case strings.HasSuffix(joined, " remote"), strings.Contains(joined, " fetch "):
+			return nil, commandError{args: args, err: exitOne}
 		default:
 			t.Fatalf("unexpected git invocation: %v", args)
 			return nil, nil
@@ -1210,7 +1212,7 @@ func TestResolveWorktreeRefsInfersRepoDefaultBranchWhenUnset(t *testing.T) {
 			return nil, nil
 		}
 	}
-	refs, err := ws.resolveWorktreeRefs(context.Background(), context.Background(), "/repo/child", "ao/work", "")
+	refs, err := ws.resolveWorktreeRefs(context.Background(), context.Background(), "/repo/child", "ao/work", "", true)
 	if err != nil {
 		t.Fatalf("resolveWorktreeRefs err = %v", err)
 	}

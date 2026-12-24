@@ -5,8 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 
-export type TerminalShell = components["schemas"]["TerminalShellResponse"];
-
 export function useTerminalShells() {
 	return useQuery({
 		queryKey: ["terminal-shells"],

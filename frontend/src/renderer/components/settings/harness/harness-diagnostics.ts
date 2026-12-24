@@ -18,6 +18,11 @@ export function diagnosticsText(agentId: AgentId, job: InstallJob): string {
 	].filter(Boolean).join("\n");
 }
 
+/** An update failure the notice reported without a job of its own to describe it. */
+export function updateDiagnosticsText(agentId: AgentId, error: string): string {
+	return `${agentLabel(agentId)} update diagnostics\nError: ${error}`;
+}
+
 /**
 	* What the machine looked like when the diagnostics were copied: an install
 	* that dies on a host with no memory left reads very differently from one

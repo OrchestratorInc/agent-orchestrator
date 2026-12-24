@@ -2,10 +2,11 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { AgentCheckError } from "../lib/agent-check-error";
-import { defaultProjectAgents, preferredAgentNeedsChecks, type ProjectAgentDefaults } from "../lib/agent-select-options";
+import { defaultProjectAgents, hasInstalledAgent, preferredAgentNeedsChecks, type ProjectAgentDefaults } from "../lib/agent-select-options";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
+import { readProjectDefaults, withChosenAgents } from "../lib/project-defaults";
 
 export type AgentReadiness = components["schemas"]["AgentReadinessResponse"];
 export type AgentReadinessSnapshot = components["schemas"]["AgentReadinessSnapshot"];
@@ -60,34 +61,91 @@ export const agentReadinessQueryOptions = {
 	gcTime: Number.POSITIVE_INFINITY,
 };
 
-/**
- * The agents a new project starts on, ranked from the readiness snapshot the
- * renderer already holds (one fetch when it holds none). When that snapshot
- * has not confirmed the preferred agent yet, it waits for the daemon's checks
- * (joining any already running) before ranking. A failed fetch ranks nothing,
- * so the project falls back to the daemon's default agent.
- */
-export async function loadProjectAgentDefaults(queryClient: QueryClient, hostId?: string): Promise<ProjectAgentDefaults> {
-	let agents: AgentReadinessSnapshot[] = [];
+// Bounds the readiness wait so creating or starting a project never hangs on
+// a daemon that accepted the request and stopped answering.
+const PROJECT_AGENT_DEFAULTS_DEADLINE_MS = 5000;
+
+// A launch can seed the renderer cache with a single agent. Selection needs the full host snapshot.
+async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: string): Promise<AgentReadinessSnapshot[] | null> {
+	let agents: AgentReadinessSnapshot[];
 	try {
-		agents = (await queryClient.ensureQueryData({
+		agents = (await queryClient.fetchQuery({
 			...agentReadinessQueryOptions,
+			staleTime: 0,
 			queryKey: agentReadinessQueryKeyForHost(hostId),
 			queryFn: () => fetchAgentReadiness(hostId),
 		})).agents;
 	} catch {
-		// Keep the fallback below.
+		return null;
 	}
-	if (preferredAgentNeedsChecks(agents)) {
+	const noInstalled = !hasInstalledAgent(agents);
+	const checkAll = preferredAgentNeedsChecks(agents) || noInstalled;
+	const chosen = hostId ? null : readProjectDefaults();
+	const checkOpenCode = [chosen?.workerAgent, chosen?.orchestratorAgent, defaultProjectAgents(agents).workerAgent].includes("opencode-v2")
+		&& agents.some((agent) => agent.id === "opencode-v2" && agent.installation.state === "installed");
+	if (checkAll || checkOpenCode) {
 		try {
-			const checked = await ensureAgentReadiness([], "display", hostId);
-			cacheAgentReadiness(queryClient, checked, hostId);
-			agents = mergeAgentReadiness({ agents }, checked).agents;
+			// When the daemon already checked agents and cached them as not_installed or
+			// unauthorized, display ensure returns that cache for 5 min. Force a refresh
+			// so an agent installed or signed in moments ago is picked up immediately.
+			const hasCachedFailure = noInstalled && agents.some(
+				(agent) =>
+					agent.installation.state === "not_installed" ||
+					(agent.installation.state === "installed" && agent.authentication.state === "unauthorized"),
+			);
+			if (hasCachedFailure) {
+				const { error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/agents/refresh");
+				if (!error) {
+					const refreshed = await fetchAgentReadiness(hostId);
+					cacheAgentReadiness(queryClient, refreshed, hostId);
+					agents = refreshed.agents;
+				}
+			} else {
+				const ids = checkAll ? agents.map((agent) => agent.id) : ["opencode-v2"];
+				const checked = await ensureAgentReadiness(ids, "display", hostId);
+				cacheAgentReadiness(queryClient, checked, hostId);
+				agents = mergeAgentReadiness({ agents }, checked).agents;
+			}
 		} catch {
 			// Rank what we have.
 		}
 	}
-	return defaultProjectAgents(agents);
+	return agents;
+}
+
+// How long to wait for the daemon's current snapshot once the checks have
+// outlasted PROJECT_AGENT_DEFAULTS_DEADLINE_MS.
+const LATEST_AGENT_SNAPSHOT_MS = 2000;
+
+function withinMs<T>(work: Promise<T>, ms: number): Promise<T | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), ms);
+	});
+	return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+async function readProjectAgentSnapshotWithDeadline(queryClient: QueryClient, hostId?: string): Promise<AgentReadinessSnapshot[] | null> {
+	const checked = await withinMs(readProjectAgentSnapshot(queryClient, hostId), PROJECT_AGENT_DEFAULTS_DEADLINE_MS);
+	if (checked) return checked;
+	// The checks outlasted the limit, or the first read failed. The daemon keeps
+	// checking and records each agent as it finishes, so rank what it knows now
+	// rather than nothing (which would fall back to Claude Code even on a machine
+	// that only has Codex).
+	const latest = await withinMs(fetchAgentReadiness(hostId).then((readiness) => readiness.agents, () => null), LATEST_AGENT_SNAPSHOT_MS);
+	return latest ?? queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKeyForHost(hostId))?.agents ?? null;
+}
+
+/**
+ * The agents a new project starts on. When readiness can't be loaded in time
+ * it ranks nothing, so the project falls back to AO's default agent.
+ */
+export async function loadProjectAgentDefaults(queryClient: QueryClient, hostId?: string): Promise<ProjectAgentDefaults> {
+	const agents = (await readProjectAgentSnapshotWithDeadline(queryClient, hostId)) ?? [];
+	const ranked = defaultProjectAgents(agents);
+	// The orchestrator and worker agents picked during onboarding are this
+	// machine's; a remote host ranks its own.
+	return hostId ? ranked : withChosenAgents(ranked, agents, readProjectDefaults());
 }
 
 export function useAgentReadinessQuery(enabled = true, hostId?: string) {

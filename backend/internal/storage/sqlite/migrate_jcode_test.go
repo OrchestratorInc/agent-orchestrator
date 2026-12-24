@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	beforeJCodeVersion = 20261114072016988
-	jcodeVersion       = 20261114172702974
+	beforeJCodeVersion = 20261224060000000
+	jcodeVersion       = 20261224133232917
 )
 
 // TestMigrationAllowJCodeHarnessAllowsJCodeAndReverses mirrors the Hermes

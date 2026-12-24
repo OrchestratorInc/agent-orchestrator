@@ -362,6 +362,11 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_UNCERTAIN",
 		},
 		{
+			name:       "recovered handle was never received",
+			err:        chatsvc.ErrMessageNotReceived,
+			wantStatus: http.StatusNotFound, wantCode: "CHAT_MESSAGE_NOT_RECEIVED",
+		},
+		{
 			name:       "client handle reused for different guidance",
 			err:        chatsvc.ErrSteerIdempotencyConflict,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_STEER_IDEMPOTENCY_CONFLICT",
@@ -370,6 +375,11 @@ func TestSteerRouteRefusalsAreTypedAndCoded(t *testing.T) {
 			name:       "interface transition",
 			err:        chatsvc.ErrControllerHandoff,
 			wantStatus: http.StatusConflict, wantCode: "CHAT_INTERFACE_TRANSITION",
+		},
+		{
+			name:       "chat open in another process",
+			err:        chatsvc.ErrChatOpenElsewhere,
+			wantStatus: http.StatusConflict, wantCode: "CHAT_OPEN_ELSEWHERE",
 		},
 		{
 			name:       "terminal-mode session",

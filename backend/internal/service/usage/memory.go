@@ -2,10 +2,10 @@ package usage
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/singleflight"
 
@@ -89,7 +89,7 @@ func NewMemoryReader(deps MemoryReaderDeps) *MemoryReader {
 // root pid are omitted rather than reported as zero.
 func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionMemory, error) {
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
-		return nil, fmt.Errorf("session memory reader is unavailable")
+		return nil, errors.Errorf("session memory reader is unavailable")
 	}
 	var (
 		recs []domain.SessionRecord
@@ -183,7 +183,7 @@ func (r *MemoryReader) SystemMemory(ctx context.Context) (domain.SystemMemory, e
 	}
 	out, ok := v.(domain.SystemMemory)
 	if !ok {
-		return domain.SystemMemory{}, fmt.Errorf("system memory flight returned %T", v)
+		return domain.SystemMemory{}, errors.Errorf("system memory flight returned %T", v)
 	}
 	return out, nil
 }
@@ -236,7 +236,7 @@ const cpuRateMaxGap = 3 * time.Minute
 // descendant is counted once.
 func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) {
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
-		return domain.AppMemory{}, fmt.Errorf("session memory reader is unavailable")
+		return domain.AppMemory{}, errors.Errorf("session memory reader is unavailable")
 	}
 	recs, err := r.deps.Store.ListAllSessions(ctx)
 	if err != nil {
@@ -353,7 +353,7 @@ func (r *MemoryReader) table(ctx context.Context) (cur, prev *procmem.Table, ela
 			if errors.Is(err, procmem.ErrUnsupported) {
 				return nil, nil, 0, err
 			}
-			return nil, nil, 0, fmt.Errorf("sample process memory: %w", err)
+			return nil, nil, 0, errors.Errorf("sample process memory: %w", err)
 		}
 		r.prev, r.prevAt = r.cached, r.cachedAt
 		r.cached, r.cachedAt = table, now

@@ -3,11 +3,11 @@ package modelcatalog
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"maps"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/jcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -33,7 +33,7 @@ func discoverJCodeCatalog(ctx context.Context, request ports.AgentModelDiscovery
 	output, err := modelCommand(runCtx, request.Binary, []string{"--no-update", "model", "list", "--json"}, request.WorkingDir, env).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(output), "No credentials configured") {
-			return base, fmt.Errorf("jcode model discovery: %w", ports.ErrAgentModelDiscoverySignInRequired)
+			return base, errors.Errorf("jcode model discovery: %w", ports.ErrAgentModelDiscoverySignInRequired)
 		}
 		return base, modelDiscoveryError(runCtx, request.AgentID, err, output)
 	}
@@ -43,11 +43,11 @@ func discoverJCodeCatalog(ctx context.Context, request ports.AgentModelDiscovery
 		Models        []string `json:"models"`
 	}
 	if err := json.Unmarshal(output, &listed); err != nil {
-		return base, fmt.Errorf("jcode model discovery: %w", err)
+		return base, errors.Errorf("jcode model discovery: %w", err)
 	}
 	ids, err := jcodeLocalOllamaModels(runCtx, request, env, listed.Provider, listed.Models)
 	if err != nil {
-		return base, fmt.Errorf("jcode model discovery: %w", err)
+		return base, errors.Errorf("jcode model discovery: %w", err)
 	}
 	models := make([]ports.AgentModelInfo, 0, len(ids))
 	for _, id := range ids {
@@ -84,7 +84,7 @@ func jcodeLocalOllamaModels(ctx context.Context, request ports.AgentModelDiscove
 	}
 	installed, err := jcode.InstalledOllamaModels(ctx, inventory)
 	if err != nil {
-		return nil, fmt.Errorf("local Ollama server at %s: %w", inventory, err)
+		return nil, errors.Errorf("local Ollama server at %s: %w", inventory, err)
 	}
 	served := make([]string, 0, len(listed))
 	for _, id := range listed {

@@ -51,7 +51,7 @@ func TestProjectSetConfig_TrackerIntakeFlags(t *testing.T) {
 
 	_, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "project", "set-config", "demo", "--tracker-intake", "--tracker-repo", "acme/demo", "--tracker-assignee", "alice")
+	}, "project", "set-config", "demo", "--tracker-intake", "--tracker-repo", "acme/demo", "--tracker-assignee", "alice", "--tracker-label", "self-merge-candidate")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
@@ -63,7 +63,7 @@ func TestProjectSetConfig_TrackerIntakeFlags(t *testing.T) {
 		t.Fatalf("decode request: %v\nbody=%s", err, capture.body)
 	}
 	// Provider is omitted: the daemon infers it from the project's git origin.
-	if !got.Config.TrackerIntake.Enabled || got.Config.TrackerIntake.Provider != "" || got.Config.TrackerIntake.Repo != "acme/demo" || got.Config.TrackerIntake.Assignee != "alice" {
+	if !got.Config.TrackerIntake.Enabled || got.Config.TrackerIntake.Provider != "" || got.Config.TrackerIntake.Repo != "acme/demo" || got.Config.TrackerIntake.Assignee != "alice" || got.Config.TrackerIntake.Label != "self-merge-candidate" {
 		t.Fatalf("tracker intake request = %#v", got.Config.TrackerIntake)
 	}
 }
@@ -158,6 +158,41 @@ func TestBuildProjectConfigTrackerIntakeFlags(t *testing.T) {
 	}
 }
 
+func TestBuildProjectConfigPausedKeepsRoutines(t *testing.T) {
+	changed := func(name string) bool { return name == "paused" }
+	current := func() (projectConfig, error) {
+		return projectConfig{Routines: []routineConfig{{ID: "rt_a", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}}, nil
+	}
+	got, err := buildProjectConfig(projectSetConfigOptions{paused: "true"}, changed, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Paused || len(got.Routines) != 1 {
+		t.Fatalf("config = %#v, want paused with its routine kept", got)
+	}
+	if got, err = buildProjectConfig(projectSetConfigOptions{paused: "false"}, changed, current); err != nil || got.Paused {
+		t.Fatalf("--paused false = %#v, %v", got.Paused, err)
+	}
+	if _, err := buildProjectConfig(projectSetConfigOptions{paused: "soon"}, changed, current); err == nil {
+		t.Fatal("--paused soon was accepted")
+	}
+}
+
+func TestBuildProjectConfigDigestOnOff(t *testing.T) {
+	changed := func(name string) bool { return name == "digest" }
+	current := func() (projectConfig, error) { return projectConfig{}, nil }
+	got, err := buildProjectConfig(projectSetConfigOptions{digest: "on"}, changed, current)
+	if err != nil || got.Digest == nil || !got.Digest.Enabled {
+		t.Fatalf("--digest on = %#v, %v", got.Digest, err)
+	}
+	if got, err = buildProjectConfig(projectSetConfigOptions{digest: "off"}, changed, current); err != nil || got.Digest.Enabled {
+		t.Fatalf("--digest off = %#v, %v", got.Digest, err)
+	}
+	if _, err := buildProjectConfig(projectSetConfigOptions{digest: "sometimes"}, changed, current); err == nil {
+		t.Fatal("--digest sometimes was accepted")
+	}
+}
+
 // TestProjectConfigMirrorsDomainJSONKeys fails when the CLI's hand-written
 // projectConfig drifts from domain.ProjectConfig. A key the CLI does not model
 // is silently dropped by every set-config round trip.
@@ -222,10 +257,10 @@ func TestProjectConfigFlagsListsEveryFieldFlag(t *testing.T) {
 }
 
 // storedProjectConfig carries fields set in the desktop app that no
-// set-config flag manages (effort, preRemove, workersRequestReview).
+// set-config flag manages (effort, preRemove, workersRequestReview, browserTemporary).
 const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
 	`"agentConfig":{"model":"m1","effort":"high"},"worker":{"agent":"codex","agentConfig":{"effort":"medium"}},` +
-	`"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
+	`"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true,"browserTemporary":true}`
 
 type projectConfigCapture struct {
 	requests []string
@@ -524,7 +559,7 @@ func TestProjectGet_NotFound(t *testing.T) {
 
 func TestProjectSetConfig_RulesFlags(t *testing.T) {
 	cfg := setConfigEnv(t)
-	srv, capture := projectServer(t, http.StatusOK, `{"status":"ok","project":{"id":"demo","config":{"agentRules":"Run tests.","agentRulesFile":"docs/rules.md","orchestratorRules":"Delegate.","orchestratorRulesFile":"docs/orch.md"}}}`)
+	srv, capture := projectServer(t, http.StatusOK, `{"status":"ok","project":{"id":"demo","config":{"agentRules":"Old worker.","agentRulesFile":"old/rules.md","orchestratorRules":"Old orch.","orchestratorRulesFile":"old/orch.md","reviewerRules":"Old reviewer.","reviewerRulesFile":"old/review.md"}}}`)
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{
@@ -534,6 +569,8 @@ func TestProjectSetConfig_RulesFlags(t *testing.T) {
 		"--agent-rules-file", "docs/rules.md",
 		"--orchestrator-rules", "Delegate.",
 		"--orchestrator-rules-file", "docs/orch.md",
+		"--reviewer-rules", "Flag missing tests.",
+		"--reviewer-rules-file", "docs/review.md",
 	)
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
@@ -545,7 +582,8 @@ func TestProjectSetConfig_RulesFlags(t *testing.T) {
 	if err := json.Unmarshal(capture.body, &got); err != nil {
 		t.Fatalf("decode request body: %v\nbody=%s", err, capture.body)
 	}
-	if got.Config.AgentRules != "Run tests." || got.Config.AgentRulesFile != "docs/rules.md" || got.Config.OrchestratorRules != "Delegate." || got.Config.OrchestratorRulesFile != "docs/orch.md" {
+	if got.Config.AgentRules != "Run tests." || got.Config.AgentRulesFile != "docs/rules.md" || got.Config.OrchestratorRules != "Delegate." || got.Config.OrchestratorRulesFile != "docs/orch.md" ||
+		got.Config.ReviewerRules != "Flag missing tests." || got.Config.ReviewerRulesFile != "docs/review.md" {
 		t.Fatalf("rules config = %#v", got.Config)
 	}
 	if !strings.Contains(out, "updated config for project demo") {

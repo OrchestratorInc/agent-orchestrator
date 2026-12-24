@@ -47,6 +47,39 @@ it("imports pasted .env entries into the draft, replacing matching names without
 	expect(putMock.mock.calls[0][1].body.config.env).toEqual({ EXISTING: "replaced", NEW_KEY: "hello world", URL: "https://example.com/?a=b" });
 });
 
+it.each(["local", "cloud"])("saves a pasted quoted value spanning lines and the assignment after it to a %s project", async (boundary) => {
+	cloudGet.mockReset().mockResolvedValue({ editable: true, variables: [] });
+	cloudPut.mockReset().mockImplementation(async (_org: string, _project: string, variables: Record<string, string>) => ({
+		editable: true, variables: Object.entries(variables).map(([name, value]) => ({ name, value })),
+	}));
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	render(<QueryClientProvider client={client}>{boundary === "local" ? <ProjectEnvironmentSettings projectId="p" /> : <CloudProjectEnvironmentSettings projectId="p" cloudOrgId="org" />}</QueryClientProvider>);
+	await userEvent.click(await screen.findByRole("button", { name: "Paste .env" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Paste .env" }), { target: { value: "LABEL=\"first \t\r\n  second\" # note \"quoted\"  \r\nQUOTE='a\n#kept\nb'\nNEXT=ok" } });
+	await userEvent.click(screen.getByRole("button", { name: "Add to draft" }));
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	const pasted = { LABEL: "first \t\n  second", QUOTE: "a\n#kept\nb", NEXT: "ok" };
+	if (boundary === "local") {
+		await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
+		expect(putMock.mock.calls[0][1].body.config.env).toEqual({ EXISTING: "old", ...pasted });
+	} else {
+		await waitFor(() => expect(cloudPut).toHaveBeenCalledWith("org", "p", pasted));
+	}
+});
+
+it("rejects a pasted quoted value that never closes without partially changing the draft", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	render(<QueryClientProvider client={client}><ProjectEnvironmentSettings projectId="p" /></QueryClientProvider>);
+	await screen.findByLabelText("Value 1");
+	await userEvent.click(screen.getByRole("button", { name: "Paste .env" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Paste .env" }), { target: { value: "NEW=good\nLABEL=\"first\nsecond\nNEXT=ok" } });
+	await userEvent.click(screen.getByRole("button", { name: "Add to draft" }));
+	expect(screen.getByRole("alert")).toHaveTextContent("Check line 2");
+	expect(screen.queryByLabelText("Value 2")).not.toBeInTheDocument();
+	expect(putMock).not.toHaveBeenCalled();
+});
+
 it("rejects a pasted reserved name without partially changing the draft", async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const onSaveState = vi.fn();
@@ -108,7 +141,7 @@ it("says every session in a Cloud project, and anyone using it, can read the val
 	cloudGet.mockReset().mockResolvedValue({ editable: false, variables: [{ name: "API_KEY" }] });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	render(<QueryClientProvider client={client}><CloudProjectEnvironmentSettings projectId="p" cloudOrgId="org" /></QueryClientProvider>);
-	expect(await screen.findByText(/Every session in this project receives these values/)).toHaveTextContent("anyone using those sessions, and the agent, can read them. Don't use them for coding-agent logins.");
+	expect(await screen.findByText(/The orchestrator and every worker in this project receive these values/)).toHaveTextContent("Anyone using them can read the values. Don't use them for coding-agent logins.");
 	// Members see names only here; that is not where the values are kept from them.
 	expect(screen.getByText(/can see or change their values here/)).toBeInTheDocument();
 });

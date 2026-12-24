@@ -2,8 +2,6 @@ package copilot
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -57,7 +56,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 	}
 	id, err := uuid.Parse(strings.TrimSpace(ref.NativeSessionID))
 	if err != nil {
-		return "", false, fmt.Errorf("copilot: invalid native session id: %w", err)
+		return "", false, errors.Errorf("copilot: invalid native session id: %w", err)
 	}
 	configDir := strings.TrimSpace(ref.ConfigDir)
 	if configDir == "" {

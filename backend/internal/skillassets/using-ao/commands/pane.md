@@ -12,7 +12,9 @@ ask for a layout change.
 When the user asks you to run something "in a terminal", "on the right", or
 anywhere they can see it, run it in a terminal tab with `ao pane run` or
 `ao pane split terminal --run`. Do not run it in your own shell instead: they
-see only the terminal tab.
+see only the terminal tab. An Orchestrator V2 orchestrator cannot run or type
+commands in a terminal tab (`run`, `send` and `split --run` are refused); start
+a worker for it instead.
 
 Split panes are a Developer Mode preview. The window refuses changes while
 Split panes is off (Settings → General), and only changes the session that is

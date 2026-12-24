@@ -1,4 +1,4 @@
-import { FieldGroup, Host } from "@expo/ui";
+import { FieldGroup } from "@expo/ui";
 import { Button as ComposeButton, Column as ComposeColumn, OutlinedTextField, Row as ComposeRow, Text as ComposeText, useNativeState } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, weight } from "@expo/ui/jetpack-compose/modifiers";
 import { Button as SwiftUIButton, HStack, TextField } from "@expo/ui/swift-ui";
@@ -13,7 +13,10 @@ import { Spinner } from "./Spinner";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { SheetHeader } from "./ui";
+import { modelFamilies } from "./modelAvailability";
+import { listsModelVariants } from "../../shared/models/model-variants";
 import { space, type } from "./tokens";
+import { InlineHost } from "./native-host";
 
 export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;
@@ -28,16 +31,22 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const [query, setQuery] = useState("");
-	const choose = (value: string) => { haptics.select(); onClose(); onSelect(value); };
-	const models = catalog?.models ?? [];
+	const choose = (value: string) => { if (catalog?.models.find((model) => model.id === value)?.unavailableReason) return; haptics.select(); onClose(); onSelect(value); };
+	const raw = catalog?.models ?? [];
+	const families = raw.some((model) => model.unavailableReason) && listsModelVariants(catalog?.agentId) ? modelFamilies(raw) : undefined;
+	const models = families ? families.map((family) => ({
+		id: !family.unavailableReason && family.variants.some((variant) => variant.id === selected) ? selected : family.defaultVariant.id,
+		label: family.label,
+		unavailableReason: family.unavailableReason,
+	})) : raw;
 	const needle = query.trim().toLowerCase();
 	const matches = needle ? models.filter((model) => model.label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle)) : models;
 	const options: PickerOption[] = [
 		// Not "Auto", which reads as the approval mode.
-		...(needle ? [] : [{ id: "", title: "Default model", detail: models.find((model) => model.isDefault)?.label ?? "The agent's own default" }]),
+		...(needle ? [] : [{ id: "", title: "Default model", detail: raw.find((model) => model.isDefault)?.label ?? "The agent's own default" }]),
 		// The list is built row by row, and some catalogs hold thousands, so it
 		// shows the first matches and the search narrows the rest.
-		...matches.slice(0, MAX_ROWS).map((model) => ({ id: model.id, title: model.label })),
+		...matches.slice(0, MAX_ROWS).map((model) => ({ id: model.id, title: model.label, detail: model.unavailableReason, disabled: Boolean(model.unavailableReason) })),
 	];
 	const hidden = matches.length - Math.min(matches.length, MAX_ROWS);
 	const notice = error || catalog?.warning;
@@ -91,7 +100,7 @@ function CustomModel({ initial, onUse }: { initial: string; onUse(value: string)
 		);
 	}
 	return (
-		<Host matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }} colorScheme={scheme}>
+		<InlineHost matchContents={{ vertical: true }} style={{ alignSelf: "stretch" }} colorScheme={scheme}>
 			<ComposeColumn verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
 				<ComposeText color={t.textSecondary} style={{ typography: "titleSmall" }}>Custom model</ComposeText>
 				<ComposeRow verticalAlignment="center" horizontalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
@@ -110,7 +119,7 @@ function CustomModel({ initial, onUse }: { initial: string; onUse(value: string)
 					<ComposeButton enabled={Boolean(value.trim())} onClick={use}><ComposeText>Use</ComposeText></ComposeButton>
 				</ComposeRow>
 			</ComposeColumn>
-		</Host>
+		</InlineHost>
 	);
 }
 

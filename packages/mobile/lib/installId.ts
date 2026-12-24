@@ -18,6 +18,8 @@ function generate(): string {
 }
 
 let cached: string | null = null;
+// True once this launch generated the id: a fresh install (first_app_version).
+let createdThisLaunch = false;
 let inflight: Promise<string> | null = null;
 
 // getInstallId reads the stored id, creating and persisting one on first run.
@@ -33,6 +35,7 @@ export async function getInstallId(): Promise<string> {
 			}
 			const fresh = generate();
 			await AsyncStorage.setItem(KEY, fresh);
+			createdThisLaunch = true;
 			cached = fresh;
 			return fresh;
 		})().finally(() => {
@@ -46,6 +49,12 @@ export async function getInstallId(): Promise<string> {
 // read it without awaiting.
 export async function primeInstallId(): Promise<void> {
 	await getInstallId();
+}
+
+// installIdCreatedThisLaunch reports whether this launch created the id, which
+// makes it the install's first launch.
+export function installIdCreatedThisLaunch(): boolean {
+	return createdThisLaunch;
 }
 
 // cachedInstallId returns the id if primed, else null. Callers that get null omit

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { PAIRING_LINK_BASE_FOR_SCRAMBLE, scramblePairingCodes } from "./qrScramble";
 import { buildPairingOffer, pairingCodeUrl } from "../../lib/pairing-payload";

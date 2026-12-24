@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,7 +9,12 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: vi.fn((_error: unknown, fallback: string) => fallback),
 }));
 
-import { checkRequirementsAgain, InstallDependencyDialog, isActiveInstallJob } from "./InstallDependencyDialog";
+import { appI18n } from "../i18n";
+import { checkRequirementsAgain, InstallAction, InstallDependencyDialog, isActiveInstallJob } from "./InstallDependencyDialog";
+
+// A colored version probe followed by a carriage-return progress redraw.
+const ANSI_OUTPUT = "\x1b[1m\x1b[32mtool 1.2.3\x1b[0m\nfetching 10%\rfetching 100%";
+const PLAIN_OUTPUT = "tool 1.2.3\nfetching 100%";
 
 describe("isActiveInstallJob", () => {
 	it.each(["running", "installing", "verifying"])("treats %s as active", (status) => {
@@ -60,14 +65,56 @@ describe("InstallDependencyDialog", () => {
 			/>,
 		);
 
-		await userEvent.click(screen.getByRole("radio", { name: /OpenCode 2/i }));
-
-		expect(await screen.findByText("The daemon says this replaces OpenCode 1.")).toHaveAttribute("role", "status");
-		await userEvent.click(screen.getByRole("button", { name: "Install selected" }));
+		const notice = await screen.findByText("The daemon says this replaces OpenCode 1.");
+		expect(notice).toHaveAttribute("role", "status");
+		// Every agent row carries its own Install; the notice sits under OpenCode 2's.
+		const row = screen.getByText("OpenCode 2").closest(".settings-row-bar")?.parentElement as HTMLElement;
+		expect(row).toContainElement(notice);
+		await userEvent.click(within(row).getByRole("button", { name: "Install" }));
 
 		expect(apiMocks.post).toHaveBeenCalledWith("/api/v1/system/install/{target}", {
 			params: { path: { target: "opencode-v2" } },
 		});
+	});
+
+	it("shows the command a running install is executing", async () => {
+		apiMocks.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/system/install/{target}") {
+				return { data: { target: "tmux", status: "running", command: "brew install tmux" }, error: undefined };
+			}
+			return { data: undefined, error: undefined };
+		});
+		render(
+			<InstallDependencyDialog
+				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				onRefetchRequirements={vi.fn()}
+			/>,
+		);
+
+		// The dialog checks each install's plan as it opens; one already running shows what it runs.
+		expect(await screen.findByText(/brew install tmux/)).toBeInTheDocument();
+	});
+
+	it("shows a row busy from the click, so a second click can't start the install again", async () => {
+		apiMocks.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "tmux", status: "idle" }, error: undefined };
+			return { data: undefined, error: undefined };
+		});
+		let answer: (value: unknown) => void = () => undefined;
+		apiMocks.post.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		render(
+			<InstallDependencyDialog
+				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				onRefetchRequirements={vi.fn()}
+			/>,
+		);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Install" }));
+		// The daemon hasn't answered: the row says it's installing, with no Install to press again.
+		expect(screen.getByText("Installing…")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+		expect(apiMocks.post).toHaveBeenCalledOnce();
+		answer({ data: { target: "tmux", status: "succeeded" }, error: undefined });
 	});
 
 	it("surfaces a failed Check again refresh", async () => {
@@ -79,5 +126,57 @@ describe("InstallDependencyDialog", () => {
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh agent inventory.");
 		expect(refetch).not.toHaveBeenCalled();
+	});
+
+	it("shows a failed install's captured output as plain text", async () => {
+		apiMocks.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/system/install/{target}") {
+				return { data: { target: "tmux", status: "failed", error: "exit status 1", output: ANSI_OUTPUT }, error: undefined };
+			}
+			return { data: undefined, error: undefined };
+		});
+		render(
+			<InstallDependencyDialog
+				requirements={[{ id: "tmux", label: "tmux", required: true, satisfied: false }] as never}
+				onRefetchRequirements={vi.fn()}
+			/>,
+		);
+
+		const output = await screen.findByText((_content, node) => node?.tagName === "PRE");
+		expect(output.textContent).toBe(PLAIN_OUTPUT);
+	});
+});
+
+describe("InstallAction", () => {
+	it("shows a failed install's captured output as plain text", () => {
+		const view = render(
+			<InstallAction
+				primaryLabel="Install"
+				disabled={false}
+				job={{ target: "gh", status: "failed", error: "exit status 1", output: ANSI_OUTPUT } as never}
+				planChecked
+				error={undefined}
+				onInstall={vi.fn()}
+				t={appI18n.t.bind(appI18n) as never}
+			/>,
+		);
+
+		expect(view.container.querySelector("pre")?.textContent).toBe(PLAIN_OUTPUT);
+	});
+
+	it("omits the output block when the capture is only control sequences and whitespace", () => {
+		const view = render(
+			<InstallAction
+				primaryLabel="Install"
+				disabled={false}
+				job={{ target: "gh", status: "failed", error: "exit status 1", output: "\x1b[?25l\x1b[0m\n" } as never}
+				planChecked
+				error={undefined}
+				onInstall={vi.fn()}
+				t={appI18n.t.bind(appI18n) as never}
+			/>,
+		);
+
+		expect(view.container.querySelector("pre")).toBeNull();
 	});
 });

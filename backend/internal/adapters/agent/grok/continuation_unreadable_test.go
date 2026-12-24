@@ -89,3 +89,21 @@ func TestGrokLocatePreservesCancellation(t *testing.T) {
 		t.Fatalf("cancelled lookup: found=%v, err=%v", ok, err)
 	}
 }
+
+func TestGrokProbeUnreadableUnifiedStore(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "agent-host")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	requireUnreadableGrokDirectory(t, dir)
+	ref := ports.NativeSessionRef{NativeSessionID: grokLookupTestID, ConfigDir: root}
+	p := New()
+	if got, err := p.ProbeNativeSession(t.Context(), ref); got != ports.NativeSessionAvailabilityUnknown || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("unreadable store: %v %v", got, err)
+	}
+	writeGrokLookupTranscript(t, root, "%2Fwork")
+	if got, err := p.ProbeNativeSession(t.Context(), ref); got != ports.NativeSessionAvailabilityAvailable || err != nil {
+		t.Fatalf("legacy session: %v %v", got, err)
+	}
+}

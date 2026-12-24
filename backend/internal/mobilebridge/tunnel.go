@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -249,10 +251,10 @@ func TunnelPIDPath(dataDir string) string {
 // that dies without stopping it can clean up on its next start.
 func WriteTunnelPID(path string, pid int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("mkdir mobile dir: %w", err)
+		return errors.Errorf("mkdir mobile dir: %w", err)
 	}
 	if err := os.WriteFile(path, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
-		return fmt.Errorf("write tunnel pid: %w", err)
+		return errors.Errorf("write tunnel pid: %w", err)
 	}
 	return nil
 }
@@ -292,7 +294,7 @@ func ReapStaleTunnel(path string, isOurs func(pid int) bool, kill func(pid int) 
 		return nil
 	}
 	if err := kill(pid); err != nil {
-		return fmt.Errorf("kill stale tunnel %d: %w", pid, err)
+		return errors.Errorf("kill stale tunnel %d: %w", pid, err)
 	}
 	return nil
 }

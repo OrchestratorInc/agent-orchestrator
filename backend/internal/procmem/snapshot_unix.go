@@ -4,7 +4,8 @@ package procmem
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -27,7 +28,7 @@ func Snapshot(ctx context.Context, run Runner) (*Table, error) {
 	// silent no-op on Linux.
 	out, err := run(ctx, "ps", "-axww", "-o", "pid=,ppid=,rss=,time=,args=")
 	if err != nil {
-		return nil, fmt.Errorf("procmem: ps: %w", err)
+		return nil, errors.Errorf("procmem: ps: %w", err)
 	}
 	return Parse(string(out))
 }

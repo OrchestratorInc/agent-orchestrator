@@ -61,12 +61,13 @@ func sendServer(t *testing.T, status int, respBody string) (*httptest.Server, *s
 
 func TestSend_Success(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	srv, capture := sendServer(t, http.StatusOK,
 		`{"ok":true,"sessionId":"demo-1","message":"hello agent"}`)
 	writeRunFileFor(t, cfg, srv)
 
-	_, errOut, err := executeCLI(t, Deps{
+	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
 	}, "send", "--session", "demo-1", "--message", "hello agent")
 	if err != nil {
@@ -81,13 +82,180 @@ func TestSend_Success(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "hello agent" {
-		t.Errorf("captured message = %q, want %q", req.Message, "hello agent")
+	if req.Message != "[via ao send] hello agent" {
+		t.Errorf("captured message = %q, want %q", req.Message, "[via ao send] hello agent")
+	}
+	if want := "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
+	for _, tc := range []struct {
+		delivery string
+		want     string
+	}{
+		{`"delivery":"seen_active"`, "Orchestrator delivered the message to demo-1, and the agent was seen taking it up.\n"},
+		{`"delivery":"dispatched"`, "Orchestrator started a new turn in demo-1 with the message; the agent has not been seen taking it up yet.\n"},
+		{`"delivery":"queued"`, "Orchestrator queued the message for demo-1; delivery to the agent is not confirmed.\n"},
+		{`"delivery":"accepted"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+		// An older daemon reports no state: only acceptance is known.
+		{`"message":"hi"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+		{`"delivery":"something-new"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+	} {
+		t.Run(tc.delivery, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1",`+tc.delivery+`}`)
+			writeRunFileFor(t, cfg, srv)
+
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi")
+			if err != nil {
+				t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+			}
+			if out != tc.want {
+				t.Errorf("output = %q, want %q", out, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_CutReceiptIsNotAFailedSend(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "500")
+		_, _ = io.WriteString(w, `{"ok":true,`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi")
+	if err != nil {
+		t.Fatalf("send failed after the daemon took the message: %v\nstderr=%s", err, errOut)
+	}
+	if want := "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestSend_JSONCarriesTheDeliveryState(t *testing.T) {
+	for _, tc := range []struct {
+		response string
+		want     any
+	}{
+		{`,"delivery":"queued"`, "queued"},
+		// A state this CLI does not know is reported as accepted, as the plain line does.
+		{`,"delivery":"something-new"`, "accepted"},
+		// An older daemon reports none, and the field stays absent.
+		{``, nil},
+	} {
+		t.Run(tc.response, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","url":"https://orchestrator.inc/open/session/p/demo-1","message":"hi"`+tc.response+`}`)
+			writeRunFileFor(t, cfg, srv)
+
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi", "--json")
+			var got map[string]any
+			if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != tc.want || got["sessionId"] != "demo-1" ||
+				got["url"] != "https://orchestrator.inc/open/session/p/demo-1" {
+				t.Fatalf("send --json = %q (%v), want one object with deliveryState %v", out, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_PositionalSessionAndMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"quoted message", []string{"send", "demo-1", "hello  agent"}, "[via ao send] hello  agent"},
+		{"--session with a message argument", []string{"send", "--session", "demo-1", "hello agent"}, "[via ao send] hello agent"},
+		{"message with flag-like text", []string{"send", "demo-1", "document the --steer flag"}, "[via ao send] document the --steer flag"},
+		{"-- before a message that starts with a dash", []string{"send", "demo-1", "--", "--steer is broken"}, "[via ao send] --steer is broken"},
+		{"session argument with --message", []string{"send", "demo-1", "--message", "hello agent"}, "[via ao send] hello agent"},
+		{"--timeout without --wait", []string{"send", "demo-1", "hello agent", "--timeout", "1s"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, capture := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hello agent"}`)
+			writeRunFileFor(t, cfg, srv)
+
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, tc.args...)
+			if tc.want == "" {
+				// --timeout without --wait stays a usage error in the positional form.
+				if ExitCode(err) != 2 || capture.path != "" {
+					t.Fatalf("err = %v exit = %d path = %q, want usage error and no request", err, ExitCode(err), capture.path)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+			}
+			if capture.path != "/api/v1/sessions/demo-1/send" {
+				t.Errorf("path = %q, want /api/v1/sessions/demo-1/send", capture.path)
+			}
+			var req struct {
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+			}
+			if req.Message != tc.want {
+				t.Errorf("message = %q, want %q", req.Message, tc.want)
+			}
+			if !strings.Contains(out, "accepted the message for demo-1; delivery to the agent is not confirmed") {
+				t.Errorf("output = %q", out)
+			}
+		})
+	}
+}
+
+func TestSend_PositionalUsageErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"session twice", []string{"send", "demo-1", "hi", "--session", "demo-2"}, "either as an argument or with --session"},
+		{"message twice", []string{"send", "demo-1", "hi", "--message", "other"}, "either as an argument or with --message"},
+		{"--session and --message with a message argument", []string{"send", "--session", "demo-1", "--message", "a", "b"}, "either as an argument or with --message"},
+		{"unquoted words", []string{"send", "demo-1", "hello", "agent"}, `quote the message: ao send demo-1 "<message>"`},
+		{"two unquoted words with --session", []string{"send", "--session", "demo-1", "hello", "agent"}, `quote the message: ao send --session demo-1 "<message>"`},
+		{"three unquoted words with --session", []string{"send", "--session", "demo-1", "hello", "there", "agent"}, `quote the message: ao send --session demo-1 "<message>"`},
+		// Unquoted flag-like words are parsed as flags; the leftover words must
+		// still be refused, not sent with the flag applied and the word dropped.
+		{"unquoted --steer in the message", []string{"send", "demo-1", "please", "document", "the", "--steer", "flag"}, "quote the message"},
+		{"unquoted --wait in the message", []string{"send", "demo-1", "explain", "what", "--wait", "does"}, "quote the message"},
+		{"session without message", []string{"send", "demo-1"}, "--message is required"},
+		{"blank session argument", []string{"send", " ", "hi"}, "--session is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
+			writeRunFileFor(t, cfg, srv)
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, tc.args...)
+			if ExitCode(err) != 2 || !strings.Contains(fmt.Sprint(err), tc.want) {
+				t.Fatalf("err = %v exit = %d, want exit 2 mentioning %q", err, ExitCode(err), tc.want)
+			}
+			if capture.path != "" || out != "" {
+				t.Errorf("a usage error sent %q and printed %q, want neither", capture.path, out)
+			}
+		})
 	}
 }
 
 func TestSend_SteerActiveTurnUsesProviderSteeringWithoutQueueing(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "source-2")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	var paths, bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +295,7 @@ func TestSend_SteerActiveTurnUsesProviderSteeringWithoutQueueing(t *testing.T) {
 
 func TestSend_SteerIdleStartsOneNormalChatTurn(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	var paths, ids []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -165,10 +334,14 @@ func TestSend_SteerIdleStartsOneNormalChatTurn(t *testing.T) {
 	if !strings.Contains(out, "normal Chat turn in running state") || !strings.Contains(out, "not confirmed") {
 		t.Errorf("output = %q", out)
 	}
+	if strings.Contains(out, "Orchestrator accepted") {
+		t.Errorf("steering printed the plain send line too: %q", out)
+	}
 }
 
 func TestSend_SteerStateChangeRaceUsesOneAtomicRequest(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -433,6 +606,7 @@ func TestSend_SteerRecoverOnlyNeverFallsBackToNewMessage(t *testing.T) {
 
 func TestSend_PrefixesMessageWithSenderSessionID(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	srv, capture := sendServer(t, http.StatusOK,
 		`{"ok":true,"sessionId":"demo-1","message":"hi"}`)
@@ -456,8 +630,9 @@ func TestSend_PrefixesMessageWithSenderSessionID(t *testing.T) {
 	}
 }
 
-func TestSend_BlankSenderSessionIDDoesNotPrefixMessage(t *testing.T) {
+func TestSend_BlankSenderSessionIDIsAnUnknownCaller(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", " \t ")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	srv, capture := sendServer(t, http.StatusOK,
 		`{"ok":true,"sessionId":"demo-1","message":"hello agent"}`)
@@ -475,13 +650,14 @@ func TestSend_BlankSenderSessionIDDoesNotPrefixMessage(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "hello agent" {
-		t.Errorf("captured message = %q, want %q", req.Message, "hello agent")
+	if req.Message != "[via ao send] hello agent" {
+		t.Errorf("captured message = %q, want %q", req.Message, "[via ao send] hello agent")
 	}
 }
 
 func TestSend_PreservesMessageWhitespace(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
 	srv, capture := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hi"}`)
 	writeRunFileFor(t, cfg, srv)
@@ -498,7 +674,7 @@ func TestSend_PreservesMessageWhitespace(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "  hi  " {
+	if req.Message != "[via ao send]   hi  " {
 		t.Errorf("server received %q, want preserved whitespace", req.Message)
 	}
 }
@@ -534,7 +710,7 @@ func TestSend_ServerBadRequestExits1(t *testing.T) {
 		`{"error":"bad_request","code":"MESSAGE_REQUIRED","message":"Message is required"}`)
 	writeRunFileFor(t, cfg, srv)
 
-	_, errOut, err := executeCLI(t, Deps{
+	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
 	}, "send", "--session", "demo-1", "--message", "hi")
 	if err == nil {
@@ -542,6 +718,9 @@ func TestSend_ServerBadRequestExits1(t *testing.T) {
 	}
 	if got := ExitCode(err); got != 1 {
 		t.Fatalf("exit code = %d, want 1", got)
+	}
+	if out != "" {
+		t.Errorf("a refused send printed %q, want nothing on stdout", out)
 	}
 	if !strings.Contains(err.Error(), "MESSAGE_REQUIRED") && !strings.Contains(errOut, "MESSAGE_REQUIRED") {
 		t.Fatalf("error did not surface the server error envelope: %v\nstderr=%s", err, errOut)
@@ -617,15 +796,28 @@ func TestSend_NetworkErrorExits1(t *testing.T) {
 	}
 }
 
-func TestSendCarriesCooperativeSessionIdentity(t *testing.T) {
-	for _, sender := range []string{"", "project-1"} {
-		t.Run("sender="+sender, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", sender)
+func TestSendNamesWhoSentIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want sendAPIRequest
+	}{
+		{"unknown caller", nil, sendAPIRequest{Message: "[via ao send] continue", SenderName: "ao send", UserAuthored: true}},
+		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
+		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, sendAPIRequest{Message: "[via ao send] continue", SenderName: "ao send", UserAuthored: true}},
+		{"outside agent", map[string]string{"CLAUDECODE": "1"}, sendAPIRequest{Message: "[via claude-code] continue", SenderName: "claude-code", UserAuthored: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
 			cfg := setConfigEnv(t)
 			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
-			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
-			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-1", "--message", "continue")
+			args := []string{"send", "--session", "demo-1", "--message", "continue"}
+			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 			if err != nil {
 				t.Fatalf("err=%v stderr=%s", err, stderr)
 			}
@@ -633,9 +825,27 @@ func TestSendCarriesCooperativeSessionIdentity(t *testing.T) {
 			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 				t.Fatal(err)
 			}
-			if req.SenderSessionID != sender || req.UserAuthored != (sender == "") {
-				t.Fatalf("request=%+v", req)
+			if req != tc.want {
+				t.Fatalf("request = %+v, want %+v", req, tc.want)
 			}
 		})
+	}
+}
+
+func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-1", "--message", "/compact"); err != nil {
+		t.Fatalf("err=%v stderr=%s", err, stderr)
+	}
+	var req sendAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if want := (sendAPIRequest{Message: "/compact", SenderName: "ao send", UserAuthored: true}); req != want {
+		t.Fatalf("request = %+v, want %+v", req, want)
 	}
 }

@@ -6,9 +6,10 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"sync"
 
@@ -23,14 +24,14 @@ var _ ports.Attacher = (*Runtime)(nil)
 func (r *Runtime) Attach(ctx context.Context, handle ports.RuntimeHandle, rows, cols uint16) (ports.Stream, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: resolve session %q for attach: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: resolve session %q for attach: %w", handle.ID, err)
 	}
 	if sess == nil {
-		return nil, fmt.Errorf("conpty: session %q not found", handle.ID)
+		return nil, errors.Errorf("conpty: session %q not found", handle.ID)
 	}
 	conn, err := dialHost(sess.addr, dialTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("conpty: dial host for %q: %w", handle.ID, err)
+		return nil, errors.Errorf("conpty: dial host for %q: %w", handle.ID, err)
 	}
 
 	pipe := newBytePipe()
@@ -86,7 +87,11 @@ func (s *loopbackStream) pump() {
 		case MsgTerminalData:
 			// Write blocks once the pipe is full, preserving back-pressure and order.
 			_, _ = s.pw.Write(payload)
+		case MsgReplayEnd:
+			s.pw.MarkReplayEnd()
 		case MsgStatusRes:
+			// Hosts before protocol 6 send no MsgReplayEnd; every host answers this after the snapshot.
+			s.pw.MarkReplayEnd()
 			var status StatusPayload
 			if json.Unmarshal(payload, &status) == nil && !status.Alive {
 				processExited = true
@@ -112,6 +117,11 @@ func (s *loopbackStream) pump() {
 }
 
 func (s *loopbackStream) Read(p []byte) (int, error) { return s.pr.Read(p) }
+
+// ReadReplayBoundary reads like Read and reports, once, where the attach replay ends.
+func (s *loopbackStream) ReadReplayBoundary(p []byte) (int, bool, error) {
+	return s.pr.ReadReplayBoundary(p)
+}
 
 func (s *loopbackStream) Write(p []byte) (int, error) {
 	frame, err := EncodeMessage(MsgTerminalInput, p)

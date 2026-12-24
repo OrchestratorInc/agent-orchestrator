@@ -7,33 +7,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
 
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 6 && os.Args[1] == "chat-host" {
-		protocol := ProtocolRaw
-		fingerprint := ""
-		separator := 5
-		if len(os.Args) > 5 && os.Args[5] == string(ProtocolACP) {
-			protocol = ProtocolACP
-			if len(os.Args) > 6 {
-				fingerprint = os.Args[6]
-			}
-			separator = 7
-		}
-		if len(os.Args) <= separator || os.Args[separator] != "--" {
-			os.Exit(2)
-		}
-		err := Run(context.Background(), Config{
-			SessionID: os.Args[2], DataDir: os.Args[3], Workdir: os.Args[4],
-			Env: os.Environ(), Argv: os.Args[separator+1:], Protocol: protocol,
-			OwnershipFingerprint: fingerprint,
-		})
+		err := RunCommand(context.Background(), os.Args[2:])
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -60,6 +52,35 @@ func TestProviderHelper(t *testing.T) {
 		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
 			continue
 		}
+		switch frame.Method {
+		case "account-change":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"account/updated","params":{"planType":"pro"}}`)
+			continue
+		case "approval-a":
+			_, _ = fmt.Fprintln(os.Stdout, `{"id":700,"method":"item/commandExecution/requestApproval","params":{"threadId":"a","turnId":"ta"}}`)
+			continue
+		case "thread/unsubscribe":
+			var msg struct{ Params struct{ ThreadID string } }
+			_ = json.Unmarshal(scanner.Bytes(), &msg)
+			_, _ = fmt.Fprintf(os.Stdout, `{"method":"thread/closed","params":{"threadId":%q}}`+"\n", msg.Params.ThreadID)
+			continue
+		case "emit-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		}
 		if frame.Method == "emit-later" {
 			time.Sleep(50 * time.Millisecond)
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"turn":{"id":"survived"}}}`)
@@ -70,7 +91,7 @@ func TestProviderHelper(t *testing.T) {
 			continue
 		}
 		if frame.Method == "" && frame.ID == 700 {
-			_, _ = fmt.Fprintln(os.Stdout, `{"method":"approval/received","params":{"turnId":"turn-live"}}`)
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"approval/received","params":{"turnId":"turn-live","threadId":"a"}}`)
 			continue
 		}
 		_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"pid":%d}}`+"\n", frame.ID, os.Getpid())
@@ -205,6 +226,7 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 	_ = readFrame(t, reader)
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`)
 	_ = readFrame(t, reader)
+	sendFrame(t, first, `{"jsonrpc":"2.0","method":"`+ACPClientStateMethod+`","params":{"sessionId":"acp-session-live","state":{"children":1}}}`)
 	pid := requestProviderPID(t, first, 3, "pid")
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"acp-session-live","prompt":[]}}`)
 	update := readFrame(t, reader)
@@ -218,6 +240,9 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 		len(second.ACPState.InitializeResult) == 0 ||
 		(!second.ACPState.ActivePrompt && second.ACPState.PendingResultEventID == "") {
 		t.Fatalf("reconnect state = %+v", second.ACPState)
+	}
+	if !second.ACPState.KeepsClientState || string(second.ACPState.ClientState) != `{"children":1}` {
+		t.Fatalf("reconnect client state = keeps %v, %s", second.ACPState.KeepsClientState, second.ACPState.ClientState)
 	}
 	secondReader := bufio.NewReader(second.Stdout)
 	replayedUpdate := readFrame(t, secondReader)
@@ -380,6 +405,118 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("host did not exit after explicit shutdown")
+	}
+}
+
+func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	workdir := t.TempDir()
+	cfg := Config{
+		SessionID: "codex-ao-mcp",
+		DataDir:   dataDir,
+		Workdir:   workdir,
+		Env:       append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv:      []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- Run(context.Background(), cfg) }()
+
+	d := awaitDescriptor(t, dataDir, cfg.SessionID)
+	reattach := func() *Transport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr, err := attach(context.Background(), d, true)
+			if err == nil {
+				return tr
+			}
+			if !errors.Is(err, ErrAttached) {
+				t.Fatalf("reattach: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("host never released previous controller")
+		return nil
+	}
+
+	first, err := attach(context.Background(), d, false)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	const wantURL = "http://127.0.0.1:41001/mcp/s/codex-ao-mcp/ao"
+	if _, err := fmt.Fprintf(first.Stdin, `{"id":1,"method":"thread/start","params":{"config":{"mcp_servers":{"ao":{"url":%q}}}}}`+"\n", wantURL); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(first.Stdout)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":2,"method":"emit-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":3,"method":"emit-child-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = first.Stdin.Close()
+
+	second := reattach()
+	if second.AOMCPURL != wantURL || !second.ActiveTurn || !slices.Equal(second.ActiveTurnThreads, []string{"child-1", "t-1"}) {
+		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1 t-1]",
+			second.AOMCPURL, second.ActiveTurn, second.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(second.Stdin, `{"id":4,"method":"emit-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second.Stdout)
+	for range 2 {
+		if _, err := secondReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = second.Stdin.Close()
+
+	childOnly := reattach()
+	if childOnly.AOMCPURL != wantURL || !childOnly.ActiveTurn || !slices.Equal(childOnly.ActiveTurnThreads, []string{"child-1"}) {
+		t.Fatalf("reattach with child active: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1]",
+			childOnly.AOMCPURL, childOnly.ActiveTurn, childOnly.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(childOnly.Stdin, `{"id":5,"method":"emit-child-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	childReader := bufio.NewReader(childOnly.Stdout)
+	for range 2 {
+		if _, err := childReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = childOnly.Stdin.Close()
+
+	third := reattach()
+	if third.AOMCPURL != wantURL || third.ActiveTurn || len(third.ActiveTurnThreads) != 0 {
+		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, false, []",
+			third.AOMCPURL, third.ActiveTurn, third.ActiveTurnThreads, wantURL)
+	}
+	_ = third.Stdin.Close()
+	if err := Shutdown(context.Background(), dataDir, cfg.SessionID); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	select {
+	case err := <-hostDone:
+		if err != nil {
+			t.Fatalf("host exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host did not exit after shutdown")
 	}
 }
 
@@ -846,6 +983,121 @@ func TestReconcileKeepsDurableSessionAndStopsOrphan(t *testing.T) {
 	<-keepDone
 }
 
+func TestDetachedHostStopsWhenItLosesItsDescriptor(t *testing.T) {
+	interval := detachedCheckInterval
+	detachedCheckInterval = 50 * time.Millisecond
+	t.Cleanup(func() { detachedCheckInterval = interval })
+	for name, lose := range map[string]func(t *testing.T, cfg Config){
+		"descriptor deleted": func(t *testing.T, cfg Config) {
+			path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"data dir deleted": func(t *testing.T, cfg Config) {
+			if err := os.RemoveAll(cfg.DataDir); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"descriptor replaced": func(t *testing.T, cfg Config) {
+			lock, _ := lockPath(cfg.DataDir, cfg.SessionID)
+			if err := os.WriteFile(lock, []byte("2147483647\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeDescriptor(cfg.DataDir, Descriptor{SessionID: cfg.SessionID, Address: "127.0.0.1:1", Token: "new-owner"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if d, err := readDescriptor(cfg.DataDir, cfg.SessionID); err != nil || d.Token != "new-owner" {
+					t.Errorf("new owner's descriptor = %+v, %v", d, err)
+				}
+				if _, err := os.Stat(lock); err != nil {
+					t.Errorf("new owner's lock: %v", err)
+				}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "data dir deleted" && runtime.GOOS == "windows" {
+				t.Skip("the host's open log blocks deleting its directory")
+			}
+			cfg := Config{
+				SessionID: "lost", DataDir: filepath.Join(t.TempDir(), "data"), Workdir: t.TempDir(),
+				Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+				Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = Run(ctx, cfg)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+			transport := awaitAttach(t, awaitDescriptor(t, cfg.DataDir, cfg.SessionID))
+			pid := requestProviderPID(t, transport, 1, "pid")
+			_ = transport.Stdin.Close()
+			lose(t, cfg)
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("host kept running")
+			}
+			if processalive.Alive(pid) {
+				t.Fatalf("provider %d outlived its host", pid)
+			}
+		})
+	}
+}
+
+func TestDetachedLimitCountsOnlyDetachedTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dataDir := t.TempDir()
+		if err := writeDescriptor(dataDir, Descriptor{SessionID: "s", Address: "a", Token: "token"}); err != nil {
+			t.Fatal(err)
+		}
+		h := &host{token: "token", shutdown: make(chan struct{})}
+		go h.watchDetached(t.Context(), dataDir, "s", time.Minute)
+		setClient := func(conn net.Conn) {
+			h.mu.Lock()
+			h.client = conn
+			h.mu.Unlock()
+		}
+		wait := func(d time.Duration, wantStopped bool) {
+			t.Helper()
+			time.Sleep(d)
+			synctest.Wait()
+			select {
+			case <-h.shutdown:
+				if !wantStopped {
+					t.Fatal("host stopped early")
+				}
+			default:
+				if wantStopped {
+					t.Fatal("host kept running")
+				}
+			}
+		}
+		wait(detachedLimit-time.Minute, false)
+		conn, _ := net.Pipe()
+		setClient(conn)
+		path, _ := descriptorPath(dataDir, "s")
+		missing := path + ".gone"
+		if err := os.Rename(path, missing); err != nil {
+			t.Fatal(err)
+		}
+		wait(2*detachedLimit, false)
+		if err := os.Rename(missing, path); err != nil {
+			t.Fatal(err)
+		}
+		setClient(nil)
+		wait(detachedLimit-time.Minute, false)
+		wait(2*time.Minute, true)
+	})
+}
+
 func TestHostLaunchLockFencesConcurrentProvider(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := Config{SessionID: "fenced", DataDir: dataDir, Workdir: t.TempDir(),
@@ -1004,5 +1256,304 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 	}
 	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
+	}
+}
+
+func TestConnectOrStartReportsMissingWorkdir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	cfg := Config{
+		SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"},
+		Prepare: func(context.Context) (PreparedProvider, error) {
+			t.Fatal("Prepare ran for invalid workdir")
+			return PreparedProvider{}, nil
+		},
+	}
+	_, err := ConnectOrStart(context.Background(), cfg)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "fork/exec") {
+		t.Fatalf("missing workdir error = %v, want os.ErrNotExist naming %q without fork/exec", err, missing)
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workdir = file
+	_, err = ConnectOrStart(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("file workdir error = %v, want not a directory", err)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := hostDir("", "../invalid")
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/persistenthost")
+	errorstest.RequireStackless(t, ErrCommandUsage)
+	errorstest.RequireStackless(t, errACPJournalFull)
+	errorstest.RequireStackless(t, ErrAttached)
+	errorstest.RequireStackless(t, ErrUnauthorized)
+	errorstest.RequireStackless(t, ErrIncompatible)
+	errorstest.RequireStackless(t, ErrHostExists)
+	errorstest.RequireStackless(t, ErrOwnershipInconclusive)
+	errorstest.RequireStackless(t, ErrNotRunning)
+}
+
+func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
+	return attachSession(ctx, d, reconnected, nil)
+}
+
+func newShutdownTestPool(ctx context.Context, t *testing.T, protocol Protocol, stdin io.WriteCloser) *providerPool {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	owner := &host{ctx: ctx, listener: listener, stdin: stdin, shutdown: make(chan struct{})}
+	owner.pool = newProviderPool(owner, t.TempDir(), Descriptor{Address: listener.Addr().String(), PID: os.Getpid(), Protocol: protocol})
+	t.Cleanup(owner.pool.close)
+	go func() { _ = owner.accept() }()
+	for _, id := range []string{"other", "blocked"} {
+		if _, err := owner.pool.session(hello{Action: "attach", NewSession: &poolRequest{ID: id, Fingerprint: id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return owner.pool
+}
+
+func TestClaudeShutdownRetainsOwnershipUntilCloseConfirmed(t *testing.T) {
+	writer, reader := net.Pipe()
+	defer func() { _ = writer.Close(); _ = reader.Close() }()
+	pool := newShutdownTestPool(t.Context(), t, protocolClaudePool, writer)
+	d := awaitDescriptor(t, pool.dir, "blocked")
+	channel := pool.sessions[d.Token].channel
+
+	pool.writeMu.Lock()
+	ctx, cancel := context.WithTimeout(t.Context(), 3500*time.Millisecond)
+	err := Shutdown(ctx, pool.dir, "blocked")
+	cancel()
+	pool.writeMu.Unlock()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown with a blocked writer returned %v", err)
+	}
+	_ = reader.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var msg claudeMessage
+	if err := json.NewDecoder(reader).Decode(&msg); err != nil || msg.Channel != channel || len(msg.Frame) != 0 {
+		t.Fatalf("expected close for channel %d, got %v, %v", channel, msg, err)
+	}
+	if current, err := readDescriptor(pool.dir, "blocked"); err != nil || current.Token != d.Token {
+		t.Fatal("ownership changed before close confirmation")
+	}
+	if release, err := acquireHostLock(pool.dir, "blocked"); !errors.Is(err, ErrHostExists) {
+		if err == nil {
+			release()
+		}
+		t.Fatalf("expected lock to remain held, got %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := Shutdown(ctx, pool.dir, "blocked"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown before confirmation returned %v", err)
+	}
+	pool.dispatch([]byte(fmt.Sprintf(`{"channel":%d,"closed":true}`, channel)))
+	if err := waitForHostRelease(t.Context(), pool.dir, "blocked", d.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDescriptor(pool.dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	pool := newShutdownTestPool(t.Context(), t, protocolCodexPool, nil)
+	owner, dir := pool.owner, pool.dir
+	server, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go owner.handle(server)
+	d := awaitDescriptor(t, dir, "blocked")
+	if err := json.NewEncoder(client).Encode(hello{Version: ProtocolVersion, Action: "attach", Token: d.Token}); err != nil {
+		t.Fatal(err)
+	}
+	var reply helloResponse
+	if err := json.NewDecoder(client).Decode(&reply); err != nil || !reply.OK {
+		t.Fatalf("attach: %v, %v", reply, err)
+	}
+	owner.pool.dispatch([]byte(`{"method":"account/rateLimits/updated","params":{}}`))
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := client.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Shutdown(ctx, dir, "blocked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDescriptor(dir, "other"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := Config{ShareCodex: true, DataDir: t.TempDir(), Workdir: t.TempDir(), Env: append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"), Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}}
+	open := func(id string) *Transport {
+		cfg.SessionID = id
+		tr, err := ConnectOrStart(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), cfg.DataDir, id) })
+		if !tr.SharedCodex {
+			t.Fatal("dedicated server")
+		}
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		return tr
+	}
+	a, b := open("chat-a"), open("chat-b")
+	read := func(tr *Transport, contains string) {
+		t.Helper()
+		got := readFrame(t, tr.Stdout.(*bufio.Reader))
+		if !bytes.Contains(got, []byte(contains)) {
+			t.Fatalf("got %s, want %s", got, contains)
+		}
+	}
+	sendFrame(t, a, `{"id":1,"method":"thread/resume","params":{"threadId":"a"}}`)
+	sendFrame(t, b, `{"id":1,"method":"thread/resume","params":{"threadId":"b"}}`)
+	read(a, `"id":1`)
+	read(b, `"id":1`)
+	if requestProviderPID(t, a, 2, "pid") != requestProviderPID(t, b, 2, "pid") {
+		t.Fatal("compatible chats started two providers")
+	}
+	sendFrame(t, a, `{"method":"account-change"}`)
+	read(a, "account/updated")
+	read(b, "account/updated")
+	sendFrame(t, a, `{"id":3,"method":"approval-a"}`)
+	read(a, "requestApproval")
+	_ = a.Stdin.Close()
+	sendFrame(t, b, `{"id":3,"method":"thread/resume","params":{"threadId":"a"}}`)
+	read(b, "already has an active writer")
+	sendFrame(t, b, `{"id":700,"result":{"decision":"accept"}}`)
+	if _, err := b.Stdout.(*bufio.Reader).ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("foreign response was not refused: %v", err)
+	}
+	b = open("chat-b")
+	a = open("chat-a")
+	if !a.Reconnected {
+		t.Fatal("did not reattach")
+	}
+	read(a, "requestApproval")
+	sendFrame(t, a, `{"id":700,"result":{"decision":"decline"}}`)
+	read(a, "approval/received")
+	if err := Shutdown(ctx, cfg.DataDir, "chat-a"); err != nil {
+		t.Fatal(err)
+	}
+	pid := requestProviderPID(t, b, 4, "pid")
+	cfg.Env = append(cfg.Env, "CODEX_HOME="+t.TempDir())
+	other := open("chat-c")
+	if pid == requestProviderPID(t, other, 1, "pid") {
+		t.Fatal("different accounts shared a server")
+	}
+}
+
+func TestClaudePoolHelper(t *testing.T) {
+	if os.Getenv("AO_TEST_CLAUDE_POOL") != "1" {
+		return
+	}
+	if os.Getenv("AO_SESSION_ID") != "" || os.Getenv("AO_BROWSER_CAPABILITY") != "" {
+		t.Fatal("shared process inherited a session")
+	}
+	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	owners := map[int64]string{}
+	for {
+		var msg claudeMessage
+		if dec.Decode(&msg) != nil {
+			return
+		}
+		switch {
+		case len(msg.Frame) == 0:
+			msg.Closed = true
+		case msg.Env != nil:
+			id := msg.Env["AO_SESSION_ID"]
+			if msg.Env["AO_BROWSER_CAPABILITY"] != "test-"+id {
+				t.Fatal("wrong browser capability")
+			}
+			owners[msg.Channel] = id
+			msg.Frame = json.RawMessage(fmt.Sprintf(`{"id":7,"method":"session/request_permission","params":{"sessionId":%q}}`, id))
+		default:
+			msg.Frame = json.RawMessage(fmt.Sprintf(`{"method":"session/update","params":{"sessionId":%q,"answer":%s}}`, owners[msg.Channel], msg.Frame))
+		}
+		msg.Env = nil
+		if err := enc.Encode(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	dir, work, account := t.TempDir(), t.TempDir(), t.TempDir()
+	open := func(id string) *Transport {
+		t.Helper()
+		tr, err := ConnectOrStart(ctx, Config{
+			DataDir: dir, Workdir: work, SessionID: id,
+			Protocol: ProtocolACP, OwnershipFingerprint: "workspace-" + id,
+			Prepare: func(context.Context) (PreparedProvider, error) {
+				return PreparedProvider{
+					ShareClaude: true, Argv: []string{os.Args[0], "-test.run=TestClaudePoolHelper"},
+					Env: append(os.Environ(), "AO_TEST_CLAUDE_POOL=1", "AO_SESSION_ID="+id,
+						"AO_BROWSER_CAPABILITY=test-"+id, "CLAUDE_CONFIG_DIR="+account),
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), dir, id) })
+		if !tr.SharedClaude || tr.ACPState == nil {
+			t.Fatal("missing shared ACP relay")
+		}
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		return tr
+	}
+	read := func(tr *Transport, id string) []byte {
+		t.Helper()
+		frame := readFrame(t, tr.Stdout.(*bufio.Reader))
+		if !bytes.Contains(frame, []byte(`"sessionId":"`+id+`"`)) {
+			t.Fatalf("wrong owner for %s: %s", id, frame)
+		}
+		return frame
+	}
+	a, b := open("a"), open("b")
+	if awaitDescriptor(t, dir, "a").PID != awaitDescriptor(t, dir, "b").PID {
+		t.Fatal("compatible chats used separate hosts")
+	}
+	for _, tr := range []*Transport{a, b} {
+		sendFrame(t, tr, `{"id":1,"method":"session/prompt","params":{"prompt":[]}}`)
+	}
+	first := frameMetaString(t, read(a, "a"), ACPRequestIDMetaKey)
+	other := frameMetaString(t, read(b, "b"), ACPRequestIDMetaKey)
+	if first == "" || other == "" || first == other {
+		t.Fatal("missing or duplicate approval identity")
+	}
+	_ = a.Stdin.Close()
+	sendFrame(t, b, `{"id":7,"result":{"decision":"deny"}}`)
+	if !bytes.Contains(read(b, "b"), []byte("deny")) {
+		t.Fatal("lost denial")
+	}
+	a = open("a")
+	if !a.Reconnected || frameMetaString(t, read(a, "a"), ACPRequestIDMetaKey) != first {
+		t.Fatal("lost pending approval")
+	}
+	if err := Shutdown(ctx, dir, "b"); err != nil {
+		t.Fatal(err)
+	}
+	sendFrame(t, a, `{"id":7,"result":{"decision":"allow"}}`)
+	if !bytes.Contains(read(a, "a"), []byte("allow")) {
+		t.Fatal("lost approval")
+	}
+	account = t.TempDir()
+	open("c")
+	if awaitDescriptor(t, dir, "c").PID == awaitDescriptor(t, dir, "a").PID {
+		t.Fatal("different accounts shared a host")
 	}
 }

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
+import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
+import { usePRViewEnabled } from "../../lib/pr-view";
+import { prThreadDiffUrl } from "../../lib/pr-display";
+import type { WorkspaceSession } from "../../types/workspace";
 import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, GitCompareArrows, MessageSquarePlus, MoreVertical, Pencil, SearchX } from "@/components/app-icons";
+import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -15,6 +20,7 @@ import {
 	workspaceErrorCode,
 	type ReviewTarget,
 	type WorkspaceDiffScope,
+	type WorkspaceDiffsResponse,
 	type WorkspaceFileSummary,
 } from "../../hooks/useSessionWorkspaceFiles";
 import { cn } from "../../lib/utils";
@@ -33,7 +39,10 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
+import { DiffThreadCard } from "./DiffThreadCard";
+import { ReviewSummaryBar } from "./ReviewSummaryBar";
+import { useDiffThreads } from "./useDiffThreads";
 import { ImageDiffView, isWorkspaceImagePath } from "../ImageDiffView";
 import { REVIEW_CONTEXT_LINES, diffContentVersion, endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";
 import { SelectionAskButton } from "./SelectionAskButton";
@@ -42,12 +51,20 @@ import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
 const MAX_PARSED_GROUPS = 24;
+const MAX_PARSED_PATCH_CODE_UNITS = 8 * 1024 * 1024;
 // Height of the custom per-file header row below (h-9).
 const FILE_HEADER_HEIGHT_PX = 36;
 // Keeps an item's version (a 32-bit content hash, two flag bits, then this) a safe integer.
 const ANNOTATION_REVISION_SPAN = 65_536;
-const REVIEW_CODE_VIEW_LAYOUT = { gap: 4, paddingBottom: 8, paddingTop: 0 };
+// How long a picked comment waits for its diff.
+const PENDING_THREAD_TIMEOUT_MS = 15_000;
+// The 4px above the first card is Pierre's paddingTop (a margin on its list), not
+// scroller padding: sticky headers pin inside the padding, so rows would peek above them.
+// Cards sit 6px apart: `gap` between text cards, then paddingBottom before the
+// image/binary cards, which each carry their own 6px below (mb-1.5).
+const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 6, paddingTop: 4 };
 const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
+const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
 // Files whose patch proves they end at the last hunk get their full contents up
 // front, so their diff has no dead "More unchanged context may be available"
@@ -105,20 +122,32 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	const cached = parsedPatchCache.get(key);
 	// The bounded key is only a lookup hint: same-sized edits can preserve
 	// both outer slices and the metadata-based workspace version.
-	if (cached?.patch === patch) return cached.files;
+	if (cached?.patch === patch) {
+		parsedPatchCache.delete(key);
+		parsedPatchCache.set(key, cached);
+		return cached.files;
+	}
 	const prefix = repository ? `${repository}/` : "";
 	const files = parsePatchFiles(patch, key, true).flatMap((entry) => entry.files);
 	for (const file of files) {
 		if (prefix && !file.name.startsWith(prefix)) file.name = prefix + file.name;
 		if (prefix && file.prevName && !file.prevName.startsWith(prefix)) file.prevName = prefix + file.prevName;
 	}
-	parsedPatchCache.set(key, { patch, files });
-	if (parsedPatchCache.size > MAX_PARSED_GROUPS) {
-		const oldest = parsedPatchCache.keys().next().value;
-		if (oldest) parsedPatchCache.delete(oldest);
+	parsedPatchCache.delete(key);
+	if (patch.length > MAX_PARSED_PATCH_CODE_UNITS) return files;
+	let length = patch.length;
+	for (const entry of parsedPatchCache.values()) length += entry.patch.length;
+	for (const [oldest, entry] of parsedPatchCache) {
+		if (parsedPatchCache.size < MAX_PARSED_GROUPS && length <= MAX_PARSED_PATCH_CODE_UNITS) break;
+		parsedPatchCache.delete(oldest);
+		length -= entry.patch.length;
 	}
+	parsedPatchCache.set(key, { patch, files });
 	return files;
 }
+
+/** The workspace revision a shown diff was read at. */
+type DiffRevision = { workspaceVersion?: string; fileFingerprint?: string };
 
 function isDeferredByDefault(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -172,6 +201,7 @@ function useViewedFiles(sessionId: string, selectionKey: string, files: readonly
 }
 
 export function WorkspaceReviewPane({
+	allowVerticalScrollChaining = false,
 	annotation,
 	target,
 	onRetry,
@@ -187,7 +217,13 @@ export function WorkspaceReviewPane({
 	collapseRequest,
 	onAllCollapsedChange,
 	scrollRequest,
+	session,
+	prUrl,
+	threadRequest,
+	onThreadRequestHandled,
+	onThreadRequestMissed,
 }: {
+	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
 	target: ReviewTarget;
@@ -215,6 +251,15 @@ export function WorkspaceReviewPane({
 	onAllCollapsedChange?: (allCollapsed: boolean) => void;
 	/** From the changed-files rail: bring this file's diff into view; a new key asks again. */
 	scrollRequest?: { path: string; key: number };
+	/** The session under review, for its PRs' comments; without it the diff shows none. */
+	session?: WorkspaceSession;
+	/** A review of one PR: only its comments show. Without it, every session PR's comments do. */
+	prUrl?: string;
+	/** "View in diff": bring this review thread into view. */
+	threadRequest?: { threadId: string; key: number };
+	onThreadRequestHandled?: () => void;
+	/** The requested thread can't be shown here: resolved and hidden, on another commit, or off the diff. */
+	onThreadRequestMissed?: (key: number) => void;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -226,6 +271,15 @@ export function WorkspaceReviewPane({
 	const fallbackRows = useRef(new Map<string, HTMLDivElement>());
 	const codeViewRef = useRef<CodeViewHandle<"feedback", undefined> | null>(null);
 	const [pendingScrollPath, setPendingScrollPath] = useState<string | null>(null);
+	// The PR view's diff: the calmer look, the view menu's options, review
+	// progress and the PR's comments on their lines. Off, the review is as before.
+	const prView = usePRViewEnabled();
+	const viewOptions = useDiffViewOptions();
+	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const [pendingThread, setPendingThread] = useState<DiffThread | null>(null);
+	const [highlightedThread, setHighlightedThread] = useState<string | null>(null);
+	const [fileListOpen, setFileListOpen] = useState(false);
+	const threads = useDiffThreads({ enabled: prView, hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
 	// Set when a file row's overflow menu hands off to another surface (an editor,
 	// a preview, the feedback composer) so closing the menu doesn't pull focus
@@ -301,6 +355,7 @@ export function WorkspaceReviewPane({
 				workspaceVersion,
 				commitShas: target.commitShas,
 				view: target.view,
+				ignoreWhitespace,
 			}),
 			enabled: target.state === "ready" && paths.length > 0 && (index < activeBatchCount || index >= regularBatches.length),
 			staleTime: Infinity,
@@ -314,14 +369,37 @@ export function WorkspaceReviewPane({
 		}
 	}, [activeBatchCount, regularBatches.length, patchQueries]);
 
-	const { metadataByPath, endOfFilePaths } = useMemo(() => {
+	// An agent edit moves workspaceVersion, which keys every batch anew. Until a
+	// batch's new read lands, its files keep the same review's last diffs, and
+	// feedback on those rows names the revision they show.
+	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
+	type ParsedGroups = WeakMap<WorkspaceDiffsResponse["groups"][number], FileDiffMetadata[]>;
+	const lastParsed = useRef<{ review: string; parsedGroups: ParsedGroups; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { parsedGroups, metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
+		const parsedGroups: ParsedGroups = new WeakMap();
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
-		for (const query of patchQueries) {
+		const revisions = new Map<string, DiffRevision>();
+		const fingerprints = new Map(files.map((file) => [file.path, file.fileFingerprint]));
+		const last = lastParsed.current?.review === patchReview ? lastParsed.current : undefined;
+		for (const [index, query] of patchQueries.entries()) {
+			if (!query.data && last) {
+				for (const path of batches[index] ?? []) {
+					const metadata = last.metadataByPath.get(path);
+					const revision = last.revisionByPath.get(path);
+					if (!metadata || !revision) continue;
+					result.set(path, metadata);
+					revisions.set(path, revision);
+					if (last.endOfFilePaths.has(path)) endOfFile.add(path);
+				}
+			}
 			for (const group of query.data?.groups ?? []) {
 				try {
-					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
+					const parsed = last?.parsedGroups.get(group) ?? parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch);
+					parsedGroups.set(group, parsed);
+					for (const metadata of parsed) {
 						result.set(metadata.name, metadata);
+						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
 						// like that file ending early.
 						if (!group.truncated && endsAtLastHunk(metadata)) endOfFile.add(metadata.name);
@@ -332,8 +410,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile };
-	}, [patchQueries, scope, selectionKey]);
+		return { parsedGroups, metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
+	useEffect(() => {
+		lastParsed.current = { review: patchReview, parsedGroups, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, parsedGroups, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {
@@ -346,12 +427,13 @@ export function WorkspaceReviewPane({
 	// A batch still in flight (or still queued behind activeBatchCount) is the
 	// only reason a requested file can legitimately have no patch yet. Once its
 	// batch settles, a file with no diff is a failure the user can retry or step
-	// around, not a load that will finish on its own.
+	// around, not a load that will finish on its own. A read refused because the
+	// workspace moved on is still loading: the next version's read follows.
 	const pendingDiffPaths = useMemo(() => {
 		const result = new Set<string>();
 		batches.forEach((paths, index) => {
 			const query = patchQueries[index];
-			if (!query || query.isPending || query.isFetching) for (const path of paths) result.add(path);
+			if (!query || query.isPending || query.isFetching || isStaleWorkspaceSnapshotError(query.error)) for (const path of paths) result.add(path);
 		});
 		return result;
 	}, [batches, patchQueries]);
@@ -365,7 +447,8 @@ export function WorkspaceReviewPane({
 		// Pierre portals the custom header into this host's light DOM; the selected
 		// code is in its shadow root. Search this host to keep the file lookup local.
 		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
-		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: file.fileFingerprint, workspaceVersion }) ?? false : false;
+		const revision = file ? revisionByPath.get(file.path) : undefined;
+		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint, workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion }) ?? false : false;
 	}, askInChat !== undefined && captureSource !== undefined);
 
 	const loadDiffFiles = useCallback(
@@ -396,18 +479,49 @@ export function WorkspaceReviewPane({
 	const endOfFileContents = useQueries({
 		queries: endOfFileFiles.map((file) => {
 			const metadata = metadataByPath.get(file.path);
+			// A diff kept from an older version uses only contents already read
+			// for it: a read now would return the new version's lines.
+			const revision = revisionByPath.get(file.path);
+			const kept = revision != null && revision.workspaceVersion !== workspaceVersion;
 			return {
-				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, file.fileFingerprint ?? "", metadata ? patchIdentity(metadata) : "", hostId),
+				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, (kept ? revision.fileFingerprint : file.fileFingerprint) ?? "", metadata ? patchIdentity(metadata) : "", hostId),
 				queryFn: ({ signal }) => {
 					if (!metadata) throw new Error(t("files.error.loadFile"));
 					return prefetchFullContext(viewedSessionKey, (activeSignal) => loadDiffFiles(metadata, activeSignal), signal);
 				},
-				enabled: metadata != null,
+				enabled: metadata != null && !kept,
 				retry: false,
 				staleTime: Infinity,
 			};
 		}),
 	});
+
+	// The threads whose line this diff draws, by file. The rest (a line outside
+	// the shown hunks, a file not changed here) stay in the jump list.
+	const threadsByPath = useMemo(() => {
+		const result = new Map<string, DiffThread[]>();
+		for (const entry of threads.onCommit) {
+			const path = entry.thread.path ?? "";
+			const metadata = metadataByPath.get(path);
+			if (!metadata || !threadLineShown(entry.thread, metadata)) continue;
+			result.set(path, [...(result.get(path) ?? []), entry]);
+		}
+		return result;
+	}, [metadataByPath, threads.onCommit]);
+	// The threads drawn in the diff, top to bottom, for each card's up and down.
+	const threadOrder = useMemo(() => {
+		const fileIndex = new Map(allFiles.map((file, index) => [file.path, index]));
+		const row = (entry: DiffThread) => threadRowOrder(entry.thread, metadataByPath.get(entry.thread.path ?? ""));
+		return [...threadsByPath.values()].flat().sort((a, b) =>
+			(fileIndex.get(a.thread.path ?? "") ?? 0) - (fileIndex.get(b.thread.path ?? "") ?? 0)
+			|| row(a) - row(b)
+			|| (a.thread.line ?? 0) - (b.thread.line ?? 0));
+	}, [allFiles, metadataByPath, threadsByPath]);
+	const { expand: expandThread } = threads.state;
+	const goToThread = useCallback((entry: DiffThread) => {
+		expandThread(entry.key);
+		setPendingThread(entry);
+	}, [expandThread]);
 
 	// CodeView re-renders an item whenever the item object changes, and Pierre
 	// 1.4.1 throws if that render sees a different object with the same cache key.
@@ -433,26 +547,30 @@ export function WorkspaceReviewPane({
 				const fileTargets = annotation.targets.filter((target) => target.surface !== "focused" && target.path === file.path);
 				const fileAnnotationActive = fileTargets.some((target) => target.side === "file");
 				const activeTargets = fileTargets.filter((target) => target.side !== "file" && target.line != null);
+				const fileThreads = threadsByPath.get(file.path) ?? [];
 				const id = itemId(file.path);
 				// Each set of open boxes gets its own revision, so opening or closing
 				// one among several still changes the item's version.
-				const annotationKey = activeTargets.map(fileAnnotationKey).join("\n");
+				const annotationKey = [...activeTargets.map(fileAnnotationKey), ...fileThreads.map((entry) => `${entry.key}@${entry.thread.side ?? ""}${entry.thread.line ?? 0}`)].join("\n");
 				const lastRevision = annotationRevisionsRef.current.get(id);
 				const annotationRevision = lastRevision?.key === annotationKey ? lastRevision.revision : (lastRevision?.revision ?? 0) + 1;
 				annotationRevisionsRef.current.set(id, { key: annotationKey, revision: annotationRevision });
 				const version = (diffContentVersion(fileDiff) * 4 + (collapsed ? 1 : 0) + (fileAnnotationActive ? 2 : 0)) * ANNOTATION_REVISION_SPAN + (annotationRevision % ANNOTATION_REVISION_SPAN);
 				const previous = publishedItemsRef.current.get(id);
-				if (previous?.type === "diff" && activeTargets.length === 0 && !fileAnnotationActive && previous.annotations == null && previous.fileDiff === fileDiff && previous.version === version && previous.collapsed === collapsed) return [previous];
+				// One entry per line: its threads and an open feedback box share the row.
+				const annotatedLines = new Map<string, { lineNumber: number; side: "additions" | "deletions"; metadata: "feedback" }>();
+				for (const entry of fileThreads) annotatedLines.set(`${threadSide(entry.thread)}:${entry.thread.line}`, { lineNumber: entry.thread.line as number, side: threadSide(entry.thread), metadata: "feedback" });
+				for (const target of activeTargets) {
+					const side = target.side === "old" ? "deletions" : "additions";
+					annotatedLines.set(`${side}:${target.line}`, { lineNumber: target.line as number, side, metadata: "feedback" });
+				}
+				if (previous?.type === "diff" && activeTargets.length === 0 && !fileAnnotationActive && (previous.annotations == null) === (annotatedLines.size === 0) && previous.fileDiff === fileDiff && previous.version === version && previous.collapsed === collapsed) return [previous];
 				const item: CodeViewItem<"feedback"> = {
 					id,
 					type: "diff",
 					fileDiff,
 					collapsed,
-					annotations: activeTargets.length > 0 ? activeTargets.map((target) => ({
-						lineNumber: target.line as number,
-						side: target.side === "old" ? "deletions" : "additions",
-						metadata: "feedback",
-					})) : undefined,
+					annotations: annotatedLines.size > 0 ? [...annotatedLines.values()] : undefined,
 					// CodeView only re-reads an item when its version changes: the content
 					// part lets changed or newly hydrated diffs through, the low bits carry
 					// the collapsed/annotation state.
@@ -462,12 +580,13 @@ export function WorkspaceReviewPane({
 				return [item];
 			});
 		},
-		[annotation.targets, collapsedPaths, endOfFileContents, endOfFileFiles, files, metadataByPath, reviewSelectionKey],
+		[annotation.targets, collapsedPaths, endOfFileContents, endOfFileFiles, files, metadataByPath, reviewSelectionKey, threadsByPath],
 	);
 
 	const beginLineAnnotation = useCallback((itemId: string, lineNumber: number, side: "deletions" | "additions") => {
 		const file = summaryById.get(itemId);
 		if (!file) return;
+		const revision = revisionByPath.get(file.path);
 		annotation.begin({
 			path: file.path,
 			previousPath: file.previousPath,
@@ -476,11 +595,11 @@ export function WorkspaceReviewPane({
 			oldLine: side === "deletions" ? lineNumber : undefined,
 			newLine: side === "additions" ? lineNumber : undefined,
 			scope,
-			workspaceVersion,
-			fileFingerprint: file.fileFingerprint,
+			workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion,
+			fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint,
 			surface: "review",
 		});
-	}, [annotation, workspaceVersion, scope, summaryById]);
+	}, [annotation, revisionByPath, workspaceVersion, scope, summaryById]);
 	const toggleCollapsed = useCallback((file: WorkspaceFileSummary) => {
 		const path = file.path;
 		// An explicit expansion opts deferred files into loading, just like
@@ -545,13 +664,9 @@ export function WorkspaceReviewPane({
 	// The rail can pick a file whose diff isn't in the list yet: a deferred file
 	// loads, a queued batch starts, and the scroll waits until the diff is there.
 	// The picked file opens, since it was asked for.
-	const handledScrollKey = useRef(scrollRequest?.key);
-	useEffect(() => {
-		if (!scrollRequest || scrollRequest.key === handledScrollKey.current) return;
-		handledScrollKey.current = scrollRequest.key;
-		const { path } = scrollRequest;
+	const revealPath = useCallback((path: string): boolean => {
 		const fileIndex = filteredFiles.findIndex((entry) => entry.path === path);
-		if (fileIndex < 0) return;
+		if (fileIndex < 0) return false;
 		const file = filteredFiles[fileIndex];
 		setPage({ key: pageKey, index: Math.floor(fileIndex / WORKSPACE_REVIEW_PAGE_SIZE) });
 		if (isDeferredByDefault(file)) setLoadedDeferredPaths((current) => (current.has(path) ? current : new Set(current).add(path)));
@@ -562,7 +677,147 @@ export function WorkspaceReviewPane({
 			return next;
 		});
 		setPendingScrollPath(path);
-	}, [filteredFiles, pageKey, scrollRequest]);
+		return true;
+	}, [filteredFiles, pageKey]);
+	const handledScrollKey = useRef(scrollRequest?.key);
+	useEffect(() => {
+		if (!scrollRequest || scrollRequest.key === handledScrollKey.current) return;
+		handledScrollKey.current = scrollRequest.key;
+		revealPath(scrollRequest.path);
+	}, [revealPath, scrollRequest]);
+
+	// A picked thread: its commits are brought on screen first when another
+	// source is showing, then its file, then its line.
+	// Another source's thread is reachable when the whole branch is at its PR's head.
+	const threadElsewhere = (entry: DiffThread) => {
+		if (threads.onCommit.some((shown) => shown.key === entry.key)) {
+			const path = entry.thread.path ?? "";
+			// Not in this review, or filtered out: only the provider shows it.
+			if (!filteredFiles.some((file) => file.path === path)) return true;
+			// Its patch hasn't loaded yet (another page, say), so where it lands is unknown.
+			if (!metadataByPath.has(path)) return false;
+			return !threadsByPath.get(path)?.some((shown) => shown.key === entry.key);
+		}
+		return !(target.branch.kind === "checked_out" && entry.pr.headSha === session?.branchState?.head && onShowAllCommits);
+	};
+	const pickThread = useCallback((entry: DiffThread) => {
+		const onScreen = threads.onCommit.some((shown) => shown.key === entry.key);
+		const path = entry.thread.path ?? "";
+		const unplaced = onScreen && metadataByPath.has(path) && !threadsByPath.get(path)?.some((shown) => shown.key === entry.key);
+		// Its file isn't in this review, or the filter hides it.
+		const excluded = onScreen && !filteredFiles.some((file) => file.path === path);
+		if (excluded || unplaced || (!onScreen && !(target.branch.kind === "checked_out" && entry.pr.headSha === session?.branchState?.head && onShowAllCommits))) {
+			const url = entry.thread.comments[0]?.url;
+			if (url) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
+			return;
+		}
+		if (!onScreen) onShowAllCommits?.();
+		requestedPending.current = undefined;
+		setPendingThread(entry);
+	}, [filteredFiles, metadataByPath, onShowAllCommits, session?.branchState?.head, target.branch.kind, threads.onCommit, threadsByPath]);
+	const handledThreadKey = useRef<number | undefined>(undefined);
+	// The request whose thread is pending, so a pending thread that can't be shown hands the
+	// request back (its file at its line) instead of dropping it.
+	const requestedPending = useRef<number | undefined>(undefined);
+	const missRequestedThread = useCallback(() => {
+		const key = requestedPending.current;
+		requestedPending.current = undefined;
+		if (key !== undefined) onThreadRequestMissed?.(key);
+	}, [onThreadRequestMissed]);
+	useEffect(() => {
+		if (!threadRequest || threadRequest.key === handledThreadKey.current) return;
+		const entry = [...threads.onCommit, ...threads.open].find((open) => open.thread.id === threadRequest.threadId);
+		if (!entry) {
+			// Loaded and still absent (resolved, or the review isn't the PR's head): it won't arrive.
+			if (!threads.ready) return;
+			handledThreadKey.current = threadRequest.key;
+			onThreadRequestHandled?.();
+			onThreadRequestMissed?.(threadRequest.key);
+			return;
+		}
+		handledThreadKey.current = threadRequest.key;
+		onThreadRequestHandled?.();
+		// The request picked its commits already; a settled thread shows with the others.
+		requestedPending.current = threadRequest.key;
+		setPendingThread(entry);
+	}, [onThreadRequestHandled, onThreadRequestMissed, threadRequest, threads.onCommit, threads.open, threads.ready]);
+	// Reviews that are never fetched keep the threads from being ready, so a
+	// request still waiting after the same deadline is handed back (its file at
+	// its line) rather than held forever.
+	const threadRequestCallbacks = useRef({ onThreadRequestHandled, onThreadRequestMissed });
+	threadRequestCallbacks.current = { onThreadRequestHandled, onThreadRequestMissed };
+	const threadRequestKey = threadRequest?.key;
+	useEffect(() => {
+		if (threadRequestKey === undefined || threadRequestKey === handledThreadKey.current) return undefined;
+		const timer = setTimeout(() => {
+			if (handledThreadKey.current === threadRequestKey) return;
+			handledThreadKey.current = threadRequestKey;
+			threadRequestCallbacks.current.onThreadRequestHandled?.();
+			threadRequestCallbacks.current.onThreadRequestMissed?.(threadRequestKey);
+		}, PENDING_THREAD_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+	}, [threadRequestKey]);
+	const pendingThreadPath = pendingThread?.thread.path;
+	// A target that doesn't show the thread doesn't jump to its file.
+	const pendingThreadShown = pendingThread ? threads.onCommit.some((entry) => entry.key === pendingThread.key) : false;
+	useEffect(() => {
+		if (pendingThreadPath && filesKnown && pendingThreadShown) revealPath(pendingThreadPath);
+		// Once per picked thread and target; a filter keystroke must not jump back.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [pendingThread, reviewSelectionKey, filesKnown, pendingThreadShown]);
+	useEffect(() => {
+		if (!pendingThread || pendingScrollPath) return undefined;
+		// Its commits are still on the way.
+		if (!threads.onCommit.some((entry) => entry.key === pendingThread.key)) return undefined;
+		const path = pendingThread.thread.path ?? "";
+		const id = `${reviewSelectionKey}:${path}`;
+		if (!items.some((item) => item.id === id)) {
+			const fileIndex = filteredFiles.findIndex((entry) => entry.path === path);
+			// Its page isn't on screen yet: the jump just asked for it.
+			if (fileIndex >= 0 && Math.floor(fileIndex / WORKSPACE_REVIEW_PAGE_SIZE) !== pageIndex) return undefined;
+			// A deferred file the jump just asked for is still on its way.
+			const file = filteredFiles[fileIndex];
+			if (file && isDeferredByDefault(file) && !loadedDeferredPaths.has(path)) return undefined;
+			// Its file isn't in this review, or its diff failed: nothing to wait for.
+			if (target.state === "ready" && filesKnown && !pendingDiffPaths.has(path)) {
+				setPendingThread(null);
+				missRequestedThread();
+			}
+			return undefined;
+		}
+		if (threadsByPath.get(path)?.some((entry) => entry.key === pendingThread.key)) {
+			// The row exists once CodeView has laid the expanded file out.
+			const frame = requestAnimationFrame(() => {
+				codeViewRef.current?.scrollTo({ type: "line", id, lineNumber: pendingThread.thread.line as number, side: threadSide(pendingThread.thread), align: "center" });
+				expandThread(pendingThread.key);
+				setHighlightedThread(pendingThread.key);
+				requestedPending.current = undefined;
+				setPendingThread(null);
+			});
+			return () => cancelAnimationFrame(frame);
+		}
+		// Its line isn't in this diff (or it's resolved and hidden).
+		setPendingThread(null);
+		missRequestedThread();
+		return undefined;
+	}, [expandThread, filesKnown, filteredFiles, missRequestedThread, items, loadedDeferredPaths, pageIndex, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
+	// A wait that never ends (the commits changed meanwhile) must not jump the
+	// reader somewhere much later.
+	useEffect(() => {
+		if (!pendingThread) return undefined;
+		const timer = setTimeout(() => {
+			setPendingThread(null);
+			missRequestedThread();
+		}, PENDING_THREAD_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+		// Timed from the pick alone; a new callback must not restart the wait.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [pendingThread]);
+	useEffect(() => {
+		if (!highlightedThread) return;
+		const timer = setTimeout(() => setHighlightedThread(null), 2_000);
+		return () => clearTimeout(timer);
+	}, [highlightedThread]);
 	useEffect(() => {
 		if (!pendingScrollPath) return;
 		const id = `${reviewSelectionKey}:${pendingScrollPath}`;
@@ -601,7 +856,8 @@ export function WorkspaceReviewPane({
 		}
 		patchQueries.forEach((query) => void query.refetch());
 	};
-	const firstError = patchQueries.find((query) => query.error)?.error;
+	// A stale read is not shown: the effect above refreshes the version and the new reads replace it.
+	const firstError = patchQueries.find((query) => query.error && !isStaleWorkspaceSnapshotError(query.error))?.error;
 	const groupError = patchQueries.flatMap((query) => query.data?.groups ?? []).flatMap((group) => group.errors ?? [])[0];
 	const loading = patchQueries.some((query) => query.isPending);
 	const fileOpenContext: FileOpenOptions = {...(target.source ? {source:target.source} : target.sha ? {commitSha:target.sha}:{}),scope};
@@ -609,6 +865,8 @@ export function WorkspaceReviewPane({
 	const emptyMessage = changes.kind === "uncommitted" || changes.kind === "staged" || changes.kind === "unstaged"
 		? t(`files.changes.empty.${changes.kind}`)
 		: changes.kind === "combined" ? t("files.noneChanged") : t("files.noneInSource");
+	const emptyLine = changes.kind === "staged" ? t("files.empty.staged") : changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined" ? t("files.empty.description") : undefined;
+	const settledEmpty = allFiles.length === 0 && filesKnown && target.state === "ready" && !loading && !firstError && !groupError && emptyLine !== undefined;
 	const conflict = target.conflict;
 
 	// A moved tip or base fails the read it fenced; the views' new tips key new reads.
@@ -628,47 +886,69 @@ export function WorkspaceReviewPane({
 				const serverDeferredReason = serverDeferredByPath.get(file.path);
 				const pending = pendingDiffPaths.has(file.path);
 				const unavailable = !file.binary && !deferred && !serverDeferredReason && !pending;
+				// Asked to leave out whitespace, git has no patch left for this file.
+				const whitespaceOnly = unavailable && ignoreWhitespace && !firstError && !groupError;
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
-					<div className="bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
-						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40">
+					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
+						    same solid fill so the image scrolling under it doesn't show through. */}
+						<div className="sticky top-0 z-10 bg-[var(--solid-bg-primary,var(--color-bg-primary))]">
+						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
-								className="flex h-full min-w-0 flex-1 items-center gap-2 text-[length:var(--font-size-base)] focus-visible:underline"
+								className="flex h-full min-w-0 flex-1 items-center gap-2 text-control focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
-								<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
-								<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
+								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
+								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
-								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
-							{onOpenFile ? (
-								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
-								</HeaderActionTooltip>
-							) : null}
-							<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
-								<span className="grid size-6 shrink-0 place-items-center">
-									<Checkbox
-										aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
-										checked={isViewed}
-										className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
-										onCheckedChange={(checked) => markViewed(file, checked === true)}
-									/>
+							{/* The same status, added and removed columns as the text cards; a binary file has no line counts, so its count columns stay empty. */}
+							<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+								<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden", file.binary && "invisible")}>
+									<span className="min-w-11 text-right text-success">+{file.additions}</span>
+									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 								</span>
-							</HeaderActionTooltip>
+							</span>
+							{/* The text cards' action slots, left empty where this file has no such
+							    action, so the stats columns line up down the whole list. */}
+							<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0">
+								{!prView && onOpenFile ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
+								{onOpenFile ? (
+									<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
+										<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+									</HeaderActionTooltip>
+								) : prView ? <ActionSlot /> : null}
+								{!prView && onOpenFile && canOpenInCenter ? <ActionSlot /> : null}
+								{prView ? null : <ActionSlot className="@max-[25rem]/review:hidden" />}
+								{prView ? null : <ActionSlot className="hidden @max-[25rem]/review:block" />}
+								<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
+									<span className="grid size-6 shrink-0 place-items-center">
+										<Checkbox
+											aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
+											checked={isViewed}
+											className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
+											onCheckedChange={(checked) => markViewed(file, checked === true)}
+										/>
+									</span>
+								</HeaderActionTooltip>
+							</div>
+						</div>
 						</div>
 						{!collapsed ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
 								{image ? (
 									<ImageDiffView path={file.path} sessionId={sessionId} hostId={hostId} split={split} status={file.status} version={workspaceVersion ?? ""} />
 								) : (
-									<p className="text-caption text-muted-foreground">{file.binary ? t("files.binaryUnavailable") : deferred ? t("files.deferredDiff") : serverDeferredReason ? t("files.diffUnavailableReason", { reason: serverDeferredReason }) : pending ? t("files.loadingDiff") : t("files.diffUnavailable")}</p>
+									<p className="text-caption text-muted-foreground">{file.binary ? t("files.binaryUnavailable") : deferred ? t("files.deferredDiff") : serverDeferredReason ? t("files.diffUnavailableReason", { reason: serverDeferredReason }) : pending ? t("files.loadingDiff") : whitespaceOnly ? t("files.onlyWhitespace") : t("files.diffUnavailable")}</p>
 								)}
 								{deferred ? <Button onClick={() => setLoadedDeferredPaths((current) => new Set(current).add(file.path))} size="sm" type="button" variant="secondary">{t("files.loadDiff")}</Button> : null}
-								{unavailable ? <RetryButton onClick={retryAll} /> : null}
+								{whitespaceOnly ? <Button onClick={() => setDiffViewOption("ignoreWhitespace", false)} size="sm" type="button" variant="secondary">{t("files.showWhitespace")}</Button>
+									: unavailable ? <RetryButton onClick={retryAll} /> : null}
 							</div>
 						) : null}
 					</div>
@@ -710,13 +990,28 @@ export function WorkspaceReviewPane({
 					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
 				</nav>
 			) : null}
+			{prView && allFiles.length > 0 ? (
+				<ReviewSummaryBar
+					files={filteredFiles}
+					listOpen={fileListOpen}
+					onListOpenChange={setFileListOpen}
+					onPickFile={revealPath}
+					onPickThread={pickThread}
+					onToggleViewed={(file, checked) => markViewed(file, checked)}
+					elsewhere={threadElsewhere}
+					placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
+					threads={threads.open}
+					viewed={viewed}
+				/>
+			) : null}
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
-			{files.length === 0 ? (
+			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
-					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">{t("files.browseAll")}</Button> : undefined}
-					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
+					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
+					description={settledEmpty ? emptyLine : undefined}
+					scene={settledEmpty ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}
@@ -725,40 +1020,66 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain"
+						className={cn(
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1",
+							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
+						)}
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}
 						options={{
 							collapsedContextThreshold: 8,
-							diffIndicators: "classic",
+							diffIndicators: prView ? "bars" : "classic",
 							diffStyle: split ? "split" : "unified",
 							enableGutterUtility: true,
 							expansionLineCount: 20,
 							hunkSeparators: "line-info",
-							lineDiffType: "word-alt",
+							lineDiffType: prView && !viewOptions.words ? "none" : "word-alt",
 							layout: REVIEW_CODE_VIEW_LAYOUT,
 							// Must match the custom file header height (h-9 = 36px). Pierre's default
 							// (44px) reserves the difference and pushes the header down by 8px.
-							itemMetrics: REVIEW_CODE_VIEW_METRICS,
+							itemMetrics: prView ? CALM_REVIEW_CODE_VIEW_METRICS : REVIEW_CODE_VIEW_METRICS,
 							lineHoverHighlight: "line",
 							loadDiffFiles,
 							maxLineDiffLength: 400,
 							onPostRender: gutterHover.restoreAfterRender,
-							overflow: "wrap",
+							overflow: prView && !viewOptions.wrap ? "scroll" : "wrap",
 							preferredHighlighter: PIERRE_HIGHLIGHTER,
 							stickyHeaders: true,
 							theme: REVIEW_CODE_VIEW_THEME,
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS,
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? pierreCalmCSS(t) : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;
 							const side = "side" in line ? line.side : undefined;
 							const target = annotation.targets.find((open) => open.surface !== "focused" && open.path === path && open.side !== "file" && open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === side);
-							return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+							const lineThreads = path ? (threadsByPath.get(path) ?? []).filter((entry) => entry.thread.line === line.lineNumber && threadSide(entry.thread) === side) : [];
+							if (lineThreads.length === 0) return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+							return (
+								<>
+									{session ? lineThreads.map((entry) => {
+										const index = threadOrder.findIndex((other) => other.key === entry.key);
+										const previous = index > 0 ? threadOrder[index - 1] : undefined;
+										const next = index >= 0 ? threadOrder[index + 1] : undefined;
+										return (
+											<DiffThreadCard
+												entry={entry}
+												highlighted={entry.key === highlightedThread}
+												hostId={hostId}
+												key={entry.key}
+												onNext={next ? () => goToThread(next) : undefined}
+												onPrevious={previous ? () => goToThread(previous) : undefined}
+												session={session}
+												state={threads.state}
+											/>
+										);
+									}) : null}
+									{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+								</>
+							);
 						}}
 						renderGutterUtility={(getHoveredLine, item) => (
 							<LineFeedbackButtonControl
@@ -782,63 +1103,69 @@ export function WorkspaceReviewPane({
 							const fileAnnotationActive = fileAnnotationTarget != null;
 							return (
 								<Popover onOpenChange={(open) => { if (!open && fileAnnotationTarget) annotation.cancel(fileAnnotationTarget); }} open={fileAnnotationActive}>
-									{/* Lets a code selection in this file's surface find its item. */}
-									<div className="relative bg-background" data-review-item-id={item.id}>
+									{/* Lets a code selection in this file's surface find its item.
+									    The header is sticky, so it needs a solid fill: a translucent
+									    dark window clears bg-background, and the rows scrolling under
+									    the header would show through it. */}
+									<div className="relative bg-[var(--solid-bg-primary,var(--color-bg-primary))]" data-review-item-id={item.id}>
 										{/* The whole row toggles the file (the chevron just rotates);
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
 										<PopoverAnchor asChild>
-											<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 cursor-pointer items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
-												<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
-												<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
+											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
+												<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground transition-transform duration-normal group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
+												<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 												<div className="flex min-w-0 shrink items-baseline gap-3">
 													<Pressable
 														aria-expanded={!isCollapsed}
 														aria-label={isCollapsed ? t("files.expandFile", { file: file.path }) : t("files.collapseFile", { file: file.path })}
-														className="flex min-w-0 shrink items-baseline text-[length:var(--font-size-base)] focus-visible:underline"
+														className="flex min-w-0 shrink items-baseline text-control focus-visible:underline"
 														title={file.path}
 													>
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
 														<span className="max-w-full shrink-0 truncate text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
 													</Pressable>
-													<span className="flex shrink-0 items-baseline gap-2.5 text-xs tabular-nums">
-														<span className={cn("font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-														<span className="flex items-baseline gap-1.5 @max-[25rem]/review:hidden">
-															<span className="text-success">+{file.additions}</span>
-															<span className="text-error">−{file.deletions}</span>
-														</span>
-													</span>
 												</div>
+												{/* Status, added and removed each keep one column down the list,
+												    so the figures of every file line up under each other. */}
+												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
+													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
+													<span className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden")}>
+														<span className="min-w-11 text-right text-success">+{file.additions}</span>
+														<span className="min-w-9 text-right text-error">−{file.deletions}</span>
+													</span>
+												</span>
 												{/* Same 4px gap as the inspector tab buttons. In a narrow pane the
 												    secondary actions fold into one ⋮ menu (like the browser's
 												    controls) and the extra lead-in goes, so the file name keeps its
 												    room; the row's own gap still separates it from the stats. */}
-												<div className="ml-auto flex shrink-0 items-center gap-1 pl-2 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
-													<div className="flex items-center gap-1">
-              {onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
-														{onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
+												<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
+													{/* `contents`: an empty group (PR view) would still take a gap. */}
+													<div className="contents">
+              {!prView && onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
+														{!prView && onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
 															<HeaderActionTooltip label={t("files.editFile")}>
 																<Button aria-label={t("files.editFile")} className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
-														) : null}
-														{onOpenFile ? (
+														) : !prView && onOpenFile && target.source?.kind !== "snapshot" ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
+														{!prView && onOpenFile ? (
 															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-																<Button aria-label={t("files.openFullFileGeneric")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.openFullFileGeneric")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
-														{onOpenFile && canOpenInCenter ? (
+														{!prView && onOpenFile && canOpenInCenter ? (
 															<HeaderActionTooltip label={t("files.openDiffInCenter")}>
-																<Button aria-label={t("files.openDiffInCenter")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.openDiffInCenter")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
-														<HeaderActionTooltip label={t("files.addFeedback")}>
+														{prView ? null : <HeaderActionTooltip label={t("files.addFeedback")}>
 															<Button aria-label={t("files.addFeedback")} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
-														</HeaderActionTooltip>
+														</HeaderActionTooltip>}
 													</div>
 													<DropdownMenu>
 														<HeaderActionTooltip label={t("files.moreFileActions")}>
 															<DropdownMenuTrigger asChild>
-																<Button aria-label={t("files.moreFileActions")} className="hidden @max-[25rem]/review:inline-flex" size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.moreFileActions")} className={prView ? "inline-flex" : "hidden @max-[25rem]/review:inline-flex"} size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
 															</DropdownMenuTrigger>
 														</HeaderActionTooltip>
 														<DropdownMenuContent
@@ -855,7 +1182,18 @@ export function WorkspaceReviewPane({
 																</DropdownMenuItem>
 															) : null}
 
-
+															{prView && onOpenFile ? (
+																<DropdownMenuItem className="gap-2" disabled={!target.openable} onSelect={() => { fileMenuHandoffRef.current = true; onOpenFile(file.path, { ...fileOpenContext, mode: "file" }); }}>
+																	<FileCode2 aria-hidden="true" className="size-icon-sm text-passive" />
+																	{t("files.openFullFileGeneric")}
+																</DropdownMenuItem>
+															) : null}
+															{prView && onOpenFile && canOpenInCenter ? (
+																<DropdownMenuItem className="gap-2" disabled={!target.openable} onSelect={() => { fileMenuHandoffRef.current = true; onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center: true }); }}>
+																	<VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm text-passive" />
+																	{t("files.openDiffInCenter")}
+																</DropdownMenuItem>
+															) : null}
 															<DropdownMenuItem className="gap-2" onSelect={() => { fileMenuHandoffRef.current = true; annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint }); }}>
 																<MessageSquarePlus aria-hidden="true" className="size-icon-sm text-passive" />
 																{t("files.addFeedback")}
@@ -908,6 +1246,11 @@ export function WorkspaceReviewPane({
 			<FileAnnotationSendBar annotation={annotation} surface="review" />
 		</div>
 	);
+}
+
+/** The room of one header action this file doesn't have, so every card's columns line up. */
+function ActionSlot({ className }: { className?: string }) {
+	return <span aria-hidden="true" className={cn("size-control-sm shrink-0", className)} />;
 }
 
 function HeaderActionTooltip({ children, label }: { children: ReactElement; label: string }) {

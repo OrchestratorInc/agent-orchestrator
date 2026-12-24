@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -328,4 +329,9 @@ func TestResolveAiderBinaryFallback(t *testing.T) {
 	if bin == "" {
 		t.Fatal("ResolveAiderBinary returned empty string with no error")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{}).PrepareImportedSession(context.Background(), ports.ImportedSessionRelocation{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/aider")
 }

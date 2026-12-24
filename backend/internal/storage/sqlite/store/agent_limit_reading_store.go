@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -30,9 +30,9 @@ func (s *Store) RecordAgentLimitReadings(ctx context.Context, readings []domain.
 			}
 			if err := q.InsertAgentLimitReading(ctx, gen.InsertAgentLimitReadingParams{
 				AccountID: r.AccountID, Provider: string(r.Provider), Email: r.Email, Plan: r.Plan, WindowID: r.WindowID, Label: r.Label,
-				DurationMinutes: int64(r.DurationMinutes), UsedPercent: r.UsedPercent, ResetsAtMs: resets, ReadAtMs: r.ReadAt.UnixMilli(),
+				DurationMinutes: int64(r.DurationMinutes), UsedPercent: r.UsedPercent, ResetsAtMs: resets, ReadAtMs: r.ReadAt.UnixMilli(), OrgID: r.OrgID,
 			}); err != nil {
-				return fmt.Errorf("insert %s %s: %w", r.AccountID, r.WindowID, err)
+				return errors.Errorf("insert %s %s: %w", r.AccountID, r.WindowID, err)
 			}
 		}
 		return q.DeleteAgentLimitReadingsBefore(ctx, readings[0].ReadAt.Add(-limitReadingRetention).UnixMilli())
@@ -43,12 +43,12 @@ func (s *Store) RecordAgentLimitReadings(ctx context.Context, readings []domain.
 func (s *Store) ListAgentLimitReadings(ctx context.Context, since time.Time) ([]domain.AgentLimitReading, error) {
 	rows, err := s.qr.ListAgentLimitReadingsSince(ctx, since.UnixMilli())
 	if err != nil {
-		return nil, fmt.Errorf("list agent limit readings: %w", err)
+		return nil, errors.Errorf("list agent limit readings: %w", err)
 	}
 	out := make([]domain.AgentLimitReading, 0, len(rows))
 	for _, row := range rows {
 		r := domain.AgentLimitReading{
-			AccountID: row.AccountID, Provider: domain.AgentAccountProvider(row.Provider), Email: row.Email, Plan: row.Plan, WindowID: row.WindowID,
+			AccountID: row.AccountID, Provider: domain.AgentAccountProvider(row.Provider), Email: row.Email, OrgID: row.OrgID, Plan: row.Plan, WindowID: row.WindowID,
 			Label: row.Label, DurationMinutes: int(row.DurationMinutes), UsedPercent: row.UsedPercent, ReadAt: time.UnixMilli(row.ReadAtMs).UTC(),
 		}
 		if row.ResetsAtMs.Valid {
@@ -71,7 +71,7 @@ func (s *Store) SetLimitHistory(ctx context.Context, enabled bool, now time.Time
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetLimitHistory(ctx, gen.SetLimitHistoryParams{LimitHistory: enabled, UpdatedAt: now.UTC()}); err != nil {
-		return fmt.Errorf("set limit history: %w", err)
+		return errors.Errorf("set limit history: %w", err)
 	}
 	return nil
 }

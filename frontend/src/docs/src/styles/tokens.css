@@ -1,56 +1,147 @@
+/* The docs palette, taken from the Orchestrator app's own surfaces: dark
+   first, on layered near-neutral charcoal. The chrome (header and sidebar)
+   is the darkest layer and the reading panel sits one step lighter inside
+   it, as the app's center panel does. Text runs in four strengths
+   (foreground for titles and active rows, body for reading, muted for
+   secondary text, passive for hints; passive stays above 4.5:1). Colour is
+   kept for meaning: links and inline code take the brand blue, callout
+   icons take the app's status colours. The light theme is the same system
+   on a pale canvas. */
 :root {
-  --background: oklch(0.153 0.006 107.1);
-  --foreground: oklch(0.988 0.003 106.5);
-  --card: oklch(0.228 0.013 107.4);
-  --card-foreground: oklch(0.988 0.003 106.5);
-  --popover: oklch(0.228 0.013 107.4);
-  --popover-foreground: oklch(0.988 0.003 106.5);
-  --primary: oklch(0.93 0.007 106.5);
-  --primary-foreground: oklch(0.228 0.013 107.4);
-  --secondary: oklch(0.286 0.016 107.4);
-  --secondary-foreground: oklch(0.988 0.003 106.5);
-  --muted: oklch(0.286 0.016 107.4);
-  --muted-foreground: oklch(0.737 0.021 106.9);
-  --accent: oklch(0.286 0.016 107.4);
-  --accent-foreground: oklch(0.988 0.003 106.5);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.971 0.013 17.38);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.58 0.031 107.3);
-  --chart-1: oklch(0.88 0.011 106.6);
-  --chart-2: oklch(0.58 0.031 107.3);
-  --chart-3: oklch(0.466 0.025 107.3);
-  --chart-4: oklch(0.394 0.023 107.4);
-  --chart-5: oklch(0.286 0.016 107.4);
-  --sidebar: oklch(0.228 0.013 107.4);
-  --sidebar-background: var(--sidebar);
-  --sidebar-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-accent: oklch(0.286 0.016 107.4);
-  --sidebar-accent-foreground: oklch(0.988 0.003 106.5);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.58 0.031 107.3);
-  --brand: #d25611;
-  --brand-light: #e8804a;
-  --brand-dark: #9e400a;
+  color-scheme: light;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, var(--font-geist-mono), SFMono-Regular, Menlo, monospace;
+
+  --chrome: oklch(0.968 0.002 80);
+  --stroke-dashed: oklch(0 0 0 / 0.16);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.18 0.002 70);
+  --body: oklch(0.34 0.003 70);
+  --muted-foreground: oklch(0.47 0.003 70);
+  --passive: oklch(0.54 0.003 70);
+  --dimmed: oklch(0.54 0.003 70);
+  --card: oklch(0.985 0.002 85);
+  --card-foreground: oklch(0.18 0.002 70);
+  --inset: oklch(0.975 0.002 80);
+  --inset-hover: oklch(0.955 0.002 80);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.002 70);
+  --primary: oklch(0.18 0.002 70);
+  --primary-hover: oklch(0.3 0.002 70);
+  --primary-foreground: oklch(0.985 0.002 85);
+  --secondary: oklch(0 0 0 / 0.04);
+  --secondary-foreground: oklch(0.18 0.002 70);
+  --muted: oklch(0.955 0.002 80);
+  --accent: oklch(0.94 0.002 80);
+  --accent-foreground: oklch(0.18 0.002 70);
+  --destructive: #9d0006;
+  --destructive-foreground: #ffffff;
+  --border: oklch(0 0 0 / 0.08);
+  --border-subtle: oklch(0 0 0 / 0.055);
+  --border-strong: oklch(0 0 0 / 0.11);
+  --input: oklch(0 0 0 / 0.12);
+  --ring: #2f6da4;
+  --header: var(--chrome);
+  --hover: oklch(0 0 0 / 0.045);
+  --selected: oklch(0 0 0 / 0.065);
+  --code-inline: oklch(0 0 0 / 0.05);
+  --shadow-popover: 0 12px 32px -12px rgb(10 12 14 / 0.22), 0 1px 3px rgb(10 12 14 / 0.06);
+  --shadow-dock: 0 12px 32px -14px rgb(10 12 14 / 0.22);
+
+  --link: #2f6da4;
+  --link-hover: #24557f;
+
+  --note: #2f6da4;
+  --warning: #a86a00;
+  --danger: #9d0006;
+  --success: #1f8a43;
+
+
+  --color-brand-logo: #338ad3;
+
+  --duration-quick: 80ms;
+  --duration-fast: 120ms;
+  --duration-normal: 150ms;
+  --duration-moderate: 200ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-tray: 12px;
+  --radius-dialog: 14px;
+  --radius-overlay: 13px;
+  --radius-overlay-row: 8px;
+  --size-control-md: 28px;
+  --size-control-form: 32px;
+
+  --header-height: 56px;
+  --sidebar-width: 264px;
+  --toc-width: 232px;
+  --article-width: 720px;
+  --panel-inset: 0px;
+  --radius-panel: 0px;
 }
 
-@theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-serif: Georgia, "Times New Roman", Times, serif;
-  --font-mono: ui-monospace, monospace;
+.dark {
+  color-scheme: dark;
+
+  /* The landing site's near-black: cool, slightly blue neutrals. */
+  --chrome: #0a0c0e;
+  --background: #0f1113;
+  --foreground: #fafbfd;
+  --body: #d4d9e0;
+  --muted-foreground: #a2abb7;
+  --passive: #8a929d;
+  --dimmed: #8a929d;
+  --card: #15181b;
+  --card-foreground: #fafbfd;
+  --inset: #0c0e10;
+  --inset-hover: #13161a;
+  --popover: #1a1d21;
+  --popover-foreground: #fafbfd;
+  --primary: #fafbfd;
+  --primary-hover: #dde2e8;
+  --primary-foreground: #0a0c0e;
+  --secondary: rgb(255 255 255 / 0.05);
+  --secondary-foreground: #fafbfd;
+  --muted: #15181b;
+  --accent: #1c2024;
+  --accent-foreground: #fafbfd;
+  --destructive: #fb4934;
+  --border: rgb(255 255 255 / 0.1);
+  --border-subtle: rgb(255 255 255 / 0.065);
+  --border-strong: rgb(255 255 255 / 0.13);
+  --stroke-dashed: rgb(255 255 255 / 0.2);
+  --input: rgb(255 255 255 / 0.14);
+  --ring: #66a4de;
+  --header: var(--chrome);
+  --hover: rgb(255 255 255 / 0.05);
+  --selected: rgb(255 255 255 / 0.08);
+  --code-inline: rgb(255 255 255 / 0.07);
+  --shadow-popover: 0 16px 40px -12px rgb(0 0 0 / 0.8);
+  --shadow-dock: 0 16px 40px -16px rgb(0 0 0 / 0.9);
+
+  --link: #66a4de;
+  --link-hover: #88b8e5;
+
+  --note: #60a5fa;
+  --warning: #f59e0b;
+  --danger: #fb4934;
+  --success: #4ade80;
 }
 
 @theme inline {
-  --color-brand: var(--brand);
-  --color-brand-light: var(--brand-light);
-  --color-brand-dark: var(--brand-dark);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-body: var(--body);
+  --color-passive: var(--passive);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-inset: var(--inset);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -62,67 +153,22 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-background: var(--sidebar-background);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
-  html,
   body {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-
-  html::-webkit-scrollbar,
-  body::-webkit-scrollbar {
-    display: none;
-  }
-
-  body {
-    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    letter-spacing: -0.5px;
+    font-family: var(--font-sans);
+    letter-spacing: -0.01em;
     background: var(--background);
     color: var(--foreground);
-  }
-
-  code,
-  pre,
-  kbd,
-  samp,
-  .font-mono,
-  .font-serif {
-    letter-spacing: normal;
+    -webkit-font-smoothing: antialiased;
   }
 
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
-  }
-
-  button,
-  [role="button"] {
-    user-select: none;
-    -webkit-user-select: none;
-  }
-}
-
-@utility scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
   }
 }
