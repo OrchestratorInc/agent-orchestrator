@@ -3265,6 +3265,8 @@
 	"artifacts.unavailable": "Bu dosya artık kullanılamıyor.",
 	"artifacts.accessError": "Bu oturumun çıktıları yüklenemedi. Yeniden deneyin.",
 	"artifacts.back": "Çıktılara dön",
+	"artifacts.previous": "Önceki çıktı",
+	"artifacts.next": "Sonraki çıktı",
 	"artifacts.showIn": "{{name}} içinde göster",
 	"artifacts.zoom": "Yakınlaştırma",
 	"artifacts.zoomIn": "Yakınlaştır",

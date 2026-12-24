@@ -1150,12 +1150,17 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 	});
 
-	it("steps through the list with Left and Right in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
+	it("steps through the list with Left and Right or its buttons in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.keyboard("{ArrowRight}");
 		expect(screen.getByRole("button", { name: /^notes\.md/ })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Next artifact" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		await userEvent.click(screen.getByRole("button", { name: "Previous artifact" }));
+		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Next artifact" }));
+		expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
 
 		await userEvent.keyboard("{ArrowRight}");
 		expect(screen.getByRole("dialog", { name: "plan.md" })).toBeInTheDocument();

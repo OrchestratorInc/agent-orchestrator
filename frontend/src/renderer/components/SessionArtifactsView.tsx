@@ -3,7 +3,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutE
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Code2, Eye, FolderOpen, Maximize2, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
@@ -906,8 +906,17 @@ export function SessionArtifactsView({
 			...(handledRequestKey.current !== undefined ? { requestKey: handledRequestKey.current } : {}),
 		});
 	}, [scrollMemory, uiKey, zoomController]);
+	const listedIndex = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
+	const canStepArtifacts = fullscreen && listedIndex >= 0 && listedArtifacts.length > 1;
+	const stepArtifact = useCallback((delta: 1 | -1) => {
+		const count = listedArtifacts.length;
+		const next = listedArtifacts[(listedIndex + delta + count) % count];
+		setEditingPath(null);
+		setHtmlSourcePath(null);
+		setSelectedPath(next.path);
+	}, [listedArtifacts, listedIndex]);
 	const stepFullscreenArtifact = useCallback((event: KeyboardEvent) => {
-		if (!fullscreen || editingFile || event.defaultPrevented) return;
+		if (!canStepArtifacts || editingFile || event.defaultPrevented) return;
 		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		const target = event.target instanceof HTMLElement ? event.target : null;
@@ -919,15 +928,9 @@ export function SessionArtifactsView({
 			const room = forward ? element.scrollLeft + element.clientWidth < element.scrollWidth : element.scrollLeft > 0;
 			if (room && /auto|scroll/.test(getComputedStyle(element).overflowX)) return;
 		}
-		const count = listedArtifacts.length;
-		const index = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
-		if (index < 0 || count < 2) return;
 		event.preventDefault();
-		const next = listedArtifacts[(index + (forward ? 1 : -1) + count) % count];
-		setEditingPath(null);
-		setHtmlSourcePath(null);
-		setSelectedPath(next.path);
-	}, [editingFile, fullscreen, listedArtifacts, selectedPath]);
+		stepArtifact(forward ? 1 : -1);
+	}, [canStepArtifacts, editingFile, stepArtifact]);
 	const onViewerKeyDown = useCallback((event: KeyboardEvent) => {
 		stepFullscreenArtifact(event);
 		const action = zoomShortcut(event, isMacPlatform());
@@ -1105,11 +1108,25 @@ export function SessionArtifactsView({
 		return (
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
-				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
+				{/* One header row: back (or previous and next in full screen), the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
 				<div
 					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"
 					data-artifact-fullscreen-header={fullscreen ? "" : undefined}
 				>
+					{canStepArtifacts ? (
+						<div className="flex shrink-0 items-center">
+							{([[-1, "artifacts.previous", "←", ChevronLeft], [1, "artifacts.next", "→", ChevronRight]] as const).map(([delta, label, key, Icon]) => (
+								<Tooltip key={label}>
+									<TooltipTrigger asChild>
+										<Button aria-keyshortcuts={delta === 1 ? "ArrowRight" : "ArrowLeft"} aria-label={t(label)} disabled={editingFile} onClick={() => stepArtifact(delta)} size="icon-sm" type="button" variant="ghost">
+											<Icon aria-hidden="true" className="size-icon-sm" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent keys={[key]} side="bottom">{t(label)}</TooltipContent>
+								</Tooltip>
+							))}
+						</div>
+					) : null}
 					{fullscreen ? null : (
 						<Button
 							aria-label={t("artifacts.back")}
