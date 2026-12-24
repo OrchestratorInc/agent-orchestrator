@@ -22,14 +22,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - id: npm-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.npm
-          key: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('packages/mobile/package-lock.json') }}
-          restore-keys: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node20-
+          key: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('packages/mobile/package-lock.json') }}
+          restore-keys: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node24-
 
       # .npmrc pins legacy-peer-deps for this package; npm ci honors it.
       - run: npm ci

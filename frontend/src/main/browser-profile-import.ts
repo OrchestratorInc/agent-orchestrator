@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import Database from "better-sqlite3";
+import { SqliteDatabase as Database } from "./sqlite";
 import type { CookiesSetDetails } from "electron";
 import {
 	BROWSER_IMPORT_MAX_COOKIES,
@@ -1305,7 +1305,9 @@ function readChromiumCookies(
 			const domain = stringValue(row.host_key);
 			let value = stringValue(row.value);
 			if (!value) {
-				const encrypted = Buffer.isBuffer(row.encrypted_value) ? row.encrypted_value : Buffer.alloc(0);
+				const encrypted = row.encrypted_value instanceof Uint8Array
+					? Buffer.from(row.encrypted_value.buffer, row.encrypted_value.byteOffset, row.encrypted_value.byteLength)
+					: Buffer.alloc(0);
 				value = decryptor?.decrypt(encrypted, domain) ?? "";
 				if (!value && encrypted.length > 0) {
 					encryptedSkipped += 1;

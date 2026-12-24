@@ -46,6 +46,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openhands"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
@@ -227,6 +228,8 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(bridgeacp.New(bridgeRecipe(domain.HarnessMastraCode), mastracodePlugin, log), mastracodePlugin)
 	tauPlugin := tau.New()
 	add(bridgeacp.New(bridgeRecipe(domain.HarnessTau), tauPlugin, log), tauPlugin)
+	perplexityPlugin := perplexity.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessPerplexity), perplexityPlugin, log), perplexityPlugin)
 	return r
 }
 
