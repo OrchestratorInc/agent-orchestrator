@@ -7972,5 +7972,7 @@
 	"cloudDesktop.annotate.errorBlocked": "Attendez la fin de l’envoi en cours dans le chat, puis réessayez.",
 	"cloudDesktop.annotate.errorUpload": "Impossible d’envoyer la capture du bureau. Réessayez de la joindre.",
 	"cloudDesktop.annotate.errorBusy": "Le chat est occupé. Réessayez dans un instant.",
-	"settings.orchestratorModeCloudFailed": "Changé ici, mais pas pour certains de vos projets Cloud. Réessayez."
+	"settings.orchestratorModeCloudFailed": "Changé ici, mais pas pour certains de vos projets Cloud. Réessayez.",
+	"sessionsMenu.search": "Rechercher des sessions",
+	"sessionsMenu.empty": "Aucune autre session à ouvrir"
 }

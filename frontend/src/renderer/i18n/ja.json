@@ -7702,5 +7702,7 @@
 	"cloudDesktop.annotate.errorBlocked": "チャットの現在のアップロードが終わってから、もう一度お試しください。",
 	"cloudDesktop.annotate.errorUpload": "デスクトップの切り抜きをアップロードできませんでした。もう一度添付してください。",
 	"cloudDesktop.annotate.errorBusy": "チャットは現在処理中です。少し待ってからもう一度お試しください。",
-	"settings.orchestratorModeCloudFailed": "ここでは切り替わりましたが、一部の Cloud プロジェクトは切り替わりませんでした。もう一度お試しください。"
+	"settings.orchestratorModeCloudFailed": "ここでは切り替わりましたが、一部の Cloud プロジェクトは切り替わりませんでした。もう一度お試しください。",
+	"sessionsMenu.search": "セッションを検索",
+	"sessionsMenu.empty": "開ける他のセッションはありません"
 }

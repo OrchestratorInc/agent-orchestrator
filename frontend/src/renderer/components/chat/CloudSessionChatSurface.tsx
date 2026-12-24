@@ -1,4 +1,5 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
+import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -3655,13 +3656,13 @@ export function CloudSessionChatSurface({
 			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
 	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
-	const openChatSessionLink = useCallback((url: string) => {
+	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
 		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
 			openArtifactFromChat(target.path);
 			return;
 		}
-		openSessionLink(url);
+		openSessionLink(url, options);
 	}, [onOpenArtifact, openArtifactFromChat, openSessionLink, session.id, session.workspaceId]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker

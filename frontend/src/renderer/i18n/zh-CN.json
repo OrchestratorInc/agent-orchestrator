@@ -7684,5 +7684,7 @@
 	"cloudDesktop.annotate.errorBlocked": "请等待聊天中的当前上传完成后再试。",
 	"cloudDesktop.annotate.errorUpload": "无法上传桌面截图区域。请重新附加。",
 	"cloudDesktop.annotate.errorBusy": "聊天正忙，请稍后再附加。",
-	"settings.orchestratorModeCloudFailed": "此处已切换,但你的部分 Cloud 项目未切换。请重试。"
+	"settings.orchestratorModeCloudFailed": "此处已切换,但你的部分 Cloud 项目未切换。请重试。",
+	"sessionsMenu.search": "搜索会话",
+	"sessionsMenu.empty": "没有其他可打开的会话"
 }

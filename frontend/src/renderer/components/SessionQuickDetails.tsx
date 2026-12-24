@@ -1,4 +1,5 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
+import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
@@ -125,7 +126,7 @@ export type SessionQuickDetailsProps = {
 	 */
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
@@ -615,7 +616,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={() => onOpenSession?.(botSession.id)}
+								onClick={(event) => onOpenSession?.(botSession.id, { mainView: opensInMainView(event) })}
 								testId="quick-details-bot-session"
 							/>
 						))}

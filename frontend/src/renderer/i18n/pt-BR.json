@@ -7972,5 +7972,7 @@
 	"cloudDesktop.annotate.errorBlocked": "Aguarde o envio atual no chat terminar e tente novamente.",
 	"cloudDesktop.annotate.errorUpload": "Não foi possível enviar o recorte do desktop. Tente anexar novamente.",
 	"cloudDesktop.annotate.errorBusy": "O chat está ocupado agora. Tente anexar novamente em instantes.",
-	"settings.orchestratorModeCloudFailed": "Mudou aqui, mas alguns dos seus projetos do Cloud não mudaram. Tente novamente."
+	"settings.orchestratorModeCloudFailed": "Mudou aqui, mas alguns dos seus projetos do Cloud não mudaram. Tente novamente.",
+	"sessionsMenu.search": "Pesquisar sessões",
+	"sessionsMenu.empty": "Nenhuma outra sessão para abrir"
 }
