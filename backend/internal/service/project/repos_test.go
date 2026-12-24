@@ -736,12 +736,21 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	if err != nil || len(row.Config.Routines) != 1 || !row.Config.Routines[0].ObjectiveManaged {
 		t.Fatalf("brief = %+v, %v", row.Config.Routines, err)
 	}
+	// General's settings, read before the objective changes and saved after.
+	stale := row.Config
 	if got := set(project.SetIdentityInput{Objective: ptr("B")}); got.PRWatch || got.ObjectiveRules != "" {
 		t.Fatalf("after an objective edit = %+v", got)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
 		t.Fatalf("old brief = %+v, %v", row.Config.Routines, err)
+	}
+	if _, err := f.mgr.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: row.DisplayName, Config: stale}); err != nil {
+		t.Fatal(err)
+	}
+	row, _, err = f.store.GetProject(ctx, "web")
+	if err != nil || len(row.Config.Routines) != 0 {
+		t.Fatalf("a settings save prepared before the objective changed brought back = %+v, %v", row.Config.Routines, err)
 	}
 	if got := set(project.SetIdentityInput{ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
 		t.Fatalf("after the rules were rewritten = %+v", got)
