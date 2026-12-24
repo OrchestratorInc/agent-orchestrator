@@ -47,7 +47,7 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 	}
 	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
 		if s.orchestratorReply != nil {
-			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply)
+			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply, ok && start.UserSent())
 		}
 		return
 	}

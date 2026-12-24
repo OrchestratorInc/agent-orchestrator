@@ -92,10 +92,11 @@ type Outcomes struct {
 	unclaimed map[string]unclaimedReply
 }
 
-// unclaimedReply is a digest-marked reply of a turn no wake owned when it ended.
+// unclaimedReply is a digest-marked reply of a turn no wake owned when it ended; byUser marks one the user's message led.
 type unclaimedReply struct {
-	wake openWake
-	line string
+	wake   openWake
+	line   string
+	byUser bool
 }
 
 type openWake struct {
@@ -989,8 +990,9 @@ func (o *Outcomes) TurnEnded(ctx context.Context, rec domain.SessionRecord) {
 
 // TurnReplied hears the final reply of a turn an orchestrator completed. One marked with DigestMarker on a turn no
 // wake owns, such as an answer to a review's result, ends at once like a wake's: its line goes to the digest, or is
-// dropped with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way.
-func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string) {
+// dropped with the digest off, and one with a question is told in the chat, held like a wake's tell unless the user's
+// own message led the turn. The chat hides the reply itself either way.
+func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string, byUser bool) {
 	if rec.Kind != domain.KindOrchestrator || turnID == "" || !o.v2(ctx) {
 		return
 	}
@@ -999,8 +1001,9 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 		return
 	}
 	r := unclaimedReply{
-		wake: openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
-		line: line,
+		wake:   openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
+		line:   line,
+		byUser: byUser,
 	}
 	if err := o.endReply(ctx, r); err != nil {
 		o.d.Logger.Warn("orchestrator digest reply outside a wake", "sessionID", rec.ID, "turnID", turnID, "error", err)
@@ -1069,10 +1072,23 @@ func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) erro
 	switch {
 	case r.line == "":
 		outcome = "silent"
-	case domain.MentionsQuestion(r.line):
+	case domain.MentionsQuestion(r.line) && r.byUser:
 		outcome = "told"
 		if err := o.sendTell(ctx, r.wake, r.line); err != nil {
 			return err
+		}
+	case domain.MentionsQuestion(r.line):
+		res := wakeResult{Outcome: domain.WakeOutcomeTell}
+		if err := o.tell(ctx, r.wake, r.line, &res); err != nil {
+			return err
+		}
+		switch {
+		case res.Held:
+			outcome = "held"
+		case res.Outcome == domain.WakeOutcomeDigest:
+			outcome = "digest"
+		default:
+			outcome = "told"
 		}
 	default:
 		id, err := o.queue(ctx, r.wake.ProjectID, r.wake.Key, r.line)
