@@ -17,7 +17,7 @@ Claude Code are already integrated, so copy from them as worked examples.
 | --- | --- | --- | --- |
 | 0 | Intake: already in AO? A PR already open? | `node scripts/harness_intake.mjs --link URL --repo /path/to/ao` | It prints a decision |
 | 1 | Compatibility | [integration-guide §1](references/integration-guide.md#1-compatibility) | The table is filled from the CLI's real behaviour |
-| 2 | Build it in AO | `node scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao` | Every required touchpoint is `ok` |
+| 2 | Build it in AO | `node scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao` | Every required touchpoint is `ok` for the surfaces it supports ([§2](references/integration-guide.md#2-build)) |
 | 3 | Write its contract | `assets/local-contracts.json` | `run_local.sh doctor ID` shows its version and login |
 | 4 | Live audit | `scripts/run_local.sh audit ID` | `report.md` has no AO-side failures |
 | 5 | UI audit with screenshots | `scripts/run_local.sh ui ID` | Every checkpoint has a PASS or FAIL screenshot |

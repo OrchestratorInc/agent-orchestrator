@@ -31,6 +31,11 @@ Copy the closest existing harness. From the skill folder, `node
 scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao`
 prints where that harness is wired in every file. Rerun it after each merge from main.
 
+By default it checks every surface, including Chat and reviewer. If the CLI
+supports neither, leave them out:
+`--surfaces tui,install,auth,models,branding,docs`. Add `chat` or `reviewer`
+back when it supports that one.
+
 1. **TUI adapter** (`backend/internal/adapters/agent/<id>/`): launch command,
    first-prompt delivery, session-ID capture, resume by ID, system-prompt
    channel, permission modes, terminal version refresh.
