@@ -10,7 +10,7 @@ Only for Orchestrator V2.
 ao finding list [--status open|held|accepted|dismissed|done|all]
 ao finding show <id>
 ao finding add --kind <kind> [--severity critical|high|medium|low] [--detail <text>] [--link <url>] [--action <text>] [--key <name>] <title>
-ao finding accept <id> --worker <session-id>
+ao finding accept <id> --worker <session-id> [--worker-host <name>]
 ao finding dismiss <id> --reason <what the user said>
 ao finding done <id> [--reason <how it was fixed>]
 ao finding kinds [--propose <kind> | --observe <kind>]
@@ -26,7 +26,8 @@ Every command takes `--orchestrator <id>` (default: this session's) and `--json`
   matters, what you would do and what that costs, such as one worker for about
   half an hour. Then ask.
 - The user says yes: start or redirect the worker, then `ao finding accept <id>
-  --worker <session-id>`.
+  --worker <session-id>`. For a worker in Cloud or on another computer add
+  `--worker-host cloud`, or that computer's name.
 - The user says no: `ao finding dismiss <id> --reason "<their words>"`. Never
   dismiss one on your own.
 - It is fixed: a scan closes its own findings when it no longer sees them. Close

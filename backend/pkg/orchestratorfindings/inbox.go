@@ -166,7 +166,7 @@ func (f *Finding) see(r Report, at time.Time) (returned bool) {
 	if f.Status != Dismissed && f.Status != Done {
 		return false
 	}
-	f.Status, f.WorkerID = Held, ""
+	f.Status, f.WorkerID, f.WorkerHost = Held, "", ""
 	return true
 }
 
@@ -213,16 +213,32 @@ func (b *Inbox) Add(now time.Time, req AddRequest) (Finding, error) {
 
 // AcceptRequest names the worker that started on a finding.
 type AcceptRequest struct {
-	WorkerID string `json:"workerId"`
+	WorkerID   string `json:"workerId"`
+	WorkerHost string `json:"workerHost,omitempty" description:"Where the worker runs, if not here: cloud, or the computer's name. The worker is then not looked up."`
 }
 
-// Accept marks work on a finding as started. The host has checked that worker is a worker of the project.
-func (b *Inbox) Accept(now time.Time, id, worker string) (Finding, error) {
+// Elsewhere reports whether the worker runs in another place than the inbox. The host cannot look it up then: that
+// computer may be asleep, or not reachable from here.
+func (r AcceptRequest) Elsewhere() bool { return strings.TrimSpace(r.WorkerHost) != "" }
+
+// Accept marks work on a finding as started. The host has checked that the worker is one of the project, unless it is
+// Elsewhere.
+func (b *Inbox) Accept(now time.Time, id string, req AcceptRequest) (Finding, error) {
+	worker, where := req.WorkerID, ""
+	if req.Elsewhere() {
+		var err error
+		if worker, err = oneLine("The worker's session id", req.WorkerID); err != nil {
+			return Finding{}, err
+		}
+		if where, err = oneLine("The name of where the worker runs", req.WorkerHost); err != nil {
+			return Finding{}, err
+		}
+	}
 	return b.decide(now, id, func(f *Finding) error {
 		if f.Status == Done {
 			return alreadyClosed(f)
 		}
-		f.Status, f.HeldReason, f.WorkerID = Accepted, "", worker
+		f.Status, f.HeldReason, f.WorkerID, f.WorkerHost = Accepted, "", worker, where
 		return nil
 	})
 }

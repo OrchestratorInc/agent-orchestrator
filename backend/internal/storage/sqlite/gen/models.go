@@ -617,6 +617,7 @@ type OrchestratorFinding struct {
 	ClosedAt        sql.NullTime
 	ClosedBy        string
 	ClosedReason    string
+	WorkerHost      string
 }
 
 type OrchestratorFindingKind struct {

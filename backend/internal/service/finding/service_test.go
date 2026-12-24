@@ -118,17 +118,17 @@ func TestOnlyThePersonAndTheOrchestratorDecide(t *testing.T) {
 		ctx := caller.With(t.Context(), string(session))
 		_, dismissErr := f.Dismiss(ctx, project, id, "No")
 		_, doneErr := f.Done(ctx, project, id, "")
-		_, acceptErr := f.Accept(ctx, project, id, string(f.worker))
+		_, acceptErr := f.Accept(ctx, project, id, orchestratorfindings.AcceptRequest{WorkerID: string(f.worker)})
 		_, kindErr := f.SetKind(ctx, project, "a.b", orchestratorfindings.Observe)
 		for _, err := range []error{dismissErr, doneErr, acceptErr, kindErr} {
 			wantCode(t, err, apierr.KindForbidden, "FINDING_ORCHESTRATOR_REQUIRED")
 		}
 	}
 	for _, worker := range []domain.SessionID{"", "gone-1", f.orchestrator, f.other} {
-		_, err := f.Accept(t.Context(), project, id, string(worker))
+		_, err := f.Accept(t.Context(), project, id, orchestratorfindings.AcceptRequest{WorkerID: string(worker)})
 		wantCode(t, err, apierr.KindNotFound, "FINDING_WORKER_NOT_FOUND")
 	}
-	if got, err := f.Accept(t.Context(), project, id, string(f.worker)); err != nil || got.WorkerID != string(f.worker) {
+	if got, err := f.Accept(t.Context(), project, id, orchestratorfindings.AcceptRequest{WorkerID: string(f.worker)}); err != nil || got.WorkerID != string(f.worker) {
 		t.Fatalf("accepted = %+v, err %v", got, err)
 	}
 	if got, err := f.Dismiss(caller.With(t.Context(), string(f.orchestrator)), project, id, "Keep the branch"); err != nil || got.ClosedBy != string(f.orchestrator) {
@@ -141,6 +141,33 @@ func TestOnlyThePersonAndTheOrchestratorDecide(t *testing.T) {
 	}
 	if kinds, err := f.Kinds(t.Context(), project); err != nil || len(kinds.Kinds) != 1 || kinds.Kinds[0].Dismissals != 1 {
 		t.Fatalf("kinds = %+v, err %v", kinds, err)
+	}
+}
+
+func TestAWorkerElsewhereIsNotLookedUp(t *testing.T) {
+	f := newFixture(t)
+	id := f.add("A").ID
+	accept := func(ctx context.Context, worker, host string) (orchestratorfindings.Finding, error) {
+		return f.Accept(ctx, project, id, orchestratorfindings.AcceptRequest{WorkerID: worker, WorkerHost: host})
+	}
+	_, err := accept(t.Context(), "0b9a", "")
+	wantCode(t, err, apierr.KindNotFound, "FINDING_WORKER_NOT_FOUND")
+	if !strings.Contains(err.Error(), "--worker-host <name>") {
+		t.Fatalf("the refusal does not say how to name the place: %v", err)
+	}
+	_, err = accept(t.Context(), "0b9a", "cloud\nother")
+	wantCode(t, err, apierr.KindInvalid, "INVALID_FINDING")
+	_, err = accept(caller.With(t.Context(), string(f.worker)), "0b9a", "cloud")
+	wantCode(t, err, apierr.KindForbidden, "FINDING_ORCHESTRATOR_REQUIRED")
+
+	if got, err := accept(caller.With(t.Context(), string(f.orchestrator)), "0b9a", "cloud"); err != nil || got.WorkerID != "0b9a" || got.WorkerHost != "cloud" {
+		t.Fatalf("accepted = %+v, err %v", got, err)
+	}
+	if _, err := accept(t.Context(), string(f.worker), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Get(t.Context(), project, id); err != nil || got.WorkerID != string(f.worker) || got.WorkerHost != "" {
+		t.Fatalf("after a local worker took over = %+v, err %v", got, err)
 	}
 }
 
