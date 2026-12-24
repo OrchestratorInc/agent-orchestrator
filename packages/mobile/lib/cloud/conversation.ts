@@ -14,6 +14,7 @@ import type {
 	PlanStep,
 } from "../chat/types";
 import { cloudAgentLabel } from "./agents";
+import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
@@ -300,6 +301,23 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				activityKind: "system", status: "completed",
 				summary: used ? `${model} isn't on your Google plan. Running ${used} instead.`
 					: `${model} isn't available to your ${agent} account in the cloud, so this session uses the default model.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const model = str(payload.model)?.trim();
+			const effort = str(payload.effort)?.trim();
+			const account = `your ${cloudAgentLabel(str(payload.harness) ?? session.harness)} account in the cloud`;
+			const isEffort = event.type === "session.effort_unavailable";
+			if (isEffort ? !effort : !model) continue;
+			const label = effortLabel(effort ?? "");
+			items.push({
+				kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: !isEffort ? `${model} isn't available to ${account}, so reviews in this session use the default model.`
+					: payload.role === "reviewer" ? `${label} effort isn't available for the reviewer's model on ${account}, so reviews use the model's default effort.`
+						: `${label} effort isn't available for this session's model on ${account}, so it uses the model's default effort.`,
 				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
 			});
 			continue;

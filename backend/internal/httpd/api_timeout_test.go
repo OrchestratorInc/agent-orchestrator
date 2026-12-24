@@ -139,7 +139,7 @@ type timeoutProbeSessionMover struct {
 	budget chan time.Duration
 }
 
-func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _, _ string) ([]sessionsvc.MoveTarget, error) {
+func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _ []string, _ string) ([]sessionsvc.MoveTarget, error) {
 	m.budget <- remainingRequestBudget(ctx)
 	return nil, nil
 }

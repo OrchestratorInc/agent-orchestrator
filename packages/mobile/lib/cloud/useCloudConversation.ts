@@ -672,7 +672,7 @@ export function useCloudConversation(input: {
 		const model = settings.model ?? cloudSessionModel(session);
 		const locked = session.harness === "agy" && models.some((item) => item.id === model && item.unavailableReason);
 		return cloudConversationSnapshot(session, events, {
-			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode },
+			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode ?? session.currentApprovalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
 			now: steerClock,
@@ -869,6 +869,8 @@ export function useCloudConversation(input: {
 		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
 		const merged = { ...ownSettings, ...next };
+		// The composer hands back the approval mode it shows; the session's is not a pick.
+		if (!ownSettings.approvalMode && merged.approvalMode === session?.currentApprovalMode) merged.approvalMode = undefined;
 		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		setSettings(merged);

@@ -790,7 +790,7 @@ func (c *transitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStar
 	}
 	return started, nil
 }
-func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string) (string, error) {
+func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string, domain.SessionID) (string, error) {
 	return "", nil
 }
 func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, _ ports.MessageDeliveryOptions) (string, error) {

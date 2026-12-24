@@ -42,11 +42,11 @@ async function startSend(onSend: ReturnType<typeof pendingSend>["onSend"], text:
 }
 
 describe("steers AO Cloud records", () => {
-	const setup = (sessionId: string) => {
+	const setup = (sessionId: string, more: Partial<Parameters<typeof ChatComposer>[0]> = {}) => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
 		const ui = (outcomes: CloudSteerOutcomes, historyRead = false) => (
 			<TooltipProvider>
-				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} steerHistoryRead={historyRead} />
+				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} steerHistoryRead={historyRead} {...more} />
 			</TooltipProvider>
 		);
 		const view = render(ui(new Map()));
@@ -157,6 +157,68 @@ describe("steers AO Cloud records", () => {
 		}
 	});
 
+	it.each(["setItem", "getItem"] as const)("tries again to return a steer whose time is up when storage failed (%s), with nothing else changing", async (call) => {
+		const sessionId = `cloud-steer-unknown-retry-${call}`;
+		const chat = setup(sessionId);
+		await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		vi.useFakeTimers();
+		const full = vi.spyOn(localStorage, call);
+		try {
+			chat.reopen(true);
+			await act(async () => { await vi.advanceTimersByTimeAsync(80_000); });
+			full.mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+			expect(chat.field().textContent).toBe("");
+			full.mockRestore();
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+			expect(chat.field()).toHaveTextContent("keep the names");
+			expect(readChatSessionDraft(sessionId).steering).toBeUndefined();
+		} finally {
+			full.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["free", "taken"])("keeps a refused steer out of a box whose files are still uploading (unsent strip %s)", async (strip) => {
+		const sessionId = `cloud-steer-uploading-${strip}`;
+		let finish: () => void = () => {};
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish = () => resolve([".ao/attachments/newer.txt"]); }));
+		const chat = setup(sessionId, { onStageAttachments: stage });
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		if (strip === "taken") fillUnsent(sessionId);
+		fireEvent.paste(chat.field(), { clipboardData: { files: [new File(["x"], "newer.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		if (strip === "free") expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("keep the names");
+		else expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		await act(async () => finish());
+		const remove = await screen.findByLabelText("Remove newer.txt");
+		expect(chat.field().textContent).toBe("");
+		expect(readChatSessionDraft(sessionId).composer.attachments).toEqual([expect.objectContaining({ name: "newer.txt" })]);
+		if (strip === "free") return;
+		await userEvent.click(remove);
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"), { timeout: 3_000 });
+	});
+
+	it("keeps Undo for a message just discarded when a steer is refused while files upload", async () => {
+		const sessionId = "cloud-steer-undo";
+		fillUnsent(sessionId);
+		const stage = vi.fn(() => new Promise<string[]>(() => {}));
+		const chat = setup(sessionId, { onStageAttachments: stage });
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		await userEvent.click(screen.getByRole("button", { name: "Discard unsent message" }));
+		fireEvent.paste(chat.field(), { clipboardData: { files: [new File(["x"], "newer.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+		expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("other");
+		expect(readChatSessionDraft(sessionId)).toMatchObject({ unsent: { clientMessageId: "other-unsent" }, steering: [{ clientMessageId: id }] });
+	});
+
 	it("says a refused steer is saved while both places are taken, then returns it", async () => {
 		const sessionId = "cloud-steer-no-place";
 		const chat = setup(sessionId);
@@ -232,6 +294,23 @@ describe("steers AO Cloud records", () => {
 			expect(onSend).not.toHaveBeenCalled();
 			expect(field).toHaveTextContent("look at this");
 		}
+	});
+
+	it("takes back the preview of a steer refused after its file uploaded", async () => {
+		const sessionId = "cloud-prepared-steer-refused";
+		let finish: () => void = () => {};
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish = () => resolve([".ao/attachments/notes.txt"]); }));
+		const drop = vi.fn();
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended." });
+		const chat = setup(sessionId, { onSteer, onStageAttachments: stage, onPrepareSend: () => drop });
+		fireEvent.paste(chat.field(), { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await waitFor(() => expect(stage).toHaveBeenCalled());
+		await typeInLexicalEditor(chat.field(), "keep the names");
+		fireEvent.keyDown(chat.field(), { key: "Enter", ctrlKey: true });
+		await act(async () => finish());
+		await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(drop).toHaveBeenCalledOnce();
 	});
 
 	it("lets go of a steer whose answer was lost once the chat holds its record", async () => {

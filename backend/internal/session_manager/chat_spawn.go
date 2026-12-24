@@ -42,8 +42,8 @@ type ChatLauncher interface {
 	StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error)
 	// StartChatTurn delivers the initial prompt as a normal turn. There is no
 	// paste-and-Enter equivalent in chat mode: the provider either accepts the
-	// turn or reports why.
-	StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error)
+	// turn or reports why. sender is the session that wrote it, or empty.
+	StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error)
 	// RelaySessionChatTurn preserves delivery identity, authorship, and acceptance
 	// time. A durable clientMessageID makes queued retries idempotent.
 	RelaySessionChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, error)
@@ -421,7 +421,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt, openingPromptSender(in.cfg, in.record)); err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
@@ -430,6 +430,15 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 
 	return m.getRecord(ctx, id)
+}
+
+// openingPromptSender is the session that wrote a spawn's opening prompt: the
+// parent that started it, unless the prompt continues a moved or forked conversation.
+func openingPromptSender(cfg ports.SpawnConfig, rec domain.SessionRecord) domain.SessionID {
+	if cfg.Transfer != nil || cfg.MovedHere || cfg.Fork != nil {
+		return ""
+	}
+	return rec.ParentSessionID
 }
 
 // SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.

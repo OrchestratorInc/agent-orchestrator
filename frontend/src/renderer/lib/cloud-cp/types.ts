@@ -952,6 +952,12 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	repositories?: { url: string; commit: string }[];
+}
+
+export interface CloudCpSessionStartResponse {
+	state: "starting" | "placed" | "failed";
+	error?: { code: string; message: string };
 }
 
 export interface CloudCpSessionRepo {
@@ -1159,6 +1165,8 @@ export interface CloudCpSession {
 	currentModel?: string;
 	/** The reasoning effort its turns run with now; absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with; absent when the session's mode decides it. */
+	currentApprovalMode?: string;
 	interfaceMode: CloudCpInterfaceMode;
 	deniedCommands: string[];
 	activityState: string;
@@ -2348,7 +2356,8 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 export interface CloudCpMovePreviewResponse {
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
-	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean; repository?: string }[];
+	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
 }
@@ -2375,6 +2384,7 @@ export interface CloudCpMoveExportResponse {
 		issueId?: string;
 		/** URLs of the session's open pull requests. */
 		pullRequests?: string[];
+		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
@@ -3161,6 +3171,21 @@ export interface CloudCpSessionLive {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
+	backgroundTasks?: CloudCpBackgroundTask[];
+}
+
+/** One background task of the session's agent, shaped as the local daemon reports one. */
+export interface CloudCpBackgroundTask {
+	id: string;
+	runId?: string;
+	kind: "shell" | "agent" | "other";
+	description: string;
+	state: "running" | "paused" | "completed" | "failed" | "stopped";
+	startedAt?: string;
+	endedAt?: string;
+	/** Whether the person reading the stream may stop it now. */
+	stoppable: boolean;
 }
 
 /** A session's owner-set turn settings; an absent field means the default. */

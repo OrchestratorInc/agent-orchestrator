@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -10,15 +11,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
 // SessionMover moves sessions between this machine and AO Cloud.
 type SessionMover interface {
-	PreviewMove(ctx context.Context, id domain.SessionID) (sessionsvc.MovePreview, error)
+	PreviewMove(ctx context.Context, id domain.SessionID, repositories bool) (sessionsvc.MovePreview, error)
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
 	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
 	ImportMove(ctx context.Context, in sessionsvc.MoveImportInput) (sessionsvc.MoveImportOutcome, error)
-	MoveTargets(ctx context.Context, repoKey, branch string) ([]sessionsvc.MoveTarget, error)
+	MoveTargets(ctx context.Context, repoKeys []string, branch string) ([]sessionsvc.MoveTarget, error)
 	CompleteMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error)
 	AbandonMove(ctx context.Context, id domain.SessionID, moveID string) (bool, error)
 }
@@ -53,17 +55,27 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/preview")
 		return
 	}
-	out, err := c.Svc.PreviewMove(r.Context(), sessionID(r))
+	out, err := c.Svc.PreviewMove(r.Context(), sessionID(r), r.URL.Query().Get("repositories") == "true")
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	changes := make([]MoveChange, 0, len(out.Changes))
-	for _, ch := range out.Changes {
-		changes = append(changes, MoveChange{Path: ch.Path, Status: moveChangeStatus(ch.Status), Untracked: ch.Untracked})
+	addChanges := func(repository string, list []sessionmove.Change) {
+		for _, ch := range list {
+			changes = append(changes, MoveChange{Path: ch.Path, Status: moveChangeStatus(ch.Status), Untracked: ch.Untracked, Repository: repository})
+		}
+	}
+	addChanges("", out.Changes)
+	var repositories []MovePreviewRepo
+	for _, repo := range out.Repositories {
+		addChanges(repo.Directory, repo.Changes)
+		repositories = append(repositories, MovePreviewRepo{
+			RepoKey: repo.RepoKey, URL: repo.URL, Directory: repo.Directory, Main: repo.Main, DefaultBranch: repo.DefaultBranch, Changed: repo.Changed,
+		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
-		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Withheld: out.Withheld,
+		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Repositories: repositories, Withheld: out.Withheld,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
 		Artifacts:  out.Artifacts,
 	})
@@ -106,7 +118,7 @@ func (c *SessionMovesController) export(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out, err := c.Svc.ExportMove(r.Context(), sessionID(r), sessionsvc.MoveExportInput{
-		MoveID: in.MoveID, SourceLabel: in.SourceLabel,
+		MoveID: in.MoveID, SourceLabel: in.SourceLabel, Repositories: in.Repositories,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -122,17 +134,17 @@ func (c *SessionMovesController) targets(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/move/targets")
 		return
 	}
-	repoKey, branch := r.URL.Query().Get("repoKey"), r.URL.Query().Get("branch")
-	if repoKey == "" || branch == "" {
+	repoKeys, branch := r.URL.Query()["repoKey"], r.URL.Query().Get("branch")
+	if len(repoKeys) == 0 || slices.Contains(repoKeys, "") || branch == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MOVE_TARGETS_INVALID", "repoKey and branch are required", nil)
 		return
 	}
-	targets, err := c.Svc.MoveTargets(r.Context(), repoKey, branch)
+	targets, err := c.Svc.MoveTargets(r.Context(), repoKeys, branch)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	out := MoveTargetsResponse{Targets: []MoveTargetView{}}
+	out := MoveTargetsResponse{Targets: []MoveTargetView{}, Repositories: true}
 	for _, target := range targets {
 		view := MoveTargetView{ProjectID: target.Project.ID, Name: target.Project.DisplayName, Path: target.Project.Path}
 		if target.Refusal != nil {

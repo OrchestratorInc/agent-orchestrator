@@ -2363,3 +2363,35 @@ func TestGrokUpdateRejectsApprovalFromDifferentChannel(t *testing.T) {
 		t.Fatalf("wrong channel approval: %v", err)
 	}
 }
+
+func TestOpenCodeOfficialInstallAsksForVersionOne(t *testing.T) {
+	for name, lookupErr := range map[string]error{"pins the release": nil, "installs nothing without one": errors.New("offline")} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestService("linux", "bash")
+			s.officialVersion = func(context.Context, Target) (string, error) { return "1.19.6", lookupErr }
+			ran := make(chan []string, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				ran <- command.Env
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/home/test/.opencode/bin/opencode"}, nil
+			})
+
+			if _, err := s.StartAgent(context.Background(), TargetOpencode, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			if lookupErr != nil {
+				waitForStatus(t, s, TargetOpencode, StatusFailed)
+				if len(ran) != 0 {
+					t.Fatalf("installer ran with env %v", <-ran)
+				}
+				return
+			}
+			waitForStatus(t, s, TargetOpencode, StatusSucceeded)
+			if env := <-ran; !slices.Contains(env, "VERSION=1.19.6") {
+				t.Fatalf("installer env = %v, want VERSION=1.19.6", env)
+			}
+		})
+	}
+}
