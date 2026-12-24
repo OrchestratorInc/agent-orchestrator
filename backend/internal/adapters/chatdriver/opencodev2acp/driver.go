@@ -102,7 +102,7 @@ func ProbeModelConfigOptions(ctx context.Context, request ports.AgentModelDiscov
 	}
 	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
 	return acpdriver.ProbeModelConfigOptions(ctx, launch, request.WorkingDir, request.Model,
-		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), discoverySettle, log)
 }
 
 func deleteSessionArgs(sessionID string) []string {

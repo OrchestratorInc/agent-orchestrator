@@ -6214,7 +6214,7 @@ func TestProbeModelConfigOptionsSelectsTheRequestedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6266,7 +6266,7 @@ func TestProbeModelConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6301,7 +6301,7 @@ func TestProbeModelConfigOptionsRejectsUnadvertisedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err == nil || !strings.Contains(err.Error(), "does not offer model") {
 		t.Fatalf("probe error = %v, want an unadvertised model refusal", err)
 	}

@@ -490,12 +490,13 @@ func ProbeModelConfigOptions(
 	launch Launch,
 	workingDir, model string,
 	fallback ProbeSessionCleanup,
+	settle ProbeSettle,
 	log *slog.Logger,
 ) ([]ports.ChatConfigOption, error) {
 	driver := New(Config{
 		Launch: func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	return driver.probeModelConfigOptions(ctx, workingDir, model, &probeCleanup{fallback: fallback})
+	return driver.probeModelConfigOptions(ctx, workingDir, model, &probeCleanup{fallback: fallback}, settle)
 }
 
 // probeDeleteTimeout bounds the ACP session/delete of a discovery probe.
@@ -550,7 +551,7 @@ func modelConfigOption(options []ports.ChatConfigOption) *ports.ChatConfigOption
 	return nil
 }
 
-func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
+func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model string, cleanup *probeCleanup, settle ProbeSettle) ([]ports.ChatConfigOption, error) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return nil, errors.New("a model is required to probe its efforts")
@@ -573,6 +574,12 @@ func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model 
 	}
 	defer func() { _ = conv.Close() }()
 
+	var recorder *probeConfigRecorder
+	if settle.Deadline > 0 {
+		// Listen before session/new: an update can precede its response.
+		recorder = newProbeConfigRecorder()
+		conv.listenForProbeConfigUpdates(recorder)
+	}
 	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
@@ -593,6 +600,16 @@ func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model 
 	}
 	options := normalizeConfigOptions(resp.ConfigOptions)
 	modelOption := modelConfigOption(options)
+	if recorder != nil && (modelOption == nil || !choiceOffered(modelOption.Choices, model)) {
+		late, ok, err := recorder.settle(ctx, string(resp.SessionId), settle)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			options = normalizeConfigOptions(late)
+			modelOption = modelConfigOption(options)
+		}
+	}
 	if modelOption == nil {
 		return nil, errors.New("ACP session does not advertise a model option")
 	}
@@ -662,16 +679,18 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	if err != nil {
 		return nil, normalizeACPError("ACP session/new", err)
 	}
+	if cleanup != nil {
+		defer func() {
+			// The caller's context can end first; still remove the probe session so it never shows in history.
+			cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), probeCommandTimeout)
+			defer cancelCleanup()
+			cleanup.remove(cleanupCtx, conv, init, string(resp.SessionId), d.log)
+		}()
+	}
 	configOptions := resp.ConfigOptions
 	if recorder != nil {
 		late, ok, settleErr := recorder.settle(ctx, string(resp.SessionId), settle)
 		if settleErr != nil {
-			// Still remove the probe session so it never shows in history.
-			if cleanup != nil {
-				cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), probeCommandTimeout)
-				defer cancelCleanup()
-				cleanup.remove(cleanupCtx, conv, init, string(resp.SessionId), d.log)
-			}
 			return nil, settleErr
 		}
 		if ok {
@@ -684,9 +703,6 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	} else {
 		// Hermes lists its model catalog only in the legacy response field.
 		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
-	}
-	if cleanup != nil {
-		cleanup.remove(ctx, conv, init, string(resp.SessionId), d.log)
 	}
 	return options, nil
 }

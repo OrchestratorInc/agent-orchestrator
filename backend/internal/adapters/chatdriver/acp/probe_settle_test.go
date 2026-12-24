@@ -74,13 +74,20 @@ func TestSettledDiscoveryIgnoresAnotherSessionsUpdate(t *testing.T) {
 	agent := &fakeAgent{
 		newConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "a/one", "a/one")},
 		afterNewSession: func(conn *acpsdk.AgentSideConnection) {
-			_ = conn.SessionUpdate(context.Background(), configUpdate("other-session",
-				selectConfigOption("model", "Model", "model", "b/other", "b/other")))
+			for conn.SessionUpdate(context.Background(), configUpdate("other-session",
+				selectConfigOption("model", "Model", "model", "b/other", "b/other"))) == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
 		},
 	}
-	got, err := settledProbeDriver(agent).discoverConfigOptions(context.Background(), t.TempDir(), nil, testProbeSettle)
+	settle := ProbeSettle{Quiet: 100 * time.Millisecond, Deadline: 10 * time.Second}
+	started := time.Now()
+	got, err := settledProbeDriver(agent).discoverConfigOptions(context.Background(), t.TempDir(), nil, settle)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= settle.Deadline {
+		t.Fatalf("discovery took %s, want other sessions' updates not to extend the wait", elapsed)
 	}
 	if choices := modelChoices(t, got); !slices.Equal(choices, []string{"a/one"}) {
 		t.Fatalf("model choices = %v, want the probe session's own catalog", choices)
@@ -128,7 +135,7 @@ func TestSettledDiscoveryStopsAtTheDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	if elapsed := time.Since(started); elapsed < 300*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("discovery took %s, want it bounded by the deadline", elapsed)
 	}
 	if choices := modelChoices(t, got); !slices.Equal(choices, []string{"a/one", "a/two"}) {
@@ -171,5 +178,20 @@ func TestUnsettledDiscoveryKeepsSessionNewCatalog(t *testing.T) {
 	}
 	if choices := modelChoices(t, got); !slices.Equal(choices, []string{"a/one"}) {
 		t.Fatalf("model choices = %v, want session/new's catalog without settling", choices)
+	}
+}
+
+func TestProbeModelConfigOptionsWaitsForALateModel(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "a/one", "a/one")},
+		setConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "plugin/two", "a/one", "plugin/two")},
+		afterNewSession: func(conn *acpsdk.AgentSideConnection) {
+			time.Sleep(20 * time.Millisecond)
+			_ = conn.SessionUpdate(context.Background(), configUpdate("claude-session-1",
+				selectConfigOption("model", "Model", "model", "a/one", "a/one", "plugin/two")))
+		},
+	}
+	if _, err := settledProbeDriver(agent).probeModelConfigOptions(context.Background(), t.TempDir(), "plugin/two", nil, testProbeSettle); err != nil {
+		t.Fatalf("probe error = %v, want the late model selected", err)
 	}
 }
