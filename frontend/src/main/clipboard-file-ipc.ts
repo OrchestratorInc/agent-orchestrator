@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import type { IpcMain } from "electron";
+import type { IpcMain, WebContents } from "electron";
 import { chatImageFileName } from "./chat-image-ipc";
 import { markDownloaded } from "./quarantine";
 
@@ -21,6 +21,7 @@ const execFileAsync = promisify(execFile);
 
 export type ClipboardFileIpcDeps = {
 	ipcMain: Pick<IpcMain, "handle">;
+	trustedSender: (sender: WebContents) => boolean;
 	/** The folder the copied file is kept in, under ~/.ao. */
 	folder: string;
 	platform: NodeJS.Platform;
@@ -72,12 +73,18 @@ export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 			await fs.rm(dir, { recursive: true, force: true });
 			throw error;
 		}
-		const older = (await fs.readdir(deps.folder)).filter((name) => name !== id);
-		await Promise.all(older.map((name) => fs.rm(path.join(deps.folder, name), { recursive: true, force: true })));
+		try {
+			const older = (await fs.readdir(deps.folder)).filter((name) => name !== id);
+			await Promise.all(older.map((name) => fs.rm(path.join(deps.folder, name), { recursive: true, force: true })));
+		} catch (error) {
+			console.warn("AO: could not remove an older copied file", error);
+		}
 	};
 	// One copy at a time, so a copy never removes a file another is still putting on the clipboard.
 	let previous: Promise<unknown> = Promise.resolve();
-	deps.ipcMain.handle("clipboard:writeFile", (_event, input: { name: string; bytes: Uint8Array }) => {
+	deps.ipcMain.handle("clipboard:writeFile", async (event, input: { name: string; bytes: Uint8Array }) => {
+		if (!deps.trustedSender(event.sender)) throw new Error("Untrusted clipboard request.");
+		if (!(input?.bytes instanceof Uint8Array)) throw new Error("Invalid clipboard file.");
 		const current = previous.catch(() => undefined).then(() => copy(input));
 		previous = current;
 		return current;

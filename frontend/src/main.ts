@@ -4836,6 +4836,7 @@ registerChatImageIpc({
 });
 registerClipboardFileIpc({
 	ipcMain,
+	trustedSender: (sender) => trustedShellWebContents.get(sender.id) === sender,
 	folder: path.join(desktopDataDir, "copied-files"),
 	platform: process.platform,
 	writeClipboard: (formats) => clipboard.write([new ClipboardItem(formats)]),
