@@ -1119,6 +1119,9 @@ describe("ChatWorkspace steering", () => {
 
 		await userEvent.click(sendNow);
 		expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1");
+		// An agent switch can still be running, so the message stays until its turn starts.
+		await act(async () => {});
+		expect(within(screen.getByTestId("queued-message-dock")).getByText("first queued")).toBeVisible();
 	});
 
 	it.each([

@@ -441,7 +441,14 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	}
 	switch sent.State {
 	case domain.TurnStateQueued:
-		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+		// The drain can hand the queue to an agent switch or a refresh of the agent,
+		// which sends this message once it is done.
+		c.mu.Lock()
+		accepted := c.queuedSwitchAsked || c.endpointRefreshInFlight
+		c.mu.Unlock()
+		if !accepted {
+			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+		}
 	case domain.TurnStateFailed, domain.TurnStateCancelled:
 		// The drain settled this message instead of sending it.
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)

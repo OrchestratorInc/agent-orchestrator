@@ -2010,13 +2010,17 @@ function ChatWorkspaceContent({
 		const current = queueEditRef.current;
 		if (current && !current.clientMessageId) updateQueueDraft(undefined, current.revision);
 	}, [updateQueueDraft]);
+	const joinsRunningTurn = useStableCallback(() => turn?.state === "running");
 	const promoteQueuedTurn = useCallback(
 		async (turnId: string) => {
+			// A message that starts its own turn stays in the queue until it does: an agent
+			// switch can run first.
+			const steers = joinsRunningTurn();
 			setSteerErrors(({ [turnId]: _retried, ...rest }) => rest);
-			setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
+			if (steers) setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
 			try {
 				await stablePromoteQueuedTurn(turnId);
-				uiUsage.queuedMessageSteered();
+				if (steers) uiUsage.queuedMessageSteered();
 			} catch (error) {
 				setSteerStartedAt((current) => {
 					const next = new Map(current);
@@ -2029,7 +2033,7 @@ function ChatWorkspaceContent({
 				}));
 			}
 		},
-		[stablePromoteQueuedTurn],
+		[joinsRunningTurn, stablePromoteQueuedTurn],
 	);
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);

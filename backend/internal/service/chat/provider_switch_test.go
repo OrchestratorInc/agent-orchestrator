@@ -1695,6 +1695,61 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	}
 }
 
+// Send now on a held message for another agent starts its switch, which runs on its
+// own. The message is still queued when the request returns, and that is not a failure.
+func TestPromoteQueuedTurnAcceptsAMessageThatWaitsForItsAgentSwitch(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["long task"] == domain.TurnStateRunning
+	})
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-claude", QueueWhenBusy: true}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	queued, switched, err := switchAndSend(ctx, h, testSession, request, message)
+	if err != nil || switched || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queued switch = %+v, switched %v, err %v", queued, switched, err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateFailed})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["long task"] == domain.TurnStateFailed
+	})
+	assertTurnStaysQueued(t, h, "over to Claude")
+
+	// The switch waits for its lock, so the request always returns before it runs.
+	release, err := h.svc.HoldProviderSwitch(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+	if err != nil {
+		release()
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if result.SourceTurnID != queued.ID || result.ProviderTurnID != "" {
+		t.Errorf("result = %+v, want the message accepted and not yet sent", result)
+	}
+	if got := claude.sentTexts(); len(got) != 0 {
+		t.Errorf("Claude received %q before the switch ran", got)
+	}
+	release()
+
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(claude.sentTexts()) > 0 })
+	time.Sleep(100 * time.Millisecond)
+	if got := claude.sentTexts(); len(got) != 1 || !strings.Contains(got[0], message.Text) {
+		t.Fatalf("Claude received %q, want the message once", got)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("Codex received %q, want only the failed task", got)
+	}
+}
+
 // A Codex child that outlives its parent holds the switch off, and its completion
 // releases nothing: the switch has to be asked for again then, or the message sent
 // to the other agent waits for the next message.
