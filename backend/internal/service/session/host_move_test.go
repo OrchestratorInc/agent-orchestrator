@@ -334,3 +334,35 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("calls = %q, want none", f.calls)
 	}
 }
+
+type cancelOnIdleRead struct {
+	*moveFixture
+	cancel func()
+}
+
+func (s *cancelOnIdleRead) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	sess, err := s.moveFixture.Get(ctx, id)
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	return sess, err
+}
+
+func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
+	f := newMoveFixture(t)
+	var svc Service
+	const id domain.SessionID = "1"
+	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
+	svc.hostMoves.Store(id, run)
+	source := &cancelOnIdleRead{moveFixture: f, cancel: func() {
+		if err := svc.CancelHostMove(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	in := HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, ProjectID: "p", TransferID: newTransferID()}
+	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), id, in, run)
+	if st := run.get(); st.State != "failed" || st.Code != "MOVE_CANCELLED" || len(f.calls) != 0 || f.receives != 0 {
+		t.Fatalf("state = %s, code = %s, calls = %q, receives = %d", st.State, st.Code, f.calls, f.receives)
+	}
+}
