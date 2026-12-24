@@ -453,6 +453,67 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	}
 }
 
+func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
+	replied := func(r *outcomeRig, turnID, reply string) {
+		r.t.Helper()
+		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply)
+	}
+	afterGrace := func(r *outcomeRig) {
+		r.t.Helper()
+		r.now = r.now.Add(unclaimedGrace)
+		r.tick(r.h)
+	}
+	for _, on := range []bool{true, false} {
+		r := newOutcomeRig(t)
+		r.setDigest(on)
+		replied(r, "turn-review", "**[digest]** #12688 passed review.")
+		r.tick(r.h)
+		if got := r.pendingDigestTexts(); len(got) != 0 {
+			t.Fatalf("digest on=%v: pending %v inside the grace, want none yet", on, got)
+		}
+		afterGrace(r)
+		got := r.pendingDigestTexts()
+		if on && (len(got) != 1 || got[0] != "#12688 passed review.") {
+			t.Fatalf("digest on: pending %v, want the line without its marker", got)
+		}
+		if !on && len(got) != 0 {
+			t.Fatalf("digest off: pending %v, want it dropped", got)
+		}
+		if len(r.shown) != 0 || len(r.alerts) != 0 {
+			t.Fatalf("digest on=%v: chat %+v alerts %+v, want neither", on, r.shown, r.alerts)
+		}
+	}
+
+	r := newOutcomeRig(t)
+	replied(r, "turn-bare", "[digest]")
+	replied(r, "turn-plain", "#12688 passed review.")
+	replied(r, "turn-question", "[digest] Both pass. Merge #12688 now?")
+	afterGrace(r)
+	if got := r.pendingDigestTexts(); len(got) != 0 {
+		t.Fatalf("pending %v, want nothing from a bare marker or an unmarked reply", got)
+	}
+	if len(r.notes) != 1 || r.notes[0].Text != "Both pass. Merge #12688 now?" || r.notes[0].TurnID != "turn-question" {
+		t.Fatalf("notes = %+v, want the question told on its turn", r.notes)
+	}
+
+	// A wake's reply is its wake's to end, even when its turn ended before the wake registered.
+	r = newOutcomeRig(t)
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	r.endWakeTurn("[digest] B picked us-east-1.")
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	afterGrace(r)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "B picked us-east-1." {
+		t.Fatalf("pending %v, want the wake's line once", got)
+	}
+}
+
 func TestTurnEndEndsTheWakeAtOnceAndOnlyOnce(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)

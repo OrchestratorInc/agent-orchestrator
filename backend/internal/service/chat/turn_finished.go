@@ -19,12 +19,14 @@ const turnFinishedReplyRunes = 160
 // `ao send`, a parent's brief) and automations do not notify, nor does a
 // spawned session's opening task. It is part of the Notifications revamp
 // preview, so nothing is recorded while that is off. A V2 orchestrator's reply
-// never notifies: it uses a question card, which raises needs input.
+// never notifies: it uses a question card, which raises needs input. Its reply
+// goes to the orchestratorReply hook instead, whoever started the turn.
 func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.SessionID, conversationID, providerTurnID string, at time.Time) {
-	if s.notify == nil || s.sessions == nil {
+	if s.sessions == nil {
 		return
 	}
-	if s.repliesNotify == nil || !s.repliesNotify(ctx) {
+	notifies := s.notify != nil && s.repliesNotify != nil && s.repliesNotify(ctx)
+	if !notifies && s.orchestratorReply == nil {
 		return
 	}
 	start, ok, err := s.store.TurnStart(ctx, conversationID, providerTurnID)
@@ -40,10 +42,16 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		s.log.Warn("chat: read session for turn notification", "session", sessionID, "error", err)
 		return
 	}
-	if !found || !turnFinishedNotifies(rec, start) {
+	if !found {
 		return
 	}
 	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
+		if s.orchestratorReply != nil {
+			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply)
+		}
+		return
+	}
+	if !notifies || !turnFinishedNotifies(rec, start) {
 		return
 	}
 	intent := ports.NotificationIntent{

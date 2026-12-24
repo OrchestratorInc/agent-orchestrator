@@ -45,3 +45,25 @@ func TestV2OrchestratorReplyNeverNotifies(t *testing.T) {
 		}
 	}
 }
+
+func TestV2OrchestratorReplyReachesItsHookWithRepliesNotifyingOff(t *testing.T) {
+	for _, v2 := range []bool{true, false} {
+		var heard []string
+		svc := &Service{
+			store:          repliedStore{start: domain.TurnStart{TurnID: "turn-1", Origin: domain.MessageOriginAutomation, Reply: "[digest] #12688 passed review."}},
+			log:            slog.New(slog.DiscardHandler),
+			sessions:       oneSession{domain.SessionRecord{ID: "o-1", ProjectID: "storefront", Kind: domain.KindOrchestrator}},
+			v2Orchestrator: func(context.Context, domain.SessionRecord) bool { return v2 },
+			orchestratorReply: func(_ context.Context, rec domain.SessionRecord, turnID, reply string) {
+				heard = append(heard, string(rec.ID)+" "+turnID+" "+reply)
+			},
+		}
+		svc.notifyTurnFinished(t.Context(), "o-1", "conv-1", "p-1", time.Now())
+		if v2 && (len(heard) != 1 || heard[0] != "o-1 turn-1 [digest] #12688 passed review.") {
+			t.Errorf("v2: heard %q, want the turn's reply", heard)
+		}
+		if !v2 && len(heard) != 0 {
+			t.Errorf("v1: heard %q, want nothing", heard)
+		}
+	}
+}

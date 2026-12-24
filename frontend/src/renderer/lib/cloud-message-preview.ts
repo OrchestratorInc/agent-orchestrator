@@ -1,5 +1,5 @@
 import { cloudPullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
-import { isDaemonLead } from "../components/chat/background-turns";
+import { isDaemonLead, opensWithDigestMarker } from "../components/chat/background-turns";
 import type { PreviewableMessage } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
 
@@ -40,8 +40,9 @@ export function missesPrompts(events: readonly CloudCpClientEvent[]): boolean {
  * A Cloud chat's newest messages in the shape a local one's preview reads. In
  * Orchestrator V2 (`hideWakes`) a turn the user did not start shows only what
  * it told them, so its other replies are left out, as are those of a turn whose
- * prompt is not among the events. A message its sender took back is left out
- * with its turn; one steered into a running turn was still sent.
+ * prompt is not among the events, and so is any reply marked for the digest.
+ * A message its sender took back is left out with its turn; one steered into a
+ * running turn was still sent.
  */
 export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hideWakes: boolean): PreviewableMessage[] {
 	const messages: PreviewableMessage[] = [];
@@ -78,5 +79,5 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			messages.push(started);
 		}
 	}
-	return messages;
+	return hideWakes ? messages.filter((message) => message.role !== "assistant" || !opensWithDigestMarker(message.text)) : messages;
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -82,7 +83,20 @@ type Outcomes struct {
 	away     bool
 	// repos holds, per orchestrator, the repo names it was last told; absent means not told since the daemon started.
 	repos map[domain.SessionID][]string
+	// wakeTurns holds when each wake's turn was registered, so TurnReplied leaves that turn's reply to its wake.
+	wakeTurns map[string]time.Time
+	// unclaimed holds, by turn, digest-marked replies of turns no wake owned when they ended.
+	unclaimed map[string]unclaimedReply
 }
+
+// unclaimedReply is a digest-marked reply waiting out unclaimedGrace, in case a wake still registering owns its turn.
+type unclaimedReply struct {
+	wake openWake
+	line string
+}
+
+// unclaimedGrace is how long an unclaimed reply waits for its turn's wake, which can register after a short turn ends.
+const unclaimedGrace = 10 * time.Second
 
 type openWake struct {
 	Key         string
@@ -124,7 +138,10 @@ func NewOutcomes(d OutcomeDeps) *Outcomes {
 	if d.NewKey == nil {
 		d.NewKey = func() string { return "wk_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
 	}
-	return &Outcomes{d: d, open: map[domain.SessionID][]*openWake{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{}}
+	return &Outcomes{
+		d: d, open: map[domain.SessionID][]*openWake{}, lastUser: map[domain.ProjectID]time.Time{}, repos: map[domain.SessionID][]string{},
+		wakeTurns: map[string]time.Time{}, unclaimed: map[string]unclaimedReply{},
+	}
 }
 
 func (o *Outcomes) v2(ctx context.Context) bool {
@@ -392,6 +409,10 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 	}
 	o.mu.Lock()
 	o.open[target] = append(o.open[target], wake)
+	if wake.TurnID != "" {
+		o.wakeTurns[wake.TurnID] = wake.StartedAt
+		delete(o.unclaimed, wake.TurnID)
+	}
 	o.mu.Unlock()
 	// A short turn can end before its wake is registered here, when its turn-end call found nothing to end:
 	// the health loop looks again now rather than at its next tick.
@@ -905,7 +926,7 @@ func (o *Outcomes) HealthTick(ctx context.Context, projects []domain.ProjectReco
 		o.away = !attended
 		o.mu.Unlock()
 	}
-	errs := []error{o.sweepWakes(ctx, sessions, now), o.releaseHeld(ctx, now)}
+	errs := []error{o.sweepWakes(ctx, sessions, now), o.endUnclaimed(ctx, now), o.releaseHeld(ctx, now)}
 	if returned {
 		errs = append(errs, o.userEvent(ctx, "", now, domain.FollowUpUserReturned))
 	}
@@ -961,6 +982,81 @@ func (o *Outcomes) TurnEnded(ctx context.Context, rec domain.SessionRecord) {
 	if err := o.endWakes(ctx, rec.ID, map[domain.SessionID]domain.SessionRecord{rec.ID: rec}, o.d.Now().UTC()); err != nil {
 		o.d.Logger.Warn("orchestrator wake: end at turn end", "sessionID", rec.ID, "error", err)
 	}
+}
+
+// TurnReplied hears the final reply of a turn an orchestrator completed. One marked with DigestMarker on a turn no
+// wake owns, such as an answer to a review's result, ends like a wake's: its line goes to the digest, or is dropped
+// with the digest off, and one with a question is told in the chat. The chat hides the reply itself either way.
+func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, turnID, reply string) {
+	if rec.Kind != domain.KindOrchestrator || turnID == "" || !o.v2(ctx) {
+		return
+	}
+	line, digest := digestLine(reply)
+	if !digest {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, owned := o.wakeTurns[turnID]; owned {
+		return
+	}
+	o.unclaimed[turnID] = unclaimedReply{
+		wake: openWake{Key: o.d.NewKey(), ProjectID: rec.ProjectID, SessionID: rec.ID, StartedAt: o.d.Now().UTC(), TurnID: turnID},
+		line: line,
+	}
+}
+
+// endUnclaimed ends the unclaimed replies past their grace, and forgets wake turns too old for a reply to come.
+func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
+	var due []unclaimedReply
+	o.mu.Lock()
+	for turnID, r := range o.unclaimed {
+		if now.Sub(r.wake.StartedAt) >= unclaimedGrace {
+			due = append(due, r)
+			delete(o.unclaimed, turnID)
+		}
+	}
+	for turnID, at := range o.wakeTurns {
+		if now.Sub(at) >= 2*WakeAbandonAfter {
+			delete(o.wakeTurns, turnID)
+		}
+	}
+	o.mu.Unlock()
+	var errs []error
+	for _, r := range due {
+		if err := o.endUnclaimedReply(ctx, r); err != nil {
+			if now.Sub(r.wake.StartedAt) < WakeAbandonAfter {
+				o.mu.Lock()
+				o.unclaimed[r.wake.TurnID] = r
+				o.mu.Unlock()
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) error {
+	outcome := "dropped"
+	switch {
+	case r.line == "":
+		outcome = "silent"
+	case domain.MentionsQuestion(r.line):
+		outcome = "told"
+		if err := o.sendTell(ctx, r.wake, r.line); err != nil {
+			return err
+		}
+	default:
+		id, err := o.queue(ctx, r.wake.ProjectID, r.wake.Key, r.line)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			outcome = "digest"
+		}
+	}
+	o.d.Logger.Info("orchestrator digest reply outside a wake", "sessionID", r.wake.SessionID, "turnID", r.wake.TurnID, "outcome", outcome)
+	return nil
 }
 
 // endWakes ends the open wakes whose turn is over, of the one orchestrator only names or, with only empty, of all.
@@ -1059,13 +1155,16 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 	return res, nil
 }
 
-// digestLine reports a reply that starts with DigestMarker, in any case, and the text after it.
+// digestLead is DigestMarker opening a reply, in any case, with any Markdown marks around it.
+var digestLead = regexp.MustCompile("(?i)^[\\s*_>#~`-]*" + regexp.QuoteMeta(DigestMarker) + "[*_~`]*")
+
+// digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {
-	reply = strings.TrimSpace(reply)
-	if len(reply) < len(DigestMarker) || !strings.EqualFold(reply[:len(DigestMarker)], DigestMarker) {
+	at := digestLead.FindStringIndex(reply)
+	if at == nil {
 		return "", false
 	}
-	return strings.TrimSpace(reply[len(DigestMarker):]), true
+	return strings.TrimSpace(reply[at[1]:]), true
 }
 
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
