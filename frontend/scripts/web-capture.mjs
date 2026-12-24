@@ -619,6 +619,7 @@ export function readProcessInfo(pid) {
 			return {
 				argv: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean),
 				cwd: readlinkSync(`/proc/${pid}/cwd`),
+				exactArgv: true,
 			};
 		}
 		if (process.platform === "darwin") {
@@ -626,7 +627,7 @@ export function readProcessInfo(pid) {
 			const cwdLine = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" })
 				.split("\n")
 				.find((line) => line.startsWith("n"));
-			return { argv: command.split(/\s+/), cwd: cwdLine ? cwdLine.slice(1) : "" };
+			return { argv: command.split(/\s+/), cwd: cwdLine ? cwdLine.slice(1) : "", exactArgv: false };
 		}
 		return null;
 	} catch {
@@ -643,10 +644,14 @@ export function inspectStateRecord(record, ownerDir, inspect = readProcessInfo) 
 	const executableName = path.basename(executable);
 	const isNode = /^node(?:js)?(?:\.exe)?$/i.test(executableName) || executableName === path.basename(process.execPath);
 	const script = args.find((arg) => !arg.startsWith("-"));
+	const ownScript = path.join(owner, "scripts", "web-capture.mjs");
+	const resolvesToOwnScript = (base) => Boolean(script && base) && realpathOrSelf(path.resolve(base, script)) === ownScript;
+	const runsHere = Boolean(info.cwd) && realpathOrSelf(info.cwd) === owner;
 	const runsOwnScript =
-		Boolean(script && info.cwd) &&
-		realpathOrSelf(path.resolve(info.cwd, script)) === path.join(owner, "scripts", "web-capture.mjs");
-	return isNode && runsOwnScript ? "owned" : "stale";
+		resolvesToOwnScript(info.cwd) || (runsHere && typeof record.launchCwd === "string" && resolvesToOwnScript(record.launchCwd));
+	if (isNode && runsOwnScript) return "owned";
+	const parsedCleanly = info.exactArgv || (isNode && Boolean(script && info.cwd) && existsSync(path.resolve(info.cwd, script)));
+	return !parsedCleanly && info.argv.join(" ").includes("web-capture.mjs") ? "unverified" : "stale";
 }
 
 async function waitForProcessExit(pid, timeoutMs) {
@@ -790,11 +795,13 @@ async function main() {
 	}
 	if (options.gif) assertFfmpegAvailable();
 
+	const launchCwd = process.cwd();
 	process.chdir(frontendDir);
 	const stateRecord = {
 		kind: options.serve && !options.url ? "serve" : "capture",
 		pid: process.pid,
 		frontendDir,
+		launchCwd,
 		startedAt: new Date().toISOString(),
 		daemon: options.daemon,
 		theme: options.theme,
@@ -869,8 +876,8 @@ async function main() {
 			process.exit(exitCode);
 		});
 	};
-	process.once("SIGINT", onSignal);
-	process.once("SIGTERM", onSignal);
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
 
 	try {
 		const require = createRequire(import.meta.url);

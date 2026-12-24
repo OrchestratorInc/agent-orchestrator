@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { claimPreviewServer, inspectStateRecord, stopRecordedPreviews } from "./web-capture.mjs";
+import { claimPreviewServer, inspectStateRecord, readProcessInfo, stopRecordedPreviews } from "./web-capture.mjs";
 
 const children = [];
 let ownerDir;
@@ -79,8 +79,26 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 
 		const result = await stopRecordedPreviews({ stateDir, ownerDir });
 
-		expect(result.stale.map((entry) => entry.pid)).toEqual([bystander.pid]);
+		expect(result.stopped).toEqual([]);
 		expect(isAlive(bystander)).toBe(true);
+	});
+
+	it("stops a preview launched from the repo root after it moves into frontend/", async () => {
+		mkdirSync(path.join(ownerDir, "scripts"), { recursive: true });
+		writeFileSync(
+			path.join(ownerDir, "scripts", "web-capture.mjs"),
+			`process.chdir(${JSON.stringify(ownerDir)});\nsetInterval(() => {}, 1000);\n`,
+		);
+		const launchCwd = path.dirname(ownerDir);
+		const child = await startProcess(launchCwd, [`${path.basename(ownerDir)}/scripts/web-capture.mjs`, "--serve"]);
+		await expect.poll(() => readProcessInfo(child.pid)?.cwd && realpathSync(readProcessInfo(child.pid).cwd)).toBe(realpathSync(ownerDir));
+		writeRecord("server.json", { kind: "serve", pid: child.pid, launchCwd });
+		const exited = once(child, "exit");
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		await exited;
+		expect(result.stopped.map((entry) => entry.pid)).toEqual([child.pid]);
 	});
 
 	it("drops records whose process has exited, and garbage records", async () => {
