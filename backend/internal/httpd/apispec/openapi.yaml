@@ -35062,6 +35062,8 @@ components:
           type: string
         schedule:
           type: string
+        timezone:
+          type: string
       required:
       - id
       - name
