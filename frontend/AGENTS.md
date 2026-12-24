@@ -72,3 +72,4 @@ These are not taste. `src/renderer/design-system-guard.test.ts` fails CI on text
 - Never hand-edit `src/api/schema.ts` or `src/renderer/routeTree.gen.ts`.
 - Changes to main, preload or IPC need an Electron restart; the renderer hot reloads.
 - `userData` stays pinned to `~/.ao/electron` in `src/main.ts`.
+- Browser scripts (`browser_run`) need the engine folder that official builds bundle with `npm run browser-engine:prepare`. Without it the app runs and only that tool and its setting are missing. `AO_BROWSER_ENGINE_PATH` points a dev run at another build.
