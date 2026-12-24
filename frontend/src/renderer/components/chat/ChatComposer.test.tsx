@@ -1803,6 +1803,24 @@ describe("sent message recall", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
+	it("reports a recalled message as a draft change but not as the user's edit until they type", async () => {
+		const onDraftInput = vi.fn();
+		const { field } = renderComposer({ sentMessages: SENT, onDraftInput });
+		await typeInComposer(field, "my draft");
+		await placeLexicalCaret(field, 0);
+		onDraftInput.mockClear();
+
+		press(field, "ArrowUp");
+		expect(onDraftInput).toHaveBeenLastCalledWith("latest question", 0, false);
+		press(field, "ArrowDown");
+		expect(onDraftInput).toHaveBeenLastCalledWith("my draft", 0, false);
+		press(field, "ArrowUp");
+		expect(onDraftInput.mock.calls.some((call) => call[2] === true)).toBe(false);
+
+		await typeInComposer(field, "edited");
+		await waitFor(() => expect(onDraftInput.mock.calls.some((call) => call[2] === true)).toBe(true));
+	});
+
 	it("starts from a typed draft only at its start and brings the draft back", async () => {
 		const { field } = renderComposer({ sentMessages: SENT });
 		await typeInComposer(field, "my draft");
