@@ -97,6 +97,19 @@ func VersionOlderThan(installed, minimum string) bool {
 	return ok && current.less(floor)
 }
 
+// MinimumChatVersion is the oldest Claude Code that runs Chat: claude-agent-acp
+// hands it a session's MCP servers and settings over stdin, which older ones
+// refuse at startup.
+const MinimumChatVersion = "2.1.327"
+
+// ChatUpdateRequired returns MinimumChatVersion when installed is older, or "".
+func ChatUpdateRequired(installed string) string {
+	if VersionOlderThan(installed, MinimumChatVersion) {
+		return MinimumChatVersion
+	}
+	return ""
+}
+
 func (v cliVersion) less(other cliVersion) bool {
 	for i := range v {
 		if v[i] != other[i] {

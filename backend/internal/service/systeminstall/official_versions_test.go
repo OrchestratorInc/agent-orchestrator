@@ -86,6 +86,7 @@ func TestUpdateAdvisoryFallsBackToOfficialReleaseForUnownedBinary(t *testing.T) 
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/Users/test/.local/bin/claude", Output: "2.1.200 (Claude Code)\n"}, nil
 	})
+	s.claudeChatUpdateRequired = func(string) string { return "2.1.327" }
 	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return false, nil }
 	var packageLookup atomic.Bool
 	s.managedVersion = func(context.Context, Plan) (string, error) {
@@ -102,7 +103,7 @@ func TestUpdateAdvisoryFallsBackToOfficialReleaseForUnownedBinary(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if advisory.Status != UpdateStatusBehindLatest || advisory.Source != officialReleaseSource || advisory.CurrentVersion != "2.1.200" || advisory.LatestVersion != "2.1.291" {
+	if advisory.Status != UpdateStatusBehindLatest || advisory.Source != officialReleaseSource || advisory.CurrentVersion != "2.1.200" || advisory.LatestVersion != "2.1.291" || advisory.ChatMinimumVersion == "" {
 		t.Fatalf("advisory = %+v", advisory)
 	}
 	if packageLookup.Load() {
