@@ -43,13 +43,11 @@ type Animation = { height: number; collapsing: boolean };
  * they take. Attachments stay outside it: a normal screenshot is taller than the
  * fold, so inside it would always be cut off. Short messages render exactly as before.
  */
-export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, instant = false, children }: {
+export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, children }: {
 	/** Stays the same across the echo-to-stored handoff; the message's visible text. */
 	stateKey: string;
 	/** The message editor keeps the fold's height but scrolls, so every line stays reachable. */
 	scrollWhenFolded?: boolean;
-	/** Opens and closes at once, with no height change to watch: a bubbles chat. */
-	instant?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -99,7 +97,7 @@ export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, insta
 		const next = !open;
 		if (next) remember(openedMessages, stateKey);
 		else openedMessages.delete(stateKey);
-		if (instant || reducedMotion || !clipNode || !contentNode || foldHeight === undefined) {
+		if (reducedMotion || !clipNode || !contentNode || foldHeight === undefined) {
 			finishAnimation();
 			setOpen(next);
 			return;
@@ -183,7 +181,7 @@ export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, insta
 					{t(open ? "shell.showLess" : "shell.showMore")}
 					<ChevronDown
 						aria-hidden="true"
-						className={cn("size-icon-sm", !instant && "transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
+						className={cn("size-icon-sm transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
 					/>
 				</Button>
 			) : null}

@@ -2725,8 +2725,9 @@ function ChatWorkspaceContent({
 	// send until the agent picks the brief up, on that page and on the session's.
 	const openingStarting = Boolean(openingStartedAt) && startupState !== "failed" && !openingTurnSettled(snapshot, controllerStopped) &&
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
+	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
-		!terminated && !startupReconnecting && (!resumingAgent || session?.provisionState === "failed");
+		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
 	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||
@@ -5743,10 +5744,8 @@ export function Timeline({
 	// Keyed by identity, not row id: the local echo already played the entrance, so the
 	// durable row that replaces it must not announce itself a second time. A layout
 	// effect, so the flag lands before the bubble's first paint: set after it, the
-	// entrance would restart from opacity 0 and the bubble would blink. A bubbles chat
-	// has no entrances: a sent message is just there.
+	// entrance would restart from opacity 0 and the bubble would blink.
 	useLayoutEffect(() => {
-		if (followsBubbles) return;
 		const humanMessages = timelineItems.filter(
 			(item): item is ConversationMessage =>
 				item.kind === "message" && item.role === "user" && item.origin === "human",
@@ -5779,7 +5778,7 @@ export function Timeline({
 		seenHumanMessageIds.current = humanMessageKeys;
 		lastSeenLatestSequence.current = snapshot.latestSequence;
 		if (added.size > 0) setNewHumanMessageIds(added);
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
+	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
 	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
@@ -5857,6 +5856,10 @@ export function Timeline({
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
+				: group)
+			// A bot is working from the moment its message is sent, before the daemon has the turn or the agent is up.
+			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
+				? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt }
 				: group));
 		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
 		// start would leave a turn with nothing in it. Dropped here, with any turn it empties.
@@ -6874,8 +6877,7 @@ export function Timeline({
 		// A turn that settled while the reader was away (a cached copy caught up as the
 		// chat opens, or rows landing just after it was shown again) was never on screen
 		// as live: it lands in place, as history does, with nothing sliding into it.
-		// A bubbles chat never slides.
-		if (followsBubbles || reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
+		if (reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
@@ -6891,7 +6893,7 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate, followsBubbles]);
+	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
@@ -7993,9 +7995,8 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
  * stayed under the finished answer with its timer still counting. Effects run
  * again when the chat is shown, so this one always ends the row.
  */
-function LiveRowPresence({ instant, className, children, ref }: {
-	/** Leaves at once, with no fade: reduced motion, or a bubbles chat. */
-	instant: boolean;
+function LiveRowPresence({ reducedMotion, className, children, ref }: {
+	reducedMotion: boolean;
 	className?: string;
 	children: ReactNode;
 	/** PopChild measures the leaving row through this. */
@@ -8018,7 +8019,7 @@ function LiveRowPresence({ instant, className, children, ref }: {
 	useEffect(() => {
 		if (isPresent) return;
 		// A turn that settled while the reader was away goes without a fade (see restoreSettle).
-		const duration = instant || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
+		const duration = reducedMotion || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
 		const fade = duration > 0 && typeof row.current?.animate === "function"
@@ -8033,7 +8034,7 @@ function LiveRowPresence({ instant, className, children, ref }: {
 			fade?.cancel();
 			hidden?.style.removeProperty("opacity");
 		};
-	}, [isPresent, instant, entranceGate]);
+	}, [isPresent, reducedMotion, entranceGate]);
 	return (
 		<div
 			ref={setRow}
@@ -8626,7 +8627,7 @@ const TurnGroup = memo(function TurnGroup({
 					{workingRow ? (
 						<LiveRowPresence
 							key="turn-working"
-							instant={Boolean(reducedMotion) || bubbleReplies}
+							reducedMotion={Boolean(reducedMotion)}
 							// Under a reply, sit where that reply's action row will (its 4px
 							// gap, not the turn's 10px).
 							className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
@@ -9993,6 +9994,9 @@ function collapseEmptyModeSwitches(groups: TimelineGroup[]) {
 	});
 	return { visibleGroups, tailBot: mode === "v2" };
 }
+
+const sentEcho = (item: ConversationItem) =>
+	item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted" || item.delivery === "held");
 
 /**
  * Group items by the turn that produced them, so a completed turn can be closed
