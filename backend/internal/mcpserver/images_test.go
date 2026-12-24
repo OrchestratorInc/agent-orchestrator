@@ -170,6 +170,7 @@ func TestInlineLocalImages(t *testing.T) {
 	page := func(chart, icon, photo string) string {
 		return `<title>Saved "/none/a.png"</title><textarea style="background: url(` + icon + `)">'/none/b.png' url(/none/c.png)</textarea>` +
 			"<script>const field = '<textarea>', first = '" + chart + "';</script><svg><title/><image href=\"" + chart + `"/></svg>` +
+			`<svg><title>'/none/d.png'<script>const image = "` + chart + `";</script></title></svg><textarea>"/none/e.png"</textarea>` +
 			`<h1>Report</h1><img src="` + chart + `"><i style="background: url(` + icon + `)"></i>` +
 			"<script>const frames = ['" + chart + "', `" + photo + "`];</script>" +
 			`<img src="https://example.org/a.png"><img src="//example.org/b.png"><img src="c.png">`

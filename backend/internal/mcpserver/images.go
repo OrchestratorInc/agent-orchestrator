@@ -81,7 +81,7 @@ type textSpan struct{ start, end int }
 func literalTextSpans(page string) []textSpan {
 	var spans []textSpan
 	tokens := nethtml.NewTokenizer(strings.NewReader(page))
-	at := 0
+	at, svgDepth := 0, 0
 	literal := false
 	for {
 		kind := tokens.Next()
@@ -94,14 +94,22 @@ func literalTextSpans(page string) []textSpan {
 		}
 		at = end
 		literal = false
-		if kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken {
-			name, _ := tokens.TagName()
-			literal = string(name) == "title" || string(name) == "textarea"
+		if kind != nethtml.StartTagToken && kind != nethtml.SelfClosingTagToken && kind != nethtml.EndTagToken {
+			continue
 		}
-		// An SVG <title/> really is empty, so what follows it is markup.
-		if literal && kind == nethtml.SelfClosingTagToken {
+		name, _ := tokens.TagName()
+		switch tag := string(name); {
+		case tag == "svg" && kind == nethtml.StartTagToken:
+			svgDepth++
+		case tag == "svg" && kind == nethtml.EndTagToken:
+			svgDepth = max(0, svgDepth-1)
+		case kind == nethtml.EndTagToken:
+		case tag == "title" && svgDepth > 0:
+			// An SVG title can be self-closing or hold elements that load images.
 			tokens.NextIsNotRawText()
-			literal = false
+			literal = kind == nethtml.StartTagToken
+		case tag == "title" || tag == "textarea":
+			literal = true
 		}
 	}
 }
