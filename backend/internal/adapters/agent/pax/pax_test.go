@@ -306,3 +306,18 @@ func readJSON(t *testing.T, path string, v any) {
 		t.Fatal(err)
 	}
 }
+
+func TestConfigDirMatchesPax(t *testing.T) {
+	home := t.TempDir()
+	base := t.TempDir()
+	for name, c := range map[string]struct{ xdg, want string }{
+		"absolute":          {base, filepath.Join(base, configDirName)},
+		"parent segments":   {base + "/a/../b", filepath.Join(base, "b", configDirName)},
+		"relative, ignored": {"conf", filepath.Join(home, ".config", configDirName)},
+	} {
+		got, err := configDir(map[string]string{"HOME": home, configHomeEnv: c.xdg})
+		if err != nil || got != c.want {
+			t.Errorf("%s: configDir = %q, %v; want %q", name, got, err, c.want)
+		}
+	}
+}

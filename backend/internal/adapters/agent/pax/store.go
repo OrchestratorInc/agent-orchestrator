@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	configHomeEnv = "XDG_CONFIG_HOME"
 	// configDirName is Pax's folder under $XDG_CONFIG_HOME (default ~/.config,
 	// on every platform). legacyConfigDirName is the folder before the package
 	// became pydantic-ai-pax; Pax keeps using it when it could not move it.
@@ -30,10 +31,18 @@ const (
 // configDir is the Pax folder the launched process reads, from the launch
 // environment's XDG_CONFIG_HOME when it sets one.
 func configDir(env map[string]string) (string, error) {
-	parent, err := nativeconfig.Resolve(env, "XDG_CONFIG_HOME", ".config")
+	parent, err := nativeconfig.Resolve(env, configHomeEnv, ".config")
+	if err == nil && !filepath.IsAbs(parent) {
+		// Pax ignores a relative XDG_CONFIG_HOME.
+		parent, err = nativeconfig.Resolve(map[string]string{configHomeEnv: "", "HOME": env["HOME"]}, configHomeEnv, ".config")
+	}
 	if err != nil {
 		return "", errors.Errorf("%s: resolve config dir: %w", adapterID, err)
 	}
+	if !filepath.IsAbs(parent) {
+		return "", errors.Errorf("%s: config dir %q is not an absolute path", adapterID, parent)
+	}
+	parent = canonicalAbsolute(parent)
 	current := filepath.Join(parent, configDirName)
 	if _, err := os.Stat(current); err == nil {
 		return current, nil
@@ -43,6 +52,13 @@ func configDir(env map[string]string) (string, error) {
 		return legacy, nil
 	}
 	return current, nil
+}
+
+// canonicalAbsolute cleans an absolute path from its root, so no ".." is left.
+func canonicalAbsolute(path string) string {
+	volume := filepath.VolumeName(path)
+	rest := strings.TrimLeft(filepath.ToSlash(path[len(volume):]), "/")
+	return volume + filepath.Clean("/"+rest)
 }
 
 // savedConversation is what Pax's store holds for one conversation id.
