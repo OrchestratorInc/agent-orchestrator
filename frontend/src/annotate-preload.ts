@@ -2075,16 +2075,15 @@ function hoverRemote(x: number, y: number): void {
 	hoverBusy = true;
 	const run = remoteRun;
 	void inspectRemote(x, y).then((found) => {
+		if (run !== remoteRun) return;
 		hoverBusy = false;
 		if (!enabled || !remote || session.draft) return;
-		if (run === remoteRun) {
-			if (found) {
-				hoverStandIn = standIn(found.rect, hoverStandIn);
-				remoteContexts.set(hoverStandIn, found.context);
-				hoveredElement = hoverStandIn;
-			} else hoveredElement = null;
-			renderHover();
-		}
+		if (found) {
+			hoverStandIn = standIn(found.rect, hoverStandIn);
+			remoteContexts.set(hoverStandIn, found.context);
+			hoveredElement = hoverStandIn;
+		} else hoveredElement = null;
+		renderHover();
 		const next = hoverNext;
 		hoverNext = null;
 		if (next) hoverRemote(next.x, next.y);
@@ -2151,6 +2150,7 @@ function installRemoteListeners(): void {
 
 function removeRemoteListeners(): void {
 	remoteRun++;
+	hoverBusy = false;
 	for (const type of REMOTE_PRESS_EVENTS) document.removeEventListener(type, blockRemotePress, true);
 	document.removeEventListener("wheel", scheduleRelocate, true);
 	window.removeEventListener("resize", scheduleRelocate, true);
