@@ -155,18 +155,18 @@ describe("visibleContentAnchor", () => {
 	// iOS anchored to the list's spacer for rows not drawn yet when a follow
 	// landed in it. Drawing those rows recycled the spacer and moved the offset
 	// back by the spacer's height: a long chat opened part way up its transcript.
-	it("holds nothing in place on iOS while the list follows the newest message", () => {
-		expect(visibleContentAnchor("ios", true)).toBeUndefined();
+	it("holds nothing in place on iOS while the chat opens", () => {
+		expect(visibleContentAnchor("ios", false)).toBeUndefined();
 	});
-	it("holds what the person reads in place when they have scrolled up", () => {
-		expect(visibleContentAnchor("ios", false)).toEqual({ minIndexForVisible: 0 });
+	it("holds what is on screen once the chat has opened", () => {
+		expect(visibleContentAnchor("ios", true)).toEqual({ minIndexForVisible: 0 });
 	});
 	it("keeps Android's anchor either way", () => {
 		expect(visibleContentAnchor("android", true)).toEqual({ minIndexForVisible: 0 });
 		expect(visibleContentAnchor("android", false)).toEqual({ minIndexForVisible: 0 });
 	});
 	it("returns the same anchor each time, so the list's props stay put", () => {
-		expect(visibleContentAnchor("ios", false)).toBe(visibleContentAnchor("android", true));
+		expect(visibleContentAnchor("ios", true)).toBe(visibleContentAnchor("android", false));
 	});
 });
 

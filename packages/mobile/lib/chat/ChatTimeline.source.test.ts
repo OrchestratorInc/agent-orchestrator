@@ -300,12 +300,12 @@ describe("jump to latest", () => {
 		expect(source).toContain("if (!followsTail.current || dragging.current) return;");
 		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
-	// iOS anchored a long chat's opening follow to the spacer below its tall
-	// replies and scrolled back up by the spacer's offset when it was recycled.
-	it("anchors what is on screen only while the person reads above the end", () => {
-		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}");
+	// A flick let go near the end still counts as following while it coasts away.
+	// With nothing anchored then, an older page landing above threw the reader
+	// that page's height up the conversation.
+	it("anchors what is on screen from the moment the chat has opened, following or not", () => {
+		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}");
 		expect(source).not.toContain("maintainVisibleContentPosition={{");
-		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
 	// iOS reports each instant step of the jump as momentum ending.
