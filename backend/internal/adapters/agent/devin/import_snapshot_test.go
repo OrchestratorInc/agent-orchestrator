@@ -96,6 +96,12 @@ func TestImportSnapshotRefusesSymlinkedSourceFiles(t *testing.T) {
 	if _, err := db.Exec("CREATE TABLE probe(value TEXT)"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := readSourceStore(context.Background(), root); err == nil {
+		t.Fatal("accepted a rollback-journal store, whose raw copy can hold uncommitted pages")
+	}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,8 @@ func TestDevinImportsNativeHistoryAsTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Exec(`CREATE TABLE refinery_schema_history(version INTEGER PRIMARY KEY);
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE refinery_schema_history(version INTEGER PRIMARY KEY);
 CREATE TABLE sessions(id TEXT PRIMARY KEY,working_directory TEXT,backend_type TEXT,model TEXT,title TEXT,main_chain_id INTEGER,last_activity_at INTEGER,hidden INTEGER,workspace_dirs TEXT,cogs_json TEXT,metadata TEXT);
 CREATE TABLE message_nodes(session_id TEXT,node_id INTEGER,parent_node_id INTEGER,chat_message TEXT,created_at INTEGER);
 CREATE TABLE subagent_heads(session_id TEXT);

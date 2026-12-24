@@ -134,6 +134,11 @@ func readSourceStore(ctx context.Context, root string) (*importStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A rollback-journal writer can put uncommitted pages in the main file and
+	// undo them unseen. Devin's store uses WAL, which never does.
+	if len(main) < 20 || main[18] != 2 || main[19] != 2 {
+		return nil, errors.New("devin: native store does not use a write-ahead log")
+	}
 	wal, err := sourceStoreFile(ctx, r, "cli/sessions.db-wal", true, digest, true, &remaining)
 	if err != nil {
 		return nil, err
