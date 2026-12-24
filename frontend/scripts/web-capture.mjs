@@ -98,6 +98,30 @@ function splitFillArg(raw) {
 	throw new Error(`--fill expects selector=value, got "${raw}"`);
 }
 
+function parsePreviewUrl(raw) {
+	let parsed;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		throw new Error(`Invalid --url "${raw}". Expected http://127.0.0.1:<port>.`);
+	}
+	if (parsed.protocol !== "http:" || parsed.username || parsed.password) {
+		throw new Error(`--url must be a plain http:// loopback URL without credentials, got "${raw}".`);
+	}
+	if (!["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname) || !parsed.port) {
+		throw new Error(`--url must target loopback with an explicit port, got "${raw}".`);
+	}
+	return `http://${parsed.hostname}:${parsed.port}`;
+}
+
+function parseNumberOption(raw, flag, { min, max, integer = false }) {
+	const value = Number(raw);
+	if (!Number.isFinite(value) || (integer && !Number.isInteger(value)) || value < min || value > max) {
+		throw new Error(`Invalid ${flag} "${raw}". Expected a number between ${min} and ${max}.`);
+	}
+	return value;
+}
+
 export function parseCliArgs(argv) {
 	const options = {
 		serve: false,
@@ -144,13 +168,10 @@ export function parseCliArgs(argv) {
 		else if (arg === "--metrics") options.metrics = true;
 		else if (arg === "--verbose") options.verbose = true;
 		else if (arg === "--url") {
-			options.url = nextValue(i, arg).replace(/\/+$/, "");
+			options.url = parsePreviewUrl(nextValue(i, arg));
 			i += 1;
 		} else if (arg === "--port") {
-			options.port = Number(nextValue(i, arg));
-			if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
-				throw new Error(`Invalid --port "${argv[i + 1]}"`);
-			}
+			options.port = parseNumberOption(nextValue(i, arg), arg, { min: 1, max: 65535, integer: true });
 			i += 1;
 		} else if (arg === "--daemon") {
 			options.daemon = nextValue(i, arg);
@@ -190,19 +211,19 @@ export function parseCliArgs(argv) {
 			options.gif = path.resolve(nextValue(i, arg));
 			i += 1;
 		} else if (arg === "--gif-width") {
-			options.gifWidth = Number(nextValue(i, arg));
+			options.gifWidth = parseNumberOption(nextValue(i, arg), arg, { min: 160, max: 3840, integer: true });
 			i += 1;
 		} else if (arg === "--fps") {
-			options.fps = Math.max(1, Math.min(30, Number(nextValue(i, arg))));
+			options.fps = parseNumberOption(nextValue(i, arg), arg, { min: 1, max: 30, integer: true });
 			i += 1;
 		} else if (arg === "--duration") {
-			options.duration = Math.max(0, Number(nextValue(i, arg)));
+			options.duration = parseNumberOption(nextValue(i, arg), arg, { min: 0, max: 300_000, integer: true });
 			i += 1;
 		} else if (arg === "--wait") {
-			options.wait = Math.max(0, Number(nextValue(i, arg)));
+			options.wait = parseNumberOption(nextValue(i, arg), arg, { min: 0, max: 300_000, integer: true });
 			i += 1;
 		} else if (arg === "--timeout") {
-			options.timeout = Math.max(1_000, Number(nextValue(i, arg)));
+			options.timeout = parseNumberOption(nextValue(i, arg), arg, { min: 1_000, max: 600_000, integer: true });
 			i += 1;
 		} else if (arg === "--wait-for") {
 			options.waitFor = nextValue(i, arg);
@@ -234,7 +255,10 @@ export function parseCliArgs(argv) {
 			options.steps.push({ type: "press", key: nextValue(i, arg) });
 			i += 1;
 		} else if (arg === "--pause") {
-			options.steps.push({ type: "wait", ms: Number(nextValue(i, arg)) });
+			options.steps.push({
+				type: "wait",
+				ms: parseNumberOption(nextValue(i, arg), arg, { min: 0, max: 300_000, integer: true }),
+			});
 			i += 1;
 		} else {
 			throw new Error(`Unknown option: ${arg}`);
@@ -408,6 +432,7 @@ function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, viewportWidth,
 		}
 		const last = frames[frames.length - 1];
 		if (last && sampled[sampled.length - 1] !== last) sampled.push(last);
+		if (sampled.length === 0) throw new Error("No frames captured for GIF.");
 
 		const targetWidth = Math.min(gifWidth, viewportWidth);
 		const targetHeight = Math.round((targetWidth * viewportHeight) / viewportWidth);
@@ -562,8 +587,12 @@ async function main() {
 	};
 
 	const onSignal = (signal) => {
+		const exitCode = signal === "SIGINT" ? 130 : 143;
+		const hardExit = setTimeout(() => process.exit(exitCode), 5_000);
+		hardExit.unref();
 		void cleanup().finally(() => {
-			process.exit(signal === "SIGINT" ? 130 : 143);
+			clearTimeout(hardExit);
+			process.exit(exitCode);
 		});
 	};
 	process.once("SIGINT", onSignal);

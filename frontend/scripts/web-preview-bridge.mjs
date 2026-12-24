@@ -25,12 +25,21 @@ export function parseDaemonUrl(raw) {
 	if (parsed.protocol !== "http:") {
 		throw new Error(`--daemon must use http:// on loopback, got "${parsed.protocol}".`);
 	}
+	if (parsed.username || parsed.password) {
+		throw new Error(`--daemon URL must not contain credentials.`);
+	}
 	if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
 		throw new Error(`--daemon must point to loopback (127.0.0.1 or localhost), got "${parsed.hostname}".`);
 	}
-	const port = Number(parsed.port || "80");
-	if (!Number.isInteger(port) || port < 1 || port > 65535) {
+	if ((parsed.pathname && parsed.pathname !== "/") || parsed.search || parsed.hash) {
+		throw new Error(`--daemon URL must be a bare origin (http://127.0.0.1:<port>), got "${raw}".`);
+	}
+	if (!parsed.port) {
 		throw new Error(`--daemon requires an explicit port, got "${raw}".`);
+	}
+	const port = Number(parsed.port);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) {
+		throw new Error(`--daemon requires a valid port (1-65535), got "${raw}".`);
 	}
 	if (port === DEFAULT_DAEMON_PORT) {
 		throw new Error(
@@ -437,13 +446,18 @@ function sampleWorkspaceManifest(sessionId) {
 	};
 }
 
-function answerApiFixture(req, apiFixtures) {
+function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, workspaces = null } = {}) {
 	const parsed = new URL(req.url, "http://127.0.0.1");
 	const pathname = parsed.pathname;
 	const method = (req.method || "GET").toUpperCase();
 
 	if (method === "POST" && pathname === "/api/v1/agents/readiness/ensure") {
-		return { status: 200, body: apiFixtures["/api/v1/agents/readiness"] ?? { agents: [] } };
+		if (Object.hasOwn(apiFixtures, "/api/v1/agents/readiness")) {
+			return { status: 200, body: apiFixtures["/api/v1/agents/readiness"] };
+		}
+		return isDaemonSnapshot
+			? { status: 404, body: { error: "Not found", code: "PREVIEW_NOT_AVAILABLE", message: "Readiness snapshot unavailable." } }
+			: { status: 200, body: { agents: [] } };
 	}
 
 	if (method !== "GET" && method !== "HEAD") {
@@ -461,25 +475,36 @@ function answerApiFixture(req, apiFixtures) {
 		return { status: 200, body: apiFixtures[pathname] };
 	}
 
-	const manifestMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/(manifest|files)$/.exec(pathname);
-	if (manifestMatch) {
-		return { status: 200, body: sampleWorkspaceManifest(decodeURIComponent(manifestMatch[1])) };
+	if (pathname === "/healthz" || pathname === "/readyz") {
+		return { status: 200, body: { status: "ok", service: "agent-orchestrator-web-preview" } };
 	}
-	if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/history$/.test(pathname)) {
-		return { status: 200, body: { commits: [], view: { kind: "checked_out", mode: "since_base" } } };
-	}
-	if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/branches$/.test(pathname)) {
-		return { status: 200, body: { current: "demo/terminal-polish", branches: ["main", "demo/terminal-polish"] } };
-	}
-	if (/^\/api\/v1\/sessions\/[^/]+\/background-tasks$/.test(pathname)) {
-		return { status: 200, body: { tasks: [], availability: "ready", watching: false } };
-	}
-	if (/^\/api\/v1\/projects\/[^/]+\/config$/.test(pathname)) {
-		return { status: 200, body: {} };
-	}
+
 	const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(pathname);
 	if (projectMatch) {
 		const id = decodeURIComponent(projectMatch[1]);
+		if (isDaemonSnapshot) {
+			const found = Array.isArray(workspaces) ? workspaces.find((workspace) => workspace.id === id) : null;
+			if (!found) {
+				return {
+					status: 404,
+					body: { error: "Not found", code: "PROJECT_NOT_FOUND", message: `Project ${id} is not in the daemon snapshot.` },
+				};
+			}
+			return {
+				status: 200,
+				body: {
+					status: "ok",
+					project: {
+						id: found.id,
+						name: found.name,
+						path: found.path,
+						kind: found.kind || "single_repo",
+						repo: found.repo || "",
+						defaultBranch: "main",
+					},
+				},
+			};
+		}
 		return {
 			status: 200,
 			body: {
@@ -488,8 +513,24 @@ function answerApiFixture(req, apiFixtures) {
 			},
 		};
 	}
-	if (pathname === "/healthz" || pathname === "/readyz") {
-		return { status: 200, body: { status: "ok", service: "agent-orchestrator-web-preview" } };
+
+	if (!isDaemonSnapshot) {
+		const manifestMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/(manifest|files)$/.exec(pathname);
+		if (manifestMatch) {
+			return { status: 200, body: sampleWorkspaceManifest(decodeURIComponent(manifestMatch[1])) };
+		}
+		if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/history$/.test(pathname)) {
+			return { status: 200, body: { commits: [], view: { kind: "checked_out", mode: "since_base" } } };
+		}
+		if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/branches$/.test(pathname)) {
+			return { status: 200, body: { current: "demo/terminal-polish", branches: ["main", "demo/terminal-polish"] } };
+		}
+		if (/^\/api\/v1\/sessions\/[^/]+\/background-tasks$/.test(pathname)) {
+			return { status: 200, body: { tasks: [], availability: "ready", watching: false } };
+		}
+		if (/^\/api\/v1\/projects\/[^/]+\/config$/.test(pathname)) {
+			return { status: 200, body: {} };
+		}
 	}
 
 	return {
@@ -619,7 +660,10 @@ export function createPreviewVitePlugin({
 				if (!req.url?.startsWith("/api/") && req.url !== "/healthz" && req.url !== "/readyz") {
 					return next();
 				}
-				const reply = answerApiFixture(req, apiFixtures);
+				const reply = answerApiFixture(req, apiFixtures, {
+					isDaemonSnapshot: Array.isArray(workspaces),
+					workspaces,
+				});
 				res.writeHead(reply.status, { "Content-Type": "application/json; charset=utf-8" });
 				res.end(JSON.stringify(reply.body));
 			});
