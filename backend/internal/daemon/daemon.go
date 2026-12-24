@@ -2244,6 +2244,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := lan.Stop(lanStopCtx); err != nil {
 		log.Error("mobile LAN listener shutdown", "err", err)
 	}
+	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer claimStopCancel()
+	if err := sessionSvc.WaitCreatedPRClaims(claimStopCtx); err != nil {
+		log.Error("created pull request claim shutdown", "err", err)
+	}
 	if err := cdcPipe.Stop(); err != nil {
 		log.Error("cdc pipeline shutdown", "err", err)
 	}

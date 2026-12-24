@@ -213,7 +213,23 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 		s.runBackground(work)
 		return
 	}
-	go work()
+	s.createdPRClaimWork.Go(work)
+}
+
+// WaitCreatedPRClaims waits for the running claims: no later run tries them
+// again, so a stop does not cancel them. Call it once no new one can start.
+func (s *Service) WaitCreatedPRClaims(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.createdPRClaimWork.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // couldHaveOpened applies the rule the SCM observer attributes PRs under to a
@@ -245,7 +261,7 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, createdPRClaimTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), createdPRClaimTimeout)
 	defer cancel()
 	// Already on the session: the SCM observer found it by branch, or the
 	// agent claimed it itself. Claiming again would only rewrite its facts.
