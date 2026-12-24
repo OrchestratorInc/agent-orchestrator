@@ -3890,19 +3890,24 @@ export const ChatComposer = memo(function ChatComposer({
 			setRetainedAttachments(next);
 			onQueuedRetainedAttachmentsChange?.(next);
 		}
+		const removed: (string | undefined)[] = [];
 		for (const { file, path } of entries) {
 			if (!retainedIds.has(file.id)) {
 				fileAttachments.remove(file.id);
-				releaseStagedPaths([path]);
+				removed.push(path);
 			}
 			artifactAttachmentRows.delete(file.id);
 		}
+		if (removed.length === 0) return;
+		const stillSaved = draftScope ? draftStagedPaths(readChatSessionDraft(draftScope), { composer: true }) : new Set<string>();
+		releaseStagedPaths(removed.filter((path) => !path || !stillSaved.has(path)));
 	}
 
 	const dropImagesWithoutChips = useLatestCallback((paths: string[]) => {
 		if (!sendAwaitsDictation.current && (submitInFlight.current || controlsDisabled || draftMutationPending)) return;
 		if (historyBrowse.current || queuedEditRecovery) return;
-		const gone = [...visibleRetainedAttachments, ...fileAttachments.getAttachments()].flatMap((file) => {
+		const retained = sendAwaitsDictation.current ? [] : visibleRetainedAttachments;
+		const gone = [...retained, ...fileAttachments.getAttachments()].flatMap((file) => {
 			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 			return path !== undefined && paths.includes(path) ? [{ file, path }] : [];
 		});
