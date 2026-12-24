@@ -2569,20 +2569,16 @@ const ListSessionRow = memo(function ListSessionRow({
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel, expanded = false }: {
+function SessionRowDetail({ session, project, cloud, hostLabel }: {
 	session: WorkspaceSession;
-	expanded?: boolean;
 	project?: SessionRowProject;
 	cloud: boolean;
 	/** Listed under its group label, which already says where it belongs. */
 	hostLabel?: string;
 }) {
 	const { t } = useTranslation();
-	// An expanded row lists the PR and branch under it, so this line keeps to the project.
-	const prLine = expanded ? undefined : sessionPRLine(session.prs ?? []);
-	const label = prLine
-		? prLineLabel(t, prLine)
-		: project?.name ?? (expanded ? undefined : session.branch ?? session.latestMessage) ?? t("remote.standalone");
+	const prLine = sessionPRLine(session.prs ?? []);
+	const label = prLine ? prLineLabel(t, prLine) : project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project?.botColor ? (
@@ -2632,20 +2628,39 @@ function prLineTone(key: SessionPRLine["key"]): string {
 	}
 }
 
+/** What a Detailed card's second line shows, which its expanded lines then leave out. */
+type SessionRowDetailShown = "pr" | "branch" | "message" | undefined;
+
+function sessionRowDetailShown(session: WorkspaceSession, project?: SessionRowProject): SessionRowDetailShown {
+	if (sessionPRLine(session.prs ?? [])) return "pr";
+	if (project) return undefined;
+	if (session.branch) return "branch";
+	return session.latestMessage ? "message" : undefined;
+}
+
+function sessionRowExpansionParts(session: WorkspaceSession, shown?: SessionRowDetailShown) {
+	return {
+		message: shown === "message" ? undefined : (session.latestMessage?.trim() || null),
+		prLine: shown === "pr" ? undefined : sessionPRLine(session.prs ?? []),
+		branch: shown === "branch" ? undefined : sessionBranchPresentation(session).branch,
+	};
+}
+
 /**
  * An expanded row's lines under its title: the latest message, then the lead
- * PR with its CI or review state, then the branch, each where it exists.
+ * PR with its CI or review state, then the branch, each where it exists and
+ * not already on a Detailed card's second line.
  */
-function SessionRowExpansion({ session }: { session: WorkspaceSession }) {
+function SessionRowExpansion({ session, shown }: { session: WorkspaceSession; shown?: SessionRowDetailShown }) {
 	const { t } = useTranslation();
-	const message = session.latestMessage?.trim();
-	const prLine = sessionPRLine(session.prs ?? []);
-	const branch = sessionBranchPresentation(session).branch;
+	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
 	return (
 		<span className="flex min-w-0 flex-col gap-0.5 text-caption text-muted-foreground" data-session-expansion="">
-			<span className="h-4 min-w-0 truncate" data-session-expansion-message="" title={message || undefined}>
-				{message || t("shell.noMessagesYet")}
-			</span>
+			{message === undefined ? null : (
+				<span className="h-4 min-w-0 truncate" data-session-expansion-message="" title={message ?? undefined}>
+					{message ?? t("shell.noMessagesYet")}
+				</span>
+			)}
 			{prLine ? (
 				<span className="flex h-4 min-w-0 items-center gap-1.5" data-session-expansion-pr="">
 					<GitPullRequest aria-hidden="true" className={cn("size-icon-xs shrink-0", prLineTone(prLine.key))} />
@@ -2662,9 +2677,10 @@ function SessionRowExpansion({ session }: { session: WorkspaceSession }) {
 	);
 }
 
-/** How many lines {@link SessionRowExpansion} draws, for the tree rail's last elbow. */
+/** How many lines {@link SessionRowExpansion} draws under a one-line row, for the tree rail's last elbow. */
 function sessionRowExpansionLines(session: WorkspaceSession): number {
-	return 1 + (sessionPRLine(session.prs ?? []) ? 1 : 0) + (sessionBranchPresentation(session).branch ? 1 : 0);
+	const { prLine, branch } = sessionRowExpansionParts(session);
+	return 1 + (prLine ? 1 : 0) + (branch ? 1 : 0);
 }
 
 /** A detailed row's activity, in words, where the time otherwise sits. */
@@ -2906,6 +2922,13 @@ const SessionRow = memo(function SessionRow({
 		"pr-sidebar-project-actions-single": "group-hover/session-row:pr-sidebar-project-actions-single focus-visible-in-session-row:pr-sidebar-project-actions-single",
 		"pr-sidebar-project-actions-pinned": "group-hover/session-row:pr-sidebar-project-actions-pinned focus-visible-in-session-row:pr-sidebar-project-actions-pinned",
 	}[hoverActionsPadding];
+	// The time (or a pinned row's pin) holds the top line's right end. Hovered,
+	// the title narrows to end before the row's buttons, so they never sit on it.
+	// An expanded row pads only its title line, so the lines under it run full width.
+	const compactTitlePadding = cn(
+		(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
+		!reorder?.isDragging && hoverActionsPaddingClass,
+	);
 	const titleLine = (
 		<>
 			<span
@@ -3064,10 +3087,7 @@ const SessionRow = memo(function SessionRow({
 								// The compact mark's own box pads it 6px; 4px more keeps it off the
 								// highlight's edge, about as far as the row's buttons sit from the other.
 								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-1",
-								detailed ? "pr-2" : (session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
-								// Hovered, the title box narrows to end before the row's buttons
-								// (disclosure, pin, archive), so they never sit on the text.
-								!detailed && !reorder?.isDragging && hoverActionsPaddingClass,
+								detailed ? "pr-2" : expanded ? "pr-0" : compactTitlePadding,
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
@@ -3137,9 +3157,9 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} expanded={expanded} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
-								{expanded ? <span className="-mt-0.5 flex min-w-0"><SessionRowExpansion session={session} /></span> : null}
+								{expanded ? <span className="-mt-0.5 flex min-w-0"><SessionRowExpansion session={session} shown={sessionRowDetailShown(session, project)} /></span> : null}
 								</>
 							) : expanded ? (
 								<>
@@ -3147,10 +3167,10 @@ const SessionRow = memo(function SessionRow({
 										<SessionStatusDot indicator={indicator} session={session} />
 									</span>
 									<span className="flex min-w-0 flex-1 flex-col">
-										<span className="flex h-8 min-w-0 items-center gap-1.5">
+										<span className={cn("flex h-8 min-w-0 items-center gap-1.5", compactTitlePadding)}>
 											{titleLine}
 										</span>
-										<span className="-mt-1 flex min-w-0">
+										<span className="-mt-1 flex min-w-0 pr-2">
 											<SessionRowExpansion session={session} />
 										</span>
 									</span>
