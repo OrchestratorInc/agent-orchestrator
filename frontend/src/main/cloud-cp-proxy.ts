@@ -12,12 +12,12 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
-import { ipcMain } from "electron";
+import { ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
-import { isUnreachableFetchError } from "./network-unreachable";
+import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import {
 	CLOUD_CP_BINARY_ACCOUNT_CHANGED,
@@ -147,6 +147,8 @@ export interface CloudCpProxyOptions {
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	/** Transport override for tests; defaults to the main-process global fetch. */
 	fetchImpl?: typeof fetch;
+	/** Transport for text requests that are safe to send twice; defaults to fetchImpl. */
+	repeatableFetchImpl?: typeof fetch;
 }
 
 function invalid(detail: string): Error {
@@ -382,9 +384,9 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	// Offline, or Cloud unreachable: still a rejection with fetch's own text
 	// (the renderer reads "fetch failed" as a network failure), but not an app
 	// fault for the IPC capture to report.
-	const doFetch: typeof fetch = async (input, init) => {
+	const doFetch = async (input: string, init: RequestInit, transport = fetchImpl): Promise<Response> => {
 		try {
-			return await fetchImpl(input, init);
+			return await transport(input, init);
 		} catch (error) {
 			if (isUnreachableFetchError(error)) throw new ExpectedIpcError((error as Error).message, { cause: error });
 			throw withAppOrigin(error);
@@ -471,12 +473,15 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
 		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
+		const method = valid.method.toUpperCase();
+		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
+		const repeatable = method === "GET" || method === "HEAD" || requestHeaders.has("Idempotency-Key");
 		const response = await doFetch(url, {
-			method: valid.method.toUpperCase(),
-			headers: buildHeaders(valid.headers, token ?? undefined),
+			method,
+			headers: requestHeaders,
 			body: valid.body,
 			signal: internal?.signal,
-		});
+		}, repeatable ? options.repeatableFetchImpl : undefined);
 		const headers: Record<string, string> = {};
 		response.headers.forEach((value, key) => {
 			headers[key] = value;
@@ -485,7 +490,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		try {
 			body = await response.text();
 		} catch (error) {
-			throw withAppOrigin(error);
+			throw withAppOrigin(chromiumFetchError(error));
 		}
 		if (response.status === 401 && token) signOutIfDeleted(token, body);
 		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
@@ -638,8 +643,25 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	return { request, requestBinary, cancelBinary, openStream, closeStream };
 }
 
+const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
+
+// Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
+// one after 4 s, so most requests paid for a new one. Chromium may resend a request
+// when a reused connection dies, and caps HTTP/1.1 at 6 connections a host, so
+// unrepeatable writes and streams stay on Node's fetch. Chromium sets no time
+// limit of its own; this is the one Node's fetch has.
+const chromiumFetch: typeof fetch = async (input, init) => {
+	const limit = AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
+	const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
+	try {
+		return await net.fetch(String(input), { ...init, signal, cache: "no-store", credentials: "omit" });
+	} catch (error) {
+		throw chromiumFetchError(error);
+	}
+};
+
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
-	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl });
+	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
 	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {

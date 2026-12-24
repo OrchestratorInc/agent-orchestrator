@@ -361,3 +361,20 @@ describe("network failures keep the proxy frame that made the request", () => {
 		expect(await proxy.request(init).catch((error: unknown) => error)).toBe(own);
 	});
 });
+
+describe("requests on the connection that may send one twice", () => {
+	it("carries reads and keyed writes, never a write without an idempotency key", async () => {
+		const fetchImpl = vi.fn(async () => new Response("{}"));
+		const repeatableFetchImpl = vi.fn(async () => new Response("{}"));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+
+		await proxy.request({ ...base, method: "GET" });
+		await proxy.request({ ...base, headers: { "idempotency-key": "send-1" } });
+		expect(repeatableFetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl).not.toHaveBeenCalled();
+
+		await proxy.request(base);
+		expect(repeatableFetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+	});
+});
