@@ -17,6 +17,7 @@ const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.f
 vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: () => () => undefined }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
+	apiErrorCode: () => undefined,
 	apiErrorMessage: (error: unknown, fallback?: string) => error instanceof Error ? error.message : fallback ?? "error",
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 }));
