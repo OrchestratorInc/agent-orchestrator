@@ -204,6 +204,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	LimitAgentFallbackChangedAt       sql.NullTime
 }
 
 type Automation struct {

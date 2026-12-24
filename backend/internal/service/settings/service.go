@@ -88,8 +88,9 @@ type Snapshot struct {
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
 	// LimitAgentFallbacks are the agents a usage-limited Chat session switches to, in order (Settings, General).
-	LimitAgentFallbacks []domain.AgentHarness
-	UpdatedAt           time.Time
+	LimitAgentFallbacks     []domain.AgentHarness
+	LimitFallbacksChangedAt time.Time
+	UpdatedAt               time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -162,8 +163,6 @@ type Service struct {
 	claudeInChromeGen uint64
 	claudeInChrome    *domain.ClaudeInChromeMode
 	modeChanged       atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
-
-	limitAgentFallbacksChanged atomic.Pointer[time.Time]
 }
 
 // SetOrchestratorModeChanged supplies what runs after the mode is saved.
@@ -237,17 +236,13 @@ func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot
 	return s.Get(ctx)
 }
 
-// LimitAgentFallbacks reports the ordered fallback agents and when this daemon last saw them change.
+// LimitAgentFallbacks reports the ordered fallback agents and when they were last changed.
 func (s *Service) LimitAgentFallbacks(ctx context.Context) ([]domain.AgentHarness, time.Time) {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	if err != nil {
 		return nil, time.Time{}
 	}
-	var changed time.Time
-	if at := s.limitAgentFallbacksChanged.Load(); at != nil {
-		changed = *at
-	}
-	return snapshot.LimitAgentFallbacks, changed
+	return snapshot.LimitAgentFallbacks, snapshot.LimitFallbacksChangedAt
 }
 
 // SetLimitAgentFallbacks sets the ordered fallback agents. An empty list turns the switch off.
@@ -262,10 +257,7 @@ func (s *Service) SetLimitAgentFallbacks(ctx context.Context, agents []domain.Ag
 		}
 		seen[harness] = true
 	}
-	// Stamped before the write, so no reader pairs the new list with the old time.
-	now := s.now()
-	s.limitAgentFallbacksChanged.Store(&now)
-	if err := s.store.SetLimitAgentFallbacks(ctx, agents, now); err != nil {
+	if err := s.store.SetLimitAgentFallbacks(ctx, agents, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
