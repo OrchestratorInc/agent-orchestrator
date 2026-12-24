@@ -645,6 +645,7 @@ func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
 
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "sub")
+	runGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", sub, "deps/sub")
 	link := func(id string) { runGit(t, repo, "update-index", "--cacheinfo", "160000,"+id+",sub") }
 	link(oldLink)
 	runGit(t, repo, "commit", "-m", "submodule")
@@ -668,6 +669,17 @@ func TestScopedRevisionSidesShowSubmodulePointers(t *testing.T) {
 	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
 	assertSides(WorkspaceDiffUncommitted, pointer(oldLink), pointer(worktreeLink))
 
+	runGit(t, filepath.Join(repo, "deps", "sub"), "checkout", "--quiet", oldLink)
+	if got, err := svc.GetWorkspaceFileRevision(context.Background(), "ao-1", "deps", WorkspaceDiffUnstaged, WorkspaceBlobAfter, "", ""); err == nil {
+		t.Fatalf("a directory holding a submodule read as %#v, want an error", got)
+	}
+
+	runGit(t, repo, "config", "diff.ignoreSubmodules", "all")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
+	runGit(t, repo, "config", "--unset", "diff.ignoreSubmodules")
+
+	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "untracked.txt", "new\n")
+	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), pointer(worktreeLink))
 	writeWorkspaceFile(t, filepath.Join(repo, "sub"), "README.md", "edited\n")
 	assertSides(WorkspaceDiffUnstaged, pointer(stagedLink), "Subproject commit "+worktreeLink+"-dirty\n")
 
