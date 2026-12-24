@@ -2355,16 +2355,21 @@ type reportSemanticDelivery struct {
 	}
 }
 
-// wakeOutcome says whether the agent has or will get a recorded wake, or whether it was cancelled first. Neither means unclear.
-func wakeOutcome(turn domain.ConversationTurn) (taken, withdrawn bool) {
-	switch turn.State {
-	case domain.TurnStateFailed:
-		return turn.ProviderTurnID != "", false
-	case domain.TurnStateCancelled, domain.TurnStateInterrupted:
-		sent := turn.ProviderTurnID != "" || turn.StartedAt != nil
-		return sent, !sent && turn.DispatchReservedAt == nil
+var errWakeNeverSent = errors.New("the wake's queue ended before it was sent")
+
+// wakeOutcome says why a recorded wake did not reach the agent; nil means it did or will.
+func wakeOutcome(turn domain.ConversationTurn) error {
+	switch {
+	case turn.QueueEnd == domain.ConversationQueueEndNeverSent:
+		return errWakeNeverSent
+	case turn.ProviderTurnID != "":
+		return nil
+	case turn.QueueEnd == domain.ConversationQueueEndWithdrawn, turn.State == domain.TurnStateCancelled:
+		return reportsvc.ErrDeliveryWithdrawn
+	case turn.State == domain.TurnStateFailed, turn.State == domain.TurnStateInterrupted && turn.StartedAt == nil:
+		return reportsvc.ErrDeliveryUnclear
 	default:
-		return true, false
+		return nil
 	}
 }
 
@@ -2373,18 +2378,25 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
-	// A retried wake has a new key and status in its text, so the chat refuses it although it took the first one.
-	if err != nil && d.chat != nil {
+	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
+	for d.chat != nil {
 		turn, found, lookupErr := d.chat.TurnByClientMessageID(ctx, id, idempotencyKey)
-		taken, withdrawn := wakeOutcome(turn)
-		switch {
-		case found && withdrawn:
-			return "", errors.Errorf("%w: %w", reportsvc.ErrDeliveryWithdrawn, err)
-		case found && taken:
-			return turn.ID, nil
-		case lookupErr != nil:
+		if lookupErr != nil {
 			err = errors.Join(err, lookupErr)
 		}
+		if lookupErr != nil || !found {
+			break
+		}
+		outcome := wakeOutcome(turn)
+		if outcome == nil {
+			return turn.ID, nil
+		}
+		if !errors.Is(outcome, errWakeNeverSent) || (err != nil && !errors.Is(err, domain.ErrClientMessageConflict)) {
+			return "", errors.Errorf("turn %s: %w", turn.State, errors.Join(outcome, err))
+		}
+		// Each unsent turn names the next key, so every later retry finds the same turns.
+		idempotencyKey = "delivery:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(idempotencyKey+turn.ID)).String()
+		turnID, err = d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)

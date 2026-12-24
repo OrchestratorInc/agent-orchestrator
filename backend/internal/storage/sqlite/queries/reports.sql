@@ -37,7 +37,8 @@ LIMIT ?;
 -- name: ListPendingReportsByProjectSchedule :many
 SELECT * FROM reports
 WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
-ORDER BY available_at, created_at, id
+-- An unpause wake names the reports held for the pause (domain.ReportHeldPaused), so it must carry them.
+ORDER BY available_at, filter_reason IS NOT 'held: paused', created_at, id
 LIMIT ?;
 
 -- name: ListPendingReportsOfDoneProjects :many
@@ -222,7 +223,7 @@ WHERE id = sqlc.arg(id) AND delivery_state = 'pending' AND unacknowledged_attemp
 -- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
 WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= sqlc.arg(cutoff)
-  AND filter_reason IS NOT sqlc.arg(held_reason)
+  AND filter_reason IS NOT sqlc.arg(held_reason) AND filter_reason IS NOT sqlc.arg(stopped_reason)
 ORDER BY created_at, id;
 
 -- name: ListWaitingDoneReports :many

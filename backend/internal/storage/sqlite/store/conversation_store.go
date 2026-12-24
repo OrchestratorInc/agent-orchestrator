@@ -423,6 +423,7 @@ func adoptProvisioningQueue(
 		// Only a turn whose prompt already reached the target stays behind. Settle
 		// it so nothing queued is left where no lookup can find it.
 		if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+			QueueEnd:    string(domain.ConversationQueueEndNeverSent),
 			CompletedAt: timeToNullTime(now), ConversationID: source.ID,
 		}); err != nil {
 			return 0, errors.Errorf("settle duplicate turns in %s: %w", source.ID, err)
@@ -648,6 +649,7 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		// itself queued has already reached the front and starts the new session.
 		if request.ResetContext && request.QueuedTurnID == "" {
 			if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+				QueueEnd:       string(domain.ConversationQueueEndWithdrawn),
 				ConversationID: branch.ConversationID, CompletedAt: timeToNullTime(rec.UpdatedAt),
 			}); err != nil {
 				return errors.Errorf("interrupt queue before fresh session: %w", err)
@@ -3467,6 +3469,7 @@ func (s *Store) CancelAllQueuedTurns(
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+		QueueEnd:       string(domain.ConversationQueueEndNeverSent),
 		CompletedAt:    sql.NullTime{Time: now, Valid: true},
 		ConversationID: conversationID,
 	})
@@ -5572,8 +5575,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		started := row.StartedAt.Time
 		turn.StartedAt = &started
 	}
-	if row.PromotionStartedAt.Valid {
-		turn.DispatchReservedAt = &row.PromotionStartedAt.Time
+	if end := domain.ConversationQueueEnd(row.FailureCode); end == domain.ConversationQueueEndNeverSent || end == domain.ConversationQueueEndWithdrawn {
+		turn.QueueEnd, turn.FailureCode = end, ""
 	}
 	if row.CompletedAt.Valid {
 		completed := row.CompletedAt.Time

@@ -3920,6 +3920,19 @@ func TestDeferredDriverStartsOnlyAfterProviderTurnIDIsDurable(t *testing.T) {
 	}
 }
 
+func TestDeferredTurnThatNeverStartedIsRecordedAsNotSent(t *testing.T) {
+	h := newHarnessWithConversation(t, &deferredConversation{
+		fakeConversation: newFakeConversation(), start: func(string) error { return errors.New("conversation closed") },
+	})
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"}); err == nil {
+		t.Fatal("a deferred start failure was not reported")
+	}
+	turn, found, err := h.svc.TurnByClientMessageID(context.Background(), testSession, "wake")
+	if err != nil || !found || turn.State != domain.TurnStateFailed || turn.QueueEnd != domain.ConversationQueueEndNeverSent {
+		t.Fatalf("turn = %+v, found = %v, err = %v, want failed and never sent", turn, found, err)
+	}
+}
+
 // An approval must be stored pending, carry the provider's own decision list, and
 // only resolve through a typed action.
 func TestApprovalIsStoredPendingWithProviderDecisions(t *testing.T) {

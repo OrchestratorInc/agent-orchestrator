@@ -2592,8 +2592,9 @@ func (c *Controller) dispatch(
 			c.pendingTurnID = ""
 			c.artifactBaseline = nil
 			c.mu.Unlock()
-			if settleErr := c.store.SettleTurnByID(
-				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			if settleErr := c.store.SettleTurnWithFailureCode(
+				context.WithoutCancel(ctx), c.conversation.ID, ref.ProviderTurnID, domain.TurnStateFailed, err.Error(),
+				domain.ConversationFailureCode(domain.ConversationQueueEndNeverSent), time.Time{}, c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)

@@ -1,11 +1,13 @@
 package orchestratorevent
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // PausedCheck reports, from the store on every call, whether a project's V2 orchestrator is paused.
@@ -78,11 +80,11 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	}
 	// A wake carries one batch: naming only its reports keeps a retried wake's key and leaves the rest for their own wake.
 	batch := slices.DeleteFunc(slices.Clone(held), func(rec domain.ReportRecord) bool { return rec.DeliveryBatchID != held[0].DeliveryBatchID })
-	if len(summarizeHeld(batch)) == 0 {
-		batch = held
-	}
 	var payload domain.UnpausedPayload
-	payload.Reports = summarizeHeld(batch)
+	payload.Reports = summarizeHeld(batch, false)
+	if len(payload.Reports) == 0 {
+		payload.Reports = summarizeHeld(batch, len(summarizeHeld(held, false)) > 0)
+	}
 	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return err
@@ -134,7 +136,8 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 		delete(h.wasPaused, projectID)
 		return workerErr
 	}
-	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil {
+	// An unclear wake can never be repeated, so holding the project for it would hold it for good.
+	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil && !errors.Is(err, reportsvc.ErrDeliveryUnclear) {
 		return errors.Join(err, workerErr)
 	}
 	delete(h.wasPaused, projectID)
@@ -193,22 +196,23 @@ func (h *HealthLoop) fireDeliveredPausedWatches(ctx context.Context, t *tickStat
 	return errors.Join(errs...)
 }
 
-// summarizeHeld counts held reports per worker and state, repeats included; confirmations are named by their watch instead.
-func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
+// summarizeHeld counts held reports per worker and state, repeats included. Checkpoints wake nobody, so they count only when asked for.
+func summarizeHeld(held []domain.ReportRecord, checkpoints bool) []domain.HeldReportSummary {
 	var out []domain.HeldReportSummary
 	index := map[[2]string]int{}
 	for _, rec := range held {
-		if rec.State == domain.ReportCheckpoint || rec.State == "" {
+		state := cmp.Or(rec.State, domain.ReportCheckpoint)
+		if state == domain.ReportCheckpoint && !checkpoints {
 			continue
 		}
 		count := max(int(rec.RepeatCount), 1)
-		key := [2]string{string(rec.SessionID), string(rec.State)}
+		key := [2]string{string(rec.SessionID), string(state)}
 		if i, ok := index[key]; ok {
 			out[i].Count += count
 			continue
 		}
 		index[key] = len(out)
-		out = append(out, domain.HeldReportSummary{SessionID: rec.SessionID, State: rec.State, Count: count})
+		out = append(out, domain.HeldReportSummary{SessionID: rec.SessionID, State: state, Count: count})
 	}
 	return out
 }

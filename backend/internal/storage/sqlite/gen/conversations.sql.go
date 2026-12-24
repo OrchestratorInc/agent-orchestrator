@@ -500,12 +500,14 @@ func (q *Queries) BumpConversationConfigOptionsRevision(ctx context.Context, arg
 
 const cancelAllQueuedConversationTurns = `-- name: CancelAllQueuedConversationTurns :execrows
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued'
+SET state = 'interrupted', completed_at = ?1,
+    failure_code = CASE WHEN promotion_started_at IS NULL THEN CAST(?2 AS TEXT) ELSE failure_code END
+WHERE conversation_id = ?3 AND state = 'queued'
 `
 
 type CancelAllQueuedConversationTurnsParams struct {
 	CompletedAt    sql.NullTime
+	QueueEnd       string
 	ConversationID string
 }
 
@@ -514,7 +516,7 @@ type CancelAllQueuedConversationTurnsParams struct {
 // correct operation is independent of wall-clock ordering and cancels the whole
 // durable queue.
 func (q *Queries) CancelAllQueuedConversationTurns(ctx context.Context, arg CancelAllQueuedConversationTurnsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, cancelAllQueuedConversationTurns, arg.CompletedAt, arg.ConversationID)
+	result, err := q.db.ExecContext(ctx, cancelAllQueuedConversationTurns, arg.CompletedAt, arg.QueueEnd, arg.ConversationID)
 	if err != nil {
 		return 0, err
 	}
@@ -547,7 +549,8 @@ func (q *Queries) CancelQueuedConversationTurnByID(ctx context.Context, arg Canc
 
 const cancelQueuedConversationTurns = `-- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
+SET state = 'interrupted', completed_at = ?,
+    failure_code = CASE WHEN conversation_turns.promotion_started_at IS NULL THEN 'withdrawn' ELSE failure_code END
 WHERE conversation_turns.conversation_id = ?2
   AND conversation_turns.state = 'queued'
   AND conversation_turns.requested_at <= ?3
@@ -1674,6 +1677,7 @@ const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurn
 UPDATE conversation_turns
 SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
     error_message = '',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
@@ -6390,6 +6394,7 @@ const settleOrphanedConversationTurns = `-- name: SettleOrphanedConversationTurn
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND state IN ('queued', 'running')
@@ -6466,6 +6471,7 @@ const settleStoppedControllerTurns = `-- name: SettleStoppedControllerTurns :exe
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL

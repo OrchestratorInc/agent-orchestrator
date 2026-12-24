@@ -199,6 +199,8 @@ type rewordedDelivery struct {
 	coordinator *reportsvc.Coordinator
 	health      *orchestratorevent.HealthLoop
 	worker      domain.SessionID
+	recipient   domain.SessionID
+	acks        *lostAcknowledgementStore
 	now         time.Time
 }
 
@@ -223,7 +225,7 @@ func newRewordedDelivery(t *testing.T) *rewordedDelivery {
 		return rec
 	}
 	orchestrator := session(domain.KindOrchestrator)
-	d.worker = session(domain.KindWorker).ID
+	d.worker, d.recipient = session(domain.KindWorker).ID, orchestrator.ID
 	if ok, err := st.SetSessionHibernated(ctx, orchestrator.ID, orchestrator.Revision, &now); err != nil || !ok {
 		t.Fatalf("hibernate = %v, err = %v", ok, err)
 	}
@@ -239,8 +241,9 @@ func newRewordedDelivery(t *testing.T) *rewordedDelivery {
 	})
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Chat: chatLauncher{svc: d.chat}})
 	clock := func() time.Time { return d.now }
+	d.acks = &lostAcknowledgementStore{Store: st}
 	d.coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
-		Store: &lostAcknowledgementStore{Store: st}, Now: clock,
+		Store: d.acks, Now: clock,
 		Delivery: reportSemanticDelivery{chat: d.chat, sessions: manager, store: st},
 	})
 	d.coordinator.SetWakeComposer(d.composer)
@@ -431,22 +434,157 @@ func TestReportDeliveryKeepsReportsOfAWithdrawnWakeForTheNextOne(t *testing.T) {
 	}
 }
 
+// endQueue ends the first wake while it is still queued, in ways no user asked for.
+func (d *rewordedDelivery) endQueue(how string) {
+	d.t.Helper()
+	var err error
+	switch how {
+	case "daemon died":
+		err = d.st.SettleOrphanedTurns(d.ctx, d.recipient, "", d.now)
+	case "app quit":
+		if err = d.st.ClaimChatControllerGeneration(d.ctx, d.recipient, "gen"); err == nil {
+			var owned bool
+			owned, err = d.st.CleanupOwnedControllerWorkForQuit(d.ctx, d.recipient, "conversation", "gen", d.now)
+			if !owned {
+				d.t.Fatal("the controller did not own its queue")
+			}
+		}
+	case "interface switch":
+		_, err = d.st.CancelAllQueuedTurns(d.ctx, "conversation", d.now)
+	}
+	if err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func TestReportDeliverySendsAWakeAgainWhenItsQueueEndedWithoutTheUser(t *testing.T) {
+	for _, how := range []string{"daemon died", "app quit", "interface switch"} {
+		for _, paused := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, unpause wake %v", how, paused), func(t *testing.T) {
+				d := newRewordedDelivery(t)
+				reason, send := "", d.runDue
+				if paused {
+					reason, send = domain.ReportHeldPaused, func() error { return d.health.Tick(d.ctx) }
+				}
+				d.report("R1", domain.ReportNeedsInput, reason)
+				d.loseFirstAcknowledgement(send)
+				d.endQueue(how)
+				d.acks.lost = false
+				if err := send(); err == nil {
+					t.Fatal("the second acknowledgement was not lost")
+				}
+				d.restart()
+				if err := send(); err != nil {
+					t.Fatalf("redelivery = %v", err)
+				}
+				d.wantDelivered("R1", d.turns(2)[1].ID)
+			})
+		}
+	}
+}
+
+func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
+	d := newRewordedDelivery(t)
+	tick := func() error { return d.health.Tick(d.ctx) }
+	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	first := d.loseFirstAcknowledgement(tick)
+	if err := d.st.MarkTurnDispatching(d.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	d.endQueue("daemon died")
+	d.report("R2", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	for range 2 {
+		if err := tick(); err != nil {
+			t.Fatalf("tick = %v", err)
+		}
+		d.now = d.now.Add(time.Minute)
+	}
+	if got := d.get("R1"); got.DeliveryState != domain.ReportFailed {
+		t.Fatalf("R1 = %s, want failed: nobody knows whether the agent got it", got.DeliveryState)
+	}
+	d.wantDelivered("R2", d.turns(2)[1].ID)
+}
+
+func TestReportDeliveryChecksTheTurnOfAWakeTheChatAlreadyHolds(t *testing.T) {
+	for _, how := range []string{"daemon died", "user stopped"} {
+		t.Run(how, func(t *testing.T) {
+			d := newRewordedDelivery(t)
+			d.coordinator.SetWakeComposer(nil)
+			d.report("R1", domain.ReportNeedsInput, "")
+			first := d.loseFirstAcknowledgement(d.runDue)
+			if how == "user stopped" {
+				if err := d.st.CancelQueuedTurnByID(d.ctx, "conversation", first, d.now); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				d.endQueue(how)
+			}
+			if err := d.runDue(); err != nil {
+				t.Fatalf("redelivery = %v", err)
+			}
+			if how != "user stopped" {
+				d.wantDelivered("R1", d.turns(2)[1].ID)
+				return
+			}
+			d.turns(1)
+			if got := d.get("R1"); got.DeliveryState != domain.ReportPending {
+				t.Fatalf("R1 = %s in turn %q, want pending", got.DeliveryState, got.DeliveredTurnID)
+			}
+		})
+	}
+}
+
+func TestReportDeliveryUnpauseSendsTheReportsItNames(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.report("R1", domain.ReportCheckpoint, "rides along on the next wake")
+	d.loseFirstAcknowledgement(func() error {
+		return d.coordinator.DeliverWake(d.ctx, "proj", reportsvc.WakeTrigger{Text: "a timer is due"}, "timer")
+	})
+	d.report("R2", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	if err := d.health.Tick(d.ctx); err != nil {
+		t.Fatalf("unpause = %v", err)
+	}
+	d.wantDelivered("R2", d.turns(2)[1].ID)
+	if got := d.get("R1"); got.DeliveryState != domain.ReportPending {
+		t.Fatalf("R1 = %s, want it left for the next message", got.DeliveryState)
+	}
+}
+
+func TestReportDeliveryUnpauseNamesNoReportOfALaterWake(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.report("R1", domain.ReportCheckpoint, "")
+	d.loseFirstAcknowledgement(d.runDue)
+	d.report("R2", domain.ReportDone, domain.ReportHeldPaused)
+	for i, id := range []string{"R1", "R2"} {
+		if err := d.health.Tick(d.ctx); err != nil {
+			t.Fatalf("unpause = %v", err)
+		}
+		d.wantDelivered(id, d.turns(i + 2)[i+1].ID)
+		text := d.composer.wakes[len(d.composer.wakes)-1].Input.Trigger.Text
+		if strings.Contains(text, " done") != (id == "R2") || strings.Contains(text, " checkpoint") != (id == "R1") {
+			t.Errorf("the wake with %s says %q", id, text)
+		}
+	}
+}
+
 func TestWakeOutcomeCountsOnlyWhatStoredStateProves(t *testing.T) {
 	at := time.Now()
 	for name, tc := range map[string]struct {
-		turn             domain.ConversationTurn
-		taken, withdrawn bool
+		turn domain.ConversationTurn
+		want error
 	}{
-		"queued":                         {domain.ConversationTurn{State: domain.TurnStateQueued}, true, false},
-		"cancelled in the queue":         {domain.ConversationTurn{State: domain.TurnStateCancelled}, false, true},
-		"stopped in the queue":           {domain.ConversationTurn{State: domain.TurnStateInterrupted}, false, true},
-		"stopped while being sent":       {domain.ConversationTurn{State: domain.TurnStateInterrupted, DispatchReservedAt: &at}, false, false},
-		"stopped after it started":       {domain.ConversationTurn{State: domain.TurnStateInterrupted, StartedAt: &at}, true, false},
-		"refused by the provider":        {domain.ConversationTurn{State: domain.TurnStateFailed}, false, false},
-		"failed after the provider took": {domain.ConversationTurn{State: domain.TurnStateFailed, ProviderTurnID: "p"}, true, false},
+		"queued":                         {domain.ConversationTurn{State: domain.TurnStateQueued}, nil},
+		"cancelled in the queue":         {domain.ConversationTurn{State: domain.TurnStateCancelled}, reportsvc.ErrDeliveryWithdrawn},
+		"stopped in the queue":           {domain.ConversationTurn{State: domain.TurnStateInterrupted, QueueEnd: domain.ConversationQueueEndWithdrawn}, reportsvc.ErrDeliveryWithdrawn},
+		"cancelled by a quit":            {domain.ConversationTurn{State: domain.TurnStateCancelled, QueueEnd: domain.ConversationQueueEndNeverSent}, errWakeNeverSent},
+		"never handed to the provider":   {domain.ConversationTurn{State: domain.TurnStateFailed, ProviderTurnID: "p", QueueEnd: domain.ConversationQueueEndNeverSent}, errWakeNeverSent},
+		"stopped while being sent":       {domain.ConversationTurn{State: domain.TurnStateInterrupted}, reportsvc.ErrDeliveryUnclear},
+		"stopped after it started":       {domain.ConversationTurn{State: domain.TurnStateInterrupted, StartedAt: &at}, nil},
+		"failed while being sent":        {domain.ConversationTurn{State: domain.TurnStateFailed}, reportsvc.ErrDeliveryUnclear},
+		"failed after the provider took": {domain.ConversationTurn{State: domain.TurnStateFailed, ProviderTurnID: "p"}, nil},
 	} {
-		if taken, withdrawn := wakeOutcome(tc.turn); taken != tc.taken || withdrawn != tc.withdrawn {
-			t.Errorf("%s = taken %v, withdrawn %v", name, taken, withdrawn)
+		if got := wakeOutcome(tc.turn); !errors.Is(got, tc.want) {
+			t.Errorf("%s = %v, want %v", name, got, tc.want)
 		}
 	}
 }

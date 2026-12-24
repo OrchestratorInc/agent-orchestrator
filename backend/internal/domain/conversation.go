@@ -636,8 +636,8 @@ type ConversationTurn struct {
 	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
 	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
 	State          TurnState `json:"state"`
-	// DispatchReservedAt is set once a queued turn was reserved for the provider.
-	DispatchReservedAt *time.Time `json:"-"`
+	// QueueEnd says why a turn ended when it certainly never reached the provider.
+	QueueEnd ConversationQueueEnd `json:"-"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`
@@ -686,6 +686,16 @@ type ConversationTurnArtifact struct {
 const (
 	TurnArtifactAdded    = "added"
 	TurnArtifactModified = "modified"
+)
+
+// ConversationQueueEnd is stored in the failure code column when a turn ends before it reached the provider.
+type ConversationQueueEnd string
+
+const (
+	// ConversationQueueEndNeverSent is a turn that ended with its controller, not by the user's choice.
+	ConversationQueueEndNeverSent ConversationQueueEnd = "never_sent"
+	// ConversationQueueEndWithdrawn is a queue the user stopped.
+	ConversationQueueEndWithdrawn ConversationQueueEnd = "withdrawn"
 )
 
 // ConversationFailureCode identifies a provider failure with a known recovery path.

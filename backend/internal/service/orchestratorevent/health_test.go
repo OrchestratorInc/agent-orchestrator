@@ -61,6 +61,19 @@ func TestHealthLoopRetiresUnclaimedCheckpointsBeforeExpiry(t *testing.T) {
 	}
 }
 
+func TestHealthLoopKeepsReportsOfACancelledMessageForTheNextOne(t *testing.T) {
+	f := newFlow(t)
+	checkpoint := f.report(f.session(domain.KindWorker), domain.ReportCheckpoint, "halfway")
+	if ok, err := f.store.SetReportFilterDecision(f.ctx, checkpoint.ID, domain.ReportFilterRideAlong, domain.ReportHeldStopped, domain.ReportHeldUntil); err != nil || !ok {
+		t.Fatalf("set aside = %v, %v", ok, err)
+	}
+	f.now = f.now.Add(RideAlongLimit + time.Minute)
+	f.tick(f.healthLoop(domain.OrchestratorModeV2))
+	if got := f.get(checkpoint.ID); got.DeliveryState != domain.ReportPending {
+		t.Fatalf("checkpoint = %s, want it pending", got.DeliveryState)
+	}
+}
+
 func (f *flow) setActivity(id domain.SessionID, state domain.ActivityState) {
 	f.t.Helper()
 	rec, ok, err := f.store.GetSession(f.ctx, id)

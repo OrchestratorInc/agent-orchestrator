@@ -961,7 +961,7 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 const listPendingReportsByProjectSchedule = `-- name: ListPendingReportsByProjectSchedule :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id, filter_decision, filter_reason, follow_up_id, wake_key FROM reports
 WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
-ORDER BY available_at, created_at, id
+ORDER BY available_at, filter_reason IS NOT 'held: paused', created_at, id
 LIMIT ?
 `
 
@@ -971,6 +971,7 @@ type ListPendingReportsByProjectScheduleParams struct {
 	Limit           int64
 }
 
+// An unpause wake names the reports held for the pause (domain.ReportHeldPaused), so it must carry them.
 func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg ListPendingReportsByProjectScheduleParams) ([]Report, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingReportsByProjectSchedule, arg.ProjectID, arg.TargetSessionID, arg.Limit)
 	if err != nil {
@@ -1372,13 +1373,14 @@ func (q *Queries) ListRetainableReportIDs(ctx context.Context, arg ListRetainabl
 const listRideAlongReportsCreatedBefore = `-- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
 WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= ?1
-  AND filter_reason IS NOT ?2
+  AND filter_reason IS NOT ?2 AND filter_reason IS NOT ?3
 ORDER BY created_at, id
 `
 
 type ListRideAlongReportsCreatedBeforeParams struct {
-	Cutoff     time.Time
-	HeldReason sql.NullString
+	Cutoff        time.Time
+	HeldReason    sql.NullString
+	StoppedReason sql.NullString
 }
 
 type ListRideAlongReportsCreatedBeforeRow struct {
@@ -1387,7 +1389,7 @@ type ListRideAlongReportsCreatedBeforeRow struct {
 }
 
 func (q *Queries) ListRideAlongReportsCreatedBefore(ctx context.Context, arg ListRideAlongReportsCreatedBeforeParams) ([]ListRideAlongReportsCreatedBeforeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, arg.Cutoff, arg.HeldReason)
+	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, arg.Cutoff, arg.HeldReason, arg.StoppedReason)
 	if err != nil {
 		return nil, err
 	}

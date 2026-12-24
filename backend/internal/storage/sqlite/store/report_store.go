@@ -568,10 +568,10 @@ func (s *Store) FireReportWatches(ctx context.Context, reportID string, followUp
 	return fired, nil
 }
 
-// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause, with only ID and ProjectID set.
+// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause or a cancelled message, with only ID and ProjectID set.
 func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListRideAlongReportsCreatedBefore(ctx, gen.ListRideAlongReportsCreatedBeforeParams{
-		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused),
+		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused), StoppedReason: nullString(domain.ReportHeldStopped),
 	})
 	if err != nil {
 		return nil, errors.Errorf("list ride-along reports: %w", err)
