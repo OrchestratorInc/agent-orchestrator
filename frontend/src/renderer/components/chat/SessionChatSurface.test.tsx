@@ -122,6 +122,25 @@ const stageAttachmentsMock = vi.hoisted(() => vi.fn());
 // A plain function, not a vi.fn(): mock resets must not leave the lease
 // renewal without a promise to chain on.
 const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
+const goalState = vi.hoisted(() => ({
+	supported: false,
+	unsupported: false,
+	setStatus: { mutateAsync: vi.fn(), isPending: false },
+}));
+vi.mock("../../hooks/useConversationGoal", () => ({
+	useConversationGoal: () => ({
+		supported: goalState.supported,
+		unsupported: goalState.unsupported,
+		goal: undefined,
+		start: { mutateAsync: vi.fn(), isPending: false },
+		setStatus: goalState.setStatus,
+		clear: { mutateAsync: vi.fn(), isPending: false },
+		pending: false,
+		error: null,
+		reset: vi.fn(),
+	}),
+}));
+
 vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
@@ -380,6 +399,9 @@ beforeEach(() => {
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
+	goalState.supported = false;
+	goalState.unsupported = false;
+	goalState.setStatus.mutateAsync = vi.fn().mockResolvedValue({ supported: true });
 	catalogObserverState.enabled = [];
 	useUiStore.setState({ inspectorSessions: {}, developerMode: false });
 });
@@ -498,6 +520,27 @@ describe("SessionChatSurface connector restart", () => {
 		await expect(sideMocks.connectorRestart?.restart()).rejects.toThrow("Another app still has this chat open.");
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		act(() => sideMocks.connectorRestart?.offer());
+	});
+});
+
+describe("SessionChatSurface /goal", () => {
+	it("sends /goal to the goal route while a Codex chat's goal support is still unknown", async () => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).toHaveBeenCalledWith("paused");
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+	});
+
+	it("passes /goal to the agent as typed once it said it has no goals", async () => {
+		goalState.unsupported = true;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).not.toHaveBeenCalled();
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/goal pause" }));
 	});
 });
 
@@ -2516,6 +2559,16 @@ describe("side command routing", () => {
 			);
 		},
 	);
+	it("hands /btw back where the chat has no Side chat tab, without making a side chat or sending to the agent", async () => {
+		sideMocks.create.mockReset();
+		const mainSend = vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as { send?: unknown }).send = mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} sideChatsHosted={false} /></Wrapper>);
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "panel-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NEEDS_SESSION_PAGE" });
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).not.toHaveBeenCalled();
+		delete (conversationCommandState as { send?: unknown }).send;
+	});
 	it.each(["/side", "/side question"])("sends literal %s to the main agent even when side creation is available", async text => {
 		sideMocks.create.mockReset();
 		const mainSend=vi.fn().mockResolvedValue(undefined);

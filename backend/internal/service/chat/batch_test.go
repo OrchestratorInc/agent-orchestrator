@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -848,6 +849,106 @@ func TestQueuedPRFeedbackOverTheLimitGoesToAFile(t *testing.T) {
 	if !strings.Contains(string(data), "a.go\n"+long) || !strings.Contains(string(data), "b.go\n"+long) {
 		t.Fatalf("overflow file is missing the full text (%d bytes)", len(data))
 	}
+}
+
+func TestRelayStateIsNotQueuedOnceTheSendDrainsIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// An older automation message waits in the queue of an idle controller, so
+	// the next relay finds it ahead and drains both in one provider input.
+	created, err := h.st.AppendUserMessage(ctx, h.ctrl.ConversationID(), testSession, h.ctrl.Generation(),
+		domain.ConversationMessage{ID: "older-message", Text: "older relay", Origin: domain.MessageOriginAutomation,
+			ClientMessageID: "older-relay"},
+		"older-turn", time.Now())
+	if err != nil || !created {
+		t.Fatalf("queue older message: created=%v err=%v", created, err)
+	}
+
+	_, state, err := h.svc.RelaySessionChatTurnState(ctx, testSession, "newer relay", "newer-relay",
+		ports.MessageDeliveryOptions{SenderSessionID: "worker-one"})
+	if err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+	sent := h.conv.sentTexts()
+	if len(sent) != 1 || !strings.Contains(sent[0], "newer relay") {
+		t.Fatalf("provider input = %q, want the drained batch carrying the newer relay", sent)
+	}
+	if state == domain.TurnStateQueued {
+		t.Fatalf("state = %q for a message the provider already received", state)
+	}
+
+	// While that batch's turn runs, a further relay really is queued.
+	_, state, err = h.svc.RelaySessionChatTurnState(ctx, testSession, "while busy", "while-busy",
+		ports.MessageDeliveryOptions{SenderSessionID: "worker-one"})
+	if err != nil || state != domain.TurnStateQueued {
+		t.Fatalf("relay while busy: state=%q err=%v, want queued", state, err)
+	}
+}
+
+type heldDrainStore struct {
+	*store.Store
+	turnID    string
+	beforeGet func()
+	claimed   chan struct{}
+	release   chan struct{}
+}
+
+func (s *heldDrainStore) TurnByID(ctx context.Context, id string) (domain.ConversationTurn, error) {
+	if hook := s.beforeGet; hook != nil {
+		s.beforeGet, s.turnID = nil, id
+		hook()
+	}
+	return s.Store.TurnByID(ctx, id)
+}
+
+func (s *heldDrainStore) ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	batch, err := s.Store.ClaimQueuedBatch(ctx, conversationID, dispatch, limit, now)
+	if len(batch) > 0 {
+		close(s.claimed)
+		<-s.release
+	}
+	return batch, err
+}
+
+func TestRelayStateStaysAcceptedWhileADrainHasOnlyClaimedIt(t *testing.T) {
+	held := &heldDrainStore{claimed: make(chan struct{}), release: make(chan struct{})}
+	h := newHarnessWithConversationAndStore(t, nil, func(st *store.Store) chatsvc.Store {
+		held.Store = st
+		return held
+	})
+	var once sync.Once
+	release := func() { once.Do(func() { close(held.release) }) }
+	t.Cleanup(release)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", ClientMessageID: "held-active", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	held.beforeGet = func() {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+		select {
+		case <-held.claimed:
+		case <-time.After(5 * time.Second):
+			t.Error("the drain never claimed the queued relay")
+		}
+	}
+	_, state, err := h.svc.RelaySessionChatTurnState(ctx, testSession, "claimed relay", "claimed-relay",
+		ports.MessageDeliveryOptions{SenderSessionID: "worker-one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := h.st.TurnByID(ctx, held.turnID)
+	if err != nil || current.State != domain.TurnStateRunning || len(h.conv.sentTexts()) != 1 {
+		t.Fatalf("turn = %+v err=%v sent=%q, want it claimed but not sent", current, err, h.conv.sentTexts())
+	}
+	if state != "" {
+		t.Fatalf("state = %q for a message the provider has not received, want none", state)
+	}
+	release()
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
 }
 
 func TestSingleQueuedPRFeedbackOverTheLimitGoesToAFileWithoutRewritingTranscript(t *testing.T) {

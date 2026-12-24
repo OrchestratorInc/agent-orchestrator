@@ -256,6 +256,53 @@ func TestNativeSessionOnlyAsksAboutRunningSessions(t *testing.T) {
 	}
 }
 
+type countingNativeSessions struct {
+	fakeSessions
+	loads int
+}
+
+func (c *countingNativeSessions) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	c.loads++
+	return c.fakeSessions.ListLiveSessions(ctx)
+}
+
+func TestNativeSessionLoadsSessionsOnlyForANativeHarness(t *testing.T) {
+	prime := nativeRecord("/work")
+	hooked := nativeRecord("/other")
+	hooked.ID, hooked.Harness = "work-2", domain.HarnessCodex
+	exited := prime
+	exited.Activity.State = domain.ActivityExited
+	noRuntime := prime
+	noRuntime.Metadata.RuntimeHandleID = ""
+	for name, tc := range map[string]struct {
+		rows                  []domain.SessionRecord
+		loads, asked, signals int
+	}{
+		"none":          {},
+		"no prime":      {rows: []domain.SessionRecord{hooked}},
+		"prime":         {rows: []domain.SessionRecord{prime}, loads: 1, asked: 1, signals: 1},
+		"mixed":         {rows: []domain.SessionRecord{hooked, prime}, loads: 1, asked: 1, signals: 1},
+		"exited prime":  {rows: []domain.SessionRecord{hooked, exited}},
+		"prime no pane": {rows: []domain.SessionRecord{hooked, noRuntime}, loads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessions := &countingNativeSessions{fakeSessions: fakeSessions{rows: tc.rows}}
+			agent := &nativeAgent{ok: true, snapshots: []ports.NativeSessionSnapshot{nativeSnapshot("/work")}}
+			sink := &fakeSink{}
+			observer := NewNativeSessionObserver(sessions, sink, fakeAgents{domain.HarnessPrimeAgent: agent, domain.HarnessCodex: struct{ ports.Agent }{}}, NativeSessionConfig{DataDir: "/data"})
+			if err := observer.Poll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if sessions.loads != tc.loads || agent.calls != tc.asked || len(sink.signals) != tc.signals {
+				t.Fatalf("loads = %d, asked = %d, signals = %q; want %d, %d, %d", sessions.loads, agent.calls, events(sink.signals), tc.loads, tc.asked, tc.signals)
+			}
+			if tc.signals > 0 && sink.id != prime.ID {
+				t.Fatalf("signaled %s, want %s", sink.id, prime.ID)
+			}
+		})
+	}
+}
+
 func TestNativeSessionLeavesHookSessionsAlone(t *testing.T) {
 	snapshot := nativeSnapshot("/work")
 	tests := []struct {

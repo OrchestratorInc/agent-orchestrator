@@ -71,6 +71,18 @@ describe("orchestratorV2Items", () => {
 		const items = [ask, working, reply, wake, wakeWork, wakeReply, told];
 		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([ask, working, reply, told]));
 	});
+	it("never shows a reply marked for the digest, whoever opened its turn", () => {
+		const ask = message("user", "human", "Anything new?", "t1");
+		const marked = message("assistant", "provider", "**[Digest]** Nothing new.", "t1");
+		const review = message("user", "automation", "AO review done: approved\nPR: https://github.com/o/r/pull/12688", "t2");
+		const passed = message("assistant", "provider", "[digest] #12688 passed review.", "t2");
+		const bare = message("assistant", "provider", "[digest]", "t2");
+		const streaming = message("assistant", "provider", "[dig", "t3", { streaming: true });
+		const ask2 = message("user", "human", "Merge it", "t4");
+		const merged = message("assistant", "provider", "Merged #12688.", "t4");
+		const items = [ask, marked, review, passed, bare, streaming, ask2, merged];
+		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2"), turn("t3", { state: "running" }), turn("t4")]))).toEqual(ids([ask, ask2, merged]));
+	});
 	it("hides a running wake entirely until it tells", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const work = activity("command", { command: "ao status" }, "t1");

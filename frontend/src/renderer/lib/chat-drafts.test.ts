@@ -889,7 +889,6 @@ describe("Chat draft storage", () => {
 			"session-refused-later-composer",
 			{
 				kind: "steer",
-				optimistic: true,
 				composerText: "submitted steer",
 				attachments: [],
 				requestText: "submitted steer",
