@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -200,7 +201,7 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 		}
 		cmd = append(cmd, "--instructions", prompt)
 	}
-	return cmd, nil
+	return binaryutil.ResolveWindowsShimArgv(cmd, exec.LookPath), nil
 }
 
 type sessionLocator struct {
