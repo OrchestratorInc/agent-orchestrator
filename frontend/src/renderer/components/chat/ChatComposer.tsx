@@ -1091,6 +1091,7 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	// draftMentions: the draft's chips, in order, put back with its text when browsing returns to it.
 	const historyBrowse = useRef<{ entries: string[]; index: number; draft: string; draftMentions: ComposerMention[]; shown: string } | null>(null);
+	const sendAwaitsDictation = useRef(false);
 	const plainPasteShortcut = useRef(false);
 	const pendingTextPastes = useRef(new Set<Promise<boolean>>());
 	const pendingDesktopAnnotations = useRef(new Set<Promise<boolean>>());
@@ -3096,8 +3097,10 @@ export const ChatComposer = memo(function ChatComposer({
 			typeof document !== "undefined" &&
 			document.activeElement?.getAttribute("aria-label") === "Message the agent";
 		setSubmitting(true);
+		sendAwaitsDictation.current = Boolean(dictationCompletion);
 		const pending = dictationCompletion
 			? dictationCompletion.then((completed) => {
+					sendAwaitsDictation.current = false;
 					if (!completed) return undefined;
 					countSend();
 					return performSubmit(forceSteer);
@@ -3107,6 +3110,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const release = () => {
 			if (submitInFlight.current !== pending) return;
 			submitInFlight.current = null;
+			sendAwaitsDictation.current = false;
 			const held = heldDuringSubmit.current;
 			heldDuringSubmit.current = null;
 			// A message entered during a send that did not go through stays in the box:
@@ -3896,8 +3900,12 @@ export const ChatComposer = memo(function ChatComposer({
 	}
 
 	const dropImagesWithoutChips = useLatestCallback((paths: string[]) => {
-		if (submitInFlight.current || historyBrowse.current || controlsDisabled || queuedEditRecovery || draftMutationPending) return;
-		const gone = stripAttachments.filter(({ path }) => path !== undefined && paths.includes(path));
+		if (!sendAwaitsDictation.current && (submitInFlight.current || controlsDisabled || draftMutationPending)) return;
+		if (historyBrowse.current || queuedEditRecovery) return;
+		const gone = [...visibleRetainedAttachments, ...fileAttachments.getAttachments()].flatMap((file) => {
+			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
+			return path !== undefined && paths.includes(path) ? [{ file, path }] : [];
+		});
 		if (gone.length > 0) dropStripFiles(gone);
 	});
 
