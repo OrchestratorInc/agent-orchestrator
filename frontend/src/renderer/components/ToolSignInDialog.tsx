@@ -20,7 +20,6 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { Label } from "./ui/label";
 import { Spinner } from "./ui/spinner";
 
 const TOOLS = {
@@ -52,7 +51,8 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 	const formId = useId();
 	const tools = (Object.keys(TOOLS) as Tool[]).filter((tool) => tool !== "aws" || audiences.includes("personal"));
 	const [tool, setTool] = useState<Tool>(() => (fixedTool && isTool(fixedTool) ? fixedTool : tools.includes("vercel") ? "vercel" : tools[0]!));
-	const [audience, setAudience] = useState<Audience>(audiences[0] ?? "personal");
+	const [chosenAudience, setAudience] = useState<Audience>();
+	const audience = chosenAudience && audiences.includes(chosenAudience) ? chosenAudience : audiences[0] ?? "personal";
 	const [token, setToken] = useState("");
 	const [expires, setExpires] = useState("");
 	const [aws, setAws] = useState({ startUrl: "", region: "", accountId: "", roleName: "" });
@@ -91,7 +91,7 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 	};
 	const field = (key: keyof typeof aws, placeholder: string) => (
 		<Field label={t(`toolSignIn.aws.${key}`)}>
-			{(id) => <Input id={id} autoComplete="off" className="font-mono" placeholder={placeholder} spellCheck={false} value={aws[key]} onChange={(event) => { setError(""); setAws((current) => ({ ...current, [key]: event.target.value })); }} />}
+			{(id) => <Input id={id} autoComplete="off" placeholder={placeholder} spellCheck={false} value={aws[key]} onChange={(event) => { setError(""); setAws((current) => ({ ...current, [key]: event.target.value })); }} />}
 		</Field>
 	);
 
@@ -99,8 +99,8 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<div className={settingsDialogHeaderClass}>
-					<DialogTitle className="settings-dialog-title">{fixedTool ? t("toolSignIn.titleFor", { tool: name }) : t("toolSignIn.title")}</DialogTitle>
-					<DialogDescription className="text-sm text-muted-foreground">{t(tool === "aws" ? "toolSignIn.awsDescription" : "toolSignIn.tokenDescription", { tool: name })}</DialogDescription>
+					<DialogTitle>{fixedTool ? t("toolSignIn.titleFor", { tool: name }) : t("toolSignIn.title")}</DialogTitle>
+					<DialogDescription>{t(tool === "aws" ? "toolSignIn.awsDescription" : "toolSignIn.tokenDescription", { tool: name })}</DialogDescription>
 				</div>
 				{signIn ? (
 					<PendingSignIn
@@ -147,7 +147,7 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 									</Field>
 								) : null}
 								<Field label={t("toolSignIn.token")} hint={tool === "stripe" ? t("toolSignIn.stripeHint") : undefined}>
-									{(id) => <Input id={id} autoComplete="new-password" className="font-mono" spellCheck={false} type="password" value={token} onChange={(event) => { setError(""); setToken(event.target.value); }} />}
+									{(id) => <Input id={id} autoComplete="new-password" spellCheck={false} type="password" value={token} onChange={(event) => { setError(""); setToken(event.target.value); }} />}
 								</Field>
 								{page ? (
 									<div>
@@ -219,7 +219,12 @@ function PendingSignIn({ orgId, started, onConnected, onRestart }: {
 						<Spinner className="size-icon-sm" />
 						{t("toolSignIn.waiting")}
 					</p>
-					{error ? <p className="text-xs text-destructive" role="alert">{describeCloudError(error, t, t("toolSignIn.failed")).summary}</p> : null}
+					{error ? (
+						<>
+							<p className="text-xs text-destructive" role="alert">{describeCloudError(error, t, t("toolSignIn.failed")).summary}</p>
+							<div><Button onClick={onRestart} size="sm" type="button" variant="secondary">{t("toolSignIn.tryAgain")}</Button></div>
+						</>
+					) : null}
 				</>
 			)}
 		</div>
@@ -230,7 +235,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 	const id = useId();
 	return (
 		<div className="grid gap-1.5">
-			<Label className="text-xs font-normal text-muted-foreground" htmlFor={id}>{label}</Label>
+			<label className="text-xs text-muted-foreground" htmlFor={id}>{label}</label>
 			{children(id)}
 			{hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
 		</div>
