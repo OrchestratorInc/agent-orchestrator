@@ -35,7 +35,7 @@ A plain send prints one line with what the daemon knew when it answered:
 | Line | What the daemon knows |
 |---|---|
 | `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) recorded the submission of this exact message, by its delivery id. Only a send from another Orchestrator session carries that id, so a send from your own terminal reports at most accepted. The session going active is never enough, since another turn can explain it. |
-| `Orchestrator started a new turn in mer-3 with the message and handed it to the provider; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. |
+| `Orchestrator started a new turn in mer-3 with the message; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. The provider can still refuse the turn; the turn then fails in the Chat. |
 | `Orchestrator queued the message for mer-3; delivery to the agent is not confirmed.` | It is held behind a running Chat turn, a sleeping session, or an interface switch. Delivery is tried later and can still fail or be cancelled. |
 | `Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.` | It was written to the agent, or recorded, with no signal that the agent took it up. An older daemon always gives this line. |
 
@@ -44,8 +44,10 @@ same fact is `deliveryState`: `seen_active`, `dispatched`, `queued` or
 `accepted`, and it is absent from an older daemon. `--wait` (see below) returns when
 the session finishes a turn that began after the send was prepared; that turn
 can belong to another sender, so it does not prove this message was taken up.
-Check the transcript with `ao session get <id> --transcript 5`. `--steer`
-prints its own receipt instead, and `--json` prints only the JSON result.
+For a Chat session, check the transcript with
+`ao session get <id> --transcript 5`; for a Terminal UI session, open its
+terminal. `--steer` prints its own receipt instead, and `--json` prints only
+the JSON result.
 
 ## Flags
 

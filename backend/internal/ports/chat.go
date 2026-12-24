@@ -624,8 +624,8 @@ const (
 	// confirmation.
 	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
 	// MessageDeliveryDispatched means a Chat session started a new turn with the
-	// message and handed it to the provider. The provider's own turn-started
-	// event is not part of this fact.
+	// message. Some providers take the turn asynchronously and can still refuse
+	// it, so this does not say the provider has it.
 	MessageDeliveryDispatched MessageDeliveryState = "dispatched"
 	// MessageDeliveryQueued means AO holds the message durably behind a running
 	// turn, a sleeping session, or an interface handoff. Delivery is not confirmed.

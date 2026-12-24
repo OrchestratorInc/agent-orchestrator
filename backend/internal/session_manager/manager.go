@@ -7508,6 +7508,15 @@ func (m *Manager) sendWithConfirmationStop(
 	if strings.TrimSpace(message) != "" {
 		composerBusy = m.composerBusyCheck()
 	}
+	// A checkpoint naming this id before the write belongs to an earlier send
+	// of the same envelope, so it cannot show that this one was taken up.
+	repeated := false
+	if check := composerBusy; check != nil {
+		composerBusy = func(checkCtx context.Context, rec domain.SessionRecord) (bool, func()) {
+			repeated = semanticMessageAccepted(rec, evidence.coordinationID)
+			return check(checkCtx, rec)
+		}
+	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
@@ -7570,7 +7579,7 @@ func (m *Manager) sendWithConfirmationStop(
 		// session may already have been in a turn, or another send may have
 		// started one around this write. Only this delivery's own durable
 		// marker shows that this message was taken up.
-		if confirmed && m.deliveryEvidenceRecorded(ctx, id, evidence) {
+		if confirmed && !repeated && m.deliveryEvidenceRecorded(ctx, id, evidence) {
 			return ports.MessageDeliverySeenActive, nil
 		}
 	}

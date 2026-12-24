@@ -96,7 +96,7 @@ func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
 		want     string
 	}{
 		{`"delivery":"seen_active"`, "Orchestrator delivered the message to demo-1, and the agent was seen taking it up.\n"},
-		{`"delivery":"dispatched"`, "Orchestrator started a new turn in demo-1 with the message and handed it to the provider; the agent has not been seen taking it up yet.\n"},
+		{`"delivery":"dispatched"`, "Orchestrator started a new turn in demo-1 with the message; the agent has not been seen taking it up yet.\n"},
 		{`"delivery":"queued"`, "Orchestrator queued the message for demo-1; delivery to the agent is not confirmed.\n"},
 		{`"delivery":"accepted"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
 		// An older daemon reports no state: only acceptance is known.
@@ -118,6 +118,26 @@ func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
 				t.Errorf("output = %q, want %q", out, tc.want)
 			}
 		})
+	}
+}
+
+func TestSend_CutReceiptIsNotAFailedSend(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "500")
+		_, _ = io.WriteString(w, `{"ok":true,`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi")
+	if err != nil {
+		t.Fatalf("send failed after the daemon took the message: %v\nstderr=%s", err, errOut)
+	}
+	if want := "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 }
 

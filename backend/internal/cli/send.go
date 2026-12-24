@@ -252,7 +252,7 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	case "seen_active":
 		line = "Orchestrator delivered the message to %s, and the agent was seen taking it up."
 	case "dispatched":
-		line = "Orchestrator started a new turn in %s with the message and handed it to the provider; the agent has not been seen taking it up yet."
+		line = "Orchestrator started a new turn in %s with the message; the agent has not been seen taking it up yet."
 	case "queued":
 		line = "Orchestrator queued the message for %s; delivery to the agent is not confirmed."
 	default:
@@ -313,12 +313,16 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
 			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, raw)
 		})
-		if err != nil {
+		if err != nil && !raw.succeeded {
 			return "", err
 		}
 		var receipt sendAPIResponse
 		_ = json.Unmarshal(raw.body, &receipt)
 		delivery := receipt.Delivery
+		if err != nil {
+			// The daemon took the message; failing here would invite a second send.
+			delivery = "accepted"
+		}
 		switch delivery {
 		case "", "seen_active", "dispatched", "queued", "accepted":
 			// Empty is an older daemon that reports no state.

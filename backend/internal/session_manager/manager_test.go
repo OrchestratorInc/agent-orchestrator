@@ -13827,6 +13827,29 @@ func TestSend_SeenActiveNeedsThisDeliverysOwnCheckpoint(t *testing.T) {
 	}
 }
 
+func TestSend_EarlierCheckpointIsNotSeenActive(t *testing.T) {
+	const launchID = "launch-1"
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{
+			RuntimeLaunchID:                  launchID,
+			ConversationCheckpointState:      domain.ConversationCheckpointCoordination,
+			ConversationCheckpointGeneration: launchID,
+			ConversationCheckpointTurnID:     "session-send:repeated",
+		}})
+	m := newSendTestManager(t, signalingAgent{}, &fakeMessenger{}, st)
+
+	got, err := m.SendWithDeliveryState(context.Background(), "s1",
+		domain.WrapSessionDelivery("session-send:repeated", "again"), nil, ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted: the checkpoint predates this send", got)
+	}
+}
+
 func TestSend_CoordinationDeliveryIgnoresPromptEvidence(t *testing.T) {
 	// A coordination (ao send) delivery deliberately leaves LatestUserPromptAt
 	// unchanged, so that marker is the wrong evidence for it: an advance during

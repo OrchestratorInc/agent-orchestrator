@@ -4157,7 +4157,8 @@ func (s *Service) RelaySessionChatTurn(ctx context.Context, id domain.SessionID,
 
 // RelaySessionChatTurnState is RelaySessionChatTurn that also reports the state
 // the turn was left in: queued behind a running turn or a sleeping session, or
-// running once handed to the provider. A duplicate of an already recorded
+// running once started, which an asynchronous provider can still refuse. A
+// duplicate of an already recorded
 // message returns the recorded turn id and no state.
 //
 // A turn reported queued is read again, because a drain may have claimed it
