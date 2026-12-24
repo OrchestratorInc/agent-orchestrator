@@ -817,6 +817,10 @@ export function toCloudWorkspaceSession(
 			...(typeof session.pausedAutoResume === "boolean" ? { pausedAutoResume: session.pausedAutoResume } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
+			...(Object.prototype.hasOwnProperty.call(session, "currentModel")
+				? { currentModel: session.currentModel }
+				: session.model !== undefined ? { currentModel: session.model } : {}),
+			...(session.currentReasoningEffort ? { currentReasoningEffort: session.currentReasoningEffort } : {}),
 			...(session.compute ? { compute: session.compute } : {}),
 			...(session.movedAway ? { movedAway: true as const } : {}),
 			...(session.workerEpoch ? { workerEpoch: session.workerEpoch } : {}),

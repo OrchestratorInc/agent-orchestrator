@@ -9,7 +9,7 @@ import type { SideChatsState } from "../../lib/side-chats";
 import { cloudSideChatsKey } from "../../lib/cloud-side-chats";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { settingsQueryKey } from "../../hooks/useSettings";
-import type { CloudCpClient, CloudCpClientEvent } from "../../lib/cloud-cp";
+import type { CloudCpClient, CloudCpClientEvent, CloudCpSessionLive } from "../../lib/cloud-cp";
 import { narrowComposerFiles, PATH_SEARCH_RETRY_MS, resetComposerFileSearchForTests, searchComposerFiles } from "../../lib/cloud-composer-files";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
@@ -24,7 +24,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMes
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
-import { recordCloudTerminalSelection, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
+import { recordCloudTerminalSelection, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn, CLOUD_SETTINGS_SHARE_RETRY_MS } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
@@ -44,6 +44,7 @@ const cloudMocks = vi.hoisted(() => ({
 	decideChatApproval: vi.fn(),
 	resolveChatInput: vi.fn(),
 	listChatModels: vi.fn(),
+	setSessionChatSettings: vi.fn(),
 	listChatSkills: vi.fn(),
 	getWorkspaceReviewTree: vi.fn(),
 	searchWorkspaceReview: vi.fn(),
@@ -70,6 +71,7 @@ const cloudMocks = vi.hoisted(() => ({
 	switchSessionAgentAccount: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
+const cloudLive = vi.hoisted(() => ({ current: undefined as CloudCpSessionLive | undefined }));
 vi.mock("../../lib/cloud-telemetry", async (original) => ({
 	...await original<typeof import("../../lib/cloud-telemetry")>(),
 	reportPlanRefusal: vi.fn(),
@@ -83,6 +85,7 @@ const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefine
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
+vi.mock("../../hooks/useCloudSessionLive", () => ({ useCloudSessionLive: () => cloudLive.current }));
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => cloudSetup.meUserId }));
 const restoreSession = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useRestoreSession", () => ({ useRestoreSession: () => restoreSession }));
@@ -136,6 +139,18 @@ function composerFor(props: { models: ChatModel[]; configOptions?: ChatConfigOpt
 	return composerPicker.current!;
 }
 
+function sessionLive(chatSettings: CloudCpSessionLive["chatSettings"] = {}, canConfigure = true): CloudCpSessionLive {
+	return {
+		type: "session.live",
+		viewers: [{ userId: "user-1", name: "Me", role: "member" }],
+		composer: { holder: null, epoch: 0, waitlist: [] },
+		canTakeOver: false,
+		you: "user-1",
+		chatSettings,
+		canConfigure,
+	};
+}
+
 const session = {
 	id: "session-1",
 	workspaceId: "project-1",
@@ -180,6 +195,8 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.meUserId = "user-1";
 		cloudSetup.agentAccounts = false;
 		cloudSetup.fillTimeline = false;
+		cloudLive.current = undefined;
+		cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({ chatSettings: {} });
 	});
 
 	describe("switching the session's agent", () => {
@@ -2815,6 +2832,218 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(option("model")?.currentValue).toBe("haiku"));
 		// Haiku has no effort levels: Sonnet's effort is not offered for it.
 		expect(option("effort")).toBeUndefined();
+	});
+
+	it("shows the session's currentModel and currentReasoningEffort when the worker's list has loaded without a composer pick", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+			{ id: "opus", displayName: "Opus", providerId: "claude-opus-5-6", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "claude-opus-5-6", currentReasoningEffort: "high" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("opus"));
+		expect(option("effort")?.currentValue).toBe("high");
+	});
+
+	it("shows an unlisted currentModel as itself instead of falling back to the list default", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "high"], defaultEffort: "low" },
+			{ id: "haiku", displayName: "Haiku" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "claude-opus-5-6", currentReasoningEffort: "high" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("claude-opus-5-6"));
+		expect(option("model")?.choices.map((choice: { value: string }) => choice.value)).toEqual(["claude-opus-5-6", "sonnet", "haiku"]);
+		expect(option("effort")).toBeUndefined();
+	});
+
+	it("uses the list default when currentModel is empty string", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low", "high"], defaultEffort: "low" },
+			{ id: "opus", displayName: "Opus" },
+		] });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const option = (id: string) => props().configOptions?.find((entry: { id: string }) => entry.id === id);
+		await waitFor(() => expect(option("model")?.currentValue).toBe("sonnet"));
+	});
+
+	it("keeps a list-only currentModel's Fast capability across the toggle, shared write, and turn without picking a model", async () => {
+		cloudLive.current = sessionLive({}, true);
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true },
+			{ id: "opus", displayName: "Opus", supportsFast: true },
+		] });
+		cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({ chatSettings: {} });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "opus" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const fast = () => props().configOptions?.find((option: { id: string }) => option.id === "fast");
+		await waitFor(() => expect(fast()).toMatchObject({ type: "boolean", currentBoolean: false }));
+		expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("opus");
+		expect(composerFor(props()).fast).toBe(false);
+
+		act(() => props().onChooseConfigOption("fast", { enabled: true }));
+		expect(fast().currentBoolean).toBe(true);
+		await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
+		for (const [, , body] of cloudMocks.setSessionChatSettings.mock.calls) expect(body).not.toHaveProperty("model");
+		const saved = JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}");
+		expect(saved).toMatchObject({ fastMode: true });
+		expect(saved).not.toHaveProperty("model");
+
+		await props().onSend("fast turn", [], "fast-list-1");
+		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, {
+			text: "fast turn", fastMode: true, mode: "trusted",
+		}, { idempotencyKey: "fast-list-1" });
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+	});
+
+	it("retries a late Fast share for a list-only currentModel without saving a model pick", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ fastMode: true }));
+			cloudLive.current = sessionLive({}, true);
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+			let answer: (value: unknown) => void = () => {};
+			cloudMocks.listChatModels.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+			cloudMocks.setSessionChatSettings.mockReset()
+				.mockResolvedValueOnce({ chatSettings: {} })
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValue({ chatSettings: {} });
+			cloudMocks.chatProps.mockClear();
+			render(
+				<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+					<CloudSessionChatSurface session={{
+						...session,
+						provider: "claude-code",
+						cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "opus" },
+					}} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1));
+			await act(async () => answer({ models: [
+				{ id: "sonnet", displayName: "Sonnet", default: true },
+				{ id: "opus", displayName: "Opus", supportsFast: true },
+			] }));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(2));
+			await act(async () => { vi.advanceTimersByTime(CLOUD_SETTINGS_SHARE_RETRY_MS); });
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(3));
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true });
+			for (const [, , body] of cloudMocks.setSessionChatSettings.mock.calls) expect(body).not.toHaveProperty("model");
+			expect(JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}")).toEqual({ fastMode: true });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("resolves a list-only currentModel's approval mode the same in the composer and the turn", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true, approvalModes: ["default", "accept-edits", "bypass-permissions"] },
+			{ id: "opus", displayName: "Opus", supportsFast: true, approvalModes: ["default", "accept-edits", "auto", "bypass-permissions"] },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "opus" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("opus"));
+		expect(props().approvalModes).toContain("auto");
+		act(() => props().onChooseSettings({ approvalMode: "auto" }, "approvalMode"));
+		const shown = props().snapshot.settings.approvalMode;
+		expect(shown).toBe("auto");
+		expect(props().approvalModeLimits).toBeUndefined();
+		await props().onSend("auto turn", [], "auto-list-1");
+		const body = cloudMocks.sendSessionMessage.mock.lastCall?.[2];
+		expect(body).toMatchObject({ text: "auto turn", mode: "trusted", approvalMode: shown });
+		expect(body).not.toHaveProperty("model");
+		const saved = JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}");
+		expect(saved).toMatchObject({ approvalMode: "auto" });
+		expect(saved).not.toHaveProperty("model");
+	});
+
+	it("keeps an explicit composer pick over a list-only currentModel for capabilities and the turn", async () => {
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true },
+			{ id: "opus", displayName: "Opus", supportsFast: true },
+			{ id: "haiku", displayName: "Haiku" },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+				<CloudSessionChatSurface session={{
+					...session,
+					provider: "claude-code",
+					cloud: { orgId: "org-1", permissionMode: "trusted", currentModel: "opus" },
+				}} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const fast = () => props().configOptions?.find((option: { id: string }) => option.id === "fast");
+		await waitFor(() => expect(fast()).toBeDefined());
+		act(() => props().onChooseConfigOption("fast", { enabled: true }));
+		expect(fast().currentBoolean).toBe(true);
+		act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+		expect(fast()).toBeUndefined();
+		await props().onSend("haiku turn", [], "override-list-1");
+		const body = cloudMocks.sendSessionMessage.mock.lastCall?.[2];
+		expect(body).toMatchObject({ text: "haiku turn", model: "haiku", mode: "trusted" });
+		expect(body).not.toHaveProperty("fastMode");
+		const saved = JSON.parse(localStorage.getItem("cloud-chat-settings:org-1:session-1:claude-code") ?? "{}");
+		expect(saved).toMatchObject({ model: "haiku" });
+		expect(saved).not.toHaveProperty("fastMode");
 	});
 
 	it("replaces the catalog with the worker's own list once it answers", async () => {

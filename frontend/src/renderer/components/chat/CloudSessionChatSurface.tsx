@@ -2458,13 +2458,13 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; fallbackModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			const { models: listed, pendingModel: pending } = listedModelsRef.current;
-			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
+			const { models: listed, fallbackModel: fallback } = listedModelsRef.current;
+			const model = cloudCatalogModel(listed, next.model ?? fallback) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
 			if (leftOut) setFastLeftOut(settingsKey);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
@@ -2659,9 +2659,15 @@ export function CloudSessionChatSurface({
 		displayName: cloudModelLabel(session.provider, model),
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
 	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
+	const sessionModelRaw = cloud?.currentModel?.trim();
+	const sessionModel = sessionModelRaw && sessionModelRaw !== "default" ? sessionModelRaw : undefined;
+	const sessionEffortRaw = cloud?.currentReasoningEffort?.trim();
+	const sessionEffort = sessionEffortRaw && sessionEffortRaw !== "default" ? sessionEffortRaw : undefined;
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
-			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
+			: lastChosen
+				?? (sessionModel ? { model: sessionModel, ...(sessionEffort ? { reasoningEffort: sessionEffort } : {}) } : undefined)
+				?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
 	const eventsSettled = eventsQuery.isSuccess || eventsQuery.isError;
@@ -2671,14 +2677,17 @@ export function CloudSessionChatSurface({
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	const fallbackModel = pendingModel ?? sessionModel;
+	const effortFromSession = !settings.model && (pendingModel === undefined || pendingModel === sessionModel) ? sessionEffort : undefined;
+	const fallbackEffort = pendingEffort ?? effortFromSession;
 	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
-		model: pendingModel,
-		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
-	listedModelsRef.current = { models: listedModels, pendingModel };
+		model: fallbackModel,
+		reasoningEffort: settings.reasoningEffort ?? fallbackEffort,
+	}, [fallbackEffort, fallbackModel, settings]);
+	listedModelsRef.current = { models: listedModels, fallbackModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
-		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
+		? (cloudCatalogModel(listedModels, settings.model ?? fallbackModel) ?? listedModels.find((model) => model.default))
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
@@ -2697,8 +2706,8 @@ export function CloudSessionChatSurface({
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
 	// Offered without an entry of its own ("opusplan" where opus is listed).
-	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
-		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
+	const unnamedPick = !unavailablePick && !awaitingAgyCatalog && listedModels.length > 0 && shownSettings.model &&
+		!cloudCatalogModel(listedModels, shownSettings.model) ? shownSettings.model : undefined;
 	const ownPick = unavailablePick || unnamedPick;
 	const selectedModel: (typeof listedModels)[number] | undefined = ownPick
 		? { id: ownPick, displayName: ownPick, default: false }
@@ -2913,7 +2922,7 @@ export function CloudSessionChatSurface({
 			// cannot run is sent as the mode the composer shows in its place.
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
-			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
+			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? fallbackModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
@@ -4027,7 +4036,7 @@ export function CloudSessionChatSurface({
 				// The model and effort shown while the worker's list loads come back
 				// too; they are the session's, not a pick, so they are not saved.
 				const shownOnly = (key: "model" | "reasoningEffort") =>
-					current[key] === undefined && next[key] !== undefined && next[key] === pendingSettings?.[key];
+					current[key] === undefined && next[key] !== undefined && next[key] === (key === "model" ? fallbackModel : fallbackEffort);
 				updateSettings({
 					...current,
 					...next,
