@@ -1108,25 +1108,11 @@ export function SessionArtifactsView({
 		return (
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
-				{/* One header row: back (or previous and next in full screen), the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
+				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
 				<div
 					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"
 					data-artifact-fullscreen-header={fullscreen ? "" : undefined}
 				>
-					{canStepArtifacts ? (
-						<div className="flex shrink-0 items-center">
-							{([[-1, "artifacts.previous", "←", ChevronLeft], [1, "artifacts.next", "→", ChevronRight]] as const).map(([delta, label, key, Icon]) => (
-								<Tooltip key={label}>
-									<TooltipTrigger asChild>
-										<Button aria-keyshortcuts={delta === 1 ? "ArrowRight" : "ArrowLeft"} aria-label={t(label)} disabled={editingFile} onClick={() => stepArtifact(delta)} size="icon-sm" type="button" variant="ghost">
-											<Icon aria-hidden="true" className="size-icon-sm" />
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent side="bottom"><kbd className="font-sans">{key}</kbd></TooltipContent>
-								</Tooltip>
-							))}
-						</div>
-					) : null}
 					{fullscreen ? null : (
 						<Button
 							aria-label={t("artifacts.back")}
@@ -1197,7 +1183,7 @@ export function SessionArtifactsView({
 						</Tooltip>
 					</div>
 				</div>
-				<div className="relative min-h-0 flex-1" ref={setContent}>
+				<div className="group/viewer relative min-h-0 flex-1" ref={setContent}>
 					{/* Only the body: the floating Find bar then sits below the header's actions. */}
 					<ArtifactFindScope identity={`${session.id}:${selected.path}:${previewVersion ?? "live"}:${showingHtmlSource}`} enabled={!cloud && !hostId} className="relative h-full min-h-0 min-w-0">
 					{cloud && !selected.rawUrl ? (
@@ -1261,6 +1247,13 @@ export function SessionArtifactsView({
 					)}
 					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
+					{canStepArtifacts && !editingFile ? ([[-1, "artifacts.previous", "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
+						<div className={cn("pointer-events-none absolute inset-y-0 z-10 flex items-center opacity-0 transition-opacity duration-fast group-hover/viewer:opacity-100 focus-within:opacity-100 motion-reduce:transition-none", edge)} key={label}>
+							<Button aria-keyshortcuts={delta === 1 ? "ArrowRight" : "ArrowLeft"} aria-label={t(label)} className="pointer-events-auto" onClick={() => stepArtifact(delta)} size="icon" type="button" variant="media">
+								<Icon aria-hidden="true" className="size-icon-md" />
+							</Button>
+						</div>
+					)) : null}
 				</div>
 				{/* Full screen hides the session's chat, and a session in a terminal has none: its notes
 				    and a line to the agent come along. */}
