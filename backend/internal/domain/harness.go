@@ -74,6 +74,7 @@ func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent
 }
 
+// OtherOpenCode is the other OpenCode version's harness, or "" for any other agent.
 func OtherOpenCode(h AgentHarness) AgentHarness {
 	switch h {
 	case HarnessOpenCode:
@@ -84,10 +85,12 @@ func OtherOpenCode(h AgentHarness) AgentHarness {
 	return ""
 }
 
+// SameAgent reports whether a and b are one agent to the user, who sees both OpenCode versions as OpenCode.
 func SameAgent(a, b AgentHarness) bool {
 	return a == b || (b != "" && OtherOpenCode(a) == b)
 }
 
+// ListedAgentLabel names h in a list of agents, or reports false where the other OpenCode version stands for it.
 func ListedAgentLabel(h AgentHarness, label string, installed map[AgentHarness]bool) (string, bool) {
 	v1, v2 := installed[HarnessOpenCode], installed[HarnessOpenCodeV2]
 	switch {
