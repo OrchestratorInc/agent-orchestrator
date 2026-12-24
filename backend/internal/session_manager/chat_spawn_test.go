@@ -52,6 +52,7 @@ func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fak
 		DataDir:   t.TempDir(),
 		LookPath:  lookPath,
 	})
+	m.taskNamingDelay = 0
 	return m, st, rt
 }
 
@@ -240,7 +241,7 @@ func (l *recordingLauncher) RelaySessionChatTurn(_ context.Context, _ domain.Ses
 	return "turn-relay", l.turnErr
 }
 
-func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam
+func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam // implements the launcher interface
 
 	l.stopped = append(l.stopped, id)
 	return nil
@@ -1400,6 +1401,34 @@ func TestDefaultChatSpawnFallsBackToTUIWhenUnavailable(t *testing.T) {
 			}
 			if len(launcher.started) != 0 {
 				t.Fatalf("fallback started %d Chat controllers, want 0", len(launcher.started))
+			}
+		})
+	}
+}
+
+func TestDefaultChatSpawnAsksToUpdateAnAgentTooOldForChat(t *testing.T) {
+	tooOld := &ports.ChatAgentVersionError{Harness: domain.HarnessCodex, Product: "Codex", Installed: "0.1.0", Minimum: "0.146.0"}
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		t.Run(string(kind), func(t *testing.T) {
+			launcher := &recordingLauncher{preflightErr: tooOld}
+			mgr, _, runtime := newChatManager(t, launcher)
+			mgr.defaults = fixedSessionModeDefaults(domain.SessionModeChat)
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID: chatTestProject,
+				Kind:      kind,
+				Harness:   domain.HarnessCodex,
+			})
+			if kind == domain.KindOrchestrator {
+				if err != nil || rec.Mode != domain.SessionModeTUI {
+					t.Fatalf("orchestrator Spawn = %q, %v; want TUI fallback", rec.Mode, err)
+				}
+				return
+			}
+			if !errors.Is(err, ports.ErrChatAgentUpdateRequired) {
+				t.Fatalf("Spawn error = %v, want update required", err)
+			}
+			if runtime.created != 0 || len(launcher.started) != 0 {
+				t.Fatalf("refused spawn started a runtime (%d) or controller (%d)", runtime.created, len(launcher.started))
 			}
 		})
 	}

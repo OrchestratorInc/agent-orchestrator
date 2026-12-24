@@ -140,6 +140,36 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer unlock()
 	var result domain.ProviderSwitchResult
+	if request.QueueWhenBusy {
+		if !request.TargetHarness.IsKnown() || request.Force || request.ResetContext {
+			return result, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "invalid queued agent selection"}
+		}
+		controller, err := s.Controller(id)
+		if err != nil {
+			return result, err
+		}
+		pick := ""
+		if request.TargetHarness != controller.harness {
+			pick, err = encodeQueuedProviderSwitch(request)
+			if err != nil {
+				return result, err
+			}
+		}
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+		count, err := s.store.SetQueuedComposerSwitch(ctx, controller.conversation.ID, pick)
+		if err != nil || count == 0 {
+			return result, err
+		}
+		result.SettingsUpdated = true
+		controller.mu.Lock()
+		waiting := controller.queuedSwitchAsked
+		controller.mu.Unlock()
+		if pick == "" && waiting {
+			return result, controller.drainLocked(ctx, true)
+		}
+		return result, nil
+	}
 	err = s.switchProvider(ctx, id, request, &result, false)
 	if !errors.Is(err, domain.ErrProviderAlreadyActive) || (request.Model == "" && request.Effort == "" && request.PermissionMode == "") {
 		return result, err
@@ -632,6 +662,8 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return err
 	} else if !found {
 		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
+	} else if request.TargetHarness != domain.HarnessClaudeCode && stored.CloudOrigin != nil && stored.CloudOrigin.Walled {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrWalledUnsupported.Error()}
 	} else if request.ResetContext && domain.NormalizeSessionMode(stored.Mode) != domain.SessionModeChat {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "fresh sessions require Chat mode"}
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {

@@ -52,11 +52,12 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 	const slider = createEffortSliderSwitch();
 	const choose = vi.fn();
 	const browse = vi.fn();
-	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean }) => (
+	const element = (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean }) => (
 		<ModelWheelHost
 			slider={slider}
 			busy={false}
 			settingsLocked={props.settingsLocked}
+			active={props.active}
 			agents={props.agents ?? agents}
 			chosenAgent={props.chosenAgent ?? "claude-code"}
 			chosenModel={props.chosenModel ?? "opus"}
@@ -80,7 +81,7 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 		pickAgent: (id: string) => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === `model-wheel-agent-${id}`)[0].props.onPress()),
 		modelsWheel: () => wheel("model-wheel-models"),
 		pick: (index: number) => act(() => wheel("model-wheel-models").props.onPick(index)),
-		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean }) => act(() => renderer!.update(element(props))),
+		rerender: (props: { chosenAgent?: string; chosenModel?: string; agentsLocked?: boolean; agents?: WheelAgent[]; settingsLocked?: boolean; active?: boolean }) => act(() => renderer!.update(element(props))),
 		openSearch: () => act(() => renderer!.root.findAll((node) => hostType(node) === "Pressable" && node.props.testID === "model-wheel-search")[0].props.onPress()),
 		search: () => renderer!.root.findAll((node) => hostType(node) === "ModelSearchSheet")[0],
 	};
@@ -266,6 +267,32 @@ describe("model wheel", () => {
 		expect(browse).toHaveBeenCalledExactlyOnceWith("codex");
 		expect(field.focus).not.toHaveBeenCalled();
 		expect(choose).not.toHaveBeenCalled();
+		fixtures.focused.current = null;
+	});
+
+	// A page pushed over the screen (a notification, a shared item) leaves no search page above it.
+	it("puts the search away when its screen loses focus, without giving the hidden field the keys back", () => {
+		const field = { focus: vi.fn() };
+		fixtures.focused.current = field;
+		const { choose, openSearch, search, rerender } = render();
+		openSearch();
+		rerender({ active: false });
+		expect(search().props.visible).toBe(false);
+		act(() => search().props.onDismissed());
+		expect(field.focus).not.toHaveBeenCalled();
+		expect(choose).not.toHaveBeenCalled();
+		fixtures.focused.current = null;
+	});
+
+	it("gives the hidden field no keys when its screen loses focus while a closed search is still going away", () => {
+		const field = { focus: vi.fn() };
+		fixtures.focused.current = field;
+		const { openSearch, search, rerender } = render();
+		openSearch();
+		act(() => search().props.onClose());
+		rerender({ active: false });
+		act(() => search().props.onDismissed());
+		expect(field.focus).not.toHaveBeenCalled();
 		fixtures.focused.current = null;
 	});
 

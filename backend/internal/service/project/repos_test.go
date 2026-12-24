@@ -238,6 +238,9 @@ func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 		t.Fatalf("orchestrator id before any V2 use = %q", list[0].Identity.OrchestratorID)
 	}
 
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("web-2")})
+	wantCode(t, err, "ORCHESTRATOR_NAME_TAKEN")
+
 	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("Ops"), Color: ptr("green.tuner"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
 	if err != nil {
 		t.Fatalf("set identity: %v", err)
@@ -671,7 +674,7 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 		t.Fatalf("own objective config = %+v", own)
 	}
 	// The other ready objectives, and unknown ones, start like one the user wrote: no template, rules or PR watch.
-	for _, id := range []string{"qa-engineer", "cost-cutter", "nope"} {
+	for _, id := range []string{"migration-engineer", "nope"} {
 		cfg, err := add(id, domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: id})
 		if err != nil || cfg.Identity.ObjectiveTemplate != "" || cfg.Identity.ObjectiveRules != "" || cfg.Identity.PRWatch || len(cfg.Routines) != 1 || cfg.Routines[0].Schedule != "0 9 * * *" {
 			t.Fatalf("%s config = %+v, %v; want it set up like a written objective", id, cfg, err)

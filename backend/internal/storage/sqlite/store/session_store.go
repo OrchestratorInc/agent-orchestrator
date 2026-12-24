@@ -364,6 +364,10 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		Effort:              rec.Metadata.Effort,
 		SessionPermissions:  string(rec.Metadata.Permissions),
 		RequestedOutput:     string(rec.RequestedOutput),
+		ArtifactDir:         rec.Metadata.ArtifactDir,
+		SessionOutputType:   string(normalizeSessionOutputType(rec.OutputType)),
+		Prompt:              rec.Metadata.Prompt,
+		BranchNaming:        rec.BranchNaming,
 		CreatedAt:           rec.CreatedAt,
 		UpdatedAt:           rec.UpdatedAt,
 		AutoInjectReview:    rec.AutoInjectReview,
@@ -1339,6 +1343,42 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
+// ListLiveSessions returns every session that is not terminated, in ListAllSessions order.
+func (s *Store) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListLiveSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list live sessions: %w", err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(r)))
+	}
+	return out, nil
+}
+
+// ListRunningHarnesses returns the harnesses of live sessions whose agent has not exited.
+func (s *Store) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
+	harnesses, err := s.qr.ListRunningHarnesses(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list running harnesses: %w", err)
+	}
+	return harnesses, nil
+}
+
+// HasClaimingSession reports whether any non-preparation session claims the install's first-session slot.
+func (s *Store) HasClaimingSession(ctx context.Context) (bool, error) {
+	var exists int
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE is_task_preparation = 0 AND COALESCE(requested_output, '') NOT IN (?, ?))`,
+		string(domain.RequestedOutputLegacyOnboarding),
+		string(domain.RequestedOutputRoutine),
+	).Scan(&exists)
+	if err != nil {
+		return false, errors.Errorf("has claiming session: %w", err)
+	}
+	return exists != 0, nil
+}
+
 // ListPreviewSessions avoids allocating full session records four times a second.
 func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)
@@ -1436,6 +1476,22 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 	return out
 }
 
+func cloudOriginText(origin *domain.CloudOrigin) string {
+	if origin == nil {
+		return ""
+	}
+	text, _ := json.Marshal(origin)
+	return string(text)
+}
+
+func cloudOriginValue(text string) *domain.CloudOrigin {
+	var origin domain.CloudOrigin
+	if text == "" || json.Unmarshal([]byte(text), &origin) != nil {
+		return nil
+	}
+	return &origin
+}
+
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
 		Revision:                  row.Revision,
@@ -1447,6 +1503,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		AutomationRunID:           row.AutomationRunID,
 		ParentSessionID:           idValue(row.ParentSessionID),
 		StartedByUser:             row.StartedByUser != 0,
+		CloudOrigin:               cloudOriginValue(row.CloudOrigin),
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
 		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
@@ -1658,6 +1715,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		AutomationRunID:                  rec.AutomationRunID,
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		StartedByUser:                    boolInt(rec.StartedByUser),
+		CloudOrigin:                      cloudOriginText(rec.CloudOrigin),
 		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,

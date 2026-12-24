@@ -17,7 +17,6 @@ export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAcc
 export type AgentAccountApiKeyProvider = components["schemas"]["ControllersAddAgentAccountAPIKeyRequest"]["provider"];
 export type AgentAccountLimitWindow = components["schemas"]["AgentAccountLimitWindow"];
 export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginResponse"];
-export type AgentAccountUsageRow = components["schemas"]["AgentAccountUsageRow"];
 
 export const agentAccountsQueryKey = ["agent-accounts"] as const;
 const remoteHost = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : undefined);
