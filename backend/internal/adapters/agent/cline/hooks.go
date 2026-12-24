@@ -174,11 +174,45 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 	return p.GetAgentHooks(ctx, cfg)
 }
 
-// RevertRuntimeLaunch points the hooks back at the launch a failed relaunch
-// was meant to replace.
-func (p *Plugin) RevertRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	p.resumedIDs.Delete(cfg.SessionID)
-	return p.GetAgentHooks(ctx, cfg)
+// SaveRuntimeLaunch reads the installed scripts before a relaunch rewrites
+// them. The returned function puts them back if the relaunch fails.
+func (p *Plugin) SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) (func(context.Context) error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	hooksDir := clineHooksDir(cfg.WorkspacePath)
+	saved := map[string][]byte{}
+	for _, spec := range clineManagedHooks {
+		path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
+		data, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.Errorf("cline.SaveRuntimeLaunch: read %s: %w", spec.Event, err)
+		}
+		saved[path] = data
+	}
+	return func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.resumedIDs.Delete(cfg.SessionID)
+		var failures []error
+		for _, spec := range clineManagedHooks {
+			path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
+			if hookutil.FileExists(path) && !isManagedClineHook(path) {
+				continue
+			}
+			data, existed := saved[path]
+			if existed && strings.Contains(string(data), clineHookMarker) {
+				failures = append(failures, hookutil.AtomicWriteFile(path, data, 0o700))
+			} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failures = append(failures, err)
+			}
+		}
+		return errors.Join(failures...)
+	}, nil
 }
 
 // UninstallHooks removes AO's Cline hook scripts from the workspace-local

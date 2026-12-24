@@ -1,10 +1,12 @@
 package cline
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -49,7 +51,8 @@ func HookFromManagedScript() bool { return os.Getenv(envHookOwnerSession) != "" 
 // A shared hub runs every conversation's hooks with the environment of whoever
 // started the hub, so there only the saved prompt, or the native ID the owner
 // resumed, tells who owns the conversation. A conversation in its own process
-// has no saved prompt, and its environment is its own.
+// has no saved prompt, and its environment is its own. One whose saved file
+// cannot be read may be anyone's.
 func HookRoute(payload []byte) (map[string]string, bool) {
 	owner := os.Getenv(envHookOwnerSession)
 	inherited := ""
@@ -62,8 +65,11 @@ func HookRoute(payload []byte) (map[string]string, bool) {
 		inherited = os.Getenv("AO_SESSION_ID")
 	}
 	rootID, _ := SessionIDFromHook(payload)
-	prompt, hosted := hubSystemPrompt(rootID)
+	prompt, hosted, err := hubSystemPrompt(rootID)
 	resumed := rootID != "" && rootID == os.Getenv(envHookOwnerNativeID)
+	if !resumed && err != nil {
+		return nil, false
+	}
 	if !hosted && !resumed {
 		return nil, inherited != ""
 	}
@@ -80,9 +86,9 @@ func HookRoute(payload []byte) (map[string]string, bool) {
 	return nil, inherited != "" && inherited != owner && strings.Contains(prompt, conversationMarker(inherited))
 }
 
-func hubSystemPrompt(rootID string) (string, bool) {
+func hubSystemPrompt(rootID string) (prompt string, hosted bool, err error) {
 	if !clineNativeID.MatchString(rootID) {
-		return "", false
+		return "", false, nil
 	}
 	dir := os.Getenv("CLINE_SESSION_DATA_DIR")
 	if dir == "" {
@@ -92,7 +98,7 @@ func hubSystemPrompt(rootID string) (string, bool) {
 			if root == "" {
 				home, err := os.UserHomeDir()
 				if err != nil {
-					return "", false
+					return "", false, err
 				}
 				root = filepath.Join(home, ".cline")
 			}
@@ -105,8 +111,19 @@ func hubSystemPrompt(rootID string) (string, bool) {
 			SystemPrompt *string `json:"systemPrompt"`
 		} `json:"metadata"`
 	}
-	if err := readClineHistoryJSON(filepath.Join(dir, rootID, rootID+".json"), &saved); err != nil || saved.Metadata.SystemPrompt == nil {
-		return "", false
+	file, err := os.Open(filepath.Join(dir, rootID, rootID+".json")) //nolint:gosec // rootID is a validated filename
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
 	}
-	return *saved.Metadata.SystemPrompt, true
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = file.Close() }()
+	if err := json.NewDecoder(file).Decode(&saved); err != nil {
+		return "", false, err
+	}
+	if saved.Metadata.SystemPrompt == nil {
+		return "", false, nil
+	}
+	return *saved.Metadata.SystemPrompt, true, nil
 }

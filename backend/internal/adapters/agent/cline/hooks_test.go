@@ -178,6 +178,40 @@ func TestClineHookRoute(t *testing.T) {
 	}
 }
 
+func TestClineHookRouteReadsLargeAndRejectsUnreadableConversations(t *testing.T) {
+	home := t.TempDir()
+	const rootID = "1792275014518_yyjbm"
+	path := filepath.Join(home, ".cline", "data", "sessions", rootID, rootID+".json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home, "CLINE_DIR": "", "CLINE_DATA_DIR": "", "CLINE_SESSION_DATA_DIR": "",
+		"AO_SESSION_ID": "cl-5", ports.EnvWorkspaceOwnerSessionID: "", "AO_REVIEW_SESSION_ID": "", "AO_REVIEW_WORKER_SESSION_ID": "",
+		envHookOwnerSession: "cl-5", envHookOwnerNativeID: "",
+	} {
+		t.Setenv(key, value)
+	}
+	padding := `{"prompt":"` + strings.Repeat("x", 17<<20) + `","metadata":{"systemPrompt":"`
+	for _, tc := range []struct {
+		name, saved string
+		want        bool
+	}{
+		{"large, of another session", padding + conversationMarker("cl-4") + `"}}`, false},
+		{"large, of the owner", padding + conversationMarker("cl-5") + `"}}`, true},
+		{"cut off", `{"metadata":`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if route, ok := HookRoute([]byte(`{"sessionContext":{"rootSessionId":"` + rootID + `"}}`)); ok != tc.want {
+				t.Fatalf("route = %v, %v; want %v", route, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestClinePrepareRuntimeLaunchRefreshesManagedHooks(t *testing.T) {
 	p := New()
 	cfg := ports.WorkspaceHookConfig{

@@ -5438,9 +5438,10 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		}
 	}
 	launchCommitted := false
+	restoreHooks := m.saveRuntimeLaunch(ctx, agent, rec, launchPath)
 	defer func() {
 		if !launchCommitted {
-			m.revertRuntimeLaunch(ctx, agent, rec, launchPath, env)
+			restoreHooks()
 		}
 	}()
 	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
@@ -9553,10 +9554,11 @@ type runtimeLaunchPreparer interface {
 	PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error
 }
 
-// runtimeLaunchReverter is an optional Agent capability for undoing
-// PrepareRuntimeLaunch when a relaunch fails before its generation commits.
-type runtimeLaunchReverter interface {
-	RevertRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error
+// runtimeLaunchSaver is an optional Agent capability for undoing
+// GetAgentHooks and PrepareRuntimeLaunch when a relaunch fails before its
+// generation commits. The returned function restores what was installed.
+type runtimeLaunchSaver interface {
+	SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) (func(context.Context) error, error)
 }
 
 // workspaceCleaner is an optional Agent capability for durable agent-side state
@@ -9643,19 +9645,23 @@ func (m *Manager) prepareRuntimeLaunch(ctx context.Context, agent ports.Agent, i
 	return preparer.PrepareRuntimeLaunch(ctx, cfg)
 }
 
-func (m *Manager) revertRuntimeLaunch(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, workspacePath string, env map[string]string) {
-	reverter, ok := agent.(runtimeLaunchReverter)
-	if !ok {
-		return
+// saveRuntimeLaunch returns a function that undoes a relaunch's agent hooks.
+func (m *Manager) saveRuntimeLaunch(ctx context.Context, agent ports.Agent, rec domain.SessionRecord, workspacePath string) func() {
+	saver, ok := agent.(runtimeLaunchSaver)
+	if !ok || rec.BorrowsWorkspace() {
+		return func() {}
 	}
-	previous := maps.Clone(env)
-	previous[EnvRuntimeLaunchID] = rec.Metadata.RuntimeLaunchID
-	cfg := ports.WorkspaceHookConfig{SessionID: string(rec.ID), WorkspacePath: workspacePath, DataDir: m.dataDir, Env: previous}
-	restoredWorkspaceContext(rec, false).apply(&cfg)
-	revertCtx, cancel := spawnRollbackContext(ctx)
-	defer cancel()
-	if err := reverter.RevertRuntimeLaunch(revertCtx, cfg); err != nil {
-		m.logger.Warn("relaunch rollback: failed to restore agent hooks", "sessionID", rec.ID, "error", err)
+	restore, err := saver.SaveRuntimeLaunch(ctx, ports.WorkspaceHookConfig{SessionID: string(rec.ID), WorkspacePath: workspacePath, DataDir: m.dataDir})
+	if err != nil {
+		m.logger.Warn("relaunch: failed to save agent hooks", "sessionID", rec.ID, "error", err)
+		return func() {}
+	}
+	return func() {
+		restoreCtx, cancel := spawnRollbackContext(ctx)
+		defer cancel()
+		if err := restore(restoreCtx); err != nil {
+			m.logger.Warn("relaunch rollback: failed to restore agent hooks", "sessionID", rec.ID, "error", err)
+		}
 	}
 }
 
