@@ -777,7 +777,10 @@ describe("FileContentPane", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
 		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" } });
-		await act(() => client.invalidateQueries());
+		await act(async () => {
+			await client.invalidateQueries();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
 		expect(client.getQueryCache().getAll().some((query) => query.state.status === "error")).toBe(true);
 		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
 	});
