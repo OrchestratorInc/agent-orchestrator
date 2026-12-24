@@ -434,16 +434,25 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if strings.TrimSpace(res.Review.ID) == "" || strings.TrimSpace(res.Review.Verdict) == "" {
 		return fmt.Errorf("daemon returned empty review result for %s", session)
 	}
-	recorded := fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session)
-	switch res.Review.PublishState {
-	case "published":
-		recorded += "; posted GitHub review " + res.Review.GithubReviewID
-	case "uncertain":
-		recorded += "; the GitHub post may or may not have gone through, so do not submit again: " + res.Review.PublishError
-	case "failed":
-		return fmt.Errorf("%s, but GitHub refused the review: %s. Fix the inline comments (each line must be in the PR diff) and run the same command again", recorded, res.Review.PublishError)
+	recorded, err := publishOutcome(fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session), res.Review)
+	if err != nil {
+		return err
 	}
 	return c.printResult(cmd.OutOrStdout(), res, recorded)
+}
+
+// publishOutcome adds Orchestrator's GitHub post to a recorded-review line. A
+// refused post is an error, so the reviewer corrects its comments and resubmits.
+func publishOutcome(recorded string, run reviewRun) (string, error) {
+	switch run.PublishState {
+	case "published":
+		return recorded + "; posted GitHub review " + run.GithubReviewID, nil
+	case "uncertain":
+		return recorded + "; the GitHub post may or may not have gone through, so do not submit again: " + run.PublishError, nil
+	case "failed":
+		return "", fmt.Errorf("%s, but GitHub refused the review: %s. Fix the inline comments (each line must be in the PR diff) and run the same command again", recorded, run.PublishError)
+	}
+	return recorded, nil
 }
 
 // reviewComments pairs the repeated --comment-* flags into inline comments.
@@ -493,7 +502,13 @@ func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, o
 	if count == 0 {
 		count = len(reviews)
 	}
-	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("recorded %d review(s) for %s", count, session))
+	recorded := fmt.Sprintf("recorded %d review(s) for %s", count, session)
+	for _, run := range res.Reviews {
+		if recorded, err = publishOutcome(recorded, run); err != nil {
+			return err
+		}
+	}
+	return c.printResult(cmd.OutOrStdout(), res, recorded)
 }
 
 // postReviewJSON retries only transport-level daemon unavailability. The

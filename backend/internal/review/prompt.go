@@ -22,7 +22,7 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 
 	queueText := reviewQueueText(spec)
 	steps := postThenRecordReviewText(spec)
-	if spec.Harness == domain.ReviewerClaudeCode {
+	if spec.Harness == domain.ReviewerClaudeCode || spec.Harness == domain.ReviewerCodex {
 		steps = submitOnlyReviewText(spec)
 	}
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %[1]s.
@@ -88,6 +88,26 @@ Do not retry a failing submit command more than twice. If step 1 still fails, go
 func submitOnlyReviewText(spec LaunchSpec) string {
 	const delimiter = ports.ReviewSubmitHeredocDelimiter
 	command := fmt.Sprintf("ao review submit --session %s --run <run-id> --verdict <approved|changes_requested> --body - --comment-path <file> --comment-line <n> --comment-body '<finding>' <<'%s'\n<your full review markdown>\n%s", spec.WorkerID, delimiter, delimiter)
+	finding := "its own `--comment-path <file> --comment-line <n> --comment-body '<finding>'` group"
+	omit := "Leave out the --comment-* flags only when nothing needs to change."
+	rules := fmt.Sprintf(`Command rules:
+- The quoted heredoc passes the review text through exactly as written. Do not shell-escape anything inside it: apostrophes, quotes, backticks, and dollar signs are safe.
+- Write each --comment-body as one single-quoted string on the command line, and replace every single quote inside it with '\''. Keep each comment on one line.
+- Put the closing %[1]s alone on its own line with no indentation, write nothing after it, and never write a line that is exactly %[1]s inside the review text.
+- Run the command exactly as shown: no other commands, redirections, or files around it.
+
+If the heredoc fails because the shell cannot create a temp file for the here document (some reviewer sandboxes are read-only), run the same command once more with the review text piped through printf instead: `+"`printf '%%s' '<the same text>' | <the same command without the heredoc>`"+`. In that form, replace every single quote in the text with '\''.`, delimiter)
+	if spec.Harness == domain.ReviewerCodex {
+		review := `[{"runId":"<run-id>","verdict":"<approved|changes_requested>","body":"<review Markdown>","comments":[{"path":"<file>","line":<n>,"side":"RIGHT","body":"<finding>"}]}]`
+		command = "printf '%s' '" + review + "' | ao review submit --session " + string(spec.WorkerID) + " --reviews -"
+		finding = `its own entry in "comments"`
+		omit = `Leave "comments" empty only when nothing needs to change.`
+		rules = `Command rules:
+- Keep the command on one physical line. In the printf operand replace every single quote with '\''.
+- Write the JSON on one line: in its strings write each newline as \n and escape double quotes and backslashes.
+- "body" is your whole review Markdown. Use side RIGHT for the PR's version of a line, or LEFT for a deleted line on the base side.
+- Use the worker session shown above and that task's exact run ID; never substitute another worker or task.`
+	}
 	return fmt.Sprintf(`For each PR, submit your review to Orchestrator with one command. Orchestrator records your verdict and posts the review, with its inline comments, on the pull request. Do not post to GitHub yourself.
 
 ~~~sh
@@ -96,23 +116,17 @@ func submitOnlyReviewText(spec LaunchSpec) string {
 
    - Use that task's exact run ID.
    - The worker receives only your inline comments, never the review text, and treats each one as a required change. So:
-     - Give every finding that requires a change its own `+"`--comment-path <file> --comment-line <n> --comment-body '<finding>'`"+` group, on the most relevant changed line, including design-level findings (anchor them on the line that best shows the problem). Repeat the group once per finding.
+     - Give every finding that requires a change %[2]s, on the most relevant changed line, including design-level findings (anchor them on the line that best shows the problem). Add one per finding.
      - Leave optional or nice-to-have suggestions out of the inline comments; mention them in the review text only.
-     - Leave out the --comment-* flags only when nothing needs to change.
-   - Each --comment-line is a line number in the PR's version of the file, on a line that appears in that task's diff. Start each comment with [P1] for an urgent defect, [P2] for a defect that should be fixed, or [P0] only for an unconditional critical failure. Explain the trigger, observed code path, and consequence in a short paragraph. Give the smallest useful correction; do not ask for a broad rewrite.
+     - %[3]s
+   - Each inline comment's line is a line number in the PR's version of the file, on a line that appears in that task's diff. Start each comment with [P1] for an urgent defect, [P2] for a defect that should be fixed, or [P0] only for an unconditional critical failure. Explain the trigger, observed code path, and consequence in a short paragraph. Give the smallest useful correction; do not ask for a broad rewrite.
    - In the review text, say whether you are requesting changes or approving, name the reviewed commit, describe the areas inspected, and disclose unavailable context or checks. Distinguish static reasoning and observed CI results from tests you executed. Never claim to have run tests, or treat passing CI as proof that no bugs remain.
 
-Command rules:
-- The quoted heredoc passes the review text through exactly as written. Do not shell-escape anything inside it: apostrophes, quotes, backticks, and dollar signs are safe.
-- Write each --comment-body as one single-quoted string on the command line, and replace every single quote inside it with '\''. Keep each comment on one line.
-- Put the closing %[2]s alone on its own line with no indentation, write nothing after it, and never write a line that is exactly %[2]s inside the review text.
-- Run the command exactly as shown: no other commands, redirections, or files around it.
-
-If the heredoc fails because the shell cannot create a temp file for the here document (some reviewer sandboxes are read-only), run the same command once more with the review text piped through printf instead: `+"`printf '%%s' '<the same text>' | <the same command without the heredoc>`"+`. In that form, replace every single quote in the text with '\''.
+%[4]s
 
 If the command says GitHub refused the review, fix the inline comments it names and run the same command again. If it says the post may or may not have gone through, do not submit again.
 If the command reports that the run was superseded, skip it without retrying and continue with the next queued PR.
-Do not retry a failing submit command more than twice. If it still fails, stop and report the command's error output in your final message instead of trying again.`, command, delimiter)
+Do not retry a failing submit command more than twice. If it still fails, stop and report the command's error output in your final message instead of trying again.`, command, finding, omit, rules)
 }
 
 // reviewMarkerTemplate ends every posted review summary, whichever command
@@ -151,14 +165,6 @@ func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {
 	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
 		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
-	case domain.ReviewerCodex:
-		body := `{"runId":"<run-id>","endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
-		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
-		record = "printf '%s' '<one-paragraph review Markdown>' | " + ao
-		return post, record, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.
-Use only ao review post-github for step 1, never gh api directly, even if an older task says otherwise. Use the worker session shown above and that task's exact run ID; never substitute another worker or task.
-If step 1 says the run is not active, skip that task without posting or recording it and continue with the next task in this queue.
-For any other "check review run before posting" error, do not bypass the check or record this task; report the error. The fallback to recording without a review ID only applies if the run check passed and the GitHub post failed.`
 	default:
 		post = "printf '%s' '" + payload + "' | " + gh
 	}

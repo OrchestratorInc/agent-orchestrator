@@ -133,14 +133,11 @@ func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
 }
 
 func TestSingleLineSubmitExamples(t *testing.T) {
-	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
 		wantPost := "gh api"
-		switch harness {
-		case domain.ReviewerOpenCodeV2:
+		if harness == domain.ReviewerOpenCodeV2 {
 			wantPost = "ao review post-github"
-		case domain.ReviewerCodex:
-			wantPost = "ao review post-github --session worker-1"
 		}
 		if strings.HasPrefix(wantPost, "ao ") && !strings.HasSuffix(post, " | "+wantPost) ||
 			wantPost == "gh api" && !strings.Contains(post, " | gh api ") {
@@ -203,28 +200,26 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 	}
 }
 
-func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
+func TestCodexReviewSubmitsInlineCommentsToOrchestrator(t *testing.T) {
 	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
 	for _, want := range []string{
-		`"runId":"<run-id>"`,
-		" | ao review post-github --session worker-1",
-		"Use only ao review post-github for step 1, never gh api directly",
-		"the run is not active, skip that task without posting or recording",
-		"check review run before posting",
+		`printf '%s' '[{"runId":"<run-id>","verdict":"<approved|changes_requested>","body":"<review Markdown>","comments":[{"path":"<file>","line":<n>,"side":"RIGHT","body":"<finding>"}]}]' | ao review submit --session worker-1 --reviews -`,
+		"Do not post to GitHub yourself",
+		`its own entry in "comments"`,
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("Codex review prompt missing %q", want)
 		}
 	}
-	if strings.Contains(prompt, " | gh api --method POST") {
-		t.Fatal("Codex review prompt bypasses the run check")
+	if strings.Contains(prompt, "post-github") || strings.Contains(prompt, "gh api --method POST") {
+		t.Fatal("Codex review prompt still posts to GitHub")
 	}
 }
 
 // Every posting path, including direct gh api ones, carries the run marker,
 // so the lifecycle never relays AO's own review summary as human feedback.
 func TestEverySubmitExampleMarksTheReview(t *testing.T) {
-	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
 		post, _, rules := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
 		if !strings.Contains(post+rules, reviewMarkerTemplate) {
 			t.Errorf("%s: post example has no review marker:\n%s\n%s", harness, post, rules)

@@ -264,6 +264,30 @@ func TestReviewSubmitBatchReadsReviewsFromStdin(t *testing.T) {
 	}
 }
 
+// The Codex reviewer pipes one review as a JSON array with its inline comments.
+func TestReviewSubmitBatchSendsInlineComments(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested","publishState":"published","githubReviewId":"555"}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	deps := aliveDeps()
+	deps.In = strings.NewReader(`[{"runId":"run-1","verdict":"changes_requested","body":"Fix clamp.","comments":[{"path":"calc.py","line":8,"side":"RIGHT","body":"[P2] use high"}]}]`)
+	out, errOut, err := executeCLI(t, deps, "review", "submit", "mer-1", "--reviews", "-")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "posted GitHub review 555") {
+		t.Fatalf("stdout = %q", out)
+	}
+	var req submitReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(req.Reviews) != 1 || len(req.Reviews[0].Comments) != 1 || req.Reviews[0].Comments[0] != (reviewComment{Path: "calc.py", Line: 8, Side: "RIGHT", Body: "[P2] use high"}) {
+		t.Fatalf("request = %+v", req)
+	}
+}
+
 func TestReviewSubmitBatchRetriesAcrossDaemonRestart(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested"}]}`)

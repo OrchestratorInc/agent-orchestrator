@@ -91,7 +91,7 @@ ao review submit [worker-session-id] [flags]
 | `--comment-line ints` | Line in the PR's version of the file for the matching `--comment-path` | - |
 | `--comment-path stringArray` | File of one inline comment | - |
 | `--review-id string` | Id of a GitHub PR review the reviewer already posted itself; Orchestrator then does not post one | - |
-| `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin | - |
+| `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin. Each review may carry `comments` (`path`, `line`, `side`, `body`) | - |
 | `--run string` | Review run id | Required |
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
