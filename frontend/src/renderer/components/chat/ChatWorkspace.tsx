@@ -246,6 +246,10 @@ import {
 	type WorkerUpdateIndex,
 	WorkerUpdateRows,
 	workerUpdatesOf,
+	isOpeningBrief,
+	OpeningBrief,
+	OpeningBriefTitle,
+	openingBriefTitle,
 } from "./WorkerUpdates";
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
@@ -1627,6 +1631,7 @@ function ChatWorkspaceContent({
 			return next.length === current.length ? current : next;
 		});
 	}, [pendingSteerEchoes]);
+	const briefTitle = openingBriefTitle(session, sessionTitle || session?.title);
 	const timelineSnapshot = useMemo(() => {
 		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
@@ -3233,6 +3238,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -3309,6 +3315,7 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
+								</OpeningBriefTitle.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -8456,6 +8463,9 @@ const TurnGroup = memo(function TurnGroup({
 				? <LoginStatusNote status={login.status} {...(login.ownRetry && retry ? { retry } : {})} />
 				: undefined}
 			beforeActions={beforeActions}
+			disclosureKey={`${group.key}:sent:${run.key}`}
+			disclosureOpen={Boolean(activityDisclosureOverrides[`${group.key}:sent:${run.key}`])}
+			onDisclosureChange={onActivityDisclosureChange}
 		/>
 	);
 	// One flat keyed list rather than a slot per section, so a run keeps its element
@@ -8790,6 +8800,9 @@ const TimelineItem = memo(function TimelineItem({
 	status,
 	beforeActions,
 	pullRequestBurst,
+	disclosureKey,
+	disclosureOpen = false,
+	onDisclosureChange,
 }: {
 	item: ConversationItem;
 	harness?: string;
@@ -8838,6 +8851,10 @@ const TimelineItem = memo(function TimelineItem({
 	beforeActions?: ReactNode;
 	/** This message's PR feedback burst (see `pullRequestBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
+	/** Where this row's open state is kept, so Find can open an opening brief that holds a match. */
+	disclosureKey?: string;
+	disclosureOpen?: boolean;
+	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	// A bot's chat (drawn as bubbles) offers no Edit on the user's messages.
 	const bubbleChat = useContext(BubbleReplies);
@@ -8869,7 +8886,7 @@ const TimelineItem = memo(function TimelineItem({
 			);
 			// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
 			const editing = !bubbleChat && Boolean(item.turnId && messageEdit?.turnId === item.turnId);
-			return (
+			const human = (
 				<CommentTarget
 					asideId={item.asideId}
 					authorName={item.authorName}
@@ -8907,6 +8924,18 @@ const TimelineItem = memo(function TimelineItem({
 					status={status}
 				/>
 				</CommentTarget>
+			);
+			if (!isOpeningBrief(item) || editing) return human;
+			return (
+				<OpeningBrief
+					message={item}
+					queued={queued}
+					status={status}
+					open={disclosureOpen}
+					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
+				>
+					{human}
+				</OpeningBrief>
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only.

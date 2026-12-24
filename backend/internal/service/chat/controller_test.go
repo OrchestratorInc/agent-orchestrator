@@ -6285,7 +6285,7 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system"); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ""); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 
@@ -6299,6 +6299,26 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	}
 	if first.Role != domain.MessageRoleUser {
 		t.Errorf("initial prompt role = %q, want user", first.Role)
+	}
+}
+
+func TestOrchestratorBriefNamesItsSenderAndStaysTheUsersTask(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Fix the flaky login test", "orchestrator-1"); err != nil {
+		t.Fatalf("StartChatTurn: %v", err)
+	}
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) >= 1
+	})
+	first := snapshot.Messages[0]
+	if first.Origin != domain.MessageOriginHuman || first.SenderSessionID != "orchestrator-1" {
+		t.Fatalf("brief origin/sender = %q/%q, want human/orchestrator-1", first.Origin, first.SenderSessionID)
+	}
+	if !domain.UserSentMessage(first.Origin, first.SenderSessionID, first.AuthoredByUser) {
+		t.Fatal("an orchestrator's brief must still be delivered and queued as the user's task")
 	}
 }
 
