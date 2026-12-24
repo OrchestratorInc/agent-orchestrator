@@ -1057,7 +1057,7 @@ func (s *launchSecrets) snapshot() map[string]string {
 // text are removed first. A long error is cut at a rune boundary so the
 // result, ellipsis included, stays within maxStartStageErrorBytes.
 func startStageError(err error, env, prepared map[string]string) string {
-	secrets := make(map[string]string, len(env)+len(prepared))
+	secrets := make(map[string]string, len(env))
 	for key, value := range env {
 		if len(value) >= minRedactedValueBytes && !startStageIdentityEnv[strings.ToUpper(key)] {
 			secrets[key] = value
