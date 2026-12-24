@@ -5085,7 +5085,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages],
-[data-bubble-stack] > :is(:has(> .chat-question-card), :has(> [data-bubble-row] > .chat-question-card)) + * [data-new-messages] {
+[data-bubble-stack] > :has(> .chat-question-card) + * [data-new-messages],
+[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
 	margin-top: 0;
 }
 
