@@ -287,12 +287,25 @@ const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, tra
 	};
 };
 
-/** Clips workers under their stuck orchestrator row (a translucent sidebar has no fill) and starts the top fade below it. */
+/** Keeps the top fade and revealed rows below a stuck orchestrator row; clips its workers only where a translucent sidebar has no fill. */
 function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement): () => void {
 	const wrapper = scroller.parentElement;
+	const root = document.documentElement;
 	const clipped = new Map<HTMLElement, number>();
 	let fadeOffset: number | null = null;
+	const setClip = (workers: HTMLElement, covered: number) => {
+		if ((clipped.get(workers) ?? 0) === covered) return;
+		if (covered > 0) {
+			clipped.set(workers, covered);
+			workers.style.clipPath = `inset(${covered}px 0 0 0)`;
+		} else {
+			clipped.delete(workers);
+			workers.style.removeProperty("clip-path");
+		}
+	};
 	const update = () => {
+		const translucent = root.dataset.windowTranslucent === "true";
+		for (const workers of clipped.keys()) if (!workers.isConnected || !translucent) setClip(workers, 0);
 		const scrollerTop = scroller.getBoundingClientRect().top;
 		let nextFadeOffset: number | null = null;
 		for (const workers of list.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers]")) {
@@ -300,11 +313,7 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 			if (!row) continue;
 			const rowRect = row.getBoundingClientRect();
 			const covered = Math.max(0, Math.round(rowRect.bottom - workers.getBoundingClientRect().top));
-			if ((clipped.get(workers) ?? 0) !== covered) {
-				clipped.set(workers, covered);
-				if (covered > 0) workers.style.clipPath = `inset(${covered}px 0 0 0)`;
-				else workers.style.removeProperty("clip-path");
-			}
+			if (translucent) setClip(workers, covered);
 			if (covered > 0 && rowRect.top >= scrollerTop - 1) nextFadeOffset = Math.round(rowRect.bottom - scrollerTop);
 		}
 		if (nextFadeOffset === fadeOffset) return;
@@ -312,9 +321,11 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 		if (nextFadeOffset === null) {
 			wrapper?.style.removeProperty("--edge-fade-start-offset");
 			scroller.removeAttribute("data-fade-start-offset");
+			scroller.style.removeProperty("scroll-padding-top");
 		} else {
 			wrapper?.style.setProperty("--edge-fade-start-offset", `${nextFadeOffset}px`);
 			scroller.setAttribute("data-fade-start-offset", "");
+			scroller.style.scrollPaddingTop = `${nextFadeOffset}px`;
 		}
 	};
 	update();
@@ -324,6 +335,7 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 	resizeObserver?.observe(list);
 	const mutationObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
 	mutationObserver?.observe(list, { childList: true });
+	mutationObserver?.observe(root, { attributes: true, attributeFilter: ["data-window-translucent"] });
 	return () => {
 		scroller.removeEventListener("scroll", update);
 		resizeObserver?.disconnect();
@@ -331,6 +343,7 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 		for (const workers of clipped.keys()) workers.style.removeProperty("clip-path");
 		wrapper?.style.removeProperty("--edge-fade-start-offset");
 		scroller.removeAttribute("data-fade-start-offset");
+		scroller.style.removeProperty("scroll-padding-top");
 	};
 }
 
@@ -1595,6 +1608,11 @@ function OrchestratorsSection({
 	const dropTransitionFrameRef = useRef<number | null>(null);
 	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
+	// Each row's parent is its own group, so bound drags by the whole list rather than dnd-kit's parent rect.
+	const restrictToOrchestratorList = useCallback<Modifier>(
+		(args) => restrictToListBounds({ ...args, containerNodeRect: listRef.current?.getBoundingClientRect() ?? args.containerNodeRect }),
+		[],
+	);
 	const hasStickyRows = listedIds.some((key) => expandedBots.has(key) && Boolean(workersByProject.get(key)?.length));
 	useLayoutEffect(() => {
 		const list = listRef.current;
@@ -1695,7 +1713,7 @@ function OrchestratorsSection({
 				<DndContext
 					collisionDetection={closestCenter}
 					id={ORCHESTRATORS_DND_ID}
-					modifiers={[restrictToListBounds]}
+					modifiers={[restrictToOrchestratorList]}
 					onDragCancel={onDragCancel}
 					onDragEnd={onDragEnd}
 					onDragStart={() => setListDragging(true)}
@@ -2006,7 +2024,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								"group/orch-row flex items-center gap-1 rounded-lg",
 								detailed ? cn("h-12 pr-10", DETAILED_ROW_REACH_CLASS) : "h-8 pr-16",
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
-								sticky && "sticky top-0 z-[2] bg-sidebar",
+								sticky && "sticky top-0 z-[2] rounded-none bg-sidebar",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
