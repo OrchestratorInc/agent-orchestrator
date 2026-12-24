@@ -4,7 +4,7 @@ import path from "node:path";
 import { _electron as electron, expect, test as base, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
 import { installFakeAgent, installFakeBridge } from "./support/fake-bridge";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 
 // AO_E2E_ELECTRON=1 runs these specs inside AO's own Electron (its Chromium can
 // differ from Playwright's: Electron 33 reports a shadow-root selection as
@@ -115,7 +115,9 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
 	const inspector = files ? await openFilesTab(page, chatSession, projectId, selectedPath) : page.locator("#inspector");
 	if (!files) await page.goto(`${origin}/#/projects/${projectId}/sessions/${chatSession}`, { waitUntil: "domcontentloaded" });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(composer).toBeVisible();
+	// The shard's first spec compiles the chat surface cold in the dev server,
+	// which can take longer than the default 5 s on a loaded CI runner.
+	await expect(composer).toBeVisible({ timeout: 20_000 });
 	return { inspector, composer, sentToChat };
 }
 
@@ -127,7 +129,7 @@ test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page 
 	await openChatSession(page, after, filePath, `See \`${filePath}\`.`, false, {
 		kind: "markdown", name, path: name, rawUrl, size: markdown.length, updatedAt: "2026-10-27T00:00:01Z",
 	});
-	const preview = page.getByText("Draft artifact preview", { exact: true });
+	const preview = page.getByRole("button", { name: /^Open report\.md, created in/, includeHidden: true }).getByText("Draft artifact preview", { exact: true });
 	await expect(preview).toBeVisible();
 	await page.getByRole("button", { name: `Open ${filePath} in Files` }).click();
 	const file = page.getByTestId("session-file-workspace");
@@ -141,7 +143,7 @@ test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page 
 async function openFilesTab(page: Page, id: string, project: string, selectedPath = filePath) {
 	await page.goto(`${origin}/#/projects/${project}/sessions/${id}`, { waitUntil: "domcontentloaded" });
 	const inspector = await openInspector(page);
-	await inspector.getByRole("tab", { name: /Files?$/ }).click();
+	await openInspectorPanel(page, "files");
 	await expect(page.getByRole("button", { name: `Collapse ${selectedPath}` })).toBeVisible();
 	await expect(row(page, REVIEW, 4)).toBeVisible();
 	return inspector;
@@ -227,9 +229,9 @@ test.describe("Add to chat from highlighted code", () => {
 		const add = toolbar.getByRole("button", { name: "Add to chat", exact: true });
 		if (mode === "chat") {
 			await add.hover();
-			// The chat tooltip draws the keys beside the label and spells them out
-			// in hidden text for screen readers; both are in its accessible copy.
-			const tooltip = mac ? "Add to chat (Control + Option + Shift + J)⌃⌥⇧J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ";
+			// The button says Add to chat; its tooltip is the keys alone, drawn as
+			// glyphs and spelled out in hidden text for screen readers.
+			const tooltip = mac ? "Control + Option + Shift + J⌃⌥⇧J" : "Ctrl + Alt + Shift + JCtrlAltShiftJ";
 			await expect(page.getByRole("tooltip")).toHaveText(tooltip);
 		} else await expect(add).toHaveAttribute("title", hint);
 		await page.keyboard.press("ControlOrMeta+L");
@@ -790,8 +792,7 @@ test("sent file annotations retain their captured preview after restoring conver
  await expect.poll(()=>sentToChat.length).toBe(1);
  await expect(composer).toHaveText("");
  await page.reload();
- await page.getByRole("button",{name:"1 annotation"}).click();
- await expect(page.locator("pre").filter({hasText:"const value4 = 4;"}).last()).toBeVisible();
+ await expect(page.locator("[data-sent-annotation] pre").filter({hasText:"const value4 = 4;"})).toBeVisible();
  expect(sentToChat[0].text).toBe("explain captured code");
  expect(sentToChat[0].fileReferences[0].lines.some(row=>row.text==="const value4 = 4;")).toBe(true);
 });

@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -308,7 +309,7 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 		projectKind = project.Kind.WithDefault()
 	}
 	if projectKind == domain.ProjectKindScratch {
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(ctx, rec.Metadata.WorkspacePath)
 		if err != nil {
 			return WorkspaceFiles{}, err
 		}
@@ -688,7 +689,8 @@ var workspaceImageMediaTypes = map[string]string{
 // workspaceImageMediaType reports the image media type for a path, or "" when
 // the extension is not a previewable image.
 func workspaceImageMediaType(rel string) string {
-	return workspaceImageMediaTypes[strings.ToLower(path.Ext(rel))]
+	// The name keeps its spaces; only the extension lookup ignores them.
+	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
 }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
@@ -1524,7 +1526,7 @@ func joinWorkspaceRelative(prefix, rel string) string {
 	return prefix + "/" + rel
 }
 
-func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
+func scratchWorkspaceFiles(ctx context.Context, root string) ([]WorkspaceFileSummary, bool, error) {
 	rootResolved, err := resolvedWorkspaceRoot(root)
 	if err != nil {
 		return nil, false, err
@@ -1533,7 +1535,13 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	var files []WorkspaceFileSummary
 	truncated := false
 	err = filepath.WalkDir(rootResolved, func(fullPath string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
+			if fspath.IsUnavailableDescendant(rootResolved, fullPath, walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if fullPath == rootResolved {
@@ -1570,6 +1578,9 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		}
 		info, include, err := scratchWorkspaceFileInfo(rootResolved, fullPath, entry)
 		if err != nil {
+			if fspath.IsUnavailableDescendant(rootResolved, fullPath, err) {
+				return nil
+			}
 			return err
 		}
 		if !include {
@@ -1581,6 +1592,9 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		}
 		content, binary, sniffTruncated, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
+			if fspath.IsUnavailableDescendant(rootResolved, fullPath, err) {
+				return nil
+			}
 			return err
 		}
 		// Every scratch file is new, so its additions are its line count, the
@@ -2196,7 +2210,7 @@ func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits,
 func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
 	// Reading one commit past the cap tells a full list from a truncated one.
 	maxCount := "--max-count=" + strconv.Itoa(maxCommits+1)
-	statusArgs := append([]string{"log", maxCount, "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
+	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
 	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
 	var statusOutput, numstatOutput string
 	var statusCapped, numstatCapped bool
@@ -2667,11 +2681,13 @@ func cleanWorkspaceRelativePath(raw string) (string, error) {
 	if runtime.GOOS == "windows" {
 		normalized = strings.ReplaceAll(raw, "\\", "/")
 	}
+	// Spaces at either end are part of a real name (`notes.txt ` is not
+	// `notes.txt`), so they are only checked, never trimmed.
 	trimmed := strings.TrimSpace(normalized)
 	if trimmed == "" || path.IsAbs(trimmed) || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "workspace path must be relative", nil)
 	}
-	clean := path.Clean(trimmed)
+	clean := path.Clean(normalized)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", apierr.Invalid("INVALID_WORKSPACE_PATH", "path escapes session workspace", nil)
 	}
@@ -2686,7 +2702,9 @@ func pathWithin(root, target string) bool {
 func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
 	handle, err := os.Open(file)
 	if err != nil {
-		return "", false, false, apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+		missing := apierr.NotFound("WORKSPACE_FILE_NOT_FOUND", "Workspace file not found")
+		missing.Cause = err
+		return "", false, false, missing
 	}
 	defer func() { _ = handle.Close() }()
 	data, err := io.ReadAll(io.LimitReader(handle, int64(limit+1)))

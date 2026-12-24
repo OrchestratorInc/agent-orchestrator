@@ -1,3 +1,4 @@
+// @vitest-environment node
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -45,8 +46,8 @@ describe("artifactSnapshotKey", () => {
 	});
 
 	it("keeps a 16:9 snapshot's key and URL as they were, and names a 5:4 tile's snapshot apart", () => {
-		// The key a 16:9 snapshot had before there were other shapes, so files already cached still match.
-		expect(artifactSnapshotKey(job())).toBe("2b93d0033eacf95ac234b0d6ce08e7848583a35c");
+		// A job that names no shape keeps the 16:9 key; it changes only with ARTIFACT_SNAPSHOT_VERSION.
+		expect(artifactSnapshotKey(job())).toBe("6963adb2c4d3abb4311fd8a04f80651026135676");
 		expect(artifactSnapshotKey(job({ size: "16:9" }))).toBe(artifactSnapshotKey(job()));
 		expect(artifactSnapshotUrl(job({ size: "16:9" }))).toBe(artifactSnapshotUrl(job()));
 		expect(artifactSnapshotKey(job({ size: "5:4" }))).not.toBe(artifactSnapshotKey(job()));
@@ -143,7 +144,10 @@ describe("artifact snapshot store", () => {
 		// Each request reads the disk cache before it joins the queue: let both
 		// reads settle and both requests join before the first render ends, so
 		// the queue holds both when it picks the next one.
-		const reads = vi.spyOn(fs, "readFile");
+		// Neither is cached: the reads miss at once and in call order, so the two
+		// requests join in the order they were made (two real reads can finish
+		// the other way round under load, which made this flaky).
+		const reads = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
 		const older = store.request(job({ path: "older.html" }));
 		const newest = store.request(job({ path: "newest.html" }));
 		await Promise.allSettled(reads.mock.results.map((result) => result.value));

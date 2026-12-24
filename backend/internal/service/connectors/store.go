@@ -2,12 +2,12 @@ package connectors
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -37,6 +37,9 @@ type record struct {
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
 	OAuth       *oauthToken       `json:"oauth,omitempty"`
+
+	ProjectIDs         []string `json:"projectIds,omitempty"`
+	ExcludedProjectIDs []string `json:"excludedProjectIds,omitempty"`
 }
 
 type oauthToken struct {
@@ -61,11 +64,11 @@ func readFile(path string) ([]record, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read connectors: %w", err)
+		return nil, errors.Errorf("read connectors: %w", err)
 	}
 	var data fileData
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, fmt.Errorf("read connectors: %w", err)
+		return nil, errors.Errorf("read connectors: %w", err)
 	}
 	return data.Connectors, nil
 }
@@ -73,30 +76,30 @@ func readFile(path string) ([]record, error) {
 func writeFile(path string, records []record) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	raw, err := json.Marshal(fileData{Version: fileVersion, Connectors: records})
 	if err != nil {
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, fileName+".*")
 	if err != nil {
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write connectors: %w", err)
+		return errors.Errorf("write connectors: %w", err)
 	}
 	return nil
 }

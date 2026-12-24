@@ -30,6 +30,29 @@
 	font-weight: var(--font-weight-medium);
 }
 
+.button-loading svg {
+	display: none;
+}
+
+.button-loading-width {
+	display: inline-grid;
+	gap: inherit;
+}
+
+.button-loading-width::before {
+	content: attr(data-rest-label);
+	grid-area: 1 / 1;
+	visibility: hidden;
+}
+
+.button-loading-width > span {
+	grid-area: 1 / 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: inherit;
+}
+
 @utility button-raised {
 	--button-face: var(--button-color);
 	--button-edge: color-mix(in oklab, var(--button-color), #000 13%);

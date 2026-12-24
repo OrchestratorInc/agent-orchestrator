@@ -20,9 +20,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
 type gateFixture struct {
@@ -59,12 +62,13 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/sessions", ok)
 	r.Post("/api/v1/sessions", ok)
 	r.Post("/api/v1/orchestrators", ok)
+	r.Post("/api/v1/orchestrators/delegate", ok)
 	r.Post("/api/v1/sessions/{sessionId}/fork", ok)
 	r.Get("/api/v1/projects/{id}", ok)
-	r.Get("/api/v1/projects/{projectId}/cues", ok)
 	r.Get("/api/v1/sessions/{sessionId}", ok)
 	r.Delete("/api/v1/sessions/{sessionId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
 	r.Get("/api/v1/projects", ok)
 	r.Delete("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/settings", ok)
@@ -72,6 +76,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/access/whoami", ok)
 	r.Get("/api/v1/mobile/status", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
+	r.Post("/api/v1/access/check", gate.check)
 	f.router = r
 	return f
 }
@@ -147,6 +152,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	}{
 		"read lists sessions":                    {gateCall{method: http.MethodGet, path: "/api/v1/sessions", token: read}, 200, "", ""},
 		"read cannot send":                       {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"read cannot reset context":              {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/conversation/fresh-session", token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"probe is open":                          {gateCall{method: http.MethodGet, path: "/healthz", token: read}, 200, "", ""},
 		"whoami is open":                         {gateCall{method: http.MethodGet, path: "/api/v1/access/whoami", token: read}, 200, "", ""},
 		"route outside the catalog":              {gateCall{method: http.MethodGet, path: "/api/v1/mobile/status", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
@@ -168,14 +174,17 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"limited: other spelling of key":         {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"PROJECTID":"api"}`, token: operateAPI}, 400, "GRANT_TARGET_UNREADABLE", ""},
 		"limited: first of two values":           {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: spawn("api") + spawn("web"), token: operateAPI}, 200, "", ""},
 		"limited: first value elsewhere":         {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: spawn("web") + spawn("api"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
-		"limited: cues of its project":           {gateCall{method: http.MethodGet, path: "/api/v1/projects/api/cues", token: operateAPI}, 200, "", ""},
-		"limited: escaped slash in an id":        {gateCall{method: http.MethodGet, path: "/api/v1/projects/api%2Fcues", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"limited: its own project":               {gateCall{method: http.MethodGet, path: "/api/v1/projects/api", token: operateAPI}, 200, "", ""},
+		"limited: escaped slash in an id":        {gateCall{method: http.MethodGet, path: "/api/v1/projects/api%2Fconfig", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"limited: an id that only looks escaped": {gateCall{method: http.MethodGet, path: "/api/v1/projects/%2541", token: operateA}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"limited: a body that is not JSON":       {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"`, token: operateAPI}, 400, "GRANT_TARGET_UNREADABLE", ""},
 		"a lower-case scheme is still the token": {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", authorization: "bearer " + read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"spaces around the token":                {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", authorization: "Bearer  " + read + " "}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"operate starts an orchestrator":         {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators", body: spawn("api"), token: operateAPI}, 200, "", ""},
 		"orchestrator elsewhere":                 {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators", body: spawn("web"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"operate starts a worker":                {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("api"), token: operateAPI}, 200, "", ""},
+		"worker elsewhere":                       {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("web"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"read starts no worker":                  {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("api"), token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"a session's own hook":                   {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/activity", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token that names a session":             {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", token: read, session: "api-1"}, 403, "GRANT_REFUSED", access.ReasonLevel},
 	} {
@@ -312,6 +321,11 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	if w := call(http.MethodGet, "/api/v1/sessions/x/workspace/file?path=.env", secret); w.Code != 403 {
 		t.Errorf("a route outside the catalog: status %d, want 403", w.Code)
 	}
+	for _, route := range [][2]string{{http.MethodGet, "/api/v1/computer-use/lent/tools"}, {http.MethodPost, "/api/v1/computer-use/lent/call?hostId=h"}} {
+		if w := call(route[0], route[1], secret); w.Code != 403 {
+			t.Errorf("a token on %s %s: status %d, want 403", route[0], route[1], w.Code)
+		}
+	}
 	if w := call(http.MethodGet, "/mux", secret); w.Code != 403 && w.Code != 404 {
 		t.Errorf("the terminal socket: status %d, want 403 or 404", w.Code)
 	}
@@ -320,6 +334,18 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	}
 	if w := call(http.MethodGet, "/api/v1/access/tokens", secret); w.Code != 403 {
 		t.Errorf("token list with a token: status %d, want 403", w.Code)
+	}
+	check := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(`{"method":"POST","path":"/api/v1/sessions/x/send"}`))
+	check.Header.Set("Authorization", "Bearer "+secret)
+	checked := httptest.NewRecorder()
+	router.ServeHTTP(checked, check)
+	var verdict struct {
+		Action  string
+		Allowed bool
+		Reason  string
+	}
+	if checked.Code != 200 || json.Unmarshal(checked.Body.Bytes(), &verdict) != nil || verdict.Action != "session.send" || verdict.Allowed || verdict.Reason != access.ReasonLevel {
+		t.Errorf("a check with a read token: %d %s", checked.Code, checked.Body)
 	}
 
 	var actions struct {
@@ -427,5 +453,266 @@ func TestRemoteListenerAcceptsAnAgentTokenAndKeepsItGated(t *testing.T) {
 	}
 	if w := call(http.MethodGet, "/api/v1/access/whoami", "secret12"); w.Code != 200 {
 		t.Errorf("an ended token must not lock out its address: status %d", w.Code)
+	}
+}
+
+type checkVerdict struct {
+	Action, Level, Grant, Reason, Message, Code string
+	Allowed                                     bool
+	Target                                      struct{ Session, Project string }
+}
+
+func (f *gateFixture) check(token, body string) (int, checkVerdict) {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	var out checkVerdict
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func TestCheckSaysWhatTheGateWouldDoAndRunsNothing(t *testing.T) {
+	f := newGateFixture(t)
+	operate := f.token("operator", access.LevelOperate)
+	read := f.token("reader", access.LevelRead)
+	apiOnly := f.token("api-bot", access.LevelOperate, "api")
+	send := func(session string) string {
+		return `{"method":"post","path":"/api/v1/sessions/` + session + `/send","body":{"message":"hi"}}`
+	}
+
+	status, got := f.check(operate, send("api-1"))
+	if status != 200 || !got.Allowed || got.Action != "session.send" || got.Level != access.LevelOperate ||
+		got.Grant != access.LevelOperate || got.Target.Session != "api-1" || got.Target.Project != "api" {
+		t.Errorf("an allowed send: %d %+v", status, got)
+	}
+	status, got = f.check(read, send("api-1"))
+	if status != 200 || got.Allowed || got.Reason != access.ReasonLevel || got.Grant != access.LevelRead ||
+		got.Message != "this grant is read, and session.send needs operate" {
+		t.Errorf("a send above the grant's level: %d %+v", status, got)
+	}
+	status, got = f.check(apiOnly, send("web-1"))
+	if status != 200 || got.Allowed || got.Reason != access.ReasonProject || got.Target.Session != "web-1" || got.Target.Project != "" {
+		t.Errorf("a send outside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check(apiOnly, send("api-1")); status != 200 || !got.Allowed || got.Target.Project != "api" {
+		t.Errorf("a send inside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check(apiOnly, `{"method":"POST","path":"/api/v1/sessions","body":{"projectId":"web"}}`); status != 200 || got.Allowed || got.Reason != access.ReasonProject {
+		t.Errorf("a spawn outside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check("", send("api-1")); status != 200 || !got.Allowed || got.Grant != "" || got.Action != "session.send" || got.Target.Project != "api" {
+		t.Errorf("a send from a caller with no grant: %d %+v", status, got)
+	}
+
+	activity := `{"method":"POST","path":"/api/v1/sessions/api-1/activity"}`
+	if status, got = f.check(operate, activity); status != 200 || got.Allowed || got.Reason != access.ReasonCatalog || got.Action != "" {
+		t.Errorf("a route outside the catalog, with a grant: %d %+v", status, got)
+	}
+	if status, got = f.check("", activity); status != 200 || !got.Allowed || got.Action != "" {
+		t.Errorf("a route outside the catalog, with no grant: %d %+v", status, got)
+	}
+
+	mobile := `{"method":"GET","path":"/api/v1/mobile/status"}`
+	remote := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(mobile))
+	remoteReply := httptest.NewRecorder()
+	f.router.ServeHTTP(remoteReply, remote.WithContext(requestscope.WithLAN(remote.Context())))
+	if status, got = f.check("", mobile); status != 200 || !got.Allowed || remoteReply.Code != 404 || !strings.Contains(remoteReply.Body.String(), "CHECK_ROUTE_NOT_FOUND") {
+		t.Errorf("a route closed to remote callers: local %d %+v, remote %d %s", status, got, remoteReply.Code, remoteReply.Body)
+	}
+
+	for body, want := range map[string]string{
+		`{"method":"POST","path":"/api/v1/nowhere"}`:         "CHECK_ROUTE_NOT_FOUND",
+		`{"method":"","path":"/api/v1/sessions"}`:            "INVALID_CHECK",
+		`{"method":"POST","path":"api/v1/sessions"}`:         "INVALID_CHECK",
+		`{"method":"PO ST","path":"/api/v1/sessions"}`:       "INVALID_CHECK",
+		`{"method":"POST","path":"/api/v1/sessions","body":`: "INVALID_JSON",
+	} {
+		if status, got = f.check(read, body); status < 400 || got.Code != want {
+			t.Errorf("%s: %d %q, want %s", body, status, got.Code, want)
+		}
+	}
+	if len(f.bodies) != 0 {
+		t.Errorf("a check reached a handler: %q", f.bodies)
+	}
+}
+
+type fakeWebhooks struct{ saved webhook.Config }
+
+func (f *fakeWebhooks) Config() (webhook.Config, bool, error) { return f.saved, f.saved.URL != "", nil }
+func (f *fakeWebhooks) Save(c webhook.Config) error           { f.saved = c; return nil }
+func (f *fakeWebhooks) Remove() error                         { f.saved = webhook.Config{}; return nil }
+func (f *fakeWebhooks) Test(context.Context) (int, error)     { return http.StatusOK, nil }
+func (f *fakeWebhooks) SaveBot(string, webhook.Config) error  { return nil }
+
+func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{}
+	for _, level := range []string{access.LevelOperate, access.LevelManage} {
+		grant, _ := access.NewGrant(level, nil, time.Time{})
+		if _, secrets[level], err = registry.Create(level, grant, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hooks := &fakeWebhooks{}
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: registry, Webhook: hooks}, ControlDeps{})
+	put := func(header, value string, hookURL ...string) *httptest.ResponseRecorder {
+		target := "https://x.example/hook"
+		if len(hookURL) > 0 {
+			target = hookURL[0]
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/webhook", strings.NewReader(`{"url":"`+target+`","key":"secret-key"}`))
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	if w := put("Authorization", "Bearer "+secrets[access.LevelOperate]); w.Code != 403 || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+		t.Errorf("an operate token: %d %s, want 403 GRANT_REFUSED", w.Code, w.Body)
+	}
+	if w := put(caller.Header, "api-1"); w.Code != 403 || !strings.Contains(w.Body.String(), "WEBHOOK_REQUIRES_USER") {
+		t.Errorf("an agent's CLI: %d %s, want 403 WEBHOOK_REQUIRES_USER", w.Code, w.Body)
+	}
+	if w := put("Authorization", "Bearer "+secrets[access.LevelManage], "http://127.0.0.1:3001/api/v1/control/shutdown"); w.Code != 400 || !strings.Contains(w.Body.String(), "INVALID_WEBHOOK") {
+		t.Errorf("a manage token with a loopback http URL: %d %s, want 400 INVALID_WEBHOOK", w.Code, w.Body)
+	}
+	if hooks.saved.URL != "" {
+		t.Fatalf("an agent saved the webhook: %+v", hooks.saved)
+	}
+	if w := put("", "", "http://127.0.0.1:3938/hook"); w.Code != 200 || hooks.saved.URL != "http://127.0.0.1:3938/hook" {
+		t.Errorf("the user with a loopback http URL: %d %s, saved %+v", w.Code, w.Body, hooks.saved)
+	}
+	for _, who := range []struct{ header, value string }{{"", ""}, {"Authorization", "Bearer " + secrets[access.LevelManage]}} {
+		hooks.saved = webhook.Config{}
+		if w := put(who.header, who.value); w.Code != 200 || strings.Contains(w.Body.String(), "secret-key") || hooks.saved.Key != "secret-key" {
+			t.Errorf("%q: %d %s, saved %+v", who.header, w.Code, w.Body, hooks.saved)
+		}
+	}
+}
+
+func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manageGrant, _ := access.NewGrant(access.LevelManage, nil, time.Time{})
+	_, manageSecret, err := registry.Create("manage", manageGrant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aoMCP := mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
+		DataDir:      t.TempDir(),
+		Version:      "test",
+		OnToolCalled: func(string, bool) {},
+		SessionLookup: func(_ context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
+			switch sessionID {
+			case "ao-1", "btw-1":
+				return mcpserver.SessionConfig{SessionID: sessionID}, true
+			default:
+				return mcpserver.SessionConfig{}, false
+			}
+		},
+		SideLookup: func(_ context.Context, hostID string) (mcpserver.SessionConfig, bool) {
+			switch hostID {
+			case "btw-run1-side-1":
+				return mcpserver.SessionConfig{SessionID: "btw-run1-side-1", SideConversationID: "side-1"}, true
+			default:
+				return mcpserver.SessionConfig{}, false
+			}
+		},
+	})
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
+		Access: registry,
+		AOMCP:  aoMCP,
+	}, ControlDeps{})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	aoMCP.SetBaseURL(srv.URL)
+
+	endpoint, headers, ok := aoMCP.ForSession("ao-1")
+	if !ok {
+		t.Fatal("ForSession(ao-1) returned ok=false")
+	}
+	btwSessionEndpoint, btwSessionHeaders, ok := aoMCP.ForSession("btw-1")
+	if !ok {
+		t.Fatal("ForSession(btw-1) returned ok=false")
+	}
+	sideEndpoint, sideHeaders, ok := aoMCP.ForSide("btw-run1-side-1")
+	if !ok {
+		t.Fatal("ForSide(btw-run1-side-1) returned ok=false")
+	}
+	otherToken, err := aoMCP.Token("ao-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(targetURL, authHeader, browserCap, body string) *http.Response {
+		req, reqErr := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		if browserCap != "" {
+			req.Header.Set(mcpserver.HeaderBrowserCapability, browserCap)
+		}
+		resp, doErr := srv.Client().Do(req)
+		if doErr != nil {
+			t.Fatal(doErr)
+		}
+		return resp
+	}
+
+	const listBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	for name, tc := range map[string]struct {
+		target string
+		auth   string
+		status int
+	}{
+		"missing token":               {endpoint, "", http.StatusUnauthorized},
+		"bad token":                   {endpoint, "Bearer nope", http.StatusUnauthorized},
+		"mismatched session":          {endpoint, "Bearer " + otherToken, http.StatusUnauthorized},
+		"main token on side endpoint": {sideEndpoint, headers["Authorization"], http.StatusUnauthorized},
+		"side token on main endpoint": {endpoint, sideHeaders["Authorization"], http.StatusUnauthorized},
+		"unknown agent token":         {endpoint, "Bearer aoa_unknown", http.StatusUnauthorized},
+		"valid agent token":           {endpoint, "Bearer " + manageSecret, http.StatusForbidden},
+		"valid agent token on side":   {sideEndpoint, "Bearer " + manageSecret, http.StatusForbidden},
+	} {
+		resp := post(tc.target, tc.auth, "", listBody)
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("%s: status = %d, want %d", name, resp.StatusCode, tc.status)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		target      string
+		auth        string
+		wantBrowser bool
+	}{
+		"valid main HMAC token":  {endpoint, headers["Authorization"], true},
+		"ordinary btw-1 session": {btwSessionEndpoint, btwSessionHeaders["Authorization"], true},
+		"valid side HMAC token":  {sideEndpoint, sideHeaders["Authorization"], false},
+	} {
+		resp := post(tc.target, tc.auth, "browser-cap", listBody)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "html_render") {
+			t.Fatalf("%s: status = %d, body = %s", name, resp.StatusCode, body)
+		}
+		if hasBrowser := strings.Contains(string(body), `"name":"browser"`); hasBrowser != tc.wantBrowser {
+			t.Fatalf("%s: hasBrowser = %v, want %v (body=%s)", name, hasBrowser, tc.wantBrowser, body)
+		}
 	}
 }

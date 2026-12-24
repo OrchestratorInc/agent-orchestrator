@@ -41,6 +41,11 @@ export type OnboardingProjectSource = (typeof ONBOARDING_PROJECT_SOURCES)[number
 
 export const ONBOARDING_ACTIVATION_MILESTONES = ["first_message"] as const;
 
+/** Where the first project came from: the Add Project dialog onboarding opened, or anything else. */
+export const ONBOARDING_PROJECT_ENTRIES = ["dialog", "other"] as const;
+export type OnboardingProjectEntry = (typeof ONBOARDING_PROJECT_ENTRIES)[number];
+
+
 export const ONBOARDING_EVENTS = new Set([
 	"ao.onboarding.started",
 	"ao.onboarding.resumed",
@@ -159,12 +164,13 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "story_points_seen", boundedInt(p?.story_points_seen, 1, 3));
 			if (typeof p?.story_completed === "boolean") safe.story_completed = p.story_completed;
 			set(safe, "project_source", oneOf(p?.project_source, ONBOARDING_PROJECT_SOURCES));
+			set(safe, "entry", oneOf(p?.entry, ONBOARDING_PROJECT_ENTRIES));
 			set(safe, "agents_ready", boundedInt(p?.agents_ready, 0, 100));
 			if (typeof p?.gh_ready === "boolean") safe.gh_ready = p.gh_ready;
 			for (const key of ["archive_on_merge", "auto_review", "assigned_issues", "fix_checks", "fix_review_comments"] as const) {
 				if (typeof p?.[key] === "boolean") safe[key] = p[key];
 			}
-			// The agent picked on work_defaults: registry ids, nothing else.
+			// The default agent picked on tools: registry ids, nothing else.
 			for (const key of ["orchestrator_agent", "worker_agent"] as const) {
 				if (typeof p?.[key] === "string" && TARGET_PATTERN.test(p[key])) safe[key] = p[key];
 			}

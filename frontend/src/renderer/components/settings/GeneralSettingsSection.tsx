@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from "../../lib/theme";
 import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
 import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
-import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
-import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
+import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
+import { useUiStore, type ChatFollowUpMode, type ChatSendKeyMode } from "../../stores/ui-store";
+import { captureRendererEvent } from "../../lib/telemetry";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
 import { CliLinkSettings } from "./CliLinkSettingsRow";
@@ -16,7 +17,9 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
-import { DataRetentionSection } from "./DataRetentionSection";
+import { ProfileSettingsSection } from "./ProfileSettingsSection";
+import { CloudSkillsPage } from "./CloudSkillsPage";
+import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
@@ -28,10 +31,10 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { OrchestratorModeRow } from "./OrchestratorModeRow";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
-import { TargetIcon } from "../TopbarOpenEditorButton";
+import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
@@ -76,9 +79,8 @@ function SessionInterfaceRow() {
 }
 
 /**
- * The editor that "Open in editor" uses from the session top bar and session
- * menus. Electron main stores it; opening a session in another editor from the
- * top bar changes it too.
+ * The editor that "Open in editor" uses from session menus and ⌘O. Electron
+ * main stores it; opening a session in another editor updates it too.
  */
 function DefaultEditorRow() {
 	const { t } = useTranslation();
@@ -89,7 +91,7 @@ function DefaultEditorRow() {
 	const options: SettingsOption<string>[] = editors.map((editor) => ({
 		value: editor.id,
 		label: editor.name,
-		icon: <TargetIcon target={editor} className="size-icon-sm shrink-0" />,
+		icon: <OpenTargetIcon target={editor} className="size-icon-sm shrink-0" />,
 	}));
 	const failed = setPreferredEditor.isError || preference.isError;
 	const note = setPreferredEditor.isError
@@ -170,6 +172,32 @@ function SkillSharingRow() {
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
 				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Hidden on a daemon that predates the setting, where the switch would do nothing. */
+function ArchiveOnMergeRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateArchiveOnMerge("settings");
+	if (settings?.archiveOnMerge === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.archiveOnMerge.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.archiveOnMerge.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.archiveOnMerge.label")}
+				checked={settings.archiveOnMerge}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -363,6 +391,8 @@ export function GeneralSettingsSection({
 	titleHidden?: boolean;
 }) {
 	const { t } = useTranslation();
+	const [skillsPage, setSkillsPage] = useState<"closed" | "open" | "returning">("closed");
+	const skillsPageContext = useMemo(() => ({ open: () => setSkillsPage("open"), returning: skillsPage === "returning" }), [skillsPage]);
 	const themePreference = useUiStore((state) => state.themePreference);
 	const setThemePreference = useUiStore((state) => state.setThemePreference);
 	const themeStyle = useUiStore((state) => state.themeStyle);
@@ -372,14 +402,12 @@ export function GeneralSettingsSection({
 	const setLocale = useLocaleStore((state) => state.setLocale);
 	const localeSaving = useLocaleStore((state) => state.saving);
 	const localeSaveError = useLocaleStore((state) => state.saveError);
-	const soundNotificationsEnabled = useSoundNotificationsStore((state) => state.enabled);
-	const setSoundNotificationsEnabled = useSoundNotificationsStore((state) => state.setEnabled);
-	const soundNotificationsSaving = useSoundNotificationsStore((state) => state.saving);
-	const soundNotificationsSaveError = useSoundNotificationsStore((state) => state.saveError);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
@@ -398,6 +426,12 @@ export function GeneralSettingsSection({
 		{ value: "enter", label: t("settings.chatSendKey.enter") },
 		{ value: "mod-enter", label: t("settings.chatSendKey.modEnter") },
 	] satisfies SettingsOption<ChatSendKeyMode>[];
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
+	const setChatFollowUpMode = useUiStore((state) => state.setChatFollowUpMode);
+	const chatFollowUpOptions = [
+		{ value: "queue", label: t("settings.chatFollowUp.queue") },
+		{ value: "steer", label: t("settings.chatFollowUp.steer") },
+	] satisfies SettingsOption<ChatFollowUpMode>[];
 
 	// Trigger and menu rows share one layout: name, then the palette on the right.
 	const renderColorTheme = (option: SettingsOption<ThemeStyle> | undefined, compact = false) =>
@@ -427,8 +461,10 @@ export function GeneralSettingsSection({
 		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
 
+	if (skillsPage === "open") return <CloudSkillsPage onBack={() => setSkillsPage("returning")} />;
+
 	return (
-		<>
+		<CloudSkillsPageContext.Provider value={skillsPageContext}>
 			{/* Appearance */}
 			<SettingsSection title={t("settings.appearance")} titleHidden={titleHidden} grouped>
 				<SettingsRow label={t("settings.theme")}>
@@ -452,7 +488,8 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
-				<NewDesktopUiRow />
+				<PointerCursorRow />
+				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -476,6 +513,19 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={(checked) => {
+							setOpenOrchestratorOnProjectClick(checked);
+							void captureRendererEvent("ao.projects.click_target_changed", {
+								opens_orchestrator: checked,
+								source: "settings",
+							});
+						}}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
@@ -497,8 +547,20 @@ export function GeneralSettingsSection({
 						onChange={setChatSendKeyMode}
 					/>
 				</SettingsRow>
+				<SettingsRow
+					label={t("settings.chatFollowUp.label")}
+					description={t("settings.chatFollowUp.description")}
+				>
+					<SettingsOptionMenu
+						aria-label={t("settings.chatFollowUp.label")}
+						value={chatFollowUpMode}
+						options={chatFollowUpOptions}
+						onChange={setChatFollowUpMode}
+					/>
+				</SettingsRow>
 				<VersionRefreshRow />
 				<SkillSharingRow />
+				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
@@ -519,24 +581,11 @@ export function GeneralSettingsSection({
 						onChange={setTerminalClickMode}
 					/>
 				</SettingsRow>
-				<SettingsRow
-					label={t("settings.soundNotifications")}
-					description={soundNotificationsSaveError ? <span role="alert" className="text-error">{t("settings.soundNotifications.saveFailed")}</span> : undefined}
-				>
-					<Switch
-						aria-label={t("settings.soundNotifications")}
-						checked={soundNotificationsEnabled}
-						disabled={soundNotificationsSaving}
-						onCheckedChange={(next) => {
-							void setSoundNotificationsEnabled(next);
-						}}
-					/>
-				</SettingsRow>
 			</SettingsSection>
 
 			<DefaultCloudSandboxSection />
 
-			<DataRetentionSection />
+			<ProfileSettingsSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
@@ -556,16 +605,18 @@ export function GeneralSettingsSection({
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
+				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
-				{developerMode && <ModularSidebarRow />}
+				{developerMode && <NotificationsRevampRow />}
+				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
-				{developerMode && <BotsExperienceRow />}
+				{developerMode && <OrchestratorModeRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
 			</SettingsSection>
-		</>
+		</CloudSkillsPageContext.Provider>
 	);
 }
 
@@ -679,14 +730,57 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
-function NewDesktopUiRow() {
+function LegacySidebarRow() {
 	const { t } = useTranslation();
-	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
-	const setNewDesktopUi = useUiStore((state) => state.setNewDesktopUi);
+	const { settings } = useSettings();
+	const legacySidebar = useUiStore((state) => state.legacySidebar);
+	const setLegacySidebar = useUiStore((state) => state.setLegacySidebar);
+	if (settings?.orchestratorMode !== "v2") return null;
 	return (
-		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
-			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
+			/>
+		</SettingsRow>
+	);
+}
+
+function PointerCursorRow() {
+	const { t } = useTranslation();
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
+	const setPointerCursor = useUiStore((state) => state.setPointerCursor);
+	return (
+		<SettingsRow label={t("settings.pointerCursor")} description={t("settings.pointerCursorHint")}>
+			<Switch aria-label={t("settings.pointerCursor")} checked={pointerCursor} onCheckedChange={setPointerCursor} />
+		</SettingsRow>
+	);
+}
+
+/**
+ * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
+ * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
+ */
+function CanvasRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCanvas();
+	if (settings?.canvas === undefined) return null;
+	return (
+		<SettingsRow
+			label={t("settings.canvas")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }
@@ -715,14 +809,26 @@ function PRViewRow() {
 	);
 }
 
-/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
-function ModularSidebarRow() {
+/** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
+function NotificationsRevampRow() {
 	const { t } = useTranslation();
-	const modularSidebar = useUiStore((state) => state.modularSidebar);
-	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
+	const notificationsRevamp = useUiStore((state) => state.notificationsRevamp);
+	const setNotificationsRevamp = useUiStore((state) => state.setNotificationsRevamp);
 	return (
-		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
-			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
+			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+function ProjectInstructionsRow() {
+	const { t } = useTranslation();
+	const projectInstructions = useUiStore((state) => state.projectInstructions);
+	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
+	return (
+		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
+			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }
@@ -795,8 +901,12 @@ function WindowTranslucencyRow() {
 	const { t } = useTranslation();
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const setWindowTranslucency = useUiStore((state) => state.setWindowTranslucency);
+	const restartRequired = useWindowTranslucencyRestartRequired();
+	const description = windowTranslucency && restartRequired
+		? `${t("settings.windowTranslucencyHint")} ${t("settings.windowTranslucencyRestartHint")}`
+		: t("settings.windowTranslucencyHint");
 	return (
-		<SettingsRow label={t("settings.windowTranslucency")} description={t("settings.windowTranslucencyHint")}>
+		<SettingsRow label={t("settings.windowTranslucency")} description={description}>
 			<Switch
 				aria-label={t("settings.windowTranslucency")}
 				checked={windowTranslucency}

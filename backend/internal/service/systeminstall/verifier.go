@@ -2,9 +2,9 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -40,25 +40,25 @@ func NewVerifier(agents ports.AgentResolver, commands ports.CommandRunner) *Veri
 // probing authentication. Adapters may run a non-authenticating identity check.
 func (v *Verifier) Resolve(ctx context.Context, target Target) (string, error) {
 	if !IsAgentTarget(target) {
-		return "", fmt.Errorf("systeminstall: %s is not a harness", target)
+		return "", errors.Errorf("systeminstall: %s is not a harness", target)
 	}
 	if v.agents == nil {
-		return "", fmt.Errorf("systeminstall: harness verifier is not configured")
+		return "", errors.Errorf("systeminstall: harness verifier is not configured")
 	}
 	agent, ok := v.agents.Agent(domain.AgentHarness(target))
 	if !ok {
-		return "", fmt.Errorf("systeminstall: no adapter registered for %s", target)
+		return "", errors.Errorf("systeminstall: no adapter registered for %s", target)
 	}
 	resolver, ok := agent.(ports.AgentBinaryResolver)
 	if !ok {
-		return "", fmt.Errorf("systeminstall: adapter for %s cannot resolve its binary", target)
+		return "", errors.Errorf("systeminstall: adapter for %s cannot resolve its binary", target)
 	}
 	path, err := resolver.ResolveBinary(ctx)
 	if err != nil {
-		return "", fmt.Errorf("resolve installed %s binary: %w", target, err)
+		return "", errors.Errorf("resolve installed %s binary: %w", target, err)
 	}
 	if path == "" {
-		return "", fmt.Errorf("resolve installed %s binary: empty path", target)
+		return "", errors.Errorf("resolve installed %s binary: empty path", target)
 	}
 	return path, nil
 }
@@ -66,7 +66,7 @@ func (v *Verifier) Resolve(ctx context.Context, target Target) (string, error) {
 // Verify resolves and version-probes the installed harness executable.
 func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, error) {
 	if v.commands == nil {
-		return VerifyResult{}, fmt.Errorf("systeminstall: harness verifier is not configured")
+		return VerifyResult{}, errors.Errorf("systeminstall: harness verifier is not configured")
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, v.timeout)
@@ -74,7 +74,7 @@ func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, err
 	path, err := v.Resolve(probeCtx, target)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			return VerifyResult{}, fmt.Errorf("%s binary identity check timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
+			return VerifyResult{}, errors.Errorf("%s binary identity check timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
 		}
 		return VerifyResult{}, err
 	}
@@ -84,9 +84,9 @@ func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, err
 		// The runner kills the probe at the deadline, so err alone only says
 		// "signal: killed". Name the timeout so the failure is actionable.
 		if ctx.Err() == nil && errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-			return result, fmt.Errorf("run %s version probe: timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
+			return result, errors.Errorf("run %s version probe: timed out after %s (a newly installed CLI can be slow on its first launch; choose Verify again): %w", target, v.timeout, context.DeadlineExceeded)
 		}
-		return result, fmt.Errorf("run %s version probe: %w", target, err)
+		return result, errors.Errorf("run %s version probe: %w", target, err)
 	}
 	return VerifyResult{ResolvedPath: path, Output: out.String()}, nil
 }

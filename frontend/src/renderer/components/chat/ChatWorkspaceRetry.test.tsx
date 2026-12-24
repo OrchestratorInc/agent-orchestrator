@@ -11,6 +11,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { BubbleReplies } from "./ChatTimelineItems";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
@@ -99,6 +100,21 @@ describe("ChatWorkspace retry", () => {
 		render(<ChatWorkspace snapshot={limitedEventSnapshot()} retryControl={{ retry: vi.fn(), setAutoResume }} />);
 		await userEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
 		expect(setAutoResume).toHaveBeenCalledWith("turn-1", true);
+	});
+
+	it("says the limit in a bot's chat when the limited turn holds nothing it shows", () => {
+		const snapshot = limitedEventSnapshot();
+		snapshot.items = [];
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />);
+		expect(screen.getByText("Usage limit reached")).toBeInTheDocument();
+		unmount();
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume: vi.fn() }} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.getByText("I've reached my usage limit, so I can't reply right now.")).toBeInTheDocument();
+		expect(screen.getByText("You've hit your session limit")).toBeInTheDocument();
 	});
 
 	it("resumes a limited turn an event started when the reset is unknown", async () => {
@@ -311,6 +327,27 @@ describe("ChatWorkspace retry", () => {
 		}
 	});
 
+	it("stops checking once the notice is hidden", () => {
+		vi.useFakeTimers();
+		try {
+			const retry = vi.fn();
+			const props = {
+				snapshot: { ...chatFixture, harness: "claude-code", controller: { state: "stopped" as const } },
+				onResumeAgent: retry,
+				resumeError: "this is open elsewhere; close it there to continue here",
+				resumeOpenElsewhere: true,
+			};
+			const { rerender } = render(<ChatWorkspace {...props} />);
+			act(() => vi.advanceTimersByTime(10_000));
+			// Archived mid-wait: only sending restores it, never the timer.
+			rerender(<ChatWorkspace {...props} savedCopy />);
+			act(() => vi.advanceTimersByTime(60_000));
+			return Promise.resolve().then(() => expect(retry).not.toHaveBeenCalled());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("offers a retry on the failed turn and reports the clicked turn", async () => {
 		const onRetryTurn = vi.fn();
 		render(<ChatWorkspace snapshot={failedSnapshot()} retryControl={{ retry: onRetryTurn }} />);
@@ -397,7 +434,13 @@ describe("ChatWorkspace retry", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
 
-		expect(screen.getByRole("button", { name: "Retry this turn" })).toBeDisabled();
+		// aria-disabled, so it still takes focus and its "Wait for the current turn" tooltip can show.
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		retry.focus();
+		expect(retry).toHaveFocus();
+		// A blocked click sends no retry, so telemetry doesn't count one.
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
 	});
 
 	it("shows a retry refusal next to the affected turn", () => {
@@ -418,16 +461,20 @@ describe("ChatWorkspace retry", () => {
 	});
 
 	it("shows and disables the pending retry on the affected turn", () => {
+		const onRetry = vi.fn();
 		render(
 			<ChatWorkspace
 				snapshot={failedSnapshot()}
-				retryControl={{ retry: vi.fn(), pending: true, turnId: "turn-1" }}
+				retryControl={{ retry: onRetry, pending: true, turnId: "turn-1" }}
 			/>,
 		);
 
-		const retry = screen.getByRole("button", { name: "Retry this turn" });
-		expect(retry).toBeDisabled();
-		expect(retry).toHaveTextContent("Retrying…");
+		// The label itself says so while it runs, and a second press does nothing.
+		const retry = screen.getByRole("button", { name: "Retrying…" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
+		retry.click();
+		expect(onRetry).not.toHaveBeenCalled();
 	});
 
 	/** turn-1 as an event started it: a review comment relayed by Orchestrator. */

@@ -9,6 +9,9 @@ import type {
 } from "./types";
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
+import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
+import { summarizeRun } from "../../../shared/chat/activity-summary";
+import { summarizeAOActions } from "./aoActions";
 
 export type ConversationGroup = {
 	key: string;
@@ -59,6 +62,7 @@ function queuedTurnIds(snapshot: ConversationSnapshot, openingTurnId?: string): 
  */
 export function queuedConversationMessages(snapshot: ConversationSnapshot, openingTurnId?: string): QueuedConversationMessage[] {
 	const queued = queuedTurnIds(snapshot, openingTurnId);
+	for (const turn of snapshot.turns) if (turn.steering) queued.delete(turn.id);
 	return snapshot.items.flatMap((item) =>
 		item.kind === "message" &&
 		item.role === "user" &&
@@ -83,9 +87,14 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
+		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
+		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
-		!(item.activityKind === "plan" && item.detail?.superseded)
+		!(item.activityKind === "plan" && item.detail?.superseded) &&
+		// The agent reading Orchestrator's own guides or `ao --help` is plumbing,
+		// not work the reader asked for.
+		!isOrchestratorPlumbing(item)
 	));
 }
 
@@ -93,36 +102,98 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
  * A turn remains one readable exchange even when queued-message sequencing
  * interleaves it with the turn currently running. This is presentation grouping
  * over daemon-owned sequence/turn identities, never inferred lifecycle state.
+ *
+ * `seams` names the items an older page was joined above (see nextPageSeams).
+ * Each one starts a row, grouped as it was before that page came, so the rows
+ * a person was reading keep their keys and contents and the page's rows go
+ * in above them as rows of their own.
  */
 export function groupConversationByTurn(
 	snapshot: ConversationSnapshot,
 	items = readableConversationItems(snapshot),
+	seams: ReadonlySet<string> = NO_SEAMS,
 ): ConversationGroup[] {
 	const turns = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
+	// A turn's rows above a seam, each with when the rows below it begin.
+	const cutAt = new Map<ConversationGroup, string>();
 	for (const item of items) {
+		const seam = seams.has(item.id);
 		if (!item.turnId) {
 			const previous = groups.at(-1);
-			if (previous && !previous.turnId) previous.items.push(item);
+			if (previous && !previous.turnId && !seam) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
 		const existing = byTurn.get(item.turnId);
-		if (existing) existing.items.push(item);
+		if (existing && !seam) existing.items.push(item);
 		else {
 			// The first loaded item can move backward when an older page arrives. The
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(item.turnId);
-			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${item.turnId}`, turnId: item.turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(item.turnId, group);
 			groups.push(group);
 		}
 	}
+	// The turn's key stays with its newest rows, which were loaded first; rows a
+	// page put above a seam are keyed by their own first item.
+	for (const group of cutAt.keys()) group.key = `${group.key}@${group.items[0].id}`;
 	groups.sort((left, right) => left.anchor - right.anchor);
-	attachCurrentPlans(groups);
-	return mergeQueuedPullRequestFeedback(groups.flatMap(splitAtSteers));
+	// The plan draws under the turn's last rows, below any seam.
+	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
+	return mergeQueuedPullRequestFeedback(groups.flatMap((group) => splitAtSteers(group, cutAt.get(group))));
+}
+
+const NO_SEAMS: ReadonlySet<string> = new Set();
+
+/**
+ * Where older pages joined the loaded items: the item that was first, and
+ * each turn's first loaded item (`heads`).
+ */
+export type PageSeams = { first?: string; heads?: ReadonlySet<string>; seams: ReadonlySet<string> };
+
+/**
+ * The seams after the items change. When an older page lands, the item that
+ * was first is now further down: it becomes a seam, where a row must start so
+ * the rows below it keep their keys and contents (groupConversationByTurn).
+ * Otherwise a page could join the oldest row, which renamed it (a loose run is
+ * keyed by its first item) or moved its key onto the new rows (a turn whose
+ * steer was still unloaded), and the list lost its place: Android showed a
+ * blank screen until the next scroll. So is each turn's first loaded item
+ * that the page put earlier items of the same turn above: turns interleaved
+ * by queued messages can each be partly loaded, and the page's items would
+ * join the rows below. Seams whose item left the list (another branch, a
+ * fresh first page) are dropped. The same object while nothing changed.
+ */
+export function nextPageSeams(previous: PageSeams, items: readonly ConversationItem[]): PageSeams {
+	const first = items[0]?.id;
+	const heads = turnHeads(items);
+	if (first === previous.first) return sameIds(heads, previous.heads) ? previous : { ...previous, heads };
+	const present = new Set(items.map((item) => item.id));
+	const seams = new Set([...previous.seams].filter((id) => present.has(id)));
+	if (previous.first !== undefined && present.has(previous.first)) seams.add(previous.first);
+	for (const id of previous.heads ?? []) if (present.has(id) && !heads.has(id)) seams.add(id);
+	return { first, heads, seams: sameIds(seams, previous.seams) ? previous.seams : seams };
+}
+
+/** The first item of each turn among the items. */
+function turnHeads(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const turns = new Set<string>();
+	const heads = new Set<string>();
+	for (const item of items) {
+		if (!item.turnId || turns.has(item.turnId)) continue;
+		turns.add(item.turnId);
+		heads.add(item.id);
+	}
+	return heads;
+}
+
+function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefined): boolean {
+	return right !== undefined && left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 /**
@@ -178,28 +249,37 @@ function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): Conversati
  * carries the real turn's live state, outcome, actions and plan. A steer another
  * session or a labelled automation sent stays in the work (isAutomationSteer).
  */
-function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
+function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGroup[] {
 	const turn = group.turn;
 	if (!turn) return [group];
 	if (turn.state === "queued") return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	// Rows above a page's seam (`cutAt`, when the rows below it begin) end where
+	// the turn goes on below, settled like a part a steer ends. They begin at
+	// their own first item, so loading still older rows above them changes
+	// nothing in them.
+	const ends = cutAt === undefined;
 	const starts = group.items.flatMap((item, index) => isHumanSteer(item) ? [index] : []);
-	if (starts.length === 0) return [{ ...group, endsTurn: true, sourceTurn: turn }];
+	if (starts.length === 0) {
+		return [ends
+			? { ...group, endsTurn: true, sourceTurn: turn }
+			: { ...group, turn: segmentTurn(turn, false, group.items[0].createdAt, cutAt), endsTurn: false, sourceTurn: turn }];
+	}
 	// A loaded page can open on a steer, the prompt above it not loaded yet. That
 	// part is the steer's, keyed and timed by it, so loading the prompt later
 	// adds the opening part above it and moves no part's key.
 	const bounds = starts[0] === 0 ? [...starts, group.items.length] : [0, ...starts, group.items.length];
 	const opens = (from: number) => from === 0 && starts[0] !== 0;
-	const startedAt = (from: number) => opens(from) ? turn.startedAt ?? turn.requestedAt : group.items[from].createdAt;
+	const startedAt = (from: number) => !opens(from) ? group.items[from].createdAt : ends ? turn.startedAt ?? turn.requestedAt : group.items[0].createdAt;
 	return bounds.slice(0, -1).map((from, index) => {
 		const to = bounds[index + 1];
 		const items = group.items.slice(from, to);
-		const last = to === group.items.length;
+		const last = to === group.items.length && ends;
 		const part: ConversationGroup = {
 			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
-			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : startedAt(to)),
+			turn: segmentTurn(turn, last, startedAt(from), last ? undefined : to === group.items.length ? cutAt : startedAt(to)),
 			endsTurn: last,
 			sourceTurn: turn,
 		};
@@ -386,8 +466,9 @@ export function startupPlacement(groups: ReadonlyArray<Pick<ConversationGroup, "
 export function conversationTimelineRenderPlan(
 	snapshot: ConversationSnapshot,
 	items = readableConversationItems(snapshot),
+	seams?: ReadonlySet<string>,
 ): ConversationTimelineRenderPlan {
-	const groups = groupConversationByTurn(snapshot, items);
+	const groups = groupConversationByTurn(snapshot, items, seams);
 	return groups.length === 0 ? { kind: "empty", groups: [] } : { kind: "list", groups };
 }
 
@@ -506,51 +587,13 @@ export function compactionLine(activity: ConversationActivity): string {
 
 function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
+/**
+ * The one line a run of tool calls folds into, worded as the desktop words it:
+ * "Read 4 files · Searched for 2 patterns", "Ran 6 tool calls · 2 files changed".
+ */
 export function summarizeActivities(activities: ConversationActivity[]): string {
-	let reads = 0;
-	let searches = 0;
-	let vcs = 0;
-	let commands = 0;
-	let tools = 0;
-	let reviews = 0;
-	let plans = 0;
-	let actions = 0;
-	for (const activity of activities) {
-		if (activity.activityKind === "ao_action") { actions++; continue; }
-		if (activity.activityKind === "mcp_tool") { tools++; continue; }
-		if (activity.activityKind === "auto_review") { reviews++; continue; }
-		if (activity.activityKind === "plan") { plans++; continue; }
-		switch (commandCategory(activity.detail?.command ?? activity.summary)) {
-			case "read": reads++; break;
-			case "search": searches++; break;
-			case "vcs": vcs++; break;
-			default: commands++;
-		}
-	}
-	const parts: string[] = [];
-	if (reads) parts.push(`${reads} ${reads === 1 ? "file" : "files"}`);
-	if (searches) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
-	if (vcs) parts.push(`${vcs} git ${vcs === 1 ? "check" : "checks"}`);
-	if (commands) parts.push(`${commands} ${commands === 1 ? "command" : "commands"}`);
-	if (tools) parts.push(`${tools} tool ${tools === 1 ? "call" : "calls"}`);
-	if (reviews) parts.push(`${reviews} auto-${reviews === 1 ? "decision" : "decisions"}`);
-	if (plans) parts.push("updated plan");
-	if (actions) parts.push(`${actions} ${actions === 1 ? "action" : "actions"}`);
-	const verb = reads || searches ? "Explored" : actions && parts.length === 1 ? "Performed" : "Ran";
-	return `${verb} ${parts.length ? parts.join(", ") : `${activities.length} steps`}`;
+	return summarizeRun(activities, { summarizeActions: summarizeAOActions });
 }
-
-function commandCategory(text: string): "read" | "search" | "vcs" | "run" {
-	const head = text.trim().split(/\s+/, 1)[0] ?? "";
-	const binary = head.slice(head.lastIndexOf("/") + 1);
-	if (READ_COMMANDS.has(binary)) return "read";
-	if (SEARCH_COMMANDS.has(binary)) return "search";
-	if (binary === "git" || binary === "gh") return "vcs";
-	return "run";
-}
-
-const READ_COMMANDS = new Set(["cat", "sed", "nl", "head", "tail", "bat", "less", "more", "wc", "jq"]);
-const SEARCH_COMMANDS = new Set(["rg", "grep", "find", "fd", "ls", "tree", "glob", "ag"]);
 
 function activityCycle(node: ActivityNode, parent: ActivityNode, byProvider: Map<string, ActivityNode>): boolean {
 	const visited = new Set<ActivityNode>([node]);

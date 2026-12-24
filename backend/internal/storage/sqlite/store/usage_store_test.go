@@ -15,9 +15,18 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestUsageStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UTC()
+	err := s.ApplyUsageChunk(context.Background(), 999, 0, now,
+		domain.SourceCursorState{UpdatedAt: now}, nil)
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
 
 func TestUsageBindingAndSourceIdempotency(t *testing.T) {
 	s := newTestStore(t)
@@ -403,6 +412,95 @@ func TestFinalizeUsageBindingsForSessionLaunchIsGenerationAndRevisionFenced(t *t
 	}
 }
 
+func TestUpsertUsageBindingForChatGenerationIsGenerationFenced(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	seedProject(t, s, "usage")
+	rec := sampleRecord("usage")
+	rec.Harness = domain.HarnessClaudeCode
+	rec.Mode = domain.SessionModeChat
+	rec.Metadata.ProviderConversationID = "chat-native-1"
+	rec.Metadata.ControllerGeneration = "gen-1"
+	sess, err := s.CreateSession(ctx, rec)
+	mustNoError(t, err)
+
+	base := domain.UsageBindingRecord{
+		SessionID:     sess.ID,
+		Harness:       domain.HarnessClaudeCode,
+		NativeRootID:  "chat-native-1",
+		ProviderHint:  "bedrock",
+		State:         domain.UsageBindingDiscovering,
+		LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+		UpdatedAt:     now,
+	}
+
+	_, existed, applied, err := s.UpsertUsageBindingForChatGeneration(ctx, base, "gen-stale")
+	if err != nil || existed || applied {
+		t.Fatalf("stale generation upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	_, existed, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, base, "gen-1")
+	if err != nil || existed || !applied {
+		t.Fatalf("initial matching upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	_, err = s.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
+		SessionID:      sess.ID,
+		Harness:        domain.HarnessClaudeCode,
+		NativeRootID:   "chat-native-1",
+		InitialModelID: "claude-sonnet-4-5",
+		ProviderHint:   "bedrock",
+		State:          domain.UsageBindingActive,
+		LastErrorCode:  "",
+		UpdatedAt:      now.Add(time.Second),
+	})
+	mustNoError(t, err)
+
+	mustNoError(t, s.ClaimLiveChatControllerGeneration(ctx, sess.ID, "gen-2"))
+
+	staleUpdate := base
+	staleUpdate.ProviderHint = "anthropic"
+	staleUpdate.UpdatedAt = now.Add(2 * time.Second)
+	_, existed, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, staleUpdate, "gen-1")
+	if err != nil || existed || applied {
+		t.Fatalf("post-claim stale upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	wrongNative := base
+	wrongNative.NativeRootID = "other-native"
+	_, _, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, wrongNative, "gen-2")
+	if err != nil || applied {
+		t.Fatalf("mismatched native root upsert: applied=%v err=%v", applied, err)
+	}
+
+	currentUpdate := base
+	currentUpdate.ProviderHint = "zai"
+	currentUpdate.UpdatedAt = now.Add(3 * time.Second)
+	prev, existed, applied, err := s.UpsertUsageBindingForChatGeneration(ctx, currentUpdate, "gen-2")
+	if err != nil || !existed || !applied || prev.ProviderHint != "bedrock" {
+		t.Fatalf("current generation upsert: prev=%+v existed=%v applied=%v err=%v", prev, existed, applied, err)
+	}
+
+	got, ok, err := s.GetUsageBinding(ctx, sess.ID, domain.HarnessClaudeCode, "chat-native-1")
+	if err != nil || !ok || got.ProviderHint != "zai" || got.State != domain.UsageBindingActive || got.InitialModelID != "claude-sonnet-4-5" {
+		t.Fatalf("binding after current upsert = %+v ok=%v err=%v", got, ok, err)
+	}
+
+	sess, ok, err = s.GetSession(ctx, sess.ID)
+	if err != nil || !ok || sess.Metadata.ControllerGeneration != "gen-2" {
+		t.Fatalf("reload session: ok=%v gen=%q err=%v", ok, sess.Metadata.ControllerGeneration, err)
+	}
+	sess.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, sess))
+	terminatedUpdate := base
+	terminatedUpdate.ProviderHint = "anthropic"
+	_, _, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, terminatedUpdate, "gen-2")
+	if err != nil || applied {
+		t.Fatalf("terminated session upsert: applied=%v err=%v", applied, err)
+	}
+}
+
 func TestInsertUsageSourceErrorRedactsArtifactPath(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -516,8 +614,8 @@ func TestUsageMutationsEmitSessionUpdatedCDC(t *testing.T) {
 		canonicalUsageTokens(10, 0, 10, 2),
 	)})
 	mustNoError(t, err)
-	// New totals invalidate usage once after the transaction commits.
-	assertUsageSessionUpdatedEvents(t, s, base, sess, 1)
+	// New totals only touch the binding's updated_at, which emits nothing.
+	assertUsageSessionUpdatedEvents(t, s, base, sess, 0)
 
 	base, err = s.LatestSeq(ctx)
 	mustNoError(t, err)
@@ -887,10 +985,9 @@ func tokenOrNil(value *int64) int64 {
 	return *value
 }
 
-// Break caught: per-row enrichment transactions would emit duplicate CDC
-// invalidations for one binding, while a partial transaction could expose only
-// some estimates from one bounded batch.
-func TestApplyUsageCostUpdatesCommitsBatchAndTouchesEachBindingOnce(t *testing.T) {
+// Break caught: a partial transaction could expose only some estimates from one
+// bounded batch.
+func TestApplyUsageCostUpdatesCommitsBatch(t *testing.T) {
 	dataDir := t.TempDir()
 	s := sqlitetest.MustOpenAt(t, dataDir)
 	ctx := context.Background()
@@ -941,18 +1038,8 @@ func TestApplyUsageCostUpdatesCommitsBatchAndTouchesEachBindingOnce(t *testing.T
 	}
 	changes, err := s.EventsAfter(ctx, base, 100)
 	mustNoError(t, err)
-	if len(changes) != 2 {
-		t.Fatalf("CDC changes = %+v, want one per affected binding", changes)
-	}
-	seenSessions := map[string]int{}
-	for _, change := range changes {
-		if change.Type != cdc.EventSessionUpdated {
-			t.Fatalf("CDC change = %+v", change)
-		}
-		seenSessions[change.SessionID]++
-	}
-	if seenSessions[string(firstSession.ID)] != 1 || seenSessions[string(secondSession.ID)] != 1 {
-		t.Fatalf("CDC sessions = %+v, want each affected session once", seenSessions)
+	if len(changes) != 0 {
+		t.Fatalf("CDC changes = %+v, want none for cost-only updates", changes)
 	}
 
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
@@ -1107,7 +1194,7 @@ WHERE source_event_key = 'legacy-repair'`)
 	if applied != 1 {
 		t.Fatalf("applied legacy repairs = %d, want 1", applied)
 	}
-	assertUsageSessionUpdatedEvents(t, s, base, sess, 1)
+	assertUsageSessionUpdatedEvents(t, s, base, sess, 0)
 
 	var billingProvider, version string
 	var gotTotal int64

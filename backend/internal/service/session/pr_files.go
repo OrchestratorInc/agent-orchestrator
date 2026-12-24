@@ -357,16 +357,20 @@ func (s *Service) prFileSource(ctx context.Context, id domain.SessionID, number 
 // prWorkspaceRoot chooses the registered repository and remote matching the
 // PR's persisted provider repository. Workspace projects can contain child
 // repositories, and a fork checkout can keep the PR base repository on a
-// non-origin remote.
+// non-origin remote. A remote can still use a renamed repository's old name.
 func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (string, string, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
 		return "", "", err
 	}
+	renames := s.repositoryRenames(ctx)
 	if len(rows) == 0 {
 		rows = []domain.SessionWorktreeRecord{{WorktreePath: rec.Metadata.WorkspacePath}}
 	}
-	want := strings.Trim(strings.ToLower(pr.Repo), "/")
+	// A remote with the PR's exact name wins over one matched only through a
+	// recorded rename, which can be stale once another repository reuses the
+	// old name.
+	renamedRoot, renamedRemote := "", ""
 	for _, row := range rows {
 		if strings.TrimSpace(row.WorktreePath) == "" {
 			continue
@@ -380,17 +384,68 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 			if urlErr != nil {
 				continue
 			}
-			identity, parseErr := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
-			if parseErr != nil {
-				continue
-			}
-			got := strings.ToLower(identity.Namespace + "/" + identity.Name)
-			if strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want {
+			if remoteURLMatchesPR(rawURL, pr, nil) {
 				return row.WorktreePath, remote, nil
+			}
+			if renamedRoot == "" && remoteURLMatchesPR(rawURL, pr, renames) {
+				renamedRoot, renamedRemote = row.WorktreePath, remote
 			}
 		}
 	}
+	if renamedRoot != "" {
+		return renamedRoot, renamedRemote, nil
+	}
 	return "", "", apierr.NotFound("PR_SOURCE_REPOSITORY_NOT_FOUND", "No registered workspace repository matches the selected pull request")
+}
+
+// repositoryRenames maps "host/old-name" to the provider's current name for
+// each renamed or transferred repository, all lowercase. A failed read leaves
+// it empty, so remotes are matched by their literal names.
+func (s *Service) repositoryRenames(ctx context.Context) map[string]string {
+	rows, err := s.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.Host+"/"+r.OldName] = r.Name
+	}
+	return out
+}
+
+// remoteURLMatchesPR reports whether a git remote URL is the PR's persisted
+// provider repository, also when the remote still uses the repository's name
+// from before a rename or transfer, which the provider keeps redirecting.
+func remoteURLMatchesPR(rawURL string, pr domain.PullRequest, renames map[string]string) bool {
+	want := strings.Trim(strings.ToLower(pr.Repo), "/")
+	if want == "" {
+		return false
+	}
+	identity, err := domain.ParseRepositoryIdentity(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(identity.Provider, pr.Provider) || !strings.EqualFold(identity.Host, pr.Host) {
+		return false
+	}
+	// The remote's own name matches first, as a PR stored before a rename
+	// keeps the old name. A repository renamed twice can be recorded as A→B
+	// and B→C, so each later name is tried in turn, stopping if they loop.
+	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
+	host := strings.ToLower(identity.Host)
+	seen := map[string]bool{}
+	for !seen[got] {
+		if got == want {
+			return true
+		}
+		seen[got] = true
+		current, ok := renames[host+"/"+got]
+		if !ok {
+			return false
+		}
+		got = current
+	}
+	return false
 }
 
 // ensurePRRevisionObjects fetches provider-owned review refs only when the

@@ -17,6 +17,9 @@ type AddInput struct {
 	Config             *domain.ProjectConfig `json:"config,omitempty"`
 	AsWorkspace        bool                  `json:"asWorkspace,omitempty"`
 	ClonePreparationID string                `json:"clonePreparationId,omitempty"`
+	// Repos, with no Path, creates a project whose root Orchestrator owns
+	// under its data folder, holding these repos (possibly none).
+	Repos []AddRepoInput `json:"repos,omitempty"`
 }
 
 // CloneInput is the body shape for POST /api/v1/projects/clone. The daemon
@@ -113,6 +116,8 @@ type UpdateSettingsInput struct {
 // replaces the project's stored config wholesale; a zero-value config clears it.
 type SetConfigInput struct {
 	Config domain.ProjectConfig `json:"config"`
+	// BaseRevision, when set, refuses the write if the config changed since it was read (configRevision).
+	BaseRevision string `json:"baseRevision,omitempty"`
 }
 
 // RemoveResult reports what DELETE /api/v1/projects/{id} actually did.
@@ -125,4 +130,12 @@ type RemoveResult struct {
 type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
+}
+
+// SetInstructionsInput updates one or both per-project instruction fields
+// without overwriting unrelated project configuration. Nil fields keep their
+// current stored values; an empty or whitespace-only string clears that field.
+type SetInstructionsInput struct {
+	AgentRules        *string `json:"agentRules,omitempty"`
+	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
 }

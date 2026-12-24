@@ -229,7 +229,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						disabled={baseUrl.trim() === ""}
 						onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/settings/tokens/new`)}
 					>
-						<ExternalLink className="size-3.5" aria-hidden="true" />
+						<ExternalLink className="size-icon-sm" aria-hidden="true" />
 						{t("settings.coder.tokenCreate", { defaultValue: "Create a token in Coder" })}
 					</Button>
 				</SettingsRow>
@@ -265,10 +265,10 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								className="shrink-0"
 								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
 								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
-								disabled={templatesLoading}
+								loading={templatesLoading}
 								onClick={() => void queryClient.invalidateQueries({ queryKey: coderTemplatesQueryKey })}
 							>
-								<RefreshCw className={`size-3.5 ${templatesLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 							<Button
 								type="button"
@@ -278,15 +278,15 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								disabled={baseUrl.trim() === ""}
 								onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/new`)}
 							>
-								<Plus className="size-3.5" aria-hidden="true" />
+								<Plus className="size-icon-sm" aria-hidden="true" />
 								{t("settings.coder.templateCreate", { defaultValue: "New template in Coder" })}
-								<ExternalLink className="size-3" aria-hidden="true" />
+								<ExternalLink className="size-icon-xs" aria-hidden="true" />
 							</Button>
 						</div>
 					</div>
 					{templatesLoading ? (
 						<div className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
-							<Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 							<span>{t("settings.coder.templatesLoading")}</span>
 						</div>
 					) : templatesError ? (
@@ -310,7 +310,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 									disabled={baseUrl.trim() === ""}
 									onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
 								>
-									<ExternalLink className="size-3.5" aria-hidden="true" />
+									<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								</Button>
 							</SettingsRow>
 						))
@@ -327,13 +327,14 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					) : null}
 					{saveAllowed ? (
 						<Button
+							loading={busy} loadingLabel={t("settings.coder.saving")}
 							type="button"
 							variant="quiet"
 							size="sm"
 							disabled={!canSave}
 							onClick={() => void save()}
 						>
-							{busy ? t("settings.coder.saving") : t("settings.coder.save")}
+							{t("settings.coder.save")}
 						</Button>
 					) : null}
 				</div>
@@ -342,7 +343,8 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				open={confirmingRemove}
 				title={t("settings.coder.removeTitle")}
 				description={t("settings.coder.removeDescription")}
-				confirmLabel={removing ? t("settings.coder.removing") : t("settings.coder.remove")}
+				busyLabel={t("settings.coder.removing")}
+				confirmLabel={t("settings.coder.remove")}
 				destructive
 				busy={removing}
 				error={removeError}

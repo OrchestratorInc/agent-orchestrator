@@ -320,6 +320,15 @@ describe("ElicitationDock", () => {
 		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "decline", undefined);
 	});
 
+	it("opens a new question fresh though an earlier one with its request id left answers", async () => {
+		const earlier = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "earlier-question" };
+		const { unmount } = render(<ElicitationDock activity={earlier} onResolve={vi.fn()} />);
+		await userEvent.click(screen.getByRole("radio", { name: /Bridge/ }));
+		unmount();
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema: claudeQuestions })} onResolve={vi.fn()} />);
+		expect(screen.getByRole("radio", { name: /Bridge/ })).not.toBeChecked();
+	});
+
 	it("offers no Skip on a required Claude question", () => {
 		render(<ElicitationDock activity={activity({ inputMode: "form", schema: claudeQuestions })} onResolve={vi.fn()} />);
 		expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();

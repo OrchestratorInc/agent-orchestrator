@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { prChecksUrl, prCheckState } from "../lib/pr-display";
+import { checkKeys, listedChecks, sortedChecks } from "../../../../packages/shared/pr/pr-readiness";
 import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Pressable } from "./ui/pressable";
@@ -11,18 +12,7 @@ import { Pressable } from "./ui/pressable";
 type Check = SessionPRSummary["ci"]["checks"][number];
 
 /** Checks listed in one group; the rest are a link to the provider's checks page. */
-const PR_CHECKS_SHOWN = 8;
-
-// Failures first, then what is still running, then the settled rest.
-const checkOrder: Record<Check["status"], number> = {
-	failed: 0,
-	cancelled: 1,
-	in_progress: 2,
-	queued: 3,
-	unknown: 4,
-	passed: 5,
-	skipped: 6,
-};
+export const PR_CHECKS_SHOWN = 8;
 
 export const checkTone: Record<Check["status"], { className: string; key: "failed" | "running" | "passed" | "skipped"; breathe?: boolean }> = {
 	failed: { className: "text-error", key: "failed" },
@@ -34,9 +24,7 @@ export const checkTone: Record<Check["status"], { className: string; key: "faile
 	skipped: { className: "text-passive", key: "skipped" },
 };
 
-export function sortedChecks(checks: Check[]): Check[] {
-	return [...checks].sort((a, b) => checkOrder[a.status] - checkOrder[b.status] || a.name.localeCompare(b.name));
-}
+export { checkKeys, listedChecks, sortedChecks };
 
 /**
  * Labels, as text under the PR's author and diff stats. A label keeps its
@@ -77,7 +65,7 @@ export function PRLabels({ pr }: { pr: SessionPRSummary }) {
  */
 export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
 	const { t } = useTranslation();
-	const checks = pr.ci.checks ?? [];
+	const { checks, complete } = listedChecks(pr);
 	const checksUrl = prChecksUrl(pr);
 	if (checks.length === 0) return null;
 	const inState = (states: PRCheckState[]) => sortedChecks(checks.filter((check) => states.includes(prCheckState[check.status])));
@@ -99,6 +87,8 @@ export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
 					state={group.key}
 				/>
 			))}
+			{/* Only the failures are known here: say so rather than imply they are all the checks. */}
+			{complete ? null : <p className="m-0 text-passive" data-testid="pr-checks-failing-only">{t("pr.checks.failingOnly")}</p>}
 		</div>
 	);
 }
@@ -123,7 +113,7 @@ function PRChecksFold({ checks, checksUrl, defaultOpen, label, state }: { checks
 				onClick={() => setOpen((value) => !value)}
 			>
 				<span aria-hidden="true" className="flex size-icon-xs shrink-0 items-center justify-center">
-					{open ? <ChevronDown className="size-icon-2xs" /> : <ChevronRight className="size-icon-2xs" />}
+					{open ? <ChevronDown className="size-icon-xs" /> : <ChevronRight className="size-icon-xs" />}
 				</span>
 				<span className="tabular-nums">{label}</span>
 			</Pressable>
@@ -137,13 +127,15 @@ function PRChecksFold({ checks, checksUrl, defaultOpen, label, state }: { checks
 function PRCheckList({ checks, checksUrl, className, emphasis = false }: { checks: Check[]; checksUrl?: string; className?: string; emphasis?: boolean }) {
 	const { t } = useTranslation();
 	const hidden = checks.length - PR_CHECKS_SHOWN;
+	const shown = checks.slice(0, PR_CHECKS_SHOWN);
+	const keys = checkKeys(shown);
 	return (
 		<ul className={cn("m-0 flex min-w-0 list-none flex-col p-0", className)}>
-			{checks.slice(0, PR_CHECKS_SHOWN).map((check) => {
+			{shown.map((check, index) => {
 				const state = prCheckState[check.status];
 				const name = <span className="min-w-0 truncate">{check.name}</span>;
 				return (
-					<li className={cn(rowClass, emphasis ? "text-foreground" : "text-muted-foreground")} key={check.name}>
+					<li className={cn(rowClass, emphasis ? "text-foreground" : "text-muted-foreground")} key={keys[index]}>
 						<CheckStateGlyph state={state} />
 						{check.url ? <ProductExternalLink className={linkClass} href={check.url}>{name}</ProductExternalLink> : name}
 						{/* The glyph shows the state; the word is read out. */}

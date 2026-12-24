@@ -238,6 +238,57 @@ func TestManager_AddDerivesValidIDFromSpecialCharacterFolderName(t *testing.T) {
 	if proj.ID != "cafe-v2-web" {
 		t.Fatalf("derived id = %q, want cafe-v2-web", proj.ID)
 	}
+	if proj.Name != "Café (v2)+web" {
+		t.Fatalf("display name = %q, want the folder name", proj.Name)
+	}
+}
+
+func TestManager_AddNamesTheProjectAfterItsFolder(t *testing.T) {
+	cases := []struct{ folder, id, name string }{
+		{folder: "Q3 plan (v2)", id: "q3-plan-v2", name: "Q3 plan (v2)"},
+		{folder: "notes, ideas", id: "notes-ideas", name: "notes, ideas"},
+		{folder: "日本語", id: "project", name: "日本語"},
+		{folder: "🚀 rocket", id: "rocket", name: "🚀 rocket"},
+		{folder: "test   ", id: "test", name: "test"},
+		{folder: "tab\tname", id: "tab-name", name: "tab name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.folder, func(t *testing.T) {
+			ctx := context.Background()
+			m := newManager(t)
+			repo := filepath.Join(t.TempDir(), tc.folder)
+			if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+				t.Fatalf("git unavailable: %v (%s)", err, out)
+			}
+			commitEmpty(t, repo)
+
+			proj, err := m.Add(ctx, project.AddInput{Path: repo})
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if string(proj.ID) != tc.id || proj.Name != tc.name {
+				t.Fatalf("project = %q named %q, want %q named %q", proj.ID, proj.Name, tc.id, tc.name)
+			}
+		})
+	}
+}
+
+func TestManager_AddKeepsAnExplicitName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "Q3 plan (v2)")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo, Name: ptr("Planning")})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Name != "Planning" {
+		t.Fatalf("name = %q, want the explicit name", proj.Name)
+	}
 }
 
 func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {
@@ -1244,6 +1295,22 @@ func TestManager_ListIncludesOnlySummarySafeProjectConfig(t *testing.T) {
 	}
 	if list[0].OrchestratorAgent != domain.HarnessCodex {
 		t.Fatalf("summary orchestrator agent = %q, want codex", list[0].OrchestratorAgent)
+	}
+}
+
+func TestManager_ListHidesOriginCredentials(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepoWithOrigin(t, "https://me:ghp_secret@github.com/acme/web.git?token=ghp_secret")
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if list[0].Repo != "https://github.com/acme/web.git" || list[0].RepoKey != "github.com/acme/web" {
+		t.Fatalf("repo = %q, key = %q; want no credentials", list[0].Repo, list[0].RepoKey)
 	}
 }
 
@@ -2472,6 +2539,56 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 }
 
+func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := domain.ProjectConfig{
+		DefaultBranch:     "develop",
+		Env:               map[string]string{"KEEP": "yes"},
+		AgentRules:        "initial worker",
+		AgentRulesFile:    "docs/rules.md",
+		OrchestratorRules: "initial orch",
+		AutoReview:        true,
+	}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: ptr("updated worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules = "updated worker"
+	if got.Name != "Keep name" || got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("partial worker update: %#v config %#v", got, got.Config)
+	}
+
+	got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr("   ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorRules = ""
+	if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
+	}
+
+	for _, tc := range []struct {
+		id string
+		in project.SetInstructionsInput
+	}{
+		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"ao", project.SetInstructionsInput{}},
+	} {
+		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
+			t.Fatalf("accepted %#v", tc)
+		}
+	}
+}
+
 func TestPrepareCloneCreatesDestinationParents(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
@@ -2882,5 +2999,174 @@ func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 	}
 	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
 		t.Fatalf("response returned stale selection: %+v", got)
+	}
+}
+
+// A project move turns intake off and back on without touching the project's other settings.
+func TestSetTrackerIntakeKeepsTheOtherSettings(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.New(store)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	on := domain.TrackerIntakeConfig{Enabled: true, Repo: "acme/web", Assignee: "*", Label: "ao"}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Web", Config: domain.ProjectConfig{Env: map[string]string{"FOO": "bar"}, TrackerIntake: on}}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	off := on
+	off.Enabled = false
+	if err := m.SetTrackerIntake(ctx, "ao", off); err != nil {
+		t.Fatalf("SetTrackerIntake: %v", err)
+	}
+	if got, err := m.TrackerIntake(ctx, "ao"); err != nil || got != off {
+		t.Fatalf("TrackerIntake = %+v, %v; want %+v", got, err, off)
+	}
+	got, err := m.Get(ctx, "ao")
+	if err != nil || got.Project.Name != "Web" || got.Project.Config.Env["FOO"] != "bar" {
+		t.Fatalf("project = %+v, %v; want its name and env kept", got.Project, err)
+	}
+}
+
+func TestManager_AddKeepsWhitespaceAtTheEndOfAFolderName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "test   ")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Path != repo || proj.ID != "test" {
+		t.Fatalf("project = %q at %q, want test at %q", proj.ID, proj.Path, repo)
+	}
+}
+
+func TestManager_SetConfigRefusesAWriteFromAnOlderRead(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "scratch", Path: filepath.Join(t.TempDir(), "scratch"), DisplayName: "Scratch", RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.Get(ctx, "scratch")
+	if err != nil || read.Project == nil || read.Project.ConfigRevision == "" {
+		t.Fatalf("get = %+v, %v; want a config revision", read, err)
+	}
+	if _, err := m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{Paused: true}, BaseRevision: read.Project.ConfigRevision}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "scratch", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "stale"}, BaseRevision: read.Project.ConfigRevision})
+	wantCode(t, err, "PROJECT_CONFIG_CHANGED")
+}
+
+func TestManager_SetConfigRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	for _, id := range []string{"alpha", "beta"} {
+		if err := store.UpsertProject(ctx, domain.ProjectRecord{
+			ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routine := func(id string) []domain.OrchestratorRoutine {
+		return []domain.OrchestratorRoutine{{ID: id, Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared")}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.SetConfig(ctx, "beta", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_other")}}); err != nil {
+		t.Fatalf("a new id: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "alpha", project.SetConfigInput{Config: domain.ProjectConfig{Routines: routine("rt_shared"), AgentRules: "brief"}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
+	}
+}
+
+func TestManager_SetRoutinePausedPausesAndResumes(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	m := project.NewWithDeps(project.Deps{Store: store, Clock: func() time.Time { return at }})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "scratch", Path: filepath.Join(t.TempDir(), "scratch"), DisplayName: "Scratch", RegisteredAt: at, Kind: domain.ProjectKindScratch,
+		Config: domain.ProjectConfig{Routines: []domain.OrchestratorRoutine{{ID: "rt_brief", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	routine := func() domain.OrchestratorRoutine {
+		t.Helper()
+		row, _, err := store.GetProject(ctx, "scratch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Config.Routines[0]
+	}
+	if _, err := m.SetRoutinePaused(ctx, "scratch", "rt_brief", true); err != nil {
+		t.Fatal(err)
+	}
+	if r := routine(); !r.Paused || !r.ResumedAt.IsZero() {
+		t.Fatalf("after pause = %+v", r)
+	}
+	if _, err := m.SetRoutinePaused(ctx, "scratch", "rt_brief", false); err != nil {
+		t.Fatal(err)
+	}
+	if r := routine(); r.Paused || !r.ResumedAt.Equal(at) {
+		t.Fatalf("after resume = %+v, want resumedAt %v", r, at)
+	}
+	_, err = m.SetRoutinePaused(ctx, "scratch", "rt_missing", true)
+	wantCode(t, err, "ROUTINE_NOT_FOUND")
+}
+
+func TestManager_UpdateSettingsRefusesARoutineIDAnotherProjectUses(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	routine := []domain.OrchestratorRoutine{{ID: "rt_shared", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	for _, id := range []string{"alpha", "beta"} {
+		rec := domain.ProjectRecord{ID: id, Path: filepath.Join(t.TempDir(), id), DisplayName: id, RegisteredAt: time.Now().UTC(), Kind: domain.ProjectKindScratch}
+		if id == "alpha" {
+			rec.Config.Routines = routine
+		}
+		if err := store.UpsertProject(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = m.UpdateSettings(ctx, "beta", project.UpdateSettingsInput{DisplayName: "beta", Config: domain.ProjectConfig{Routines: routine}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+	if _, err := m.UpdateSettings(ctx, "alpha", project.UpdateSettingsInput{DisplayName: "alpha", Config: domain.ProjectConfig{Routines: routine}}); err != nil {
+		t.Fatalf("the owner re-saving its routine: %v", err)
 	}
 }

@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -86,6 +87,21 @@ func WithClientMessageID(ctx context.Context, clientMessageID string) context.Co
 	return context.WithValue(ctx, clientMessageIDKey{}, clientMessageID)
 }
 
+type parkedKey struct{}
+
+// WithParked marks a Chat relay as parked: it waits in the session's queue
+// without starting a turn, until the user's next message or a release carries
+// it. A terminal session has no queue and ignores it.
+func WithParked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parkedKey{}, true)
+}
+
+// ParkedFromContext reports whether WithParked marked ctx.
+func ParkedFromContext(ctx context.Context) bool {
+	parked, _ := ctx.Value(parkedKey{}).(bool)
+	return parked
+}
+
 // ClientMessageIDFromContext returns the id set by WithClientMessageID, or "".
 func ClientMessageIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(clientMessageIDKey{}).(string)
@@ -96,6 +112,11 @@ func ClientMessageIDFromContext(ctx context.Context) string {
 // message to the agent but could not confirm the agent accepted it. The
 // message is not lost; callers must not resend it as if it never arrived.
 var ErrDeliveryUnconfirmed = errors.New("session: message delivery was not acknowledged")
+
+// ErrComposerBusy means a terminal session's composer holds an unsent human
+// draft, so a send was refused rather than joined to the operator's
+// half-typed text (#5711). Retry once the draft is submitted or cleared.
+var ErrComposerBusy = errors.New("session: composer has an unsent draft")
 
 // ---- runtime / agent / workspace plugin ports ----
 
@@ -441,6 +462,34 @@ type Workspace interface {
 	AddExclude(ctx context.Context, info WorkspaceInfo, patterns ...string) error
 }
 
+// WorkspaceTransfer moves a session's git state between machines in a git bundle.
+type WorkspaceTransfer interface {
+	// CheckTransfer refuses a worktree BundleTransfer cannot carry and names its checked-out branch.
+	CheckTransfer(ctx context.Context, info WorkspaceInfo) (string, error)
+	// BundleTransfer writes to bundlePath what origin may not have of the
+	// worktree's work: unpushed commits and, at remotePreservedRef, the
+	// uncommitted work with what is staged beside it. It returns the branch
+	// head, and whether there was uncommitted work and a bundle.
+	BundleTransfer(ctx context.Context, info WorkspaceInfo, preservedRef, remotePreservedRef, bundlePath string) (head string, uncommitted, bundled bool, err error)
+	// FetchTransfer brings a moved head, and at remotePreservedRef its
+	// uncommitted work, into the repository from bundlePath, fetching origin
+	// for commits the bundle builds on or the head when there is no bundle.
+	FetchTransfer(ctx context.Context, repoPath, branch, head, bundlePath, remotePreservedRef string) error
+	// AlignTransferBranch points the local branch at head when it is missing,
+	// behind, or still where ReleaseTransferBranch left it, and returns
+	// ErrTransferBranchDiverged when it holds other commits head lacks.
+	AlignTransferBranch(ctx context.Context, repoPath, branch, head string) error
+	// RevParse resolves a ref in the repository.
+	RevParse(ctx context.Context, repoPath, ref string) (string, error)
+	// ReleaseTransferBranch records the commit a moved session's branch is at
+	// and detaches HEAD in its worktree, if still there, so the branch can be
+	// checked out again. Files and index are kept.
+	ReleaseTransferBranch(ctx context.Context, info WorkspaceInfo, departure string) error
+	// RestoreTransferIndex puts the index back as it was on the source after
+	// ApplyPreserved, which leaves everything staged.
+	RestoreTransferIndex(ctx context.Context, info WorkspaceInfo, remotePreservedRef string) error
+}
+
 // WorkspaceDefaultBranchRefresher is an optional capability for Git-backed
 // workspaces. Resolution names the canonical ref even when the subsequent
 // best-effort network refresh fails. An automatic default asks the remote for
@@ -536,6 +585,10 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
+	// ErrWalledHarness refuses a walled session for an agent other than Claude.
+	ErrWalledHarness = errors.New("walled sessions run only Claude")
+	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
+	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.
@@ -589,6 +642,25 @@ var (
 	// conflict markers for manual resolution. Adapters wrap this sentinel via
 	// fmt.Errorf so callers can match it with errors.Is.
 	ErrPreservedConflict = errors.New("workspace: preserved apply produced conflicts")
+	// ErrTransferBranchDiverged is returned when this machine already has the
+	// moved session's branch and it does not lead to the moved head.
+	ErrTransferBranchDiverged = errors.New("workspace: local branch has commits the moved session does not")
+	// ErrTransferGitBusy is returned when a moved session's worktree is in the
+	// middle of a merge, rebase or similar, or has unresolved conflicts.
+	ErrTransferGitBusy = errors.New("workspace: a git operation is unfinished")
+	// ErrTransferNestedRepo is returned when the worktree holds an untracked
+	// repository of its own, which a move cannot carry.
+	ErrTransferNestedRepo = errors.New("workspace: folder is its own git repository")
+	// ErrTransferSubmodule is returned when a submodule holds work its own
+	// remote does not have.
+	ErrTransferSubmodule = errors.New("workspace: submodule has work that is not pushed")
+	// ErrTransferLFS is returned when the work to move includes Git LFS files
+	// that are not pushed, which a bundle cannot carry.
+	ErrTransferLFS = errors.New("workspace: Git LFS files are not pushed")
+	// ErrTransferFetch is returned when the moved work cannot be read from origin.
+	ErrTransferFetch = errors.New("workspace: could not bring in the moved work")
+	// ErrDetachedHead is returned when a moved session's worktree has no branch checked out.
+	ErrDetachedHead = errors.New("workspace: worktree has no branch checked out")
 	// ErrRuntimePrerequisite reports a missing host prerequisite for the selected
 	// runtime before a session can be created.
 	ErrRuntimePrerequisite = errors.New("runtime: prerequisite missing")
@@ -652,6 +724,8 @@ type WorkspaceConfig struct {
 	SessionPrefix string
 	Branch        string
 	LastBranch    string
+	// MergedHeads maps each merged pull request's last commit to the commit it landed as.
+	MergedHeads map[string]string
 	// FreshBranch never checks out a leftover local branch for a new
 	// speculative task; a collision gets a new suffixed branch instead.
 	FreshBranch      bool
@@ -673,6 +747,8 @@ type WorkspaceConfig struct {
 	// StartPoint creates a fresh branch at this commit instead of the base
 	// branch. Session forks use it to start at the source's HEAD.
 	StartPoint string
+	// Walled places the worktree in the sandbox's folder.
+	Walled bool
 }
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.
