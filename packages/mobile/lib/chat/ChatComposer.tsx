@@ -572,6 +572,9 @@ function Composer({
 		void AsyncStorage.getItem(draftKey)
 			.then((value) => {
 				if (!mounted) return;
+				// The app closed after a send dropped its draft and before it dropped
+				// the send: the same words now are a new message.
+				if (cloud && value === null && !sendsInFlight.has(draftKey) && !readComposerAttachments(attachmentKey).items.length) void forgetUnansweredSend(draftKey);
 				const draft = decodeResponseDraft(value);
 				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
 				const sending = draft.text === sendsInFlight.get(draftKey);
@@ -588,7 +591,7 @@ function Composer({
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [draftKey, attachmentKey, cloud]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;

@@ -502,10 +502,13 @@ it("forgets a Cloud send without an answer once its draft is cleared by hand", a
 		await act(async () => { renderer.root.findByType(TextInput).props.onChangeText(text); });
 		await saved();
 	};
-	// Opening on an empty field clears nothing.
+	// Its draft is gone, so the send was answered: the app closed before forgetting it.
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+	act(() => renderer.unmount());
+	await keepUnansweredSend(draftKey, unanswered);
+	storage.getItem.mockImplementationOnce(async () => "fix it");
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
 	await saved();
-	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
-	await type("fix it");
 	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
 	await type("");
 	expect(await readUnansweredSend(draftKey)).toBeUndefined();
@@ -526,7 +529,7 @@ it("forgets a Cloud send without an answer once its draft is cleared by hand", a
 	storage.getItem.mockImplementationOnce(() => new Promise((resolve) => { loaded = resolve; }));
 	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
 	await attach([]);
-	await act(async () => { loaded(null); });
+	await act(async () => { loaded(""); });
 	expect(await readUnansweredSend(draftKey)).toBeUndefined();
 });
 
