@@ -309,7 +309,7 @@ describe("jump to latest", () => {
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
 	// Closing a tool call shortened the spacer above the screen a frame later, and
-	// iOS clamped the scroll to the shorter content before moving it by as much again.
+	// the scroll was clamped to the shorter content before moving by as much again.
 	it("holds the content's height while a closed row's spacer settles", () => {
 		expect(source).toContain("const { floor, onContentHeight } = useContentFloor(following);");
 		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");

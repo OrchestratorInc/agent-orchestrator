@@ -1,8 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const platform = vi.hoisted(() => ({ OS: "ios" }));
-vi.mock("react-native", () => ({ Platform: platform }));
 import { CONTENT_FLOOR_MS, useContentFloor } from "./contentFloor";
 
 let renderer: ReactTestRenderer | undefined;
@@ -20,7 +18,7 @@ const show = (following: boolean) => act(() => {
 const height = (value: number) => act(() => held.onContentHeight(value));
 const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
-beforeEach(() => { vi.useFakeTimers(); platform.OS = "ios"; renders = 0; });
+beforeEach(() => { vi.useFakeTimers(); renders = 0; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
 
 it("holds the content's height for a moment after a row shrinks, then lets go", () => {
@@ -78,13 +76,5 @@ it("holds nothing while following, and drops a floor when following resumes", ()
 	height(20_000);
 	expect(held.floor).toBe(20_000);
 	show(true);
-	expect(held.floor).toBeUndefined();
-});
-
-it("holds nothing on Android, whose list moves before it clamps", () => {
-	platform.OS = "android";
-	show(false);
-	height(30_000);
-	height(24_000);
 	expect(held.floor).toBeUndefined();
 });

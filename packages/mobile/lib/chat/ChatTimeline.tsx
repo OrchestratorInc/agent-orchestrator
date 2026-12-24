@@ -741,9 +741,7 @@ function Timeline({
 		follow.glides = keyboardOffset !== undefined && !reduceMotion;
 		follow.sync();
 	}, [follow, keyboardOffset, opened, reduceMotion]);
-	// Following the end of a row the reader opened scrolled past it, and a tall
-	// one left the list's window and came back folded. The follow stops here, and
-	// resumes once the row has laid out if the end hardly moved.
+	// Following the end past a row the reader opened loses it; the follow resumes if the end hardly moved.
 	const { readerOpens } = useStableFunctionProps({ readerOpens: () => {
 		if (!followsTail.current) return;
 		const end = endOffset();
