@@ -73,8 +73,7 @@ func ParseStopFailureLimit(payload []byte, failedAt *time.Time) (usagelimit.Stop
 	if limit, ok := usagelimit.ParseStopFailure(p.Error, p.ErrorDetails, failedAt); ok {
 		if limit.ResetsAt == nil && limit.ResetText == "" && p.LastAssistantMessage != "" {
 			if msgLimit, msgOK := usagelimit.ParseStopLimit(p.LastAssistantMessage, failedAt); msgOK {
-				limit.ResetsAt = msgLimit.ResetsAt
-				limit.ResetText = msgLimit.ResetText
+				return msgLimit, true
 			}
 		}
 		return limit, true

@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -48,5 +49,24 @@ func TestDeriveActivityState(t *testing.T) {
 					tt.event, tt.payload, got, ok, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+// Claude Code 2.1.358 sends no error_details for a refused request; the limit
+// is only in last_assistant_message.
+func TestParseStopFailureLimitReadsLastAssistantMessage(t *testing.T) {
+	for _, tt := range []struct{ message, reason, reset string }{
+		{"API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-24 20:54:16]", "Usage limit (429)", "2026-12-24 20:54:16"},
+		{"You've hit your session limit · resets 2pm", "Usage limit reached", "2pm"},
+		{"API Error: Request rejected (429) · [1302][Rate limit reached for requests]", "Rate limit (429)", ""},
+	} {
+		payload, err := json.Marshal(map[string]string{"error": "rate_limit", "last_assistant_message": tt.message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := ParseStopFailureLimit(payload, nil)
+		if !ok || got.Reason != tt.reason || got.ResetText != tt.reset {
+			t.Errorf("ParseStopFailureLimit(%q) = %+v, %v; want %q resetting %q", tt.message, got, ok, tt.reason, tt.reset)
+		}
 	}
 }
