@@ -1062,6 +1062,43 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
 	});
 
+	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockImplementation(async (_org: string, _session: string, options: { repositories?: boolean }) =>
+			({ ...preview, looseFiles: options.repositories ? { id: "unseen", total: 2, paths: ["PLAN.md", "unseen.md"] } : { id: "seen", total: 1, paths: ["PLAN.md"] } }));
+		cloud.exportSessionMove.mockImplementationOnce(async () => {
+			cloud.features = ["session.branch", "session.repositories"];
+			throw new CloudCpError("The worker did not answer in time.", { status: 504, code: "WORKER_TIMEOUT" });
+		});
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen" });
+	});
+
+	it("stays closable while it reads the changed files again, and reads them again when that fails", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		let fail: (error: Error) => void = () => undefined;
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 1, paths: ["LATER.md"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false));
+		expect(screen.queryByText("PLAN.md")).toBeNull();
+		fail(new CloudCpError("worker offline", { status: 503 }));
+		expect(await screen.findByText("Orchestrator Cloud can't reach this session's sandbox. Try again in a moment.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("LATER.md")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenCalledTimes(1);
+	});
+
 	it("moves into the project the picker shows when the files changed after a clone", async () => {
 		const clone = { projectId: "app-new", name: "app-new", path: "/Users/me/ao/projects/app" };
 		daemon.targets = { data: { targets: [] } };
