@@ -98,7 +98,7 @@ export function ReviewerPicker({
 		priorityRank: REVIEWER_AGENT_PRIORITY_RANK,
 		fallbackAgents,
 	});
-	const harnessLabel = ranked.find((agent) => agent.id === harness)?.label ?? agentLabel(harness);
+	const harnessLabel = agentLabel(harness, ranked.map((agent) => agent.id));
 	const selectable = isSelectable ?? (hostId ? isLaunchableAgent : isReadyAgent);
 	// A caller's own rule also applies to the default agent (a Cloud owner may not be signed in to it).
 	const defaultAgent = ranked.find((agent) => agent.id === defaultHarness);
