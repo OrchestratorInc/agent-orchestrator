@@ -1,6 +1,9 @@
 package chat
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
 // for tests and returns a restore function.
@@ -20,3 +23,68 @@ func SetRenderMeasureTimeout(timeout time.Duration) (restore func()) {
 
 // WaitRenderMeasures waits for the background measures PublishRender started.
 func (s *Service) WaitRenderMeasures() { s.renderMeasures.Wait() }
+
+// SetDeltaFlushInterval changes how long streamed deltas may wait to be batched
+// for controllers started afterwards, and returns a restore function. Zero writes
+// every delta on its own, the way the projector worked before batching.
+func SetDeltaFlushInterval(interval time.Duration) (restore func()) {
+	previous := deltaFlushInterval
+	deltaFlushInterval = interval
+	return func() { deltaFlushInterval = previous }
+}
+
+// DeltaRunMaxBytes is the most delta text one batched write carries.
+const DeltaRunMaxBytes = deltaRunMaxBytes
+
+// SetChatWakeLimit shortens one wake attempt for tests and returns a restore
+// function.
+func SetChatWakeLimit(limit time.Duration) (restore func()) {
+	previous := chatWakeLimit
+	chatWakeLimit = limit
+	return func() { chatWakeLimit = previous }
+}
+
+func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
+	previous := forcedHandoffInterruptLimit
+	forcedHandoffInterruptLimit = limit
+	return func() { forcedHandoffInterruptLimit = previous }
+}
+
+func SetEndpointRefreshTimeout(timeout time.Duration) (restore func()) {
+	previous := endpointRefreshTimeout
+	endpointRefreshTimeout = timeout
+	return func() { endpointRefreshTimeout = previous }
+}
+
+// ContinuedRequest and HasAttachments expose what a resumed request is read from.
+var (
+	ContinuedRequest = continuedRequest
+	HasAttachments   = hasAttachments
+)
+
+// HeldQueueMayStay exposes the cold provider switch's read of whether the chat's
+// queued messages wait on a failed turn and so go on with the chat.
+func (s *Service) HeldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
+	return s.heldQueueMayStay(ctx, conversationID)
+}
+
+// SetWriteSnapshotRefs overrides snapshot ref writing for tests and returns a restore function.
+func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) error) (restore func()) {
+	previous := writeSnapshotRefs
+	writeSnapshotRefs = fn
+	return func() { writeSnapshotRefs = previous }
+}
+
+// SetPromptWakeRetryDelaysForTest shortens the waits between starts on a new prompt.
+func SetPromptWakeRetryDelaysForTest(delays ...time.Duration) (restore func()) {
+	previous := promptWakeRetryDelays
+	promptWakeRetryDelays = delays
+	return func() { promptWakeRetryDelays = previous }
+}
+
+// QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
+func (c *Controller) QueuedSwitchDeferred() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedSwitchDeferred
+}

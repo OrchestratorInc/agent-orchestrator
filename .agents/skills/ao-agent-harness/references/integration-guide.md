@@ -50,7 +50,7 @@ where that harness is wired in every file. Rerun it after each merge from main.
    allowlist.
 5. **Auth detection** on macOS, Linux and Windows, and a **Log in / Set up**
    action (`auth-plan`).
-6. **Connected state:** once logged in, the Harness page shows Connected.
+6. **Connected state:** once logged in, the Agents settings page shows Connected.
 7. Branding (logo, licence), docs, `ao doctor` probe, reviewer if supported.
 
 ### Code to write

@@ -49,6 +49,14 @@ const CODING_VOCABULARY = [
 // firing early would cut off a final result still in flight.
 const STOP_GRACE_MS = 4000;
 
+// How often the recogniser reports the input level while capturing.
+const LEVEL_INTERVAL_MS = 80;
+
+/** The recogniser's -2 to 10 input meter as 0 (inaudible) to 1. */
+export function voiceLevel(value: number): number {
+	return Math.min(1, Math.max(0, value / 10));
+}
+
 // Recognition accuracy drops sharply when the locale doesn't match the speaker's
 // accent - "en-US" applied to an en-IN or en-GB speaker mishears steadily rather
 // than failing outright, which reads as "it just transcribes the wrong words".
@@ -56,33 +64,112 @@ const STOP_GRACE_MS = 4000;
 // supports, and fall back to the same language in another region before giving up
 // on en-US.
 let resolvedLang: string | null = null;
+let sharedPreferredLang: string | null = null;
+let cachedSupportedLocales: string[] | null = null;
+let lastResolutionSource: LocaleResolutionSource = "fallback";
+
+export type LocaleResolutionSource = "shared" | "shared-region" | "device" | "device-region" | "fallback";
+
+export type LocaleResolution = {
+	locale: string;
+	source: LocaleResolutionSource;
+};
 
 const normalizeLocale = (s: string) => s.replace(/_/g, "-").toLowerCase();
+
+function matchLocale(want: string, supportedLocales: readonly string[]): { exact?: string; sameLanguage?: string } {
+	const target = normalizeLocale(want);
+	if (!target || target === "system") return {};
+	const exact = supportedLocales.find((l) => normalizeLocale(l) === target);
+	if (exact) return { exact };
+	const language = target.split("-")[0];
+	const sameLanguage = supportedLocales.find((l) => normalizeLocale(l).split("-")[0] === language);
+	return sameLanguage ? { sameLanguage } : {};
+}
+
+export function resolveRecognitionLocale(
+	preferred: string | null | undefined,
+	supportedLocales: readonly string[],
+	deviceLocale: string,
+): LocaleResolution {
+	const device = matchLocale(deviceLocale, supportedLocales);
+	if (preferred) {
+		const matched = matchLocale(preferred, supportedLocales);
+		if (matched.exact) return { locale: matched.exact, source: "shared" };
+		const target = normalizeLocale(preferred);
+		if (matched.sameLanguage && device.exact && normalizeLocale(device.exact).split("-")[0] === target) {
+			return { locale: device.exact, source: "shared-region" };
+		}
+		if (matched.sameLanguage) return { locale: matched.sameLanguage, source: "shared-region" };
+	}
+	if (device.exact) return { locale: device.exact, source: "device" };
+	if (device.sameLanguage) return { locale: device.sameLanguage, source: "device-region" };
+	return { locale: "en-US", source: "fallback" };
+}
+
+function currentDeviceLocale(): string {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
+	} catch {
+		return "en-US";
+	}
+}
+
+export function getSharedDictationLanguage(): string | null {
+	return sharedPreferredLang;
+}
+
+export function getResolvedLocaleInfo(): LocaleResolution | null {
+	if (!resolvedLang) return null;
+	return { locale: resolvedLang, source: lastResolutionSource };
+}
+
+export function getCachedSupportedLocales(): readonly string[] {
+	return cachedSupportedLocales ?? [];
+}
+
+export function setSharedDictationLanguage(language: string | null): void {
+	const trimmed = language?.trim();
+	const next = !trimmed || trimmed.toLowerCase() === "system" ? null : trimmed;
+	sharedPreferredLang = next;
+	if (cachedSupportedLocales) {
+		const resolved = resolveRecognitionLocale(sharedPreferredLang, cachedSupportedLocales, currentDeviceLocale());
+		resolvedLang = resolved.locale;
+		lastResolutionSource = resolved.source;
+		return;
+	}
+	resolvedLang = null;
+	void resolveLang();
+}
+
+export async function loadSupportedRecognitionLocales(): Promise<string[]> {
+	try {
+		const { locales } = await ExpoSpeechRecognitionModule.getSupportedLocales({});
+		cachedSupportedLocales = locales;
+		const resolved = resolveRecognitionLocale(sharedPreferredLang, locales, currentDeviceLocale());
+		resolvedLang = resolved.locale;
+		lastResolutionSource = resolved.source;
+		return locales;
+	} catch {
+		return cachedSupportedLocales ?? [];
+	}
+}
 
 async function resolveLang(): Promise<string> {
 	if (resolvedLang) return resolvedLang;
 
-	let device = "en-US";
+	const device = currentDeviceLocale();
 	try {
-		device = Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
-	} catch {
-		// No Intl (unexpected on Hermes) - keep the default.
-	}
-
-	try {
-		const { locales } = await ExpoSpeechRecognitionModule.getSupportedLocales({});
-		const want = normalizeLocale(device);
-		const exact = locales.find((l) => normalizeLocale(l) === want);
-		if (exact) return (resolvedLang = exact);
-
-		// e.g. device is en-IN but only en-GB is installed - still far closer than en-US.
-		const language = want.split("-")[0];
-		const sameLanguage = locales.find((l) => normalizeLocale(l).split("-")[0] === language);
-		if (sameLanguage) return (resolvedLang = sameLanguage);
+		const locales = cachedSupportedLocales ?? (await ExpoSpeechRecognitionModule.getSupportedLocales({})).locales;
+		cachedSupportedLocales = locales;
+		const resolved = resolveRecognitionLocale(sharedPreferredLang, locales, device);
+		lastResolutionSource = resolved.source;
+		return (resolvedLang = resolved.locale);
 	} catch {
 		// Locale enumeration is best-effort; en-US is the safe fallback.
 	}
 
+	lastResolutionSource = "fallback";
 	return (resolvedLang = "en-US");
 }
 
@@ -161,6 +248,7 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 		settleTimer?: ReturnType<typeof setTimeout>;
 	};
 	let session: Session | null = null;
+	let startGeneration = 0;
 	// Sticky once granted. Permission can only be revoked from Settings, which
 	// restarts the app, so caching it for the process lifetime is safe.
 	let granted = false;
@@ -243,7 +331,22 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			}
 		},
 
+		async checkPermission() {
+			if (granted) return true;
+			try {
+				granted = (await ExpoSpeechRecognitionModule.getPermissionsAsync()).granted;
+				return granted;
+			} catch {
+				return false;
+			}
+		},
+
 		async start(cb, opts) {
+			const generation = ++startGeneration;
+			if (!resolvedLang) {
+				await resolveLang();
+			}
+			if (generation !== startGeneration) return;
 			const longForm = opts?.mode === "latched";
 			// A previous recording that never settled must not leak its listeners.
 			// When there is no live session the native side is already stopped (every
@@ -331,6 +434,14 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			);
 
 			current.subscriptions.push(
+				// The input meter, for the composer's waveform. The recogniser reports
+				// -2 to 10, anything below 0 inaudible.
+				ExpoSpeechRecognitionModule.addListener("volumechange", (e) => {
+					if (session === current) cb.onLevel?.(voiceLevel(e.value));
+				}),
+			);
+
+			current.subscriptions.push(
 				ExpoSpeechRecognitionModule.addListener("error", (e) => {
 					if (session !== current) return;
 					// Silence, a stray tap, or a deliberate abort is not a fault. Settle
@@ -362,6 +473,9 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 					continuous: true,
 					addsPunctuation: true,
 					contextualStrings: CODING_VOCABULARY,
+					// Often enough for the waveform to follow speech, rarely enough to
+					// stay off the bridge's back.
+					volumeChangeEventOptions: { enabled: true, intervalMillis: LEVEL_INTERVAL_MS },
 					// The audio session is the warm-up: measured at ~1.1s, dominated by
 					// Bluetooth HFP route negotiation and configuring an output path.
 					// That cost is intolerable before a three-second phrase and irrelevant
@@ -417,6 +531,9 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			}, STOP_GRACE_MS);
 		},
 
-		abort: abortSession,
+		abort() {
+			startGeneration++;
+			abortSession();
+		},
 	};
 }

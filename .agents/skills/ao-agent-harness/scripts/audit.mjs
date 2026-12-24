@@ -443,9 +443,9 @@ async function auditTui(run_, { ao, baseURL, dataDir, projectId, tokens, timeout
   await run_.add("tui_follow_up", followed.done ? "PASS" : "FAIL", followed.done ? "a follow-up message reached the running agent" : sent.ok ? "the follow-up was accepted but the agent never acted on it (typed but not submitted?)" : `AO refused the follow-up: HTTP ${sent.status}`, sent);
 
   const usage = await waitUntil(async () => {
-    const response = await ao.get(`usage/sessions/${encodeURIComponent(sessionId)}`);
-    const totals = response.data?.totals ?? {};
-    return { done: (totals.inputTokens ?? 0) + (totals.outputTokens ?? 0) > 0, response };
+    const response = await ao.get(`usage/sessions?${new URLSearchParams({ projectId })}`);
+    const row = response.data?.sessions?.find((item) => item.sessionId === sessionId);
+    return { done: (row?.processedTokens ?? 0) > 0, response };
   }, 30_000, 3_000);
   await run_.add("tui_usage", usage.done ? "PASS" : "FAIL", usage.done ? "AO recorded token usage" : "AO recorded no token usage for the session", usage.response);
 

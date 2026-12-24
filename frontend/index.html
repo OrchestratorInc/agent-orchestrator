@@ -3,7 +3,43 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Agent Orchestrator</title>
+		<link rel="preload" href="/src/renderer/assets/fonts/eb-garamond/EBGaramond-Variable.ttf" as="font" type="font/ttf" crossorigin />
+		<title>Orchestrator</title>
+		<style>
+			:root {
+				color-scheme: dark;
+				background: var(--background, oklch(0.210 0.002 250));
+			}
+			:root[data-theme="light"] {
+				color-scheme: light;
+				background: var(--background, oklch(0.985 0 0));
+			}
+			:root[data-window-translucent="true"],
+			:root[data-native-browser-composition="true"] {
+				background: transparent;
+			}
+		</style>
+		<script>
+			(function () {
+				var root = document.documentElement;
+				var pref = "system";
+				try {
+					var stored = localStorage.getItem("ao.theme");
+					if (stored === "light" || stored === "dark" || stored === "system") pref = stored;
+				} catch (e) {}
+				var theme = pref === "system"
+					? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+					: pref;
+				root.dataset.theme = theme;
+				root.style.colorScheme = theme;
+				try {
+					var isMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+					if (isMac && localStorage.getItem("ao.windowTranslucency") !== "false") {
+						root.dataset.windowTranslucent = "true";
+					}
+				} catch (e) {}
+			})();
+		</script>
 	</head>
 	<body>
 		<div id="root"></div>

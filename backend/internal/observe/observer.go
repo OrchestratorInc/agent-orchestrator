@@ -8,9 +8,10 @@ package observe
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // StartPollLoop launches a goroutine that calls poll immediately, then on every
@@ -24,6 +25,24 @@ import (
 // poll errors other than context.Canceled are logged via logger with name as a
 // prefix, e.g. name="scm observer" -> "scm observer: initial poll failed".
 func StartPollLoop(ctx context.Context, tick time.Duration, poll func(context.Context) error, logger *slog.Logger, name string) <-chan struct{} {
+	return StartStaggeredTriggeredPollLoop(ctx, tick, 0, nil, poll, logger, name)
+}
+
+// StartStaggeredPollLoop is StartPollLoop with initialOffset added before the first periodic tick.
+func StartStaggeredPollLoop(ctx context.Context, tick, initialOffset time.Duration, poll func(context.Context) error, logger *slog.Logger, name string) <-chan struct{} {
+	return StartStaggeredTriggeredPollLoop(ctx, tick, initialOffset, nil, poll, logger, name)
+}
+
+// StartTriggeredPollLoop is StartPollLoop that also polls as soon as trigger
+// receives, so a caller that knows the provider just changed need not wait for
+// the next tick. A trigger arriving mid-poll runs one more poll right after it.
+// A nil trigger never fires.
+func StartTriggeredPollLoop(ctx context.Context, tick time.Duration, trigger <-chan struct{}, poll func(context.Context) error, logger *slog.Logger, name string) <-chan struct{} {
+	return StartStaggeredTriggeredPollLoop(ctx, tick, 0, trigger, poll, logger, name)
+}
+
+// StartStaggeredTriggeredPollLoop is StartTriggeredPollLoop with initialOffset added before the first periodic tick.
+func StartStaggeredTriggeredPollLoop(ctx context.Context, tick, initialOffset time.Duration, trigger <-chan struct{}, poll func(context.Context) error, logger *slog.Logger, name string) <-chan struct{} {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -33,16 +52,22 @@ func StartPollLoop(ctx context.Context, tick time.Duration, poll func(context.Co
 		if err := poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Error(name+": initial poll failed", "err", err)
 		}
-		t := time.NewTicker(tick)
-		defer t.Stop()
+		firstWait := tick
+		if initialOffset > 0 {
+			firstWait += initialOffset
+		}
+		timer := time.NewTimer(firstWait)
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
-				if err := poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error(name+": poll failed", "err", err)
-				}
+			case <-timer.C:
+				timer.Reset(tick)
+			case <-trigger:
+			}
+			if err := poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error(name+": poll failed", "err", err)
 			}
 		}
 	}()

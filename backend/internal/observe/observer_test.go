@@ -227,3 +227,62 @@ func TestStartPollLoop_LogsPollErrorWithoutPanic(t *testing.T) {
 		t.Fatalf("expected at least 2 polls under error path, got %d", ran.Load())
 	}
 }
+
+func TestStartStaggeredPollLoop_DelaysFirstTickByOffset(t *testing.T) {
+	var timestamps []time.Time
+	var mu sync.Mutex
+	poll := func(context.Context) error {
+		mu.Lock()
+		timestamps = append(timestamps, time.Now())
+		mu.Unlock()
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := StartStaggeredPollLoop(ctx, 20*time.Millisecond, 60*time.Millisecond, poll, quietLogger(), "staggered")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(timestamps)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("done channel not closed after cancel")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(timestamps) < 2 {
+		t.Fatalf("expected at least 2 polls, got %d", len(timestamps))
+	}
+	if gap := timestamps[1].Sub(timestamps[0]); gap < 80*time.Millisecond {
+		t.Fatalf("first tick fired after %v, want >= 80ms (tick + offset)", gap)
+	}
+}
+
+func TestStartTriggeredPollLoopPollsOnTriggerBeforeTick(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	polls := make(chan struct{}, 4)
+	trigger := make(chan struct{}, 1)
+	done := StartTriggeredPollLoop(ctx, time.Hour, trigger, func(context.Context) error {
+		polls <- struct{}{}
+		return nil
+	}, nil, "test")
+	defer func() { cancel(); <-done }()
+
+	for i, step := range []string{"initial poll", "triggered poll"} {
+		if i == 1 {
+			trigger <- struct{}{}
+		}
+		select {
+		case <-polls:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s did not run", step)
+		}
+	}
+}

@@ -2,18 +2,22 @@ package httpd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
@@ -24,6 +28,11 @@ import (
 type LANManager struct {
 	handler     http.Handler // shared router, already auth-wrapped
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
+	hooks       http.Handler
+	loopback    http.Handler // loopbackTunnelPath, behind the same auth
+	lend        http.Handler
+	auth        func(http.Handler) http.Handler
+	guard       func(http.Handler) http.Handler
 	defaultPort int
 	log         *slog.Logger
 	state       *authState // shared with authMiddleware; SetPasswordHash writes through here
@@ -36,6 +45,8 @@ type LANManager struct {
 	cancel       context.CancelFunc
 	bound        int
 	bindHost     string
+
+	daemonPort atomic.Int64
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware
@@ -45,24 +56,33 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	lock := newLockout(time.Now)
 	auth := authMiddleware(state, lock, newMobileConnectReporter(sink, time.Now))
 	m := &LANManager{
-		handler:     lanControlBlock(auth(handler)),
+		handler:     lanControlBlock(auth(remoteJSONCompression(handler))),
 		defaultPort: defaultPort,
 		log:         loggerOrDefault(log),
 		state:       state,
 		lock:        lock,
+		auth:        auth,
+		guard:       func(h http.Handler) http.Handler { return h },
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
+	m.hooks = lanControlBlock(handler)
+	m.loopback = auth(http.HandlerFunc(m.serveLoopbackTunnel))
 	return m
 }
+
+var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
 // the telemetry routes under /internal/, and the Connect Mobile control
 // surface under /api/v1/mobile, developer maintenance routes under /api/v1/dev,
-// host-mutating installer routes under /api/v1/system/install, and personal
+// host-mutating installer routes under /api/v1/system/install, desktop control
+// through Cua Driver under /api/v1/computer-use and the switch that hands it to
+// new chat sessions at /api/v1/settings/computer-use (the user's other
+// computers drive it only through /api/v1/remote-computer-use, which refuses
+// every call until that computer's row is on; see ADR 0009), and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
-// /api/v1/agents/codex/account-switches, and agent accounts under
-// /api/v1/agents/accounts (the harmless read-only Codex model
+// /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
 // are gated in the shared router by localControlRequest, which trusts the
 // client-supplied Host header. That header is spoofable by any LAN client. The
@@ -74,14 +94,23 @@ var lanControlBlockedPrefixes = []string{
 	"/shutdown",
 	"/internal/",
 	"/api/v1/mobile",
+	"/api/v1/access/tokens",
 	"/api/v1/dev",
 	"/api/v1/browser",
 	"/api/v1/desktop",
 	"/api/v1/side-chats/launch",
 	"/api/v1/system/install",
+	"/api/v1/computer-use",
+	"/api/v1/settings/computer-use",
+	"/api/v1/settings/claude-in-chrome",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
-	"/api/v1/agents/accounts",
+	"/api/v1/agents/codex/plugins",
+	"/api/v1/agents/codex/marketplaces",
+	"/oauth/mcp",
+	"/mcp/s",
+	"/mcp/side",
+	"/api/v1/connectors/import",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -100,6 +129,9 @@ func lanControlBlock(next http.Handler) http.Handler {
 
 func isLANControlBlockedRequest(method, path string) bool {
 	trimmed := strings.TrimSuffix(path, "/")
+	if strings.HasPrefix(trimmed, "/api/v1/dictation/") {
+		return true
+	}
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {
 		return false
 	}
@@ -112,7 +144,12 @@ func isLANControlBlockedRequest(method, path string) bool {
 // beneath it ("/api/v1/mobile/status") but must not catch unrelated siblings
 // such as "/api/v1/mobileapp".
 func isLANControlBlockedPath(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
+	// A move takes a credential for another computer, so only this computer may start one.
+	trimmedPath := strings.TrimSuffix(path, "/")
+	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
 		return true
 	}
 	for _, prefix := range lanControlBlockedPrefixes {
@@ -136,7 +173,11 @@ func IsLANControlBlockedPathForTest(path string) bool { return isLANControlBlock
 // since it is unexported; this gives them a LANManager that owns one, and the
 // daemon rotates the connection password exclusively via SetPasswordHash.
 func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slog.Logger, sink ports.EventSink) *LANManager {
-	return NewLANManager(expectedHostGuard(hostID)(handler), &authState{}, defaultPort, log, sink)
+	guard := expectedHostGuard(hostID)
+	m := NewLANManager(guard(handler), &authState{}, defaultPort, log, sink)
+	m.loopback = guard(m.loopback)
+	m.guard = guard
+	return m
 }
 
 // expectedHostGuard prevents a saved address from sending work to a different
@@ -146,7 +187,7 @@ func expectedHostGuard(hostID string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if expected := r.Header.Get("X-AO-Expected-Host-ID"); expected != "" && expected != hostID {
-				envelope.WriteAPIError(w, r, http.StatusMisdirectedRequest, "conflict", "HOST_ID_MISMATCH", "This address belongs to another AO host; reconnect to the intended host.", nil)
+				envelope.WriteAPIError(w, r, http.StatusMisdirectedRequest, "conflict", "HOST_ID_MISMATCH", "This address belongs to another Orchestrator host; reconnect to the intended host.", nil)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -195,6 +236,59 @@ func (m *LANManager) SetAccountTokenHash(hash string) {
 	}
 }
 
+// UseDeviceCredentials makes the listener accept device tokens and pairing
+// codes. Call it before Start.
+func (m *LANManager) UseDeviceCredentials(devices *mobilebridge.AccessDevices, codes *mobilebridge.PairingCodes) {
+	m.state.devices, m.state.codes = devices, codes
+}
+
+// UseAgentTokens makes the listener accept named agent tokens. Call it before Start.
+func (m *LANManager) UseAgentTokens(agents *access.Registry) {
+	m.state.agents = agents
+}
+
+// SetPasswordLoginDisabled turns the pairing password off or on. Off closes its connections.
+func (m *LANManager) SetPasswordLoginDisabled(off bool) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.state.passwordOff.Swap(off) == off || !off {
+		return
+	}
+	m.DisconnectCredential(m.state.currentHash())
+}
+
+// DisconnectCredential closes the connections of the credential with this SHA-256.
+func (m *LANManager) DisconnectCredential(hash string) {
+	if hash == "" {
+		return // closeConnections("") would close every connection
+	}
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	if ln != nil {
+		_ = ln.closeConnections(hash)
+	}
+}
+
+// ConnectedCredentials returns the SHA-256 of each credential with an open connection.
+func (m *LANManager) ConnectedCredentials() map[string]bool {
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	connected := map[string]bool{}
+	if ln == nil {
+		return connected
+	}
+	ln.mu.Lock()
+	defer ln.mu.Unlock()
+	for conn := range ln.conns {
+		if conn.tokenHash != "" {
+			connected[conn.tokenHash] = true
+		}
+	}
+	return connected
+}
+
 // AccountTokenHash returns the currently accepted account credential digest.
 func (m *LANManager) AccountTokenHash() string { return m.state.accountHash() }
 
@@ -223,7 +317,7 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if m.srv != nil {
 		defer m.mu.Unlock()
 		if m.bindHost != host {
-			return 0, fmt.Errorf("authenticated listener already bound to %s; disable it before changing modes", m.bindHost)
+			return 0, errors.Errorf("authenticated listener already bound to %s; disable it before changing modes", m.bindHost)
 		}
 		return m.bound, nil // idempotent
 	}
@@ -235,11 +329,11 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if err != nil {
 		if !isAddrInUse(err) {
 			m.mu.Unlock()
-			return 0, fmt.Errorf("bind authenticated listener %s: %w", addr, err)
+			return 0, errors.Errorf("bind authenticated listener %s: %w", addr, err)
 		}
 		if ln, err = net.Listen("tcp", fmt.Sprintf("%s:0", host)); err != nil {
 			m.mu.Unlock()
-			return 0, fmt.Errorf("bind authenticated listener ephemeral on %s: %w", host, err)
+			return 0, errors.Errorf("bind authenticated listener ephemeral on %s: %w", host, err)
 		}
 		m.log.Warn("LAN port in use; bound ephemeral", "wanted", port, "bound", ln.Addr())
 	}
@@ -247,7 +341,7 @@ func (m *LANManager) start(port int, host string) (int, error) {
 	if !ok {
 		m.mu.Unlock()
 		_ = ln.Close()
-		return 0, fmt.Errorf("bind LAN: unexpected listener address type %T", ln.Addr())
+		return 0, errors.Errorf("bind LAN: unexpected listener address type %T", ln.Addr())
 	}
 	streamCtx, cancel := context.WithCancel(context.Background())
 	tracked := &lanListener{Listener: ln, conns: make(map[*lanConn]struct{})}
@@ -314,6 +408,18 @@ func (m *LANManager) dispatch() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == lanTunnelPath {
 			m.tunnel.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.RawPath == "" && lanHookPath.MatchString(r.URL.Path) {
+			m.hooks.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == loopbackTunnelPath {
+			m.loopback.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == lendPath {
+			m.serveLendPath(w, r)
 			return
 		}
 		m.handler.ServeHTTP(w, r)

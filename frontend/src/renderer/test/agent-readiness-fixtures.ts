@@ -11,6 +11,7 @@ export function agentReadiness(
 		freshness?: "fresh" | "stale" | "checking";
 		usageCount?: number;
 		lastUsedAt?: string | null;
+		canStopTurn?: boolean;
 	} = {},
 ): AgentReadinessSnapshot {
 	const installation = options.installation ?? "installed";
@@ -18,6 +19,7 @@ export function agentReadiness(
 	return {
 		id,
 		label,
+		canStopTurn: options.canStopTurn ?? false,
 		installation: {
 			state: installation,
 			freshness: options.freshness ?? "fresh",
@@ -43,8 +45,4 @@ export function agentReadiness(
 		usageCount: options.usageCount ?? 0,
 		lastUsedAt: options.lastUsedAt ?? null,
 	};
-}
-
-export function agentReadinessResponse(agents: AgentReadinessSnapshot[]) {
-	return { data: { agents }, error: undefined };
 }

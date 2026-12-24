@@ -4,7 +4,6 @@ package cursoracp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,6 +27,7 @@ import (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessCursor,
+		HideCommand:      hiddenCommands,
 		Configure:        configure,
 		SessionOptions:   sessionOptions,
 		SessionPreamble:  sessionPreamble,
@@ -35,7 +36,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		ClientExtensionAliases: map[string]string{
 			askQuestionMethod: "_cursor/ask_question",
 			createPlanMethod:  "_cursor/create_plan",
+			taskMethod:        "_cursor/task",
 		},
+		// Subagents are announced over ACP; see subagents.go.
+		SpawnedSubagents:     spawnedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
 		VersionProbe:         versionProbe,
 		// Cursor has no session/close and ignores stdin closing; it exits on
@@ -44,37 +48,26 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnSettings) error {
-	if settings.Approval == "" {
-		return nil
-	}
-	initial = ports.NormalizePermissionMode(initial)
-	requested := ports.NormalizePermissionMode(settings.Approval)
-	if initial == requested {
-		return nil
-	}
-	if cursorProcessPermissionMode(initial) || cursorProcessPermissionMode(requested) {
-		return fmt.Errorf(
-			"cursor ACP permission mode change from %q to %q requires restarting Chat",
-			initial, requested,
-		)
+func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
+	return validateCursorFastParam(settings.Model)
+}
+
+func validateCursorFastParam(model string) error {
+	_, params, _ := cursorModelParams(model)
+	value, ok := params["fast"]
+	if ok && value != "true" && value != "false" {
+		return errors.Errorf("cursor model parameter \"fast\" must be true or false, got %q", value)
 	}
 	return nil
 }
 
-func cursorProcessPermissionMode(mode ports.PermissionMode) bool {
-	return mode == ports.PermissionModeAuto || mode == ports.PermissionModeBypassPermissions
-}
+var permissionPolicy = acpdriver.StandardPermissionPolicy(
+	ports.PermissionModeAuto,
+	ports.PermissionModeBypassPermissions,
+)
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	args := make([]string, 0, 4)
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAuto:
-		args = append(args, "--auto-review")
-	case ports.PermissionModeBypassPermissions:
-		args = append(args, "--force")
-	}
-	args = append(args, "acp")
+	args := []string{"acp"}
 	var env map[string]string
 	if strings.TrimSpace(cfg.DataDir) != "" {
 		// Earlier builds left each session's standing rules, its full system
@@ -102,42 +95,6 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 	return nil
 }
 
-func permissionPolicy(
-	mode ports.PermissionMode,
-	params acpsdk.RequestPermissionRequest,
-) (acpsdk.PermissionOptionId, bool) {
-	mode = ports.NormalizePermissionMode(mode)
-	if mode == ports.PermissionModeAcceptEdits {
-		kind := acpsdk.ToolKind("")
-		if params.ToolCall.Kind != nil {
-			kind = *params.ToolCall.Kind
-		}
-		if kind != acpsdk.ToolKindEdit && kind != acpsdk.ToolKindDelete && kind != acpsdk.ToolKindMove {
-			return "", false
-		}
-		return permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-	}
-	if mode == ports.PermissionModeBypassPermissions {
-		if id, ok := permissionOption(params.Options, acpsdk.PermissionOptionKindAllowAlways); ok {
-			return id, true
-		}
-		return permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-	}
-	return "", false
-}
-
-func permissionOption(
-	options []acpsdk.PermissionOption,
-	kind acpsdk.PermissionOptionKind,
-) (acpsdk.PermissionOptionId, bool) {
-	for _, option := range options {
-		if option.Kind == kind {
-			return option.OptionId, true
-		}
-	}
-	return "", false
-}
-
 // sessionOptions splits a model id that folds in effort, thinking and speed (the
 // command line's "claude-opus-4-8-thinking-high-fast", an older session's
 // "claude-opus-4-8[thinking=true,effort=high]") into Cursor's separate settings.
@@ -146,14 +103,18 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	if settings.Model == "" {
 		return nil
 	}
-	model, params := cursorModelParams(settings.Model)
+	model, params, explicitFast := cursorModelParams(settings.Model)
 	if settings.Effort != "" {
 		params["effort"] = settings.Effort
 	}
 	options := []acpdriver.SessionOption{{ID: "model", Value: model}}
 	for _, id := range []string{"thinking", "fast"} {
-		if value := params[id]; value != "" {
-			options = append(options, acpdriver.SessionOption{ID: id, Value: value, Optional: true})
+		if value, ok := params[id]; ok && (id != "thinking" || value != "") {
+			// Only an explicitly selected Fast setting must fail closed. CLI-style
+			// aliases synthesize fast=false when omitted; Thinking remains best-effort.
+			options = append(options, acpdriver.SessionOption{
+				ID: id, Value: value, Optional: id == "thinking" || (id == "fast" && !explicitFast),
+			})
 		}
 	}
 	// Each model names its effort setting its own way; only the one it offers applies.
@@ -166,8 +127,9 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	return options
 }
 
-func cursorModelParams(id string) (string, map[string]string) {
+func cursorModelParams(id string) (string, map[string]string, bool) {
 	params := map[string]string{}
+	explicitFast := false
 	if base, body, bracketed := strings.Cut(strings.TrimSuffix(id, "]"), "["); bracketed {
 		for _, param := range strings.Split(body, ",") {
 			key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
@@ -175,8 +137,11 @@ func cursorModelParams(id string) (string, map[string]string) {
 				key = "effort"
 			}
 			params[key] = value
+			if key == "fast" {
+				explicitFast = true
+			}
 		}
-		return base, params
+		return base, params, explicitFast
 	}
 	tokens := strings.Split(strings.ReplaceAll(id, "-extra-high", "-xhigh"), "-")
 	end := len(tokens)
@@ -184,6 +149,7 @@ func cursorModelParams(id string) (string, map[string]string) {
 		last := tokens[end-1]
 		if last == "fast" || last == "thinking" {
 			params[last] = "true"
+			explicitFast = explicitFast || last == "fast"
 		} else if slices.Contains(cursorEfforts, last) && params["effort"] == "" {
 			params["effort"] = last
 		} else {
@@ -194,7 +160,7 @@ func cursorModelParams(id string) (string, map[string]string) {
 		if id == "auto" {
 			id = "default"
 		}
-		return id, params
+		return id, params, explicitFast
 	}
 	// A command-line id that leaves a setting out means it is off.
 	for _, flag := range []string{"thinking", "fast"} {
@@ -202,7 +168,7 @@ func cursorModelParams(id string) (string, map[string]string) {
 			params[flag] = "false"
 		}
 	}
-	return cursorChatModelName(strings.Join(tokens[:end], "-")), params
+	return cursorChatModelName(strings.Join(tokens[:end], "-")), params, explicitFast
 }
 
 // cursorOlderClaude matches the command line's older Claude name, version first

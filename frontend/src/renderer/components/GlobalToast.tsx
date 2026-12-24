@@ -1,84 +1,124 @@
+import { useDocumentVisible } from "../lib/document-visibility";
+import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { LoaderCircle } from "@/components/app-icons";
+import { cancelWaitingMove, useMoveStore, type MoveState } from "../lib/move-runner";
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
+import { useMoveStepText } from "./MoveBanner";
+import { type ToastItem, ToastStack } from "./ui/toast-stack";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { LegacyGlobalToast } from "./LegacyGlobalToast";
 
 const TOAST_DISMISS_MS = 3_500;
 const ERROR_TOAST_DISMISS_MS = 8_000;
 
+/** Every app toast. The deck is part of the Notifications revamp; without it the toasts keep their earlier look. */
 export function GlobalToast() {
-	const toasts = useUiStore((state) => state.globalToasts);
+	return useNotificationsRevampEnabled() ? <ToastDeck /> : <LegacyGlobalToast />;
+}
 
-	if (toasts.length === 0) return null;
+function ToastDeck() {
+	const { t } = useTranslation();
+	const toasts = useUiStore((state) => state.globalToasts);
+	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
+	// A deck being read (pointed at or open) does not time out meanwhile.
+	const [paused, setPaused] = useState(false);
+	// Moves no open session shows: their progress is a card in the deck instead.
+	const { moves, shown } = useMoveStore();
+	// A move card closed with × stays closed for that move.
+	const [hiddenMoves, setHiddenMoves] = useState<ReadonlySet<string>>(() => new Set());
+	// Once that move ends, a later move of the same session shows its card again.
+	useEffect(() => {
+		setHiddenMoves((current) => {
+			const next = new Set([...current].filter((key) => moves[key]?.phase === "waiting" || moves[key]?.phase === "moving"));
+			return next.size === current.size ? current : next;
+		});
+	}, [moves]);
+	const background = Object.entries(moves).filter(([key, move]) =>
+		(move.phase === "waiting" || move.phase === "moving") && !(shown[key] > 0) && !hiddenMoves.has(key));
+
+	if (toasts.length === 0 && background.length === 0) return null;
+
+	// Oldest first: a move sits behind the toasts that arrive while it runs.
+	const moveItems: ToastItem[] = background.map(([key, move]) => ({
+		id: `move:${key}`,
+		title: move.title ?? t("moveSession.moving", { host: move.targetLabel }),
+		help: <MoveStep move={move} />,
+		art: { kind: "node", node: <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-status-working" /> },
+		action: move.phase === "waiting" ? { label: t("moveSession.cancelMove"), run: () => cancelWaitingMove(key) } : undefined,
+		onDismiss: () => setHiddenMoves((current) => new Set(current).add(key)),
+	}));
+
+	const items: ToastItem[] = [...moveItems, ...toasts.map((toast): ToastItem => ({
+		id: toast.dedupeKey ?? String(toast.nonce),
+		// A replacement under the same key is a new card in the same place, so a
+		// close still running on the old one can only dismiss the old nonce.
+		version: toast.nonce,
+		title: toast.title,
+		help: toast.body,
+		tone: toast.tone,
+		art: toast.art,
+		compact: toast.compact,
+		action: toast.action
+			? {
+					label: toast.action.label,
+					busy: toast.action.busy,
+					run: () => {
+						toast.action?.run();
+						if (!toast.action?.keepOpen) dismissGlobalToast(toast.nonce);
+					},
+				}
+			: undefined,
+		onOpen: toast.onOpen
+			? () => {
+					toast.onOpen?.();
+					dismissGlobalToast(toast.nonce);
+				}
+			: undefined,
+		onDismiss: () => {
+			uiUsage.dismissed("toast");
+			toast.onDismiss?.();
+			dismissGlobalToast(toast.nonce);
+		},
+	}))];
 
 	return (
 		<>
-			<GlobalToastStack placement="top-center" toasts={toasts.filter((toast) => toast.placement === "top-center")} />
-			<GlobalToastStack placement="bottom-right" toasts={toasts.filter((toast) => toast.placement !== "top-center")} />
+			{toasts.map((toast) => <ToastTimer key={toast.nonce} toast={toast} paused={paused} />)}
+			<ToastStack items={items} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
+				onDismissAll={() => {
+					uiUsage.dismissed("toast");
+					for (const toast of toasts) {
+						toast.onDismiss?.();
+						dismissGlobalToast(toast.nonce);
+					}
+					setHiddenMoves((current) => new Set([...current, ...background.map(([key]) => key)]));
+				}} />
 		</>
 	);
 }
 
-function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[] }) {
-	if (toasts.length === 0) return null;
-	return (
-		<div
-			className={`pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex w-[min(360px,calc(100vw-24px))] items-stretch gap-2 ${
-				placement === "top-center" ? "left-1/2 top-12 max-h-[184px] -translate-x-1/2 flex-col overflow-y-auto overscroll-contain" : "right-3 bottom-3 flex-col-reverse"
-			}`}
-			data-browser-native-overlay="true"
-			data-state="open"
-		>
-			{toasts.slice().reverse().map((toast) => <GlobalToastItem key={toast.nonce} toast={toast} />)}
-		</div>
-	);
+/** Where a move is going and the step it is on. */
+function MoveStep({ move }: { move: MoveState }) {
+	const { t } = useTranslation();
+	const step = useMoveStepText(move);
+	const moving = t("moveSession.moving", { host: move.targetLabel });
+	return <>{move.title ? `${moving} · ${step}` : step}</>;
 }
 
-function GlobalToastItem({ toast }: { toast: Toast }) {
-	const { t } = useTranslation();
-	const [exiting, setExiting] = useState(false);
+/** Times one toast out, unless the deck is open. Renders nothing. */
+function ToastTimer({ toast, paused }: { toast: Toast; paused: boolean }) {
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
-	const isError = toast.tone === "error";
-	const dismissMs = toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
-	// Hovering or focusing a toast pauses its timer so it can be read and acted on.
-	const [paused, setPaused] = useState(false);
-
+	useTelemetrySurface("toast");
+	const dismissMs = toast.durationMs ?? (toast.tone === "error" ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
+	// A hidden window (minimized, covered, locked) holds the timer too, so a
+	// toast is still there to read when the app comes back.
+	const visible = useDocumentVisible();
 	useEffect(() => {
-		if (paused) return;
-		const exitTimer = window.setTimeout(() => setExiting(true), Math.max(0, dismissMs - 180));
-		const dismissTimer = window.setTimeout(() => dismissGlobalToast(toast.nonce), dismissMs);
-		return () => {
-			window.clearTimeout(exitTimer);
-			window.clearTimeout(dismissTimer);
-		};
-	}, [dismissGlobalToast, dismissMs, paused, toast.nonce]);
-
-	return (
-		<section
-			aria-live={isError ? "assertive" : "polite"}
-			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex items-start gap-3 rounded-welcome-panel px-3.5 py-3 text-xs shadow-[var(--shadow-import-modal)] ${
-				isError ? "border border-destructive/40 bg-destructive/10" : "border border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-modal)]"
-			}`}
-			role={isError ? "alert" : "status"}
-			onMouseEnter={() => setPaused(true)}
-			onMouseLeave={() => setPaused(false)}
-			onFocus={() => setPaused(true)}
-			onBlur={() => setPaused(false)}
-		>
-			<div className="min-w-0 flex-1">
-				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
-				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}
-			</div>
-			{toast.dismissible ? (
-				<button
-					type="button"
-					aria-label={t("shortcut.dismissNotification")}
-					onClick={() => dismissGlobalToast(toast.nonce)}
-					className="shrink-0 rounded p-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
-				>
-					<X aria-hidden="true" className="size-3" />
-				</button>
-			) : null}
-		</section>
-	);
+		if (paused || !visible || dismissMs === 0) return;
+		const timer = window.setTimeout(() => dismissGlobalToast(toast.nonce), dismissMs);
+		return () => window.clearTimeout(timer);
+	}, [dismissGlobalToast, dismissMs, paused, toast.nonce, visible]);
+	return null;
 }

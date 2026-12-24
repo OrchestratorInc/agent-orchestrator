@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "./notifications";
@@ -24,6 +24,8 @@ const {
 }));
 
 vi.mock("./api-client", () => ({
+	// Streams keep the daemon base URL here; api-client.test.ts covers the stream host.
+	eventStreamBaseUrl: (baseUrl: string) => baseUrl.replace(/\/+$/, ""),
 	apiClient: { DELETE: apiDeleteMock, GET: apiGetMock },
 	apiErrorMessage: () => "Request failed",
 	getApiBaseUrl: getApiBaseUrlMock,
@@ -379,9 +381,7 @@ describe("notification cache helpers", () => {
 		});
 	});
 
-	// Resolution is not acknowledgement: a resolved notification the user has not
-	// looked at yet must still show up as unseen, with unresolvedCount updated.
-	it("leaves the seen state alone when a notification resolves", () => {
+	it("takes a resolved notification off the unread count", () => {
 		const qc = queryClient();
 		mergeUnreadNotification(qc, notification());
 		qc.setQueryData<NotificationsCache>(recentNotificationsQueryKey, {
@@ -389,19 +389,18 @@ describe("notification cache helpers", () => {
 			pages: [{ notifications: [notification()], unreadCount: 1, unresolvedCount: 1 }],
 		});
 
-		expect(applyResolvedNotification(qc, notification({ resolvedAt: "2026-06-16T11:00:00Z" }))).toBe(true);
+		const resolved = notification({ resolvedAt: "2026-06-16T11:00:00Z", status: "read" });
+		expect(applyResolvedNotification(qc, resolved)).toBe(true);
 
 		const unread = qc.getQueryData<NotificationsCache>(unreadNotificationsQueryKey);
 		expect(getCachedNotifications(unread)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
+			expect.objectContaining({ id: "ntf_1", status: "read", resolvedAt: "2026-06-16T11:00:00Z" }),
 		]);
-		expect(getCachedUnreadCount(unread)).toBe(1);
+		expect(getCachedUnreadCount(unread)).toBe(0);
 		expect(unread?.pages[0]?.unresolvedCount).toBe(0);
 
 		const recent = qc.getQueryData<NotificationsCache>(recentNotificationsQueryKey);
-		expect(getCachedNotifications(recent)).toEqual([
-			expect.objectContaining({ id: "ntf_1", status: "unread", resolvedAt: "2026-06-16T11:00:00Z" }),
-		]);
+		expect(recent?.pages[0]?.unreadCount).toBe(0);
 		expect(recent?.pages[0]?.unresolvedCount).toBe(0);
 	});
 
@@ -551,6 +550,38 @@ describe("notification cache helpers", () => {
 });
 
 describe("createNotificationsTransport", () => {
+	it("refreshes unread counts and read history after an external API acknowledgement without alerting", async () => {
+		const qc = queryClient();
+		let unreadCount = 36;
+		const rows = Array.from({ length: 36 }, (_, index) => notification({ id: `n${index}` }));
+		const observers = (["unread", "all"] as const).map((status) => new InfiniteQueryObserver(qc, {
+			queryKey: status === "unread" ? unreadNotificationsQueryKey : recentNotificationsQueryKey,
+			queryFn: async () => ({
+				notifications: rows.map((row, index) => ({ ...row, status: index < unreadCount ? "unread" as const : "read" as const }))
+					.filter((row) => status === "all" || row.status === "unread"),
+				unreadCount,
+				unresolvedCount: 36,
+			}),
+			initialPageParam: "",
+			getNextPageParam: () => undefined,
+		}));
+		const unsubscribe = observers.map((observer) => observer.subscribe(() => {}));
+		const disconnect = createNotificationsTransport(qc).connect();
+		try {
+			await vi.waitFor(() => expect(getCachedUnreadCount(qc.getQueryData(unreadNotificationsQueryKey))).toBe(36));
+			unreadCount = 4;
+			EventSourceStub.instances[0].dispatch("notification_read_changed", {});
+			await vi.waitFor(() => expect(getCachedUnreadCount(qc.getQueryData(unreadNotificationsQueryKey))).toBe(4));
+			expect(getCachedNotifications(qc.getQueryData(recentNotificationsQueryKey)).filter((row) => row.status === "read")).toHaveLength(32);
+			expect(qc.getQueryData<NotificationsCache>(recentNotificationsQueryKey)?.pages[0]?.unresolvedCount).toBe(36);
+			expect(showNotificationMock).not.toHaveBeenCalled();
+		} finally {
+			disconnect();
+			unsubscribe.forEach((stop) => stop());
+			qc.clear();
+		}
+	});
+
 	it("opens the notification stream and invalidates unread notifications on open", () => {
 		const qc = queryClient();
 		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
@@ -562,6 +593,24 @@ describe("createNotificationsTransport", () => {
 		expect(EventSourceStub.instances[0].url).toBe("http://127.0.0.1:3001/api/v1/notifications/stream");
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: unreadNotificationsQueryKey });
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: recentNotificationsQueryKey });
+	});
+
+	it("refreshes again when read state changes during an older snapshot request", async () => {
+		const qc = queryClient();
+		let finishRefresh!: () => void;
+		const refresh = new Promise<void>((resolve) => { finishRefresh = resolve; });
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries").mockReturnValueOnce(refresh).mockReturnValueOnce(refresh);
+		const disconnect = createNotificationsTransport(qc).connect();
+		try {
+			EventSourceStub.instances[0].onopen?.();
+			EventSourceStub.instances[0].dispatch("notification_read_changed", {});
+			expect(invalidateSpy).toHaveBeenCalledTimes(2);
+			finishRefresh();
+			await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(4));
+		} finally {
+			disconnect();
+			qc.clear();
+		}
 	});
 
 	it("merges live notifications and shows one toast for a new id", () => {
@@ -620,6 +669,24 @@ describe("createNotificationsTransport", () => {
 		);
 
 		await vi.waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+	});
+
+	it("tells the app when the daemon deletes a notification or clears them all, once per clear", async () => {
+		const qc = queryClient();
+		const onRemoved = vi.fn();
+		createNotificationsTransport(qc, undefined, undefined, undefined, onRemoved).connect();
+		const source = EventSourceStub.instances[0];
+		source.dispatch("notification_created", notification());
+
+		source.dispatch("notification_deleted", notification());
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "deleted", id: "ntf_1" }));
+
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await vi.waitFor(() => expect(onRemoved).toHaveBeenCalledWith({ kind: "cleared" }));
+		// The same clear again (this window's own clear, echoed back) is not a second one.
+		source.dispatch("notification_cleared", { clearId: "clear-1", clearEpoch: "epoch-1", clearSequence: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onRemoved).toHaveBeenCalledTimes(2);
 	});
 
 	it("removes a deleted notification from every live cache", async () => {
@@ -859,6 +926,15 @@ describe("createNotificationsTransport", () => {
 
 		expect(showNotificationMock).toHaveBeenCalledTimes(1);
 		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
+	});
+
+	it.each(["turn_finished", "orchestrator_message"] as const)("marks %s watched when the person is already reading that chat", (type) => {
+		setWindowState({ focused: true, visible: true });
+		createNotificationsTransport(queryClient(), () => "mer-1").connect();
+
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ type, title: "checkout-flow replied" }));
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
 	});
 
 	it.each(["ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(

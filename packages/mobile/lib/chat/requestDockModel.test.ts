@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { requestDockModel } from "./requestDockModel";
+import { approvalLayout, requestCardMaxHeight, requestDockModel } from "./requestDockModel";
 import type { ConversationActivity, ConversationSnapshot, InputProperty } from "./types";
 
 const activity = (over: Partial<ConversationActivity> = {}): ConversationActivity =>
@@ -33,7 +33,7 @@ describe("requestDockModel", () => {
 	});
 
 	describe("approvals", () => {
-		it("asks the reason and numbers the decisions", () => {
+		it("shows the command beside the reason, with the decisions", () => {
 			const model = requestDockModel(
 				snapshot([activity({
 					detail: { reason: "Run the test suite?", command: "npm test" } as ConversationActivity["detail"],
@@ -44,18 +44,20 @@ describe("requestDockModel", () => {
 			expect(model?.kind).toBe("approval");
 			expect(model?.title).toBe("Approval needed");
 			expect(model?.pages).toHaveLength(1);
-			expect(model?.pages[0].question).toBe("Run the test suite?");
+			expect(model?.pages[0].question).toBe("Allow this command?");
+			expect(model?.reason).toBe("Run the test suite?");
+			expect(model?.command).toBe("npm test");
 			expect(model?.pages[0].options.map((o) => o.id)).toEqual(["allow", "deny"]);
 			expect(model?.canAnswerInline).toBe(true);
 		});
 
-		// The command is what will actually run, so it is the honest fallback.
-		it("falls back to the command when there is no reason", () => {
+		it("shows the command alone when there is no reason", () => {
 			const model = requestDockModel(
 				snapshot([activity({ detail: { command: "rm -rf build" } as ConversationActivity["detail"], decisions: [{ id: "a", label: "Allow" }] })]),
 				idle,
 			);
-			expect(model?.pages[0].question).toBe("rm -rf build");
+			expect(model?.command).toBe("rm -rf build");
+			expect(model?.reason).toBeUndefined();
 		});
 
 		it("never offers a typed answer", () => {
@@ -107,6 +109,18 @@ describe("requestDockModel", () => {
 			expect(model?.canAnswerInline).toBe(true);
 		});
 
+		// The card toggles these as checkboxes and sends the list, rather than
+		// sending the first one tapped as a single answer.
+		it("marks a question that takes several answers", () => {
+			const model = requestDockModel(snapshot([elicitation({
+				question_1: { type: "array", description: "Which checks?", items: { anyOf: [{ const: "lint", title: "Lint" }, { const: "test", title: "Test" }] } },
+			} as Record<string, InputProperty>)]), idle);
+			expect(model?.canAnswerInline).toBe(true);
+			expect(model?.pages[0].multi).toBe(true);
+			expect(model?.pages[0].options.map((o) => o.label)).toEqual(["Lint", "Test"]);
+			expect(model?.pages[0].freeText).toBeUndefined();
+		});
+
 		it("marks a numeric answer so the right keyboard opens", () => {
 			const model = requestDockModel(snapshot([elicitation({
 				question_1: { type: "integer", description: "How many retries?" },
@@ -129,20 +143,22 @@ describe("requestDockModel", () => {
 		const defers = (properties: Record<string, InputProperty>) =>
 			requestDockModel(snapshot([elicitation(properties)]), idle)?.canAnswerInline;
 
-		it("defers on a boolean", () => {
-			expect(defers({ question_1: { type: "boolean", description: "Proceed?" } } as Record<string, InputProperty>)).toBe(false);
+		it("takes a form of up to three fields, and defers a longer one", () => {
+			const field = { type: "string" } as InputProperty;
+			expect(defers({ proceed: { type: "boolean" }, branch: field, message: field })).toBe(true);
+			expect(defers({ proceed: { type: "boolean" }, branch: field, message: field, tag: field })).toBe(false);
+			expect(defers({ rows: { type: "array" } })).toBe(false);
 		});
 
-		it("defers when the property names are not the question convention", () => {
-			expect(defers({ branch: { type: "string", description: "Which branch?" }, message: { type: "string" } } as Record<string, InputProperty>)).toBe(false);
-		});
-
-		it("defers on a URL handshake", () => {
+		it("takes a link, and defers an unsafe one", () => {
+			const unsafe = requestDockModel(snapshot([activity({ activityKind: "user_input", detail: { inputMode: "url", url: "javascript:alert(1)", message: "Sign in" } } as Partial<ConversationActivity>)]), idle);
+			expect(unsafe?.canAnswerInline).toBe(false);
 			const model = requestDockModel(snapshot([activity({
 				activityKind: "user_input",
 				detail: { inputMode: "url", url: "https://example.com", message: "Sign in" },
 			} as Partial<ConversationActivity>)]), idle);
-			expect(model?.canAnswerInline).toBe(false);
+			expect(model?.canAnswerInline).toBe(true);
+			expect(model?.url).toBe("https://example.com/");
 			expect(model?.pages[0].question).toBe("Sign in");
 		});
 
@@ -163,6 +179,16 @@ describe("requestDockModel", () => {
 		});
 	});
 
+	it("pairs the agent's own no and yes, and guesses nothing without their kinds", () => {
+		const deny = { id: "1", label: "Deny", kind: "reject_once" };
+		const always = { id: "2", label: "Always", kind: "allow_always" };
+		const once = { id: "3", label: "Allow", kind: "allow_once" };
+		expect(approvalLayout([deny, always, once])).toEqual({ rows: [always], deny, allow: once });
+		expect(approvalLayout([deny, always])).toEqual({ rows: [deny, always] });
+		const unnamed = [{ id: "a", label: "Approve plan" }, { id: "b", label: "Reject plan" }];
+		expect(approvalLayout(unnamed)).toEqual({ rows: unnamed });
+	});
+
 	it("prefers a pending approval over a pending input", () => {
 		const model = requestDockModel(
 			snapshot([elicitation({ question_1: { type: "string", enum: ["a"] } } as Record<string, InputProperty>, { sequence: 1 }), activity({ sequence: 2, decisions: [{ id: "a", label: "Allow" }] })]),
@@ -174,5 +200,20 @@ describe("requestDockModel", () => {
 
 	it("passes the matching in-flight flag through as busy", () => {
 		expect(requestDockModel(snapshot([activity({ decisions: [{ id: "a", label: "A" }] })]), { approval: true, input: false })?.busy).toBe(true);
+	});
+});
+
+describe("requestCardMaxHeight", () => {
+	it("leaves the chat half of the screen", () => {
+		expect(requestCardMaxHeight(844, 0)).toBe(422);
+	});
+
+	it("measures the half from the space above the keyboard", () => {
+		expect(requestCardMaxHeight(844, 336)).toBe(254);
+	});
+
+	it("never drops below room for the header, a little question and one answer", () => {
+		expect(requestCardMaxHeight(390, 200)).toBe(180);
+		expect(requestCardMaxHeight(0, 500)).toBe(180);
 	});
 });

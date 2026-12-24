@@ -2,15 +2,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HarnessUpdateNotice, noticeCoversLiveBrowser } from "./HarnessUpdateNotice";
+import { friendlyVersion, HarnessUpdateNotice, noticeCoversLiveBrowser } from "./HarnessUpdateNotice";
 import { useHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { apiClient } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { appI18n } from "../i18n";
-import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey } from "../hooks/useHarnessUpdates";
+import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
+import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
+import type { AgentId } from "../lib/agent-options";
 
 function mountNotice(enabled = true, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
 	const view = render(<QueryClientProvider client={client}><TooltipProvider><HarnessUpdateNotice enabled={enabled} /></TooltipProvider></QueryClientProvider>);
@@ -58,7 +63,11 @@ describe("startup harness update notice", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useHarnessAutoUpdateStore.setState({ enabled: false });
+		autoAttemptedReleases.clear();
+		refusedHarnessStarts.clear();
+		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
@@ -76,7 +85,28 @@ describe("startup harness update notice", () => {
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		expect(notice).not.toHaveAttribute("data-browser-native-overlay");
-		expect(notice).toHaveClass("fixed", "right-4");
+		expect(notice).toHaveClass("absolute", "top-3", "right-3");
+	});
+
+	it("stays hidden while the one-time project-click notice modal is open and appears after it closes", async () => {
+		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
+		mountNotice();
+		// Let all readiness and advisory queries settle while the modal is open.
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
+		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
+
+		act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
+		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
+	});
+
+	it("stays hidden while the one-time archive-on-merge notice modal is open and appears after it closes", async () => {
+		useUiStore.setState({ archiveOnMergeNoticeOpen: true });
+		mountNotice();
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
+		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
+
+		act(() => useUiStore.setState({ archiveOnMergeNoticeOpen: false }));
+		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
 
 	it("publishes the corner it covers while shown, so session content can keep clear of it", async () => {
@@ -96,19 +126,16 @@ describe("startup harness update notice", () => {
 		expect(screen.getByLabelText("notice rect")).toHaveTextContent("none");
 	});
 
-	it("keeps the app corner, hides for browser overlap, and returns after the inspector closes", async () => {
+	it("stays in the top-right corner, hides for browser overlap, and returns after the inspector closes", async () => {
 		vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1280);
+		vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800);
 		let browserRect = new DOMRect();
 		const originalRect = HTMLElement.prototype.getBoundingClientRect;
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-			if (this.classList.contains("harness-update-notice")) return new DOMRect(964, 72, 300, 200);
-			if (this.classList.contains("workspace-topbar-container")) return new DOMRect(0, 0, 1280, 60);
+			if (this.classList.contains("harness-update-notice")) return new DOMRect(948, 60, 320, 100);
 			if (this.classList.contains("browser-panel__viewport")) return browserRect;
 			return originalRect.call(this);
 		});
-		const topbar = document.createElement("div");
-		topbar.className = "workspace-topbar-container";
-		document.body.append(topbar);
 		mountNotice();
 		await screen.findByRole("region", { name: "Agent updates available" });
 		const browser = document.createElement("div");
@@ -118,8 +145,13 @@ describe("startup harness update notice", () => {
 		viewport.className = "browser-panel__viewport";
 		browser.append(viewport);
 		try {
-			for (const [left, top, visible] of [[820, 400, true], [820, 100, false], [600, 400, true], [0, 40, false]] as const) {
-				browserRect = new DOMRect(left, top, 1280 - left, 800 - top);
+			for (const [rect, visible] of [
+				[new DOMRect(820, 200, 460, 600), true],
+				[new DOMRect(820, 40, 460, 760), false],
+				[new DOMRect(0, 40, 600, 760), true],
+				[new DOMRect(0, 40, 1280, 760), false],
+			] as const) {
+				browserRect = rect;
 				await act(async () => {
 					document.body.append(browser);
 					window.dispatchEvent(new Event("resize"));
@@ -128,16 +160,61 @@ describe("startup harness update notice", () => {
 				await waitFor(() => {
 					const notice = screen.queryByRole("region", { name: "Agent updates available" });
 					if (!visible) { expect(notice).toBeNull(); return; }
-					expect(notice, `browser left=${left}, top=${top}`).toHaveClass("fixed", "right-4");
+					expect(notice, `browser ${rect.left},${rect.top},${rect.right},${rect.bottom}`).toHaveClass("absolute", "top-3", "right-3");
 					expect(notice).not.toHaveAttribute("data-browser-native-overlay");
 				});
 			}
 			await act(async () => { browser.remove(); });
-			await waitFor(() => expect(screen.getByRole("region", { name: "Agent updates available" })).toHaveClass("fixed", "right-4"));
+			await waitFor(() => expect(screen.getByRole("region", { name: "Agent updates available" })).toHaveClass("absolute", "top-3", "right-3"));
 		} finally {
 			browser.remove();
-			topbar.remove();
 		}
+	});
+
+	it("slides below a top bar laid across the panel's top edge, and back up when it goes", async () => {
+		const originalRect = HTMLElement.prototype.getBoundingClientRect;
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.classList.contains("center-panel-surface")) return new DOMRect(260, 6, 1054, 848);
+			if (this.classList.contains("workspace-topbar-container")) return new DOMRect(260, 6, 1054, 38);
+			return originalRect.call(this);
+		});
+		const panel = document.createElement("div");
+		panel.className = "center-panel-surface";
+		const bar = document.createElement("div");
+		bar.className = "workspace-topbar-container";
+		document.body.append(panel);
+		try {
+			mountNotice();
+			const notice = await screen.findByRole("region", { name: "Agent updates available" });
+			await waitFor(() => expect(notice.style.translate).toBe("0 0px"));
+			await act(async () => { panel.append(bar); });
+			await waitFor(() => expect(notice.style.translate).toBe("0 38px"));
+			await act(async () => { bar.remove(); });
+			await waitFor(() => expect(notice.style.translate).toBe("0 0px"));
+		} finally {
+			panel.remove();
+		}
+	});
+
+	it("dismisses the release when swiped right with two fingers", async () => {
+		mountNotice();
+		const card = await screen.findByRole("article", { name: "Claude Code" });
+		for (const deltaX of [-20, -40, -60]) card.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaMode: WheelEvent.DOM_DELTA_PIXEL }));
+		await waitFor(() => expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull());
+		expect(JSON.parse(localStorage.getItem("ao.harness-update-dismissals.v1") ?? "[]")).toHaveLength(1);
+	});
+
+	it("keeps the release when a swipe is mostly vertical", async () => {
+		mountNotice();
+		const card = await screen.findByRole("article", { name: "Claude Code" });
+		for (const deltaY of [20, 40, 60]) card.dispatchEvent(new WheelEvent("wheel", { deltaX: -5, deltaY, deltaMode: WheelEvent.DOM_DELTA_PIXEL }));
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(screen.getByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
+	});
+
+	it("shows build dates for timestamped versions, which read as neighbouring releases when cut short", () => {
+		expect(friendlyVersion("0.0.1778087986-g7acd91", "en")).toMatch(/^May 6/);
+		expect(friendlyVersion("2.1.292", "en")).toBe("v2.1.292");
 	});
 
 	it("finds updates without mounting Harness settings and starts no installation automatically", async () => {
@@ -163,6 +240,45 @@ describe("startup harness update notice", () => {
 		expect(useUiStore.getState().settingsModal).toBe(before);
 	});
 
+	it("says per saved host what the sync did, and syncs nothing with the switch off", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: false });
+		const first = mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything()));
+		expect(screen.queryByText("Claude Code on your other hosts")).toBeNull();
+		first.unmount();
+		useUiStore.setState({ syncHarnessUpdates: true });
+		mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		expect(await screen.findByText("Claude Code on your other hosts")).toBeTruthy();
+		expect(screen.getByText("tryy: not updated, not connected")).toBeTruthy();
+		publishSavedRemoteHosts([]);
+		useUiStore.setState({ syncHarnessUpdates: false });
+	});
+
+	it("hands an update another machine started here to the sidebar, without a click", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let jobs: unknown[] = [];
+			const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+			vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/install-jobs"
+				? { data: { jobs } } as never
+				: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+			mountNotice();
+			const notice = await screen.findByRole("region", { name: "Agent updates available" });
+			expect(within(notice).getByRole("button", { name: "Update" })).toBeTruthy();
+			// The idle check is timed from the first jobs read, which can land after the notice shows.
+			await waitFor(() => expect(vi.mocked(apiClient.GET).mock.calls.some((call) => (call as unknown[])[0] === "/api/v1/agents/install-jobs")).toBe(true));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			jobs = [{ target: "claude-code", status: "installing", method: "official-installer", startedAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" }];
+			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+			await waitFor(() => expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("updates the collapsed notification stack once and continues after a failed start", async () => {
 		mockUpdatableStack();
 		const pending = deferred<never>();
@@ -179,12 +295,12 @@ describe("startup harness update notice", () => {
 		mountNotice();
 		await screen.findByRole("button", { name: "Update all" });
 		// Collapsed, several updates read as one summary card.
-		expect(screen.getAllByRole("article")).toHaveLength(1);
-		expect(screen.getByRole("article", { name: "Agent updates available" })).toBeInTheDocument();
+		expect(screen.queryAllByRole("article")).toHaveLength(0);
+		expect(screen.getByRole("group", { name: "Agent updates available" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show all (3)" }));
 		await userEvent.dblClick(screen.getByRole("button", { name: "Update all" }));
 		await waitFor(() => expect(started).toEqual(["cursor"]));
-		expect(screen.getByRole("button", { name: "Starting updates…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Starting updates", busy: true })).toBeDisabled();
 		expect(within(screen.getByRole("article", { name: "Codex" })).getByRole("button", { name: "Update" })).toBeDisabled();
 		await act(async () => pending.resolve({ error: { message: "Cursor update refused" } } as never));
 		await waitFor(() => expect(started).toEqual(["cursor", "codex", "claude-code"]));
@@ -234,7 +350,7 @@ describe("startup harness update notice", () => {
 		expect(within(notice).getByRole("button", { name: "Retry update" })).toBeEnabled();
 	});
 
-	it("keeps a failed update explained after a refresh reports the harness current", async () => {
+	it("hands a failed update to the sidebar even after a refresh reports the harness current", async () => {
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
 		let replaced = false;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
@@ -250,41 +366,35 @@ describe("startup harness update notice", () => {
 		const { client } = mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		await userEvent.click(within(notice).getByRole("button", { name: "Update" }));
-		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toEqual([expect.objectContaining({ status: "installing" })]));
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 		act(() => client.setQueryData(installJobsQueryKey, [{ target: "claude-code", status: "failed", error: "Post-install verification failed" }]));
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().outcomes["claude-code"]).toMatchObject({ status: "failed", job: { error: "Post-install verification failed" } }));
 		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ status: "current" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("Post-install verification failed");
-		await userEvent.click(screen.getByRole("button", { name: "Dismiss Claude Code update" }));
 		expect(screen.queryByRole("region")).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
-	it("keeps a failed update on the newer release the click-time check chose", async () => {
+	it("offers a failed update again once its sidebar report is opened", async () => {
 		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
-		let started = false;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
-			if (path === "/api/v1/agents/{agent}/update-advisory") {
-				if (started) return { data: { agentId: "claude-code", status: "current", currentVersion: "2.1.293", latestVersion: "2.1.293", maintenanceMethod: "official-installer" } } as never;
-				// A release published after the card was checked.
-				if ((options as { params?: { query?: { refresh?: boolean } } })?.params?.query?.refresh) return { data: { agentId: "claude-code", status: "behind_latest", currentVersion: "2.1.291", latestVersion: "2.1.293", maintenanceMethod: "official-installer" } } as never;
-			}
+			// A release published after the card was checked.
+			if (path === "/api/v1/agents/{agent}/update-advisory" && (options as { params?: { query?: { refresh?: boolean } } })?.params?.query?.refresh) return { data: { agentId: "claude-code", status: "behind_latest", currentVersion: "2.1.291", latestVersion: "2.1.293", maintenanceMethod: "official-installer" } } as never;
 			return (get as (path: string, options: unknown) => Promise<never>)(path, options);
 		});
-		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
-			if (path !== "/api/v1/agents/{agent}/install") return { data: { agents: [agentReadiness("claude-code", "Claude Code")] } } as never;
-			started = true;
-			return { data: { target: "claude-code", status: "installing" } } as never;
-		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => path === "/api/v1/agents/{agent}/install"
+			? { data: { target: "claude-code", status: "installing" } } as never
+			: { data: { agents: [agentReadiness("claude-code", "Claude Code")] } } as never);
 		const { client } = mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		expect(within(notice).getByText("v2.1.292")).toBeInTheDocument();
 		await userEvent.click(within(notice).getByRole("button", { name: "Update" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", { params: { path: { agent: "claude-code" } }, body: { method: "official-installer", operation: "update", expectedVersion: "2.1.293" } });
-		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toEqual([expect.objectContaining({ status: "installing" })]));
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 		act(() => client.setQueryData(installJobsQueryKey, [{ target: "claude-code", status: "failed", error: "Updater failed" }]));
-		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ status: "current" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("Updater failed");
-		expect(screen.getByText("v2.1.293")).toBeInTheDocument();
-		expect(screen.queryByText("v2.1.292")).toBeNull();
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().outcomes["claude-code"]?.status).toBe("failed"));
+		expect(screen.queryByRole("region")).toBeNull();
+		act(() => useHarnessUpdateActivityStore.getState().clear("claude-code"));
+		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Update" })).toBeEnabled();
 	});
 
 	it("stays out of the way while Settings is open", async () => {
@@ -367,34 +477,36 @@ describe("startup harness update notice", () => {
 	it("ranks by usage then recency, and dismissing one release keeps the others", async () => {
 		mockStack();
 		mountNotice();
-		expect(await screen.findByRole("article", { name: "Agent updates available" })).toBeInTheDocument();
-		expect(screen.getAllByRole("article")).toHaveLength(1);
+		expect(await screen.findByRole("group", { name: "Agent updates available" })).toBeInTheDocument();
+		expect(screen.queryAllByRole("article")).toHaveLength(0);
 		await userEvent.click(screen.getByRole("button", { name: "Show all (3)" }));
 		expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Cursor", "Codex", "Claude Code"]);
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Cursor update" }));
-		expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Codex", "Claude Code"]);
+		await waitFor(() => expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Codex", "Claude Code"]));
 		expect(JSON.parse(localStorage.getItem("ao.harness-update-dismissals.v1")!)).toEqual([JSON.stringify(["local", "cursor", "2.0.0"])]);
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Codex update" }));
+		await waitFor(() => expect(screen.queryByRole("article", { name: "Codex" })).toBeNull());
 		expect(screen.getByRole("article", { name: "Claude Code" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Claude Code update" }));
-		expect(screen.queryByRole("region")).toBeNull();
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 	});
 
 	it("expands and collapses the stack, with independent dismissal of expanded cards", async () => {
 		mockStack();
 		mountNotice();
-		const summary = await screen.findByRole("article", { name: "Agent updates available" });
+		const summary = await screen.findByRole("group", { name: "Agent updates available" });
 		expect(screen.queryByRole("article", { name: "Cursor" })).toBeNull();
 		await userEvent.click(within(summary).getByRole("button", { name: "Show all (3)" }));
 		expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Cursor", "Codex", "Claude Code"]);
 		expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Codex update" }));
-		expect(screen.getAllByRole("article")).toHaveLength(2);
+		await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
 		await userEvent.click(screen.getByRole("button", { name: "Show less" }));
-		expect(screen.getAllByRole("article")).toHaveLength(1);
+		// Closed, the rows stay mounted but leave the accessibility tree.
+		await waitFor(() => expect(screen.queryAllByRole("article")).toHaveLength(0));
 		expect(screen.getByRole("button", { name: "Show all (2)" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss all updates" }));
-		expect(screen.queryByRole("region")).toBeNull();
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 	});
 
 	it("waits for slower advisories before choosing the top harness", async () => {
@@ -432,9 +544,10 @@ describe("startup harness update notice", () => {
 		const view = mountNotice();
 		await userEvent.click(await screen.findByRole("button", { name: "Show all (3)" }));
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Cursor update" }));
+		await waitFor(() => expect(screen.queryByRole("article", { name: "Cursor" })).toBeNull());
 		view.unmount();
 		mountNotice();
-		expect(await screen.findByRole("article", { name: "Agent updates available" })).toBeInTheDocument();
+		expect(await screen.findByRole("group", { name: "Agent updates available" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show all (2)" }));
 		expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(["Codex", "Claude Code"]);
 	});
@@ -514,7 +627,7 @@ describe("startup harness update notice", () => {
 		const view = mountNotice();
 		await screen.findByRole("region", { name: "Agent updates available" });
 		await userEvent.click(screen.getByRole("button", { name: "Dismiss Claude Code update" }));
-		expect(screen.queryByRole("region")).toBeNull();
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 		view.unmount();
 		const { client } = mountNotice();
 		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toBeDefined());
@@ -541,7 +654,11 @@ describe("harness updates while sessions run", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null });
+		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useHarnessAutoUpdateStore.setState({ enabled: false });
+		autoAttemptedReleases.clear();
+		refusedHarnessStarts.clear();
+		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		advisories = { "claude-code": claudeAdvisory };
 		installs = [];
 		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
@@ -579,6 +696,17 @@ describe("harness updates while sessions run", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
+	it("leaves the card once the update starts and lets the sidebar report it finished", async () => {
+		mountNotice();
+		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+		expect(useHarnessUpdateActivityStore.getState().running.has("claude-code")).toBe(true);
+		advisories["claude-code"] = { ...claudeAdvisory, status: "current", currentVersion: "2.1.292" };
+		jobs = [{ target: "claude-code", status: "succeeded" }];
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().outcomes["claude-code"]?.status).toBe("succeeded"), { timeout: 3000 });
+		expect(screen.queryByRole("region")).toBeNull();
+	});
+
 	it("updates a harness open sessions use without asking when it keeps their release", async () => {
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 2, sessionIds: ["s1", "s2"], level: "safe" } };
 		mountNotice();
@@ -597,22 +725,22 @@ describe("harness updates while sessions run", () => {
 		expect(installs[0].body).toEqual({ method: "official-installer", operation: "update", expectedVersion: "2.1.292" });
 	});
 
-	it("offers the sessions to end instead of an update that cannot run alongside them", async () => {
+	it("only offers Update, never the sessions, even when they block the update", async () => {
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 2, sessionIds: ["s1", "s2"], level: "blocked" } };
 		mountNotice();
-		await userEvent.click(await screen.findByRole("button", { name: "View sessions (2)" }));
-		expect(await screen.findByRole("dialog")).toHaveTextContent("Sessions using Claude Code");
-		expect(installs).toHaveLength(0);
+		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(installs).toHaveLength(1));
+		expect(screen.queryByRole("button", { name: /View sessions/ })).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("never offers Retry when the daemon says sessions must end first", async () => {
+	it("explains a refusal for open sessions without listing them", async () => {
 		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: false } } });
 		mountNotice();
 		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
-		expect(await screen.findByRole("button", { name: "View sessions (1)" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Retry update" })).toBeNull();
-		expect(screen.queryByRole("alert")).toBeNull();
-		expect(screen.getByRole("status")).toHaveTextContent("1 open session is using Claude Code.");
+		expect(await screen.findByRole("alert")).toHaveTextContent("1 open session is using Claude Code.");
+		expect(screen.queryByRole("button", { name: /View sessions/ })).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("retries an update the daemon refused only because the harness was starting", async () => {
@@ -624,22 +752,9 @@ describe("harness updates while sessions run", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
 		await waitFor(() => expect(installs).toHaveLength(1));
 		starting = false;
-		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry update" }));
 		await waitFor(() => expect(installs).toHaveLength(2));
 		expect(screen.queryByRole("dialog")).toBeNull();
-	});
-
-	it("checks again after the sessions the daemon named have been seen", async () => {
-		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: false } } });
-		mountNotice();
-		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
-		await userEvent.click(await screen.findByRole("button", { name: "View sessions (1)" }));
-		expect(await screen.findByRole("dialog")).toHaveTextContent("Sessions using Claude Code");
-		await userEvent.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
-		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
-		await waitFor(() => expect(installs).toHaveLength(2));
 	});
 
 	it("updates all without asking, skips harnesses whose sessions must end, and summarizes", async () => {
@@ -655,31 +770,22 @@ describe("harness updates while sessions run", () => {
 		expect(await screen.findByText("Updating 2 · Skipped Codex (2)")).toBeInTheDocument();
 	});
 
-	it("explains a Windows update waiting for idle sessions and lets the user cancel it", async () => {
-		jobs = [{ target: "claude-code", status: "waiting_for_idle", startedAt: new Date().toISOString(), waitingOn: [{ sessionId: "s1", reason: "command" }] }];
-		mountNotice();
-		const status = await screen.findByText("Updating when sessions are idle");
-		expect(status).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install/cancel", { params: { path: { agent: "claude-code" } } }));
-		expect(installs).toHaveLength(0);
-	});
-
-	it("names the session a long-waiting update waits for", async () => {
+	it("leaves an update waiting for idle sessions to the sidebar", async () => {
 		jobs = [{ target: "claude-code", status: "waiting_for_idle", startedAt: new Date(Date.now() - 10 * 60_000).toISOString(), waitingOn: [{ sessionId: "s1", reason: "command" }] }];
 		mountNotice();
-		expect(await screen.findByText("Waiting for s1 (dev server or command running)")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "View" }));
-		expect(await screen.findByRole("dialog", { name: "Sessions using Claude Code" })).toBeInTheDocument();
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().running.has("claude-code")).toBe(true));
+		expect(screen.queryByRole("region")).toBeNull();
+		expect(screen.queryByText(/Waiting for s1/)).toBeNull();
 	});
 
-	it("keeps a finished update busy until its advisory has refreshed", async () => {
+	it("keeps a finished update off the card until its advisory has refreshed", async () => {
 		const refresh = deferred<void>();
 		const post = vi.mocked(apiClient.POST);
 		const original = post.getMockImplementation() as unknown as (path: unknown, options: unknown) => Promise<never>;
 		jobs = [{ target: "claude-code", status: "installing" }];
 		mountNotice();
-		expect(await screen.findByRole("button", { name: /Updating/ })).toBeDisabled();
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().running.has("claude-code")).toBe(true));
+		expect(screen.queryByRole("region")).toBeNull();
 		post.mockClear();
 		post.mockImplementation(async (path, options) => {
 			if (path === "/api/v1/agents/readiness/ensure") await refresh.promise;
@@ -689,14 +795,155 @@ describe("harness updates while sessions run", () => {
 		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/agents/readiness/ensure", expect.anything()), { timeout: 3000 });
 		// The cached advisory still says behind; the card must not offer Update again.
 		expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
-		expect(screen.getByRole("button", { name: /Updating/ })).toBeDisabled();
 		advisories["claude-code"] = { ...claudeAdvisory, status: "current", currentVersion: "2.1.292" };
 		refresh.resolve();
-		await waitFor(() => expect(screen.queryByRole("button", { name: /Updating/ })).toBeNull());
+		await act(async () => { await Promise.resolve(); });
 		expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
 	});
 
-	it("starts a Windows update that waits for idle sessions without asking", async () => {
+	it("updates on its own when automatic updates are on", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		mountNotice();
+		await waitFor(() => expect(installs).toEqual([{ agent: "claude-code", body: { method: "official-installer", operation: "update", expectedVersion: "2.1.292" } }]));
+		expect(screen.queryByRole("region")).toBeNull();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("keeps automatic updates and updates that failed here off the other hosts", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: true });
+		const log = vi.spyOn(aoBridge.remotes, "logHarnessSync");
+		try {
+			useHarnessAutoUpdateStore.setState({ enabled: true });
+			const first = mountNotice();
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+			first.unmount();
+			useHarnessAutoUpdateStore.setState({ enabled: false });
+			autoAttemptedReleases.clear();
+			installs.length = 0;
+			installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+			mountNotice();
+			await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+		} finally {
+			log.mockRestore();
+			publishSavedRemoteHosts([]);
+			useUiStore.setState({ syncHarnessUpdates: false });
+		}
+	});
+
+	it("shows no card and starts nothing for an automatic update whose sessions must end first", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
+		expect(installs).toHaveLength(0);
+	});
+
+	it("runs automatic updates one at a time and stops when they are turned off", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		advisories = { "claude-code": claudeAdvisory, codex: { ...claudeAdvisory, agentId: "codex" }, cursor: { ...claudeAdvisory, agentId: "cursor" } };
+		installResponse = (agent) => {
+			jobs = [{ target: agent, status: "installing", startedAt: "2026-12-18T10:00:00Z" }];
+			return { data: jobs[0] };
+		};
+		mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1500)); });
+		expect(installs).toHaveLength(1);
+		const first = installs[0].agent;
+		advisories[first] = { ...advisories[first], status: "current", currentVersion: "2.1.292" };
+		jobs = [{ target: first, status: "succeeded", startedAt: "2026-12-18T10:00:00Z" }];
+		await waitFor(() => expect(installs).toHaveLength(2), { timeout: 3000 });
+		const second = installs[1].agent;
+		expect(second).not.toBe(first);
+		act(() => useHarnessAutoUpdateStore.getState().setEnabled(false));
+		advisories[second] = { ...advisories[second], status: "current", currentVersion: "2.1.292" };
+		jobs = [{ target: second, status: "succeeded", startedAt: "2026-12-18T10:00:00Z" }];
+		await waitFor(() => expect(useHarnessUpdateActivityStore.getState().outcomes[second as AgentId]?.status).toBe("succeeded"), { timeout: 3000 });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(installs).toHaveLength(2);
+	});
+
+	it("shows no card for an automatic update whose release has been tried", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		autoAttemptedReleases.add(JSON.stringify(["local", "claude-code", "2.1.292"]));
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
+		expect(installs).toHaveLength(0);
+	});
+
+	it("waits for an install request sent from elsewhere before starting an automatic update", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		const other = deferred<void>();
+		const pending = trackInstallRequest(other.promise);
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(installJobsQueryKey)).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+		expect(installs).toHaveLength(0);
+		other.resolve();
+		await pending;
+		act(() => client.setQueryData(installJobsQueryKey, [{ target: "tmux", status: "succeeded" }]));
+		await waitFor(() => expect(installs).toHaveLength(1));
+	});
+
+	it("does not try a refused automatic update again after the notice remounts", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+		const first = mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		expect(screen.queryByRole("alert")).toBeNull();
+		first.unmount();
+		mountNotice();
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
+		expect(installs).toHaveLength(1);
+	});
+
+	it("keeps an automatic update eligible when its click-time check sends nothing", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		let lookupFails = true;
+		const get = vi.mocked(apiClient.GET).getMockImplementation() as unknown as (path: unknown, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/update-advisory" && lookupFails && (options as { params?: { query?: { refresh?: boolean } } })?.params?.query?.refresh) {
+				lookupFails = false;
+				return { data: { ...claudeAdvisory, status: "unknown" } } as never;
+			}
+			return get(path, options);
+		});
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ status: "unknown" }));
+		await waitFor(() => expect(autoAttemptedReleases.size).toBe(0));
+		expect(installs).toHaveLength(0);
+		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
+		await waitFor(() => expect(installs).toHaveLength(1));
+	});
+
+	it("explains on the card an update the daemon turned down without running it", async () => {
+		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+		mountNotice();
+		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
+	});
+
+	it("shows no card for an automatic update the daemon refused", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: false } } });
+		mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
+	});
+
+	it("starts an update that waits for idle sessions without asking", async () => {
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "idle" } };
 		mountNotice();
 		await userEvent.click(await screen.findByRole("button", { name: "Update" }));
@@ -706,26 +953,27 @@ describe("harness updates while sessions run", () => {
 });
 
 describe("noticeCoversLiveBrowser", () => {
-	const covers = (browser: Parameters<typeof noticeCoversLiveBrowser>[0], top = 72, height = 200, width = 1280) => noticeCoversLiveBrowser(browser, top, height, width);
+	const notice = { left: 948, top: 60, right: 1268, bottom: 160 };
 
-	it("returns false when no live page overlaps the app corner", () => {
-		expect(covers(null)).toBe(false);
-		expect(covers({ left: 200, top: 60, right: 700, bottom: 800 })).toBe(false);
-		expect(covers({ left: 820, top: 400, right: 1280, bottom: 800 })).toBe(false);
+	it("returns false without a live page or a measured notice", () => {
+		expect(noticeCoversLiveBrowser(null, notice)).toBe(false);
+		expect(noticeCoversLiveBrowser({ left: 0, top: 0, right: 1280, bottom: 800 }, null)).toBe(false);
 	});
 
-	it.each([820, 600, 300, 0])("hides instead of moving sideways when the page starts at %ipx", (left) => {
-		expect(covers({ left, top: 100, right: 1280, bottom: 800 })).toBe(true);
+	it.each([
+		["the page fills the window", { left: 0, top: 40, right: 1280, bottom: 800 }],
+		["the page fills the inspector", { left: 820, top: 40, right: 1280, bottom: 800 }],
+		["the page clips the notice's corner", { left: 1200, top: 150, right: 1280, bottom: 800 }],
+	])("returns true when %s", (_, browser) => {
+		expect(noticeCoversLiveBrowser(browser, notice)).toBe(true);
 	});
 
-	it("hides when expanding the stack reaches the browser page", () => {
-		const browser = { left: 820, top: 400, right: 1280, bottom: 800 };
-		expect(covers(browser)).toBe(false);
-		expect(covers(browser, 72, 500)).toBe(true);
+	it("returns false when the page only touches or sits beside the notice", () => {
+		expect(noticeCoversLiveBrowser({ left: 0, top: 40, right: 948, bottom: 800 }, notice)).toBe(false);
+		expect(noticeCoversLiveBrowser({ left: 820, top: 160, right: 1280, bottom: 800 }, notice)).toBe(false);
 	});
 
-	it("keeps the corner above the page but hides overlap in a narrow window", () => {
-		expect(covers(null, 72, 200, 280)).toBe(false);
-		expect(covers({ left: 0, top: 100, right: 280, bottom: 800 }, 72, 200, 280)).toBe(true);
+	it("returns false when the notice sits above the page", () => {
+		expect(noticeCoversLiveBrowser({ left: 820, top: 200, right: 1280, bottom: 800 }, notice)).toBe(false);
 	});
 });

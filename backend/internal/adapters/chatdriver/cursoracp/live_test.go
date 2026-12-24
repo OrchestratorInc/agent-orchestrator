@@ -3,6 +3,7 @@ package cursoracp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +11,29 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestMain(m *testing.M) {
+	if len(os.Args) >= 9 && os.Args[1] == "chat-host" {
+		if os.Args[5] != string(persistenthost.ProtocolACP) || os.Args[7] != "--" {
+			os.Exit(2)
+		}
+		err := persistenthost.Run(context.Background(), persistenthost.Config{
+			SessionID: os.Args[2], DataDir: os.Args[3], Workdir: os.Args[4],
+			Protocol: persistenthost.ProtocolACP, OwnershipFingerprint: os.Args[6],
+			Env: os.Environ(), Argv: os.Args[8:],
+		})
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // Run explicitly with AO_LIVE_CURSOR_ACP=1. It uses the user's existing Cursor
 // executable, account, and AO-managed Cursor profile; CI never depends on them.
@@ -124,10 +145,20 @@ func TestLiveCursorACPPermissionModes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
-			workspace := t.TempDir()
-			driver := New(cursor.New(), nil)
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatalf("EvalSymlinks: %v", err)
+			}
+			plugin := cursor.New()
+			sessionID := domain.SessionID("live-cursor-mode-" + test.name)
+			if err := plugin.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
+				SessionID: string(sessionID), DataDir: dataDir, WorkspacePath: workspace,
+			}); err != nil {
+				t.Fatalf("InstallWorkspaceTrust(%s): %v", test.mode, err)
+			}
+			driver := New(plugin, nil)
 			conv, err := driver.Start(ctx, ports.ChatStartConfig{
-				SessionID: domain.SessionID("live-cursor-mode-" + test.name),
+				SessionID: sessionID,
 				DataDir:   dataDir, WorkspacePath: workspace, Env: liveEnvMap(), Permissions: test.mode,
 			})
 			if err != nil {

@@ -2,4 +2,9 @@ node_modules
 .next
 out
 .source
+.generated
+# Copied from backend/internal/skillassets by `npm run refs:generate`
+public/skills
 next-env.d.ts
+# Compiled from the PO catalogs by `npm run i18n:compile`
+locales/*/messages.ts

@@ -2,6 +2,7 @@ package deepseekharnessacp
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -23,6 +25,28 @@ func TestConfigureBootsTheACPProfile(t *testing.T) {
 	// The profile owns the model route and credentials, so AO adds no overlay.
 	if len(env) != 0 {
 		t.Fatalf("env = %#v, want none", env)
+	}
+}
+
+func TestPromptFailureCodeOnlyRecognizesDeepSeekMissingRouteKey(t *testing.T) {
+	const detail = `turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service`
+	for _, tc := range []struct {
+		name string
+		err  error
+		want domain.ConversationFailureCode
+	}{
+		{"observed missing key", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: detail}, domain.ConversationFailureProviderKeyMissing},
+		{"message-only diagnostic", &acpsdk.RequestError{Code: -32603, Message: "Internal error: " + detail}, domain.ConversationFailureProviderKeyMissing},
+		{"other route", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: `turn failed: llm-deepseek: no API key for provider route "other";`}, ""},
+		{"unrelated internal error", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: "model service unavailable"}, ""},
+		{"auth code", &acpsdk.RequestError{Code: -32000, Message: "Authentication required", Data: detail}, ""},
+		{"unstructured error", &acpsdk.RequestError{Code: -32603, Message: detail}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := promptFailureCode(tc.err); got != tc.want {
+				t.Fatalf("promptFailureCode = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -160,4 +184,12 @@ func TestHarnessConstantMatchesTheRegistryKey(t *testing.T) {
 	if domain.HarnessDeepSeek != "deepseek-harness" {
 		t.Fatalf("harness = %q", domain.HarnessDeepSeek)
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Effort: "invalid"})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/deepseekharnessacp")
 }

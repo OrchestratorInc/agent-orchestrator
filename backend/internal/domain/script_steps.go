@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Each Setup (PostCreate) or Cleanup (PreRemove) step may set its own time
@@ -14,7 +15,7 @@ import (
 // without a limit, as Cleanup always has.
 //
 // The limit is stored with the step, as the Cloud control plane stores it
-// (cloud/internal/domain.TimedScriptCommand): the step's first line is the
+// (the private control plane's internal/domain.TimedScriptCommand): the step's first line is the
 // shell comment "# ao-timeout: <N>m". So a step keeps its limit through any
 // reordering, and the Settings editor reads and writes local and Cloud steps
 // alike.
@@ -67,11 +68,11 @@ func validateScriptSteps(name string, steps []string) error {
 			continue
 		}
 		if minutes < MinScriptStepTimeoutMinutes || minutes > MaxScriptStepTimeoutMinutes {
-			return fmt.Errorf("%s step %d: the time limit must be a whole number of minutes from %d to %d",
+			return errors.Errorf("%s step %d: the time limit must be a whole number of minutes from %d to %d",
 				name, index+1, MinScriptStepTimeoutMinutes, MaxScriptStepTimeoutMinutes)
 		}
 		if strings.TrimSpace(command) == "" {
-			return fmt.Errorf("%s step %d: the command is empty", name, index+1)
+			return errors.Errorf("%s step %d: the command is empty", name, index+1)
 		}
 	}
 	return nil

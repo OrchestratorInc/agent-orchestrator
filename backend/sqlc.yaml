@@ -17,6 +17,26 @@ sql:
           - pr
           - ci
         overrides:
+          - column: "bot_mentions.origin_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.origin_project_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_project_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.state"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotMentionState"
           - column: "change_log.project_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -94,6 +114,10 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "SessionID"
+          - column: "session_artifacts.session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
           - column: "session_artifact_versions.session_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -121,6 +145,8 @@ sql:
               type: "ReviewerHarness"
           - column: "sessions.auto_review_enabled"
             go_type: "bool"
+          - column: "session_cleanup_facts.report_only"
+            go_type: "bool"
           - column: "sessions.activity_state"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -134,10 +160,12 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "AutomationID"
+          # Nullable: a Scratchpad automation has no project row to point at.
           - column: "automations.project_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
+              pointer: true
           - column: "automations.kind"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -199,6 +227,10 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "SessionID"
+          - column: "review_run.requester_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
           - column: "review_run.harness"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -215,6 +247,14 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ReviewTriggerSource"
+          - column: "review_run.failure_reason"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ReviewFailureReason"
+          - column: "review_run.cancelled_by"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ReviewCancelledBy"
           - column: "app_settings.default_session_mode"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -222,6 +262,26 @@ sql:
           - column: "app_settings.cloud_offering"
             go_type: "bool"
           - column: "app_settings.version_refresh"
+            go_type: "bool"
+          - column: "app_settings.computer_use"
+            go_type: "bool"
+          - column: "app_settings.commit_attribution"
+            go_type: "bool"
+          - column: "app_settings.notifications_revamp"
+            go_type: "bool"
+          - column: "app_settings.orchestrator_needs_you_notifications"
+            go_type: "bool"
+          - column: "app_settings.orchestrator_routine_notifications"
+            go_type: "bool"
+          - column: "app_settings.skill_sharing"
+            go_type: "bool"
+          - column: "app_settings.canvas"
+            go_type: "bool"
+          - column: "app_settings.limit_history"
+            go_type: "bool"
+          - column: "app_settings.account_handoff"
+            go_type: "bool"
+          - column: "app_settings.archive_on_merge"
             go_type: "bool"
           - column: "sessions.provision_state"
             go_type:
@@ -316,15 +376,8 @@ sql:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
               pointer: true
-          - column: "cues.id"
+          - column: "sessions.parent_session_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueID"
-          - column: "cues.project_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "ProjectID"
-          - column: "cues.type"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueType"
+              type: "SessionID"
+              pointer: true

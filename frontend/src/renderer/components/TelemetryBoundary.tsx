@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { captureRendererException } from "../lib/telemetry";
+import { bindRendererErrorHandlers, captureRendererException } from "../lib/telemetry";
 
 type Props = {
 	children: React.ReactNode;
@@ -16,13 +16,13 @@ type State = {
 };
 
 class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
-	state: State = { hasError: false };
+	override state: State = { hasError: false };
 
 	static getDerivedStateFromError() {
 		return { hasError: true };
 	}
 
-	componentDidCatch(error: Error, info: React.ErrorInfo) {
+	override componentDidCatch(error: Error, info: React.ErrorInfo) {
 		void captureRendererException(error, {
 			source: "react-error-boundary",
 			operation: "react_render",
@@ -30,7 +30,7 @@ class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
 		void info;
 	}
 
-	render() {
+	override render() {
 		if (this.state.hasError) {
 			return (
 				<div className="flex h-screen items-center justify-center bg-background px-6 text-center text-foreground">
@@ -47,6 +47,7 @@ class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
 
 export function TelemetryBoundary({ children }: Props) {
 	const { t } = useTranslation();
+	useEffect(() => { bindRendererErrorHandlers(); }, []);
 	return (
 		<TelemetryErrorBoundary fallbackBody={t("appError.body")} fallbackTitle={t("appError.title")}>
 			{children}

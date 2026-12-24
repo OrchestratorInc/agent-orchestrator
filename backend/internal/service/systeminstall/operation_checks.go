@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Layout names returned by packageLayout.
@@ -176,12 +178,17 @@ func officialChannelFits(kind officialSourceKind, layout string) bool {
 // installedBaseline is the harness binary as it was before an update, used to
 // confirm the update changed the copy sessions actually run.
 type installedBaseline struct {
-	target   Target
-	path     string
-	version  string
-	latest   string
-	expected string
-	scheme   versionScheme
+	target Target
+	path   string
+	// installed is the CLI behind path when path is an account script, else path.
+	installed string
+	version   string
+	latest    string
+	expected  string
+	scheme    versionScheme
+	// commandFailed marks an update whose command exited non-zero but may have
+	// installed anyway; only a newer version proves it did.
+	commandFailed bool
 }
 
 // confirmInstalledOwner refuses an update through a method that
@@ -201,24 +208,25 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		// method still owns the binary sessions resolve: the user may have
 		// installed another copy since. The update runs on the resolved path,
 		// never on whichever copy PATH finds first.
-		job, statusErr := s.Status(ctx, target)
-		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.Method ||
+		job, statusErr := s.lastInstallerJob(ctx, target)
+		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.ownershipMethod() ||
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: AO could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+			return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, job.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	case err != nil:
-		return nil, fmt.Errorf("%w: AO could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+		return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 	case verified.ResolvedPath == "":
-		return nil, fmt.Errorf("%w: AO could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
+		return nil, errors.Errorf("%w: Orchestrator could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
 	default:
 		if !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: the %s that AO runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.Method))
+			return nil, errors.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	}
+	baseline.installed, _ = installedCLI(baseline.path)
 	s.mu.Lock()
 	if advisory, ok := s.updateAdvisories[target]; ok && advisory.Status == UpdateStatusBehindLatest {
 		baseline.latest = advisory.LatestVersion
@@ -227,11 +235,57 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 	return baseline, nil
 }
 
+// lastInstallerJob skips an update that ended while waiting for idle sessions: it ran no installer and is never stored.
+func (s *Service) lastInstallerJob(ctx context.Context, target Target) (Job, error) {
+	job, err := s.Status(ctx, target)
+	if err != nil || job.Status == StatusSucceeded || s.jobStore == nil {
+		return job, err
+	}
+	record, ok, err := s.jobStore.GetAgentInstallJob(ctx, string(target))
+	if err != nil || !ok {
+		return job, err
+	}
+	return jobFromRecord(record), nil
+}
+
+// recheckPlannedInstall reports whether plan still targets the CLI it was made for behind an account script, and refreshes its version.
+func (s *Service) recheckPlannedInstall(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
+	if plan.managed || baseline == nil || !isAccountScript(baseline.path) {
+		return true
+	}
+	// A broken CLI may be what the update repairs, so only its location and owner count.
+	verified, err := s.verifier.Verify(ctx, plan.Target)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok || verified.ResolvedPath != baseline.path || installed != baseline.installed || !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
+		return false
+	}
+	if plan.Method == "npm" {
+		if prefix, ok := npmPrefixOwningBinary(installed, packageWithoutLatest(plan.Package)); ok && !samePath(prefix, plan.PackagePrefix) {
+			return false
+		}
+	}
+	// runAgentOperation refuses an official Grok update when its version changed, so it keeps the planned one.
+	if plan.Target != TargetGrok || plan.Method != "official-installer" {
+		baseline.version = ""
+		if version, ok := baseline.scheme.find(installedVersionText(plan.Target, verified.ResolvedPath, verified.Output)); err == nil && ok {
+			baseline.version = version.display
+		}
+	}
+	return true
+}
+
 func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) bool {
+	path, ok := installedCLI(path)
+	if !ok {
+		return false
+	}
+	if plan.sourceMethod != "" {
+		plan.Method, plan.Package = plan.sourceMethod, plan.sourcePackage
+	}
 	if s.isManagedPath(path) {
 		// AO's own versioned install: the method that installed it owns it.
 		record, ok := s.readManagedRecord(plan.Target)
-		return ok && record.Method == plan.Method
+		return ok && s.managedRecordMatchesPlan(record, plan)
 	}
 	switch plan.Method {
 	case "npm", "homebrew", "bun", "uv", "pipx", "winget":
@@ -255,12 +309,12 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 		return "", ""
 	}
 	if baseline.path != "" && result.ResolvedPath != "" && baseline.path != result.ResolvedPath {
-		note = fmt.Sprintf("AO now runs %s (was %s).", result.ResolvedPath, baseline.path)
+		note = fmt.Sprintf("Orchestrator now runs %s (was %s).", result.ResolvedPath, baseline.path)
 	}
 	after, afterOK := baseline.scheme.find(installedVersionText(baseline.target, result.ResolvedPath, result.Output))
 	before, beforeOK := baseline.scheme.parse(baseline.version)
 	if !afterOK {
-		return "The update finished, but AO could not read the new version.", note
+		return "The update finished, but Orchestrator could not read the new version.", note
 	}
 	if baseline.expected != "" {
 		expected, ok := baseline.scheme.parse(baseline.expected)
@@ -271,7 +325,7 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 	}
 	latest, latestOK := baseline.scheme.parse(baseline.latest)
 	if baseline.latest != "" && !latestOK {
-		return "The update finished, but AO could not read the target version.", note
+		return "The update finished, but Orchestrator could not read the target version.", note
 	}
 	if comparison, versionsComparable := baseline.scheme.compare(after, latest); latestOK && versionsComparable && comparison < 0 {
 		// The path stays in diagnostics; the notice only needs the versions.
@@ -285,6 +339,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 		return "The update finished, but on a different release channel.", note
 	}
 	if !beforeOK {
+		if baseline.commandFailed && baseline.expected == "" && baseline.latest == "" {
+			return "The update command failed, and Orchestrator could not confirm a newer version.", note
+		}
 		return "", strings.TrimSpace(fmt.Sprintf("Verified version %s. %s", after.display, note))
 	}
 	comparison, canCompare := baseline.scheme.compare(after, before)
@@ -298,6 +355,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 	}
 	if comparison > 0 {
 		return "", strings.TrimSpace(fmt.Sprintf("Updated %s to %s. %s", before.display, after.display, note))
+	}
+	if baseline.commandFailed {
+		return fmt.Sprintf("The update command failed, and the version is unchanged at %s.", after.display), note
 	}
 	return "", strings.TrimSpace(fmt.Sprintf("Version unchanged at %s. %s", after.display, note))
 }

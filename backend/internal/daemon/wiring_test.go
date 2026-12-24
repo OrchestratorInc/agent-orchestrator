@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -241,7 +244,10 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessFX, "fx"},
 		{domain.HarnessUnreal, "unreal-agent"},
 		{domain.HarnessCommandCode, "command-code"},
+		{domain.HarnessOpenInterpreter, "open-interpreter"},
 		{domain.HarnessMemcode, "memcode"},
+		{domain.HarnessStakpak, "stakpak"},
+		{domain.HarnessPerplexity, "perplexity"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
 		if !ok {
@@ -372,7 +378,7 @@ func TestWiring_StartSessionBuildsSessionService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentResolver: %v", err)
 	}
-	svc, reviewSvc, lc, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, reviewSvc, lc, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -433,7 +439,7 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentResolver: %v", err)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, runtime, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, runtime, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -490,7 +496,7 @@ func TestStartSession_SpawnDoesNotPanicWhenNoTrackerToken(t *testing.T) {
 	if agentsErr != nil {
 		t.Fatalf("buildAgentResolver: %v", agentsErr)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -524,7 +530,7 @@ func TestStartTrackerIntake_RunsEvenWithoutEnabledProjects(t *testing.T) {
 	if agentsErr != nil {
 		t.Fatalf("buildAgentResolver: %v", agentsErr)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -785,7 +791,7 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -840,6 +846,9 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 		ProjectID: "p",
 		Kind:      domain.KindWorker,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+		// Spawned sessions start with automatic CI fixing on; that switch also
+		// gates the merge-conflict nudge.
+		AutoInjectCI: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -857,7 +866,7 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -952,14 +961,51 @@ type fakeSessionLifecycle struct {
 	restoreAllCalled          bool
 	reconcileErr              error
 	restoreErr                error
+	sends                     []string
+	interrupted               domain.SessionID
+	interruptErr              error
 }
 
-func (f *fakeSessionLifecycle) Send(context.Context, domain.SessionID, string, *ports.SpawnAttachment) error {
+func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, message string, _ *ports.SpawnAttachment) error {
+	f.sends = append(f.sends, "plain:"+message)
 	return nil
 }
 
+func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
+}
+
+func (f *fakeSessionLifecycle) SendWithClientMessageID(_ context.Context, _ domain.SessionID, message, clientMessageID string) error {
+	f.sends = append(f.sends, clientMessageID+":"+message)
+	return nil
+}
+
+// A lifecycle send that names a client message id on its context reaches the
+// session manager with that id, so Chat records it with the message; other
+// sends are unchanged.
+func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
+	fake := &fakeSessionLifecycle{}
+	messenger := sessionLifecycleMessenger{fake}
+	if err := messenger.Send(context.Background(), "w-1", "nudge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := messenger.Send(ports.WithClientMessageID(context.Background(), "review-done:run-1:0"), "w-1", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fake.sends, ","); got != "plain:nudge,review-done:run-1:0:done" {
+		t.Fatalf("sends = %q", got)
+	}
+}
+
+func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
+}
+
+func (f *fakeSessionLifecycle) StopTUITurn(_ context.Context, id domain.SessionID) error {
+	f.interrupted = id
+	return f.interruptErr
 }
 
 func (f *fakeSessionLifecycle) Reconcile(_ context.Context) error {
@@ -972,16 +1018,14 @@ func (f *fakeSessionLifecycle) ReconcileStartupSafety(_ context.Context) error {
 	return f.reconcileErr
 }
 
-func (f *fakeSessionLifecycle) ReconnectAwakeAgent(context.Context, domain.AwakeAgentTarget) error {
-	return nil
-}
-
 func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 	f.reconcileBackgroundCalled = true
 	return f.reconcileErr
 }
 
-func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error { return nil }
+func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) HibernateIdleSubagents(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
 func (*fakeSessionLifecycle) RefreshStaleChats(context.Context, time.Duration) error {
 	return nil
 }
@@ -997,10 +1041,44 @@ func (*fakeSessionLifecycle) StopHarnessSessions(context.Context, domain.AgentHa
 func (*fakeSessionLifecycle) ResumeHarnessSessions(context.Context, []domain.SessionID) error {
 	return nil
 }
+func (*fakeSessionLifecycle) SessionRuntimeEnv(context.Context, domain.SessionRecord) (map[string]string, error) {
+	return nil, nil
+}
 func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)                                {}
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                            { return nil }
-func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string)          {}
+func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
+func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
+}
+func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+func (*fakeSessionLifecycle) RefreshOrchestratorPromptsAfterStart(context.Context) error {
+	return nil
+}
+
+func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
+	return nil
+}
+func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string)) {}
+func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                  {}
+func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
+}
+func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
+}
+func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerConfig, bool)) {
+}
+func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
+func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
+func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
+}
+func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
+	return domain.ClaudeInChromeProgress{}
+}
+func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
+func (*fakeSessionLifecycle) ResumeAfterQuit(context.Context) error                     { return nil }
+func (*fakeSessionLifecycle) NoteInterruptedWork(context.Context) error                 { return nil }
+func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }
@@ -1015,6 +1093,7 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 
 func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
 func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
@@ -1022,10 +1101,11 @@ func (f *fakeSessionLifecycle) AcquireSessionInput(domain.SessionID) (func(), bo
 	return func() {}, true
 }
 
-func (f *fakeSessionLifecycle) SessionMutationInProgress(domain.SessionID) bool         { return false }
-func (f *fakeSessionLifecycle) SetReviewerTerminator(sessionmanager.ReviewerTerminator) {}
-func (f *fakeSessionLifecycle) SetHarnessUseGate(sessionmanager.HarnessUseGate)         {}
-func (f *fakeSessionLifecycle) CodexAccountSwitchInProgress() bool                      { return false }
+func (f *fakeSessionLifecycle) SessionMutationInProgress(domain.SessionID) bool                 { return false }
+func (f *fakeSessionLifecycle) SetReviewerTerminator(sessionmanager.ReviewerTerminator)         {}
+func (f *fakeSessionLifecycle) SetHarnessUseGate(sessionmanager.HarnessUseGate)                 {}
+func (f *fakeSessionLifecycle) SetImportArchiveRefresher(sessionmanager.ImportArchiveRefresher) {}
+func (f *fakeSessionLifecycle) CodexAccountSwitchInProgress() bool                              { return false }
 func (f *fakeSessionLifecycle) StartCodexAccountSwitch(context.Context, ports.CodexAccountSwitchConfig) (domain.CodexAccountSwitch, error) {
 	return domain.CodexAccountSwitch{}, nil
 }
@@ -1037,6 +1117,9 @@ func (f *fakeSessionLifecycle) GetActiveCodexAccountSwitch(context.Context) (dom
 }
 func (f *fakeSessionLifecycle) SetCodexAccountSwitchObserver(func()) {}
 func (f *fakeSessionLifecycle) PersistChatModel(_ context.Context, _ domain.SessionID, _ string) error {
+	return nil
+}
+func (f *fakeSessionLifecycle) PersistChatEffort(_ context.Context, _ domain.SessionID, _ string) error {
 	return nil
 }
 
@@ -1166,5 +1249,84 @@ func writeFakeExecutable(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatalf("write fake executable %s: %v", path, err)
+	}
+}
+
+func (f *fakeSessionLifecycle) RefreshReposFiles(context.Context) error { return nil }
+
+func (f *fakeSessionLifecycle) WriteProjectFiles(context.Context, domain.ProjectID) error {
+	return nil
+}
+
+func (f *fakeSessionLifecycle) SetOwnedRootRepairer(sessionmanager.OwnedRootRepairer) {}
+
+func TestNewAOMCPServiceDistinguishesBtwPrefixedSessionFromSideHost(t *testing.T) {
+	sideLookupCalls := 0
+	svc := newAOMCPService(config.Config{Port: 3011, DataDir: t.TempDir()}, "test", aoMCPDeps{
+		getSession: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+			if id == "btw-1" || id == "main-1" {
+				return domain.SessionRecord{ID: id}, true, nil
+			}
+			return domain.SessionRecord{}, false, nil
+		},
+		sideByHostID: func(hostID string) (domain.SideConversation, bool) {
+			sideLookupCalls++
+			if hostID == "btw-run1-side-1" {
+				return domain.SideConversation{ID: "side-1", SessionID: "main-1", ProviderHostID: hostID}, true
+			}
+			return domain.SideConversation{}, false
+		},
+	})
+	defer svc.Wait()
+
+	const listBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	btwURL, btwHeaders, ok := svc.ForSession("btw-1")
+	if !ok || !strings.HasSuffix(btwURL, "/mcp/s/btw-1/ao") {
+		t.Fatalf("ForSession(btw-1) = %q, %v", btwURL, ok)
+	}
+	req := httptest.NewRequest(http.MethodPost, btwURL, strings.NewReader(listBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", btwHeaders["Authorization"])
+	req.Header.Set(mcpserver.HeaderBrowserCapability, "cap-btw-1")
+	w := httptest.NewRecorder()
+	svc.ServeSession(w, req, "btw-1")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"name":"browser"`) {
+		t.Fatalf("ordinary btw-1 session = %d %s", w.Code, w.Body.String())
+	}
+	if sideLookupCalls != 0 {
+		t.Fatalf("ordinary btw-1 session invoked sideByHostID %d times", sideLookupCalls)
+	}
+
+	sideURL, sideHeaders, ok := svc.ForSide("btw-run1-side-1")
+	if !ok || !strings.HasSuffix(sideURL, "/mcp/side/btw-run1-side-1/ao") {
+		t.Fatalf("ForSide(btw-run1-side-1) = %q, %v", sideURL, ok)
+	}
+	sideReq := httptest.NewRequest(http.MethodPost, sideURL, strings.NewReader(listBody))
+	sideReq.Header.Set("Content-Type", "application/json")
+	sideReq.Header.Set("Accept", "application/json, text/event-stream")
+	sideReq.Header.Set("Authorization", sideHeaders["Authorization"])
+	sideReq.Header.Set(mcpserver.HeaderBrowserCapability, "cap-dropped")
+	sideW := httptest.NewRecorder()
+	svc.ServeSide(sideW, sideReq, "btw-run1-side-1")
+	if sideW.Code != http.StatusOK || strings.Contains(sideW.Body.String(), `"name":"browser"`) {
+		t.Fatalf("side host = %d %s", sideW.Code, sideW.Body.String())
+	}
+	if sideLookupCalls != 1 {
+		t.Fatalf("side host invoked sideByHostID %d times, want 1", sideLookupCalls)
+	}
+
+	fakeSideURL, fakeSideHeaders, ok := svc.ForSide("btw-1")
+	if !ok {
+		t.Fatal("ForSide(btw-1) returned ok=false")
+	}
+	fakeReq := httptest.NewRequest(http.MethodPost, fakeSideURL, strings.NewReader(listBody))
+	fakeReq.Header.Set("Content-Type", "application/json")
+	fakeReq.Header.Set("Accept", "application/json, text/event-stream")
+	fakeReq.Header.Set("Authorization", fakeSideHeaders["Authorization"])
+	fakeW := httptest.NewRecorder()
+	svc.ServeSide(fakeW, fakeReq, "btw-1")
+	if fakeW.Code != http.StatusUnauthorized {
+		t.Fatalf("non-side btw-1 on side endpoint = %d, want 401", fakeW.Code)
 	}
 }

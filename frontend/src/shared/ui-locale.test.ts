@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	APP_LOCALES,
@@ -10,7 +11,7 @@ import {
 
 describe("shared UI locale schema", () => {
 	it("accepts only supported locale identifiers", () => {
-		expect(APP_LOCALES).toEqual(["en", "zh-CN", "ja", "ko", "es", "fr", "de", "pt-BR"]);
+		expect(APP_LOCALES).toEqual(["en", "zh-CN", "ja", "ko", "es", "fr", "de", "pt-BR", "ru", "tr"]);
 		expect(coerceLocale("en")).toBe("en");
 		expect(coerceLocale("zh-CN")).toBe("zh-CN");
 		expect(coerceLocale("ja")).toBe("ja");
@@ -19,6 +20,8 @@ describe("shared UI locale schema", () => {
 		expect(coerceLocale("fr")).toBe("fr");
 		expect(coerceLocale("de")).toBe("de");
 		expect(coerceLocale("pt-BR")).toBe("pt-BR");
+		expect(coerceLocale("ru")).toBe("ru");
+		expect(coerceLocale("tr")).toBe("tr");
 		expect(coerceLocale("zh")).toBe(DEFAULT_LOCALE);
 		expect(coerceLocale("pt")).toBe(DEFAULT_LOCALE);
 		expect(coerceLocale({ locale: "zh-CN" })).toBe(DEFAULT_LOCALE);
@@ -28,6 +31,7 @@ describe("shared UI locale schema", () => {
 		expect(coerceUiSettings({ locale: "zh-CN" })).toEqual({ ...DEFAULT_UI_SETTINGS, locale: "zh-CN" });
 		expect(coerceUiSettings({ locale: "ja" })).toEqual({ ...DEFAULT_UI_SETTINGS, locale: "ja" });
 		expect(coerceUiSettings({ locale: "pt-BR" })).toEqual({ ...DEFAULT_UI_SETTINGS, locale: "pt-BR" });
+		expect(coerceUiSettings({ locale: "tr" })).toEqual({ ...DEFAULT_UI_SETTINGS, locale: "tr" });
 		expect(coerceUiSettings({ locale: "pt" })).toEqual(DEFAULT_UI_SETTINGS);
 		expect(coerceUiSettings(null)).toEqual(DEFAULT_UI_SETTINGS);
 	});
@@ -35,7 +39,9 @@ describe("shared UI locale schema", () => {
 	it("defaults soundNotificationsEnabled to true and accepts a persisted boolean", () => {
 		expect(DEFAULT_UI_SETTINGS).toEqual({
 			locale: "en",
+			notificationsEnabled: true,
 			soundNotificationsEnabled: true,
+			notificationFilters: { mutedKinds: [], mutedSources: [] },
 			terminalShell: { kind: "auto" },
 		});
 		expect(coerceUiSettings({ locale: "en", soundNotificationsEnabled: false })).toEqual({
@@ -46,6 +52,21 @@ describe("shared UI locale schema", () => {
 			...DEFAULT_UI_SETTINGS,
 			soundNotificationsEnabled: true,
 		});
+	});
+
+	it("keeps notifications on and nothing muted unless the person changed them", () => {
+		expect(coerceUiSettings({ notificationsEnabled: false })).toEqual({ ...DEFAULT_UI_SETTINGS, notificationsEnabled: false });
+		expect(coerceUiSettings({ notificationsEnabled: "false" })).toEqual(DEFAULT_UI_SETTINGS);
+		expect(
+			coerceUiSettings({
+				notificationFilters: { mutedKinds: ["pr_merged", "pr_merged", 3, ""], mutedSources: ["cloud", "remote:a"] },
+			}),
+		).toEqual({
+			...DEFAULT_UI_SETTINGS,
+			notificationFilters: { mutedKinds: ["pr_merged"], mutedSources: ["cloud", "remote:a"] },
+		});
+		expect(coerceUiSettings({ notificationFilters: { mutedKinds: "pr_merged" } })).toEqual(DEFAULT_UI_SETTINGS);
+		expect(coerceUiSettings({ notificationFilters: null })).toEqual(DEFAULT_UI_SETTINGS);
 	});
 
 	it("coerces a non-boolean or missing soundNotificationsEnabled to the default (true)", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { UpdateStatus } from "../../main/update-settings";
+import { displayableUpdateError } from "../../shared/update-error-message";
 import { aoBridge } from "../lib/bridge";
 
 let current: UpdateStatus = { state: "idle" };
@@ -7,6 +8,7 @@ const listeners = new Set<(status: UpdateStatus) => void>();
 let reconcileUsers = 0;
 let revision = 0;
 let stop: (() => void) | undefined;
+let syncPoll: (() => void) | undefined;
 let downloadPending = false;
 
 // Fast reconciliation only while progress is moving or a surface asked for it.
@@ -15,11 +17,24 @@ let downloadPending = false;
 const ACTIVE_STATES = ["downloading", "preparing"];
 const WAITING_STATES = ["available", "downloaded", "error"];
 const POLL_MS = 3_000;
-const WAITING_POLL_EVERY = 10; // every 30s
+const WAITING_POLL_MS = 30_000;
 
-function receive(status: UpdateStatus) {
+function desiredPollMs(): number | null {
+	if (reconcileUsers > 0 || ACTIVE_STATES.includes(current.state)) return POLL_MS;
+	if (WAITING_STATES.includes(current.state)) return WAITING_POLL_MS;
+	return null;
+}
+
+/** Labels add their own "v"; a tag-shaped "v1.2.3" would render "vv1.2.3". */
+function withBareVersion(status: UpdateStatus): UpdateStatus {
+	return /^v\d/i.test(status.version ?? "") ? { ...status, version: status.version!.slice(1) } : status;
+}
+
+function receive(raw: UpdateStatus) {
+	const status = withBareVersion(raw);
 	current = status;
 	revision += 1;
+	syncPoll?.();
 	for (const listener of listeners) listener(status);
 }
 
@@ -31,7 +46,8 @@ function sameUpdateStatus(a: UpdateStatus, b: UpdateStatus): boolean {
 function connect() {
 	let live = true;
 	let pending = false;
-	let ticks = 0;
+	let timer: ReturnType<typeof setInterval> | undefined;
+	let timerMs: number | null = null;
 	// Subscribe before reading. A late local snapshot must never replace a push.
 	const off = aoBridge.updates.onStatus(receive);
 	const refresh = async () => {
@@ -39,7 +55,7 @@ function connect() {
 		pending = true;
 		const requestedRevision = revision;
 		try {
-			const next = await aoBridge.updates.getStatus();
+			const next = withBareVersion(await aoBridge.updates.getStatus());
 			// An unchanged poll result would re-render every subscriber (the Sidebar).
 			if (live && requestedRevision === revision && !sameUpdateStatus(next, current)) receive(next);
 		} catch {
@@ -48,15 +64,28 @@ function connect() {
 			pending = false;
 		}
 	};
+	const sync = () => {
+		if (!live) return;
+		const want = desiredPollMs();
+		if (want === timerMs) return;
+		if (timer) {
+			clearInterval(timer);
+			timer = undefined;
+		}
+		timerMs = want;
+		if (want !== null) {
+			timer = setInterval(() => {
+				void refresh();
+			}, want);
+		}
+	};
+	syncPoll = sync;
+	sync();
 	void refresh();
-	const timer = setInterval(() => {
-		ticks += 1;
-		if (reconcileUsers > 0 || ACTIVE_STATES.includes(current.state)) void refresh();
-		else if (WAITING_STATES.includes(current.state) && ticks % WAITING_POLL_EVERY === 0) void refresh();
-	}, POLL_MS);
 	return () => {
 		live = false;
-		clearInterval(timer);
+		if (timer) clearInterval(timer);
+		syncPoll = undefined;
 		off?.();
 	};
 }
@@ -72,12 +101,18 @@ export function useUpdateStatus(onStatusEvent?: (status: UpdateStatus) => void, 
 			setStatus(next);
 		};
 		listeners.add(listener);
-		if (reconcile) reconcileUsers += 1;
+		if (reconcile) {
+			reconcileUsers += 1;
+			syncPoll?.();
+		}
 		listener(current);
 		if (!stop) stop = connect();
 		return () => {
 			listeners.delete(listener);
-			if (reconcile) reconcileUsers -= 1;
+			if (reconcile) {
+				reconcileUsers -= 1;
+				syncPoll?.();
+			}
 			if (listeners.size === 0) {
 				stop?.();
 				stop = undefined;
@@ -97,7 +132,7 @@ export async function requestUpdateDownload(requestId?: string): Promise<void> {
 		await aoBridge.updates.download(requestId);
 	} catch (error) {
 		if (["downloading"].includes(current.state)) {
-			receive({ ...current, state: "error", message: error instanceof Error ? error.message : "Download failed. Try again." });
+			receive({ ...current, state: "error", message: displayableUpdateError(error instanceof Error ? error.message : undefined, "Download failed. Try again.") });
 		}
 	} finally {
 		downloadPending = false;

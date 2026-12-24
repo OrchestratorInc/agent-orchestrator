@@ -17,22 +17,22 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Harness page layout (current main): a list of harnesses; each opens a
+// Agents settings page layout (current main): a list of harnesses; each opens a
 // detail view with Account, Models and Health tabs.
 export const SELECTORS = Object.freeze({
   settingsButton: { role: "button", name: "Settings" },
   settingsDialog: '[data-testid="settings-page"]',
-  settingsClose: { role: "button", name: "Close settings" },
+  settingsClose: { role: "button", name: /^(Back|Close settings)$/ },
   navSection: (name) => ({ role: "button", name }),
   harnessSection: '[data-testid="settings-section"][data-section="harness"]',
-  harnessSearch: { label: "Search harnesses" },
+  harnessSearch: { label: "Search agents" },
   harnessListItem: (id) => `button[data-agent="${id}"]`,
   harnessDetail: (id) => `[data-harness-detail] div[data-agent="${id}"]`,
   harnessName: (id) => `#harness-agent-${id}`,
   tab: (name) => ({ role: "tab", name }),
   primaryAction: "[data-harness-primary-action]",
   progress: '[role="status"]',
-  loginButton: { role: "button", name: /^(Login|Log in|Log in again|Set up|Refresh login|Retry login)$/ },
+  loginButton: { role: "button", name: /^(Login|Log in|Log in again|Sign in|Sign in again|Set up|Refresh login|Retry login)$/ },
   updateButton: { role: "button", name: /^Update$/ },
   authTerminal: '[data-testid="harness-auth-terminal"]',
   modelList: '[aria-label="Available models"]',
@@ -40,12 +40,11 @@ export const SELECTORS = Object.freeze({
   modelsMessage: /reported no models|to see its models|to load its models|Could not load models/,
   modelsSummary: /\d+ of \d+ shown in model pickers/,
   checkAgain: { role: "button", name: "Check again" },
-  standaloneStart: { role: "button", name: /Start a standalone agent|New agent/ },
-  agentPicker: { label: "Agent" },
-  modelPicker: { label: "Model" },
-  menuItem: "[role=menuitem]",
-  taskField: { label: "Task" },
-  submit: 'button[type="submit"]',
+  agentModelPicker: { role: "button", name: /^Agent, model and reasoning effort/ },
+  pickerAgent: (id) => `[role="menu"] button[role="radio"][data-agent="${id}"]`,
+  menuItem: '[role="menu"] [role="menuitem"]:not([aria-disabled="true"])',
+  taskField: '[contenteditable="true"][aria-label="Message the agent"]',
+  submit: { role: "button", name: "Send message" },
   sessionDetail: '[data-testid="session-detail"]',
   terminal: '[data-testid="session-terminal"]',
   chat: 'section[data-session-mode="chat"]',
@@ -144,7 +143,7 @@ async function waitForTerminalText(page, pattern, timeoutMs) {
 async function openHarnessSettings(page, harness, label = "") {
   if (!(await visible(page.locator(SELECTORS.settingsDialog), 500))) await locate(page, SELECTORS.settingsButton).first().click();
   await page.locator(SELECTORS.settingsDialog).waitFor({ timeout: 10_000 });
-  await locate(page, SELECTORS.navSection("Harness")).first().click();
+  await locate(page, SELECTORS.navSection(/^Agents$/)).first().click();
   const section = page.locator(SELECTORS.harnessSection);
   await section.waitFor({ timeout: 10_000 });
   const search = locate(section, SELECTORS.harnessSearch);
@@ -195,11 +194,11 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
   let detail;
   let displayName = label;
 
-  await checkpoint(context, "harness-listed", "Agent Harness page lists the harness", async () => {
+  await checkpoint(context, "harness-listed", "Agents settings page lists the harness", async () => {
     const section = await openHarnessSettings(page, harness, label);
     const item = section.locator(SELECTORS.harnessListItem(harness));
     await item.first().scrollIntoViewIfNeeded().catch(() => {});
-    if (!(await visible(item))) return { status: "FAIL", reason: `no harness "${harness}" on the Harness page: not registered, or hidden on this host` };
+    if (!(await visible(item))) return { status: "FAIL", reason: `no harness "${harness}" on the Agents settings page: not registered, or hidden on this host` };
     await item.first().click();
     detail = page.locator(SELECTORS.harnessDetail(harness));
     if (!(await visible(detail))) return { status: "FAIL", reason: "listed, but its detail view did not open" };
@@ -277,40 +276,36 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
     {
       await setInterface(page, mode === "chat" ? "Chat" : "Terminal").catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
     }
-    let dialog;
+    let picked = false;
     await checkpoint(context, `new-task-agent-${mode}`, `New Task lists the agent (${mode})`, async () => {
       // Route by hash, not page.goto: a reload re-opens first-run dialogs
       // that were already deferred for this page.
-      await page.evaluate(() => { window.location.hash = "#/"; });
+      await page.evaluate(() => { window.location.hash = "#/new"; });
       await page.waitForTimeout(800);
       await dismissBlockingDialogs(page, context);
-      await locate(page, SELECTORS.standaloneStart).first().click();
-      dialog = page.getByRole("dialog");
-      await dialog.waitFor({ timeout: 10_000 });
-      await locate(dialog, SELECTORS.agentPicker).first().click();
-      const option = page.getByRole("menuitem", { name: new RegExp(`^${displayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
-      if (!(await visible(option))) return { status: "FAIL", reason: `"${displayName}" is not in the New Task agent list` };
+      await locate(page, SELECTORS.agentModelPicker).first().click();
+      const option = page.locator(SELECTORS.pickerAgent(harness));
+      if (!(await visible(option))) return { status: "FAIL", reason: `"${displayName}" is not in the New Task agent list (it lists only agents that are ready to run)` };
       await option.first().click();
+      picked = true;
       return { status: "PASS", reason: `"${displayName}" selectable in New Task` };
     });
     await checkpoint(context, `new-task-models-${mode}`, `New Task lists the harness models (${mode})`, async () => {
-      if (!dialog) return { status: "NOT_RUN", reason: "New Task did not open" };
-      const picker = locate(dialog, SELECTORS.modelPicker).first();
-      if (!(await visible(picker))) return { status: "FAIL", reason: "no Model picker for this agent" };
-      await picker.click();
+      if (!picked) return { status: "NOT_RUN", reason: "the agent could not be picked in New Task" };
       const items = page.locator(SELECTORS.menuItem);
       await visible(items, 15_000);
       const names = (await items.allTextContents()).map((item) => item.trim()).filter(Boolean);
-      if (!names.length) return { status: "FAIL", reason: "Model picker opened with no models" };
+      if (!names.length) return { status: "FAIL", reason: "the agent and model menu lists no models" };
       const choice = model ? items.filter({ hasText: model }) : items;
       await choice.first().click();
       return { status: "PASS", reason: `${names.length} model option(s), e.g. ${names.slice(0, 3).join(", ")}` };
     });
     if (!spawn) continue;
     await checkpoint(context, `running-${mode}`, `Spawned agent runs in ${mode === "chat" ? "Chat" : "the terminal (TUI)"}`, async () => {
-      if (!dialog) return { status: "NOT_RUN", reason: "New Task did not open" };
-      await locate(dialog, SELECTORS.taskField).first().fill(prompt);
-      await dialog.locator(SELECTORS.submit).first().click();
+      if (!picked) return { status: "NOT_RUN", reason: "the agent could not be picked in New Task" };
+      await page.keyboard.press("Escape");
+      await locate(page, SELECTORS.taskField).first().fill(prompt);
+      await locate(page, SELECTORS.submit).first().click();
       await page.locator(SELECTORS.sessionDetail).first().waitFor({ timeout: 60_000 });
       // Some CLIs (Claude Code) take well over 30 s to paint their first frame.
       // AO keeps earlier sessions' terminals mounted but hidden; only a visible

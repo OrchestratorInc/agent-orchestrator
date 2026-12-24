@@ -4,7 +4,10 @@ package browser
 
 import (
 	"context"
+	"log/slog"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -18,7 +21,8 @@ var actions = map[string]struct{}{
 	"uncheck": {}, "get": {}, "wait": {}, "screenshot": {}, "network-start": {},
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
-	"devtools-open": {}, "devtools-close": {},
+	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
+	"fill-secret": {}, "login": {},
 }
 
 type sessionReader interface {
@@ -30,12 +34,26 @@ type runtime interface {
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
 }
 
+// Lender is the runtime a lending Mac serves while its browser row is on.
+type Lender interface {
+	runtime
+	Serving(kind string) (mac string, on bool)
+}
+
 // Service validates worker ownership and lifecycle state before dispatching to
-// the Electron runtime.
+// the session's browser runtime: the Electron panel by default, or the user's
+// Chrome through the AO extension when the session chose it.
 type Service struct {
 	sessions  sessionReader
 	runtime   runtime
 	authority *Authority
+
+	chrome  runtime
+	targets *TargetStore
+	log     *slog.Logger
+
+	remote RemoteBrowser
+	lender Lender
 }
 
 // New creates a browser service.
@@ -43,12 +61,58 @@ func New(sessions sessionReader, runtime runtime, authority *Authority) *Service
 	return &Service{sessions: sessions, runtime: runtime, authority: authority}
 }
 
+// UseChrome enables the Chrome extension runtime. Sessions opt in with the
+// "target" action; their choice persists in targets.
+func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
+	}
+	s.chrome = chrome
+	s.targets = targets
+	s.log = log
+}
+
+// UseLender runs this computer's browser steps on a lending Mac while its
+// browser row is on.
+func (s *Service) UseLender(l Lender) {
+	s.lender = l
+}
+
+func (s *Service) lent() (string, bool) {
+	if s.lender == nil {
+		return "", false
+	}
+	return s.lender.Serving("browser")
+}
+
 // Status returns transport state after validating the session owner.
 func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error) {
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return browserruntime.Status{}, err
 	}
-	return s.runtime.Status(), nil
+	target := s.targetFor(sessionID)
+	var status browserruntime.Status
+	if _, on := s.lent(); on {
+		status = s.lender.Status()
+	} else {
+		status = s.runtimeFor(target).Status()
+	}
+	status.Target = target
+	return status, nil
+}
+
+func (s *Service) targetFor(sessionID domain.SessionID) string {
+	if s.chrome == nil {
+		return TargetPanel
+	}
+	return s.targets.Get(sessionID)
+}
+
+func (s *Service) runtimeFor(target string) runtime {
+	if target == TargetChrome && s.chrome != nil {
+		return s.chrome
+	}
+	return s.runtime
 }
 
 // Execute validates ownership and dispatches one supported action.
@@ -60,7 +124,8 @@ func (s *Service) Execute(
 	args map[string]interface{},
 ) (browserruntime.Result, string, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
-	if err := s.authorize(ctx, sessionID, capability); err != nil {
+	session, err := s.authorizedSession(ctx, sessionID, capability)
+	if err != nil {
 		return browserruntime.Result{}, action, err
 	}
 	if _, ok := actions[action]; !ok {
@@ -70,24 +135,143 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
-	result, err := s.runtime.Execute(ctx, sessionID, action, args)
+	if action == "target" {
+		result, err := s.target(sessionID, args)
+		return result, action, err
+	}
+	if mac, on := s.lent(); on {
+		if _, ok := credentialActions[action]; ok {
+			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
+		}
+		result, err := s.lender.Execute(ctx, sessionID, action, args)
+		return result, action, err
+	}
+	target := s.targetFor(sessionID)
+	if action == "profile" && target == TargetChrome {
+		// Chrome mode drives the user's own Chrome, signed in as they are.
+		return browserruntime.Result{Value: map[string]interface{}{
+			"profileId": nil, "profileName": "your Chrome", "persistent": true,
+		}}, action, nil
+	}
+	if _, ok := credentialActions[action]; ok && target == TargetChrome {
+		return browserruntime.Result{}, action, apierr.Invalid(
+			"BROWSER_VAULT_CHROME_UNSUPPORTED",
+			"Saved credentials fill only in the Orchestrator Browser panel for now",
+			nil,
+		)
+	}
+	if target == TargetChrome {
+		// Chrome mode acts with the user's real identity; keep an audit line
+		// per command (never arguments, which can hold typed text).
+		s.log.Info("browser chrome command", "session", sessionID, "action", action)
+	}
+	rt := s.runtimeFor(target)
+	if _, ok := credentialActions[action]; ok {
+		stamped, final, err := s.credentialPreflight(ctx, session, rt, action, args)
+		if err != nil || final != nil {
+			if final == nil {
+				final = &browserruntime.Result{}
+			}
+			return *final, action, err
+		}
+		args = stamped
+	}
+	result, err := rt.Execute(ctx, sessionID, action, args)
 	return result, action, err
 }
 
+// target reads or changes which browser the session's commands go to.
+func (s *Service) target(sessionID domain.SessionID, args map[string]interface{}) (browserruntime.Result, error) {
+	if requested, ok := args["target"]; ok {
+		target, _ := requested.(string)
+		target = strings.ToLower(strings.TrimSpace(target))
+		if !ValidTarget(target) {
+			return browserruntime.Result{}, apierr.Invalid("INVALID_ARGUMENT", "target must be panel or chrome", nil)
+		}
+		if target == TargetChrome && s.chrome == nil {
+			return browserruntime.Result{}, apierr.Invalid("BROWSER_CHROME_UNAVAILABLE", "Chrome mode is not available in this daemon", nil)
+		}
+		if s.chrome != nil {
+			if err := s.targets.Set(sessionID, target); err != nil {
+				return browserruntime.Result{}, err
+			}
+		}
+	}
+	target := s.targetFor(sessionID)
+	status := s.runtimeFor(target).Status()
+	return browserruntime.Result{Value: map[string]interface{}{
+		"target":        target,
+		"transport":     status.Transport,
+		"connected":     status.Connected,
+		"client":        status.Client,
+		"clientVersion": status.ClientVersion,
+	}}, nil
+}
+
+type sessionDestroyer interface {
+	DestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
+type forceSessionDestroyer interface {
+	ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
+// Lifecycle tears down a session's browser state in every runtime and forgets
+// its target. It implements the session manager's browser lifecycle hook.
+type Lifecycle struct {
+	Panel   sessionDestroyer
+	Chrome  sessionDestroyer
+	Lender  sessionDestroyer
+	Targets *TargetStore
+}
+
+// DestroySession releases the session in every runtime that may hold it.
+func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	return l.destroy(ctx, sessionID, false)
+}
+
+// ForceDestroySession tears down the session in every runtime without retaining visible panel views.
+func (l Lifecycle) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	return l.destroy(ctx, sessionID, true)
+}
+
+func (l Lifecycle) destroy(ctx context.Context, sessionID domain.SessionID, force bool) error {
+	errs := make([]error, 0, 4)
+	for _, destroyer := range []sessionDestroyer{l.Panel, l.Chrome, l.Lender} {
+		if destroyer == nil {
+			continue
+		}
+		if force {
+			if forced, ok := destroyer.(forceSessionDestroyer); ok {
+				errs = append(errs, forced.ForceDestroySession(ctx, sessionID))
+				continue
+			}
+		}
+		errs = append(errs, destroyer.DestroySession(ctx, sessionID))
+	}
+	errs = append(errs, l.Targets.Delete(sessionID))
+	return errors.Join(errs...)
+}
+
 func (s *Service) authorize(ctx context.Context, sessionID domain.SessionID, capability string) error {
+	_, err := s.authorizedSession(ctx, sessionID, capability)
+	return err
+}
+
+func (s *Service) authorizedSession(ctx context.Context, sessionID domain.SessionID, capability string) (domain.Session, error) {
 	session, err := s.sessions.Get(ctx, sessionID)
 	if err != nil {
-		return err
+		return domain.Session{}, err
 	}
 	if session.IsTerminated {
-		return apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
+		return domain.Session{}, apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
 	}
 	if s.authority == nil || !s.authority.Valid(
 		sessionID,
 		strings.TrimSpace(capability),
 		session.Metadata.BrowserCapabilityVerifier,
 	) {
-		return apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
+		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
-	return nil
+	return session, nil
 }

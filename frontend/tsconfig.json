@@ -19,7 +19,10 @@
 		"noUnusedParameters": true,
 		"noImplicitReturns": true,
 		"noFallthroughCasesInSwitch": true,
-		"baseUrl": ".",
+		"noImplicitOverride": true,
+		"noUncheckedSideEffectImports": true,
+		"allowUnreachableCode": false,
+		"allowUnusedLabels": false,
 		"paths": {
 			"@/*": ["./src/renderer/*"],
 			"@aoagents/product-ui": ["../packages/product-ui/src/index.ts"]

@@ -11,6 +11,68 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+func TestMemorySideStoreRetainsCreationAliasesUntilLaunchEnds(t *testing.T) {
+	ctx := t.Context()
+	store := newMemorySideStore()
+	if _, err := store.ClaimSideLaunch(ctx, "launch", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	one := domain.SideConversation{ID: "one", SessionID: "session", MainConversationID: "main", AppRunID: "launch", AnchorTurnID: "first", CreateKey: "original"}
+	if _, _, err := store.CreateSideConversation(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	reused := one
+	reused.ID, reused.CreateKey = "unused", "alias"
+	if got, created, err := store.CreateSideConversation(ctx, reused); err != nil || created || got.ID != one.ID {
+		t.Fatalf("reuse: %+v %v %v", got, created, err)
+	}
+	reused.AnchorTurnID = "advanced"
+	if got, created, err := store.CreateSideConversation(ctx, reused); err != nil || created || got.ID != one.ID {
+		t.Fatalf("alias after advance: %+v %v %v", got, created, err)
+	}
+	if _, found, err := store.SideConversationByCreateKey(ctx, "other-session", "launch", "alias"); err != nil || found {
+		t.Fatalf("cross-session alias: %v %v", found, err)
+	}
+	if _, err := store.CloseSideConversation(ctx, one.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.SideConversationByCreateKey(ctx, "session", "launch", "alias"); !errors.Is(err, ErrSideClosed) {
+		t.Fatalf("closed alias: %v", err)
+	}
+	if _, err := store.ClaimSideLaunch(ctx, "next-launch", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.SideConversationByCreateKey(ctx, "session", "next-launch", "alias"); err != nil || found {
+		t.Fatalf("old launch alias: %v %v", found, err)
+	}
+}
+
+// Closing a primary destination must preserve the existing /btw retry contract.
+func TestMemorySideStoreClosedPrimaryKeyCanCreateAgain(t *testing.T) {
+	ctx := t.Context()
+	store := newMemorySideStore()
+	if _, err := store.ClaimSideLaunch(ctx, "launch", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	one := domain.SideConversation{ID: "one", SessionID: "session", MainConversationID: "main", AppRunID: "launch", AnchorTurnID: "first", CreateKey: "original"}
+	if _, _, err := store.CreateSideConversation(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CreateSideConversation(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CloseSideConversation(ctx, one.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.SideConversationByCreateKey(ctx, "session", "launch", "original"); err != nil || found {
+		t.Fatalf("closed primary lookup: %v %v", found, err)
+	}
+	one.ID = "replacement"
+	if got, created, err := store.CreateSideConversation(ctx, one); err != nil || !created || got.ID != "replacement" {
+		t.Fatalf("retry closed primary: %+v %v %v", got, created, err)
+	}
+}
+
 func TestMemorySideStoreReusesAnchorAcrossConcurrentCreates(t *testing.T) {
 	ctx := context.Background()
 	store := newMemorySideStore()
@@ -403,15 +465,13 @@ func TestSideNamesUseLargestCurrentlyOpenNumber(t *testing.T) {
 		labels    []string
 		closeLast bool
 		want      string
-		limit     bool
 	}{
 		{name: "empty", want: "Side Chat"},
 		{name: "first counts as one", labels: []string{"Side Chat"}, want: "Side Chat 2"},
 		{name: "highest stays open", labels: []string{"Side Chat 3", "Side Chat 4"}, want: "Side Chat 5"},
 		{name: "highest closed", labels: []string{"Side Chat 3", "Side Chat 4"}, closeLast: true, want: "Side Chat 4"},
 		{name: "custom title", labels: []string{"Investigation"}, want: "Side Chat 2"},
-		{name: "last permitted number", labels: []string{"Side Chat 98"}, want: "Side Chat 99"},
-		{name: "limit", labels: []string{"Side Chat 99"}, limit: true},
+		{name: "hundredth chat", labels: []string{"Side Chat 99"}, want: "Side Chat 100"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, now := context.Background(), time.Now()
@@ -427,12 +487,6 @@ func TestSideNamesUseLargestCurrentlyOpenNumber(t *testing.T) {
 			// An unrelated parent session must not reserve this session's numbers.
 			st.sides["other"] = domain.SideConversation{SessionID: "other", Label: "Side Chat 99"}
 			side, _, err := st.CreateSideConversation(ctx, domain.SideConversation{ID: "new", SessionID: "session", MainConversationID: "main", AppRunID: "run", ForceNew: true})
-			if tc.limit {
-				if !errors.Is(err, ErrSideNameLimit) {
-					t.Fatal(err)
-				}
-				return
-			}
 			if err != nil || side.Label != tc.want {
 				t.Fatalf("name=%q want=%q err=%v", side.Label, tc.want, err)
 			}

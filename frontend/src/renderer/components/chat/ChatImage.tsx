@@ -12,19 +12,25 @@
  * Images mixed into a sentence stay in the sentence.
  */
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
-import { Copy, Download } from "lucide-react";
+import { Copy, Download } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
-import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
+import { Pressable } from "../ui/pressable";
+import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
-import { useChatImageSrc } from "./chat-image-source";
+import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
+import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
 
 /** Thumbnails in a gallery share one height so the row reads as a set. */
 const InGallery = createContext(false);
+/** An attachment on a message shares the tile height of every other attachment. */
+const InAttachmentRow = createContext(false);
 /** A linked image already has an action; a button inside a link is invalid. */
 const InLink = createContext(false);
 
@@ -36,8 +42,11 @@ export function isImageOnlyParagraph(node: ExtraProps["node"]): boolean {
 	if (!node) return false;
 	let images = 0;
 	for (const child of node.children) {
-		if (child.type === "element" && child.tagName === "img") images++;
-		else if (child.type === "element" && child.tagName === "br") continue;
+		if (child.type === "element" && child.tagName === "img") {
+			const src = typeof child.properties?.src === "string" ? child.properties.src : "";
+			if (fileMediaKind(src.replace(/[?#].*$/, "")) === "video") return false;
+			images++;
+		} else if (child.type === "element" && child.tagName === "br") continue;
 		else if (!(child.type === "text" && child.value.trim() === "")) return false;
 	}
 	return images >= 2;
@@ -47,8 +56,19 @@ export function ChatImageGallery({ children }: { children: ReactNode }) {
 	const { t } = useTranslation();
 	return (
 		<div role="group" aria-label={t("chat.image.gallery")} className="my-2 flex flex-wrap gap-2 first:mt-0 last:mb-0">
-			<InGallery.Provider value={true}>{children}</InGallery.Provider>
+			<InGallery.Provider value={true}>
+				<MediaGalleryProvider>{children}</MediaGalleryProvider>
+			</InGallery.Provider>
 		</div>
+	);
+}
+
+/** A message's attached images: each is a tile the same height as any other attachment. */
+export function ChatImageAttachmentRow({ children }: { children: ReactNode }) {
+	return (
+		<InAttachmentRow.Provider value={true}>
+			<MediaGalleryProvider>{children}</MediaGalleryProvider>
+		</InAttachmentRow.Provider>
 	);
 }
 
@@ -72,7 +92,7 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
 		<ContextMenu>
 			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 			<ContextMenuContent className="min-w-40">
-				<ContextMenuItem onSelect={() => run(() => copyChatImage(url), t("chat.image.copied"), t("chat.image.copyFailed"))}>
+				<ContextMenuItem onSelect={() => run(() => copyChatImage(url), null, t("chat.image.copyFailed"))}>
 					<Copy aria-hidden="true" />
 					{t("chat.image.copy")}
 				</ContextMenuItem>
@@ -91,16 +111,53 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
  * A source that fails falls back to its alt text rather than a broken-image box,
  * matching `MarkdownImage` in the file viewer.
  */
-export function ChatImage({ src, alt, inline }: { src?: string | Blob; alt?: string; /** A chip sized for a line of prose. */ inline?: boolean }) {
+type ChatImageProps = {
+	src?: string | Blob;
+	alt?: string;
+	/** A chip sized for a line of prose. */
+	inline?: boolean;
+	/** Told when `src` fails, so the caller can offer another source in its place. */
+	onError?: () => void;
+};
+
+export function ChatImage(props: ChatImageProps) {
+	const cloudPath = useCloudChatImagePath(typeof props.src === "string" ? props.src : undefined);
+	return cloudPath ? <CloudChatImage {...props} path={cloudPath} /> : <ChatImageView {...props} />;
+}
+
+/** A Cloud chat's workspace image, read through the control plane and drawn as any chat image. */
+function CloudChatImage({ path, ...props }: ChatImageProps & { path: string }) {
+	const src = useCloudWorkspaceImageSrc(path);
+	return <ChatImageView {...props} src={src ?? (typeof props.src === "string" ? undefined : props.src)} alt={props.alt ?? path} />;
+}
+
+function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProps) {
 	const { t } = useTranslation();
 	const inGallery = useContext(InGallery);
+	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
 	const [open, setOpen] = useState(false);
+	const focusBeforePress = useRef<HTMLElement | null>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
 	const url = useChatImageSrc(rawUrl);
 	const label = alt ?? "";
+	const usable = Boolean(url && url !== failedSrc && !inLink);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		usable && url
+			? {
+				kind: "image",
+				src: url,
+				name: label || t("chat.image.untitled"),
+				wrapMedia: (media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>,
+			}
+			: null,
+		triggerRef,
+	);
 
 	if (!url || url === failedSrc)
 		return (
@@ -108,17 +165,24 @@ export function ChatImage({ src, alt, inline }: { src?: string | Blob; alt?: str
 				className={cn(
 					"text-muted-foreground",
 					inGallery && "inline-flex h-40 items-center rounded-md border border-border px-3",
+					inAttachmentRow && ATTACHMENT_TILE_CLASS,
 				)}
 			>
 				{label || rawUrl}
 			</span>
 		);
 
-	const onError = () => setFailedSrc(url);
+	// Batched with the caller's own update: a replacement source draws without
+	// the alt text showing in between.
+	const onError = () => {
+		setFailedSrc(url);
+		onLoadError?.();
+	};
 
 	if (inLink) {
 		return (
 			<img
+				crossOrigin={mediaCrossOrigin(url)}
 				src={url}
 				alt={label}
 				loading="lazy"
@@ -131,12 +195,22 @@ export function ChatImage({ src, alt, inline }: { src?: string | Blob; alt?: str
 	return (
 		<>
 			<ChatImageMenu url={url} label={label}>
-				<button
-					type="button"
-					onClick={() => setOpen(true)}
+				<Pressable
+					ref={triggerRef}
+					onMouseDown={(event) => {
+						if (event.button === 0) focusBeforePress.current = document.activeElement as HTMLElement | null;
+					}}
+					onClick={(event) => {
+						if (event.detail > 0) focusBeforePress.current?.focus({ preventScroll: true });
+						focusBeforePress.current = null;
+						if (openInGallery) openInGallery();
+						else setOpen(true);
+					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md border border-border bg-background transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+						// A tile's edge is on the image, so its border counts inside the 64px.
+						!inAttachmentRow && "border border-border bg-background",
 						inline
 							? "mx-0.5 inline-flex items-center gap-1 py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none"
 							: "inline-block align-top",
@@ -144,11 +218,12 @@ export function ChatImage({ src, alt, inline }: { src?: string | Blob; alt?: str
 				>
 					{inline ? (
 						<>
-							<img src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
+							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
 							<span>{label}</span>
 						</>
 					) : (
 					<img
+						crossOrigin={mediaCrossOrigin(url)}
 						src={url}
 						alt={label}
 						loading="lazy"
@@ -162,27 +237,33 @@ export function ChatImage({ src, alt, inline }: { src?: string | Blob; alt?: str
 							// One height makes the row read as a set. The width floor is for the
 							// decode: a lazy image has no width until it lands, so without it the
 							// row wraps against zero-width boxes and reflows image by image.
-							inGallery ? "h-40 w-auto min-w-24" : "h-auto max-h-80",
+							// A tile is the exception: it is a thumbnail that opens full size, so an
+							// image fills between one square and two rather than letterboxing.
+							inAttachmentRow
+								? "h-16 w-auto min-w-16 max-w-32 rounded-md border border-border bg-background object-cover"
+								: inGallery
+									? "h-40 w-auto min-w-24"
+									: "h-auto max-h-80",
 						)}
 					/>
 					)}
-				</button>
+				</Pressable>
 			</ChatImageMenu>
-			<Dialog open={open} onOpenChange={setOpen}>
-				<DialogContent
-					aria-describedby={undefined}
-					className="z-overlay w-auto max-w-[calc(100vw-4rem)] gap-0 bg-popover p-2 pt-10"
-				>
-					<DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>
-					<ChatImageMenu url={url} label={label}>
-						<img
-							src={url}
-							alt={label}
-							className="block max-h-[calc(100svh-8rem)] max-w-full rounded-md object-contain"
-						/>
-					</ChatImageMenu>
-				</DialogContent>
-			</Dialog>
+			{openInGallery ? null : <ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />}
 		</>
+	);
+}
+
+export function ChatImageDialog({ open, onOpenChange, url, label }: { open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string }) {
+	const { t } = useTranslation();
+	return (
+		<AttachmentLightbox
+			open={open}
+			onOpenChange={onOpenChange}
+			kind="image"
+			src={url}
+			name={label || t("chat.image.untitled")}
+			wrapMedia={(media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>}
+		/>
 	);
 }

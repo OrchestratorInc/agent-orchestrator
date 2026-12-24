@@ -7,18 +7,13 @@
  * that: only for the latest turn that still counts, only once it was stopped.
  */
 
-import { render as rtlRender, screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace } from "./ChatWorkspace";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationSnapshot, ConversationTurn } from "../../types/conversation";
-import { TooltipProvider } from "../ui/tooltip";
-
-function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
-}
+import { renderChat as render } from "../../test/render-chat";
 
 /** turn-1 completed and turn-2 stopped by the user, with nothing in flight. */
 function stoppedSnapshot(change: (turns: ConversationTurn[]) => ConversationTurn[] = (turns) => turns): ConversationSnapshot {
@@ -29,7 +24,12 @@ function stoppedSnapshot(change: (turns: ConversationTurn[]) => ConversationTurn
 				? { ...turn, state: "completed" as const, completedAt: turn.requestedAt }
 				: turn,
 	);
-	return { ...chatFixture, controller: { state: "ready" }, turns: change(turns), continueTurnId: "turn-2" };
+	// The fixture steers mid-turn, which splits the turn in two; these tests read
+	// the stopped answer as the turn's last reply, so they leave the steer out.
+	const items = chatFixture.items
+		.filter((item) => item.id !== "a-steer-1")
+		.map((item) => (item.kind === "message" && item.id === "m-5" ? { ...item, streaming: false } : item));
+	return { ...chatFixture, controller: { state: "ready" }, turns: change(turns), items, continueTurnId: "turn-2" };
 }
 
 const continueButton = () => screen.queryByRole("button", { name: "Continue turn" });
@@ -47,11 +47,33 @@ describe("ChatWorkspace continue", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
-	it("uses daemon eligibility instead of a swept queued turn", () => {
+	it("ends a stopped turn on its outcome, which carries the answer's copy and undo", () => {
+		render(<ChatWorkspace snapshot={stoppedSnapshot()} onRollback={vi.fn()} />);
+
+		const outcome = document.querySelector<HTMLElement>('[data-turn-outcome="interrupted"]')!;
+		expect(outcome).toHaveTextContent("The agent was interrupted by you");
+		expect(within(outcome).getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
+		expect(within(outcome).getByRole("button", { name: "Roll back to here" })).toBeInTheDocument();
+
+		// The stopped answer hands its actions down rather than drawing a second row.
+		const answer = screen.getByText(/Tests are still running/).closest<HTMLElement>(".group\\/message")!;
+		expect(within(answer).queryByRole("button")).toBeNull();
+	});
+
+	it("shows one stop for a turn and its swept automation queue and respects Continue eligibility", () => {
 		const snapshot = stoppedSnapshot();
 		snapshot.continueTurnId = "";
-		snapshot.turns.push({ id: "swept", state: "interrupted", requestedAt: snapshot.turns[0]!.requestedAt });
+		const requestedAt = snapshot.turns[0]!.requestedAt;
+		for (const id of ["update-1", "update-2"]) {
+			snapshot.turns.push({ id, state: "interrupted", requestedAt });
+			snapshot.items.push({
+				kind: "message", id, turnId: id, sequence: ++snapshot.latestSequence, revision: 0,
+				role: "user", origin: "automation", text: id, streaming: false, createdAt: requestedAt,
+			});
+		}
 		render(<ChatWorkspace snapshot={snapshot} onContinueTurn={vi.fn()} />);
+		expect(screen.getAllByText("Automation update")).toHaveLength(2);
+		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(continueButton()).toBeNull();
 	});
 
@@ -63,7 +85,7 @@ describe("ChatWorkspace continue", () => {
 		expect(continueButton()).toBeInTheDocument();
 	});
 
-	it("shows a continue as a Continued marker, not as a message the user wrote", () => {
+	it.each(["human", "automation"] as const)("shows a %s continue as a Continued marker, not as a message the user wrote", (origin) => {
 		const snapshot = stoppedSnapshot();
 		const stopped = snapshot.turns.find((turn) => turn.id === "turn-2")!;
 		snapshot.turns = [...snapshot.turns, { id: "turn-continue", state: "completed", requestedAt: stopped.requestedAt, completedAt: stopped.requestedAt }];
@@ -76,7 +98,7 @@ describe("ChatWorkspace continue", () => {
 				sequence: snapshot.latestSequence + 1,
 				revision: 0,
 				role: "user",
-				origin: "human",
+				origin,
 				text: CONTINUE_STOPPED_TURN_PROMPT,
 				continuation: true,
 				streaming: false,

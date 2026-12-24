@@ -111,11 +111,12 @@ cd /path/to/ao/frontend
 env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT npm run dev -- -- --remote-debugging-port=9222
 ```
 
+On a fresh profile, finish the first-run setup in the app; it covers the page.
 Then run `scripts/run_local.sh ui ID`. Add `--install` or `--login` to click
 those buttons too. It takes the same path a user does, and saves a screenshot
 at each step, pass or fail:
 
-1. Harness page lists it.
+1. Agents settings page lists it.
 2. Install.
 3. Health.
 4. Models.

@@ -7,7 +7,7 @@ Start each task as its own worker session. Git projects receive separate worktre
 
 ## Start sessions from desktop
 
-Choose a project, create a new task, give it a short display name, then select the worker harness and Chat or Terminal UI. Repeat for each independent task. The sidebar and sessions board update from the daemon's event stream without a reload.
+Choose a project, open **New task** (Cmd+N, or Ctrl+Shift+N on Windows and Linux), pick the worker agent in the composer's agent and model menu, and send its brief. Repeat for each independent task. The sidebar and sessions board update from the daemon's event stream without a reload.
 
 ## Start sessions from the CLI
 
@@ -24,7 +24,7 @@ ao spawn --project api --name auth-fix --prompt "Fix token refresh" --harness co
 | Resource | Isolation |
 | --- | --- |
 | Files | A worktree or Scratch directory per session |
-| Branch | A generated `ao/<session-id>/root` branch unless overridden |
+| Branch | A generated `orchestrator/<session-id>/root` branch unless overridden |
 | Agent controller | One committed Chat or Terminal UI controller per session |
 | Chat history | Durable, session-scoped conversation projection |
 | Terminal | Session runtime or session-scoped worktree shell |
@@ -34,7 +34,7 @@ Orchestrator-managed worktrees live under `~/.ao/data/worktrees`, not `~/.worktr
 
 Standalone workers use a plain directory without a project. Start one with `--standalone --agent <agent>`; do not combine it with project or Git options.
 
-For issue association, choose `--tracker-provider github|gitlab` when needed. Automatic issue intake must be enabled in both daemon and project settings.
+For issue association, choose `--tracker-provider github|gitlab` when needed. Automatic issue intake is off by default: start the daemon with `AO_TRACKER_INTAKE=on`, then turn on **Enable issue intake** in the project's settings (or run `ao project set-config <id> --tracker-intake`). The project control is hidden while the daemon gate is off.
 
 ## Inspect and clean up
 
@@ -49,7 +49,7 @@ ao session cleanup
 
 Cleanup reclaims eligible workspaces for terminated sessions. Dirty registered worktrees are preserved and skipped.
 
-To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions.
+To check daemon health, use [`ao status`](/cli#ao-status). It does not list sessions. The [command reference](/cli/commands) lists every flag.
 
 ## Follow the work
 

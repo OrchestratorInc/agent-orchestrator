@@ -72,9 +72,15 @@ const ALLOWED_COMMANDS = new Set([
 	"diff",
 ]);
 
+// agent-browser reads its global flags anywhere in argv, so an agent's fill
+// text or ref can carry one (`fill @e3 --relaunch` relaunches the browser).
 const FORBIDDEN_FLAGS = [
 	"--cdp",
+	"--cdp-headers",
 	"--auto-connect",
+	"--no-auto-connect",
+	"--relaunch",
+	"--capture",
 	"--session",
 	"--namespace",
 	"--profile",
@@ -115,7 +121,12 @@ export type AgentBrowserRuntimeOptions = {
 
 export type AgentBrowserJSONResult = Record<string, unknown>;
 
-export type AgentBrowserBridge = Pick<AgentBrowserCDPBridge, "start" | "close">;
+export type AgentBrowserBridge = Pick<
+	AgentBrowserCDPBridge,
+	"start" | "close" | "reconcileTargets" | "beginCommand" | "endCommand"
+> & {
+	hasClient?: () => boolean;
+};
 
 export type NativeProcessRunner = (
 	binaryPath: string,
@@ -155,6 +166,7 @@ export class AgentBrowserRuntime {
 	private runtimeRootPromise: Promise<void> | null = null;
 	private runtimeRoot: string | null = null;
 	private disposed = false;
+	private preparePromise: Promise<void> | null = null;
 	private disposePromise: Promise<void> | null = null;
 
 	constructor(private readonly options: AgentBrowserRuntimeOptions) {
@@ -169,10 +181,19 @@ export class AgentBrowserRuntime {
 	/** Reclaim confirmed-dead run roots before the browser UI is created. */
 	async prepare(): Promise<void> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
-		if (this.platform !== "win32") {
-			await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+		if (!this.preparePromise) {
+			const pending = (async () => {
+				if (this.platform !== "win32") {
+					await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+				}
+				await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+			})();
+			this.preparePromise = pending;
+			pending.catch(() => {
+				if (this.preparePromise === pending) this.preparePromise = null;
+			});
 		}
-		await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+		await this.preparePromise;
 	}
 
 	async run(
@@ -183,11 +204,31 @@ export class AgentBrowserRuntime {
 		timeoutMs = COMMAND_TIMEOUT_MS,
 	): Promise<AgentBrowserRunResult> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
+		if (this.preparePromise) {
+			await this.preparePromise.catch(() => undefined);
+		}
 		await this.assertBinary();
 		validateAgentBrowserArguments(args);
 		const runtime = await this.ensureSession(sessionId, provider);
 		await this.touchRuntimeRoot();
 		const environment = this.environment(runtime);
+		runtime.bridge.reconcileTargets();
+		await runtime.bridge.beginCommand();
+		try {
+			return await this.runCommand(args, environment, signal, timeoutMs);
+		} finally {
+			await runtime.bridge.endCommand().catch((error: unknown) => {
+				this.log(`agent-browser bridge quiet failed: ${String(error)}`);
+			});
+		}
+	}
+
+	private async runCommand(
+		args: string[],
+		environment: NodeJS.ProcessEnv,
+		signal: AbortSignal | undefined,
+		timeoutMs: number,
+	): Promise<AgentBrowserRunResult> {
 		// The native daemon can expire and be recreated independently while this
 		// AO session runtime remains alive. Its replacement starts streaming by
 		// default, so reassert the input-surface policy immediately before every
@@ -207,9 +248,15 @@ export class AgentBrowserRuntime {
 		}
 		const result = await this.processRunner(this.options.binaryPath, args, environment, signal, timeoutMs);
 		if (result.exitCode !== 0) {
-			throw runtimeError(
-				"AGENT_BROWSER_COMMAND_FAILED",
-				result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+			// A failed --json command exits 1 with its envelope on stdout. Classify
+			// it like any other envelope so a stale ref reaches act's retry and a
+			// wait timeout reaches postcondition observation.
+			throw (
+				failedEnvelopeError(result.stdout) ??
+				runtimeError(
+					"AGENT_BROWSER_COMMAND_FAILED",
+					result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+				)
 			);
 		}
 		return { ...result, command: args[0], untrustedExternalContent: true };
@@ -223,8 +270,47 @@ export class AgentBrowserRuntime {
 		signal?: AbortSignal,
 	): Promise<AgentBrowserJSONResult> {
 		const nativeArgs = nativeArgumentsForAction(action, args);
+		const requestedTabId = action === "tab-select" || action === "tab-close"
+			? optionalStringValue(args.tabId)
+			: undefined;
+		if (action === "tab-close" && requestedTabId) {
+			if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
+			if (signal?.aborted) throw runtimeError("AGENT_BROWSER_CANCELLED", "agent-browser command was cancelled");
+			if (!provider.listTargets().some((target) => target.id === requestedTabId)) {
+				throw runtimeError("AGENT_BROWSER_COMMAND_FAILED", `Unable to resolve Orchestrator browser tab ${requestedTabId}`);
+			}
+			// A native daemon restart can renumber tabs between list and close.
+			// Close the exact AO-owned target, then notify an existing daemon.
+			await provider.closeTarget(requestedTabId);
+			this.reconcileTargets(sessionId);
+			return { tabId: requestedTabId, targetId: requestedTabId, closed: true, untrustedExternalContent: true };
+		}
+		if (requestedTabId) {
+			// AO target IDs and the native daemon's sequential tab IDs have
+			// independent lifetimes. Resolve by CDP identity for every selection.
+			const listed = await this.run(sessionId, ["tab", "list", "--json"], provider, signal);
+			const tabs = parseAgentBrowserJSON(listed.stdout).tabs;
+			const matches = Array.isArray(tabs)
+				? tabs.filter((tab) => isRecord(tab) && tab.targetId === requestedTabId)
+				: [];
+			const tab = matches.length === 1 ? matches[0] : undefined;
+			if (!isRecord(tab) || typeof tab.tabId !== "string" || !/^t[1-9]\d*$/.test(tab.tabId)) {
+				throw runtimeError("AGENT_BROWSER_COMMAND_FAILED", `Unable to resolve Orchestrator browser tab ${requestedTabId}`);
+			}
+			nativeArgs[nativeArgs.length - 1] = tab.tabId;
+		}
 		const result = await this.run(sessionId, [...nativeArgs, "--json"], provider, signal);
-		return parseAgentBrowserJSON(result.stdout);
+		const parsed = parseAgentBrowserJSON(result.stdout);
+		if (requestedTabId && parsed.targetId !== requestedTabId) {
+			throw runtimeError("AGENT_BROWSER_COMMAND_FAILED", `Browser automation did not target Orchestrator tab ${requestedTabId}`);
+		}
+		if (action === "tab-new" || action === "tab-select" || action === "tab-close") {
+			if (typeof parsed.targetId !== "string" || !parsed.targetId) {
+				throw runtimeError("AGENT_BROWSER_COMMAND_FAILED", "Browser automation returned no tab target identity");
+			}
+			parsed.tabId = parsed.targetId;
+		}
+		return parsed;
 	}
 
 	private nativeAnnotations(stdout: string): { annotations?: unknown[]; boundary?: unknown } | undefined {
@@ -242,6 +328,19 @@ export class AgentBrowserRuntime {
 			this.log(`agent-browser screenshot annotations were unreadable: ${(error as Error).message}`);
 			return undefined;
 		}
+	}
+
+	/**
+	 * Tells a connected agent-browser daemon about tabs Orchestrator opened or
+	 * closed itself, without running a command. A no-op before the session's
+	 * first command: the daemon discovers every target when it connects.
+	 */
+	reconcileTargets(sessionId: string): void {
+		this.sessions.get(sessionId)?.bridge.reconcileTargets();
+	}
+
+	hasActiveClient(sessionId: string): boolean {
+		return this.sessions.get(sessionId)?.bridge.hasClient?.() === true;
 	}
 
 	async screenshot(
@@ -270,7 +369,7 @@ export class AgentBrowserRuntime {
 			const annotated = options.annotate === true ? this.nativeAnnotations(result.stdout) : undefined;
 			const image = await readFile(target);
 			if (image.length > MAX_SCREENSHOT_BYTES) {
-				throw runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "Browser screenshot exceeded AO's size limit");
+				throw runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "Browser screenshot exceeded Orchestrator's size limit");
 			}
 			const { width, height } = pngDimensions(image);
 			return {
@@ -284,6 +383,34 @@ export class AgentBrowserRuntime {
 			};
 		} finally {
 			await removePath(directory, this.log, "screenshot directory");
+		}
+	}
+
+	async runRaw(
+		sessionId: string,
+		argv: string[],
+		provider: AgentBrowserTargetProvider,
+		signal?: AbortSignal,
+	): Promise<{ output: string; files?: Record<string, string> }> {
+		const runtime = await this.ensureSession(sessionId, provider);
+		const directory = await mkdtemp(path.join(runtime.runtimeDir, "lend-"));
+		try {
+			const { argv: args, captures } = lentRawArgs(argv, directory);
+			const result = await this.run(sessionId, args, provider, signal);
+			let output = result.stdout;
+			const files: Record<string, string> = {};
+			for (const [original, privatePath] of captures) {
+				output = output.replaceAll(privatePath, original);
+				const data = await readFile(privatePath).catch(() => undefined);
+				if (!data) continue;
+				if (data.length > MAX_SCREENSHOT_BYTES) {
+					throw runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "Browser screenshot exceeded Orchestrator's size limit");
+				}
+				files[original] = data.toString("base64");
+			}
+			return { output, ...(Object.keys(files).length ? { files } : {}) };
+		} finally {
+			await removePath(directory, this.log, "lent command directory");
 		}
 	}
 
@@ -304,6 +431,7 @@ export class AgentBrowserRuntime {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
 		this.disposePromise = (async () => {
+			if (this.preparePromise) await this.preparePromise.catch(() => undefined);
 			const sessionIds = new Set([...this.sessions.keys(), ...this.initializing.keys(), ...this.closing.keys()]);
 			await Promise.all([...sessionIds].map((sessionId) => this.closeSession(sessionId)));
 			await Promise.all([...this.closing.values()]);
@@ -500,6 +628,9 @@ export class AgentBrowserRuntime {
 			AGENT_BROWSER_MAX_OUTPUT: "50000",
 			AGENT_BROWSER_IDLE_TIMEOUT_MS: "300000",
 			AGENT_BROWSER_AUTO_CONNECT: "0",
+			// The outdated-Chrome check fetches chromereleases.googleblog.com and
+			// could flag Electron's Chromium, which only updates with Electron.
+			AGENT_BROWSER_NO_VERSION_CHECK: "1",
 		});
 		return environment;
 	}
@@ -510,7 +641,7 @@ export class AgentBrowserRuntime {
 		} catch {
 			throw runtimeError(
 				"AGENT_BROWSER_NOT_INSTALLED",
-				`AO's browser automation component was not found at ${this.options.binaryPath}. Reinstall or rebuild the desktop app.`,
+				`Orchestrator's browser automation component was not found at ${this.options.binaryPath}. Reinstall or rebuild the desktop app.`,
 			);
 		}
 	}
@@ -728,6 +859,8 @@ export function nativeArgumentsForAction(action: string, args: Record<string, un
 			if (["value", "checked"].includes(property) && !target) {
 				throw runtimeError("REFERENCE_REQUIRED", `${property} requires an element ref`);
 			}
+			// agent-browser's `get text` requires a selector; without a ref, read the page.
+			if (property === "text" && !target) return ["get", "text", "body"];
 			return ["get", property, ...(target ? [nativeRef(target)] : [])];
 		}
 		case "wait":
@@ -783,20 +916,32 @@ export function parseAgentBrowserJSON(stdout: string): AgentBrowserJSONResult {
 		throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid structured output");
 	}
 	if (!isRecord(envelope)) throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid output");
-	if (envelope.success === false) {
-		throw runtimeError(
-			staleReferenceCode(envelope.error) ?? waitTimeoutCode(envelope.error) ?? "AGENT_BROWSER_COMMAND_FAILED",
-			stringError(envelope.error) || "Browser automation failed",
-		);
-	}
+	if (envelope.success === false) throw envelopeFailure(envelope.error);
 	const boundary = validContentBoundary(envelope._boundary);
 	const result: Record<string, unknown> = isRecord(envelope.data) ? { ...envelope.data } : { value: envelope.data };
 	// `_boundary` is native-output metadata. Never forward a page-shaped field
 	// with the same name as trusted metadata, but preserve the root field emitted
-	// by agent-browser 0.38.1 so downstream adapters retain its nonce and origin.
+	// by agent-browser 0.45.0 so downstream adapters retain its nonce and origin.
 	delete result._boundary;
 	if (boundary) result._boundary = boundary;
 	return { ...result, untrustedExternalContent: true };
+}
+
+function failedEnvelopeError(stdout: string): (Error & { code: string }) | undefined {
+	let envelope: unknown;
+	try {
+		envelope = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	return isRecord(envelope) && envelope.success === false ? envelopeFailure(envelope.error) : undefined;
+}
+
+function envelopeFailure(error: unknown): Error & { code: string } {
+	return runtimeError(
+		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? "AGENT_BROWSER_COMMAND_FAILED",
+		stringError(error) || "Browser automation failed",
+	);
 }
 
 function nativeRef(value: string): string {
@@ -838,7 +983,12 @@ function stringError(value: unknown): string {
 	return "";
 }
 
-const STALE_REFERENCE_MESSAGE = /^(?:Unknown ref:|Could not locate element with)/;
+// agent-browser 0.45 fails a ref it cannot safely re-resolve ("Stale ref for
+// role=… name=…: the page changed since the snapshot") and a ref from a
+// replaced document ("Ref @e2 is from a document that is no longer loaded")
+// instead of acting on whatever element now matches.
+const STALE_REFERENCE_MESSAGE =
+	/^(?:Unknown ref:|Could not locate element with|Stale ref for role=|Ref @?e\d+ is from a document that is no longer loaded)/;
 const WAIT_TIMEOUT_MESSAGE = /^Wait timed out after \d+ms$/;
 
 // Preserve only the stale-reference signal needed by `act`. Other native
@@ -864,6 +1014,66 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 	return { nonce: value.nonce, origin: value.origin };
 }
 
+const LENT_PATH_FLAGS = [
+	"-b", "--baseline", "-o", "--output", "--screenshot-dir",
+	"--restore-save", "--restore-check-url", "--restore-check-text", "--restore-check-fn", "--session-name",
+	"--enable", "--user-agent", "--proxy-bypass", "--ignore-https-errors", "--ca-cert", "--no-ca-cert", "--use-system-ca",
+	"--allow-file-access", "--hide-scrollbars", "-p", "--provider", "--device", "--input-mode", "--headed", "--webgpu",
+	"--no-webmcp", "--pin-tab", "--no-pin-tab", "--color-scheme", "--download-path", "--action-policy", "--confirm-actions",
+	"--confirm-interactive", "--idle-timeout", "--engine", "--no-auto-dialog", "--model", "-v", "--verbose", "-q", "--quiet",
+	"--config", "--debug", "--version",
+];
+const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+const SCREENSHOT_VALUES: Record<string, RegExp> = {
+	"--threshold": /^(0(\.\d+)?|1(\.0+)?|\.\d+)$/,
+	"--screenshot-quality": /^(100|\d{1,2})$/,
+	"--screenshot-format": /^(png|jpeg)$/,
+};
+const SCREENSHOT_BOOL_FLAGS = new Set(["--full", "-f", "--if-changed", "--annotate", "--json"]);
+
+export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
+	for (const arg of argv) {
+		const lower = typeof arg === "string" ? arg.toLowerCase() : "";
+		if (LENT_PATH_FLAGS.some((flag) => lower === flag || lower.startsWith(`${flag}=`))) {
+			throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${arg}`);
+		}
+	}
+	const captures = new Map<string, string>();
+	let args = argv;
+	if (typeof argv[0] === "string" && argv[0].toLowerCase() === "screenshot") {
+		const blocked = (arg: unknown) => runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${String(arg)}`);
+		const flags: string[] = [];
+		const positionals: string[] = [];
+		for (let index = 1; index < argv.length; index++) {
+			const arg = argv[index];
+			if (typeof arg !== "string") throw blocked(arg);
+			if (!arg.startsWith("-")) {
+				positionals.push(arg);
+				continue;
+			}
+			const [name, inline] = arg.toLowerCase().split("=", 2);
+			const valid = SCREENSHOT_VALUES[name];
+			if (valid) {
+				const value = inline ?? argv[++index];
+				if (typeof value !== "string" || !valid.test(value)) throw blocked(arg);
+				flags.push(name, value);
+			} else if (SCREENSHOT_BOOL_FLAGS.has(name) && inline === undefined) {
+				flags.push(name);
+			} else {
+				throw blocked(arg);
+			}
+		}
+		if (positionals.length > 2) throw blocked(positionals[2]);
+		const pathLike = (arg: string) => /[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg);
+		const output = positionals.length === 2 || (positionals.length === 1 && pathLike(positionals[0])) ? positionals.pop() : undefined;
+		const target = path.join(dir, (output && path.basename(output.replaceAll("\\", "/"))) || "screenshot.png");
+		captures.set(output ?? "screenshot.png", target);
+		args = [argv[0], ...flags, ...positionals, target];
+	}
+	validateAgentBrowserArguments(args);
+	return { argv: args, captures };
+}
+
 export function validateAgentBrowserArguments(args: string[]): void {
 	if (args.length === 0) throw runtimeError("INVALID_ARGUMENT", "An agent-browser command is required");
 	if (args.length > MAX_ARGUMENTS) throw runtimeError("INVALID_ARGUMENT", "Too many agent-browser arguments");
@@ -872,22 +1082,22 @@ export function validateAgentBrowserArguments(args: string[]): void {
 	}
 	const command = args[0].toLowerCase();
 	if (!ALLOWED_COMMANDS.has(command)) {
-		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser command is not enabled in AO: ${command}`);
+		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser command is not enabled in Orchestrator: ${command}`);
 	}
 	for (const arg of args) {
 		const lower = arg.toLowerCase();
 		if (FORBIDDEN_FLAGS.some((flag) => lower === flag || lower.startsWith(`${flag}=`))) {
-			throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag is managed by AO: ${arg}`);
+			throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag is managed by Orchestrator: ${arg}`);
 		}
 	}
 	if (command === "open" && args[1] && !args[1].startsWith("-")) {
 		assertHTTPURL(args[1]);
 	}
 	if (command === "diff" && args[1]?.toLowerCase() !== "snapshot") {
-		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "Only snapshot diff is enabled in AO");
+		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "Only snapshot diff is enabled in Orchestrator");
 	}
 	if (command === "get" && args[1]?.toLowerCase() === "cdp-url") {
-		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "The private AO CDP endpoint cannot be displayed");
+		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "The private Orchestrator CDP endpoint cannot be displayed");
 	}
 }
 
@@ -926,7 +1136,7 @@ async function runNativeProcess(
 		): Buffer<ArrayBufferLike> => {
 			if (current.length + chunk.length > MAX_OUTPUT_BYTES) {
 				child.kill();
-				finish(runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "agent-browser output exceeded AO's limit"));
+				finish(runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "agent-browser output exceeded Orchestrator's limit"));
 				return current;
 			}
 			return Buffer.concat([current, chunk]);
@@ -985,7 +1195,7 @@ function assertAgentBrowserSocketPath(socketDir: string, namespace: string, plat
 	if (byteLength > AGENT_BROWSER_UNIX_SOCKET_PATH_MAX_BYTES) {
 		throw runtimeError(
 			"AGENT_BROWSER_START_FAILED",
-			`Agent Browser socket path is ${byteLength} bytes; Unix supports at most ${AGENT_BROWSER_UNIX_SOCKET_PATH_MAX_BYTES}. AO needs a shorter socket directory.`,
+			`Agent Browser socket path is ${byteLength} bytes; Unix supports at most ${AGENT_BROWSER_UNIX_SOCKET_PATH_MAX_BYTES}. Orchestrator needs a shorter socket directory.`,
 		);
 	}
 }
