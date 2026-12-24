@@ -3275,6 +3275,7 @@
 	"artifacts.copyFile": "Dosyayı kopyala",
 	"artifacts.copyLatestFile": "En son sürümü dosya olarak kopyala",
 	"artifacts.downloadLatest": "En son sürümü indir",
+	"artifacts.tooLargeToTransfer": "Bu dosya {{size}} MB’tan büyük, burada indirilemeyecek veya kopyalanamayacak kadar büyük.",
 	"artifacts.media.saveVideo": "Videoyu kaydet",
 	"artifacts.media.saveVideoFailed": "Video kaydedilemedi",
 	"artifacts.media.tryAgain": "Bağlantı yenilendi. Tekrar deneyin.",

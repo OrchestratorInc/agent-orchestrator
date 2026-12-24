@@ -2769,6 +2769,7 @@
 	"artifacts.copyFile": "ファイルをコピー",
 	"artifacts.copyLatestFile": "最新バージョンをファイルとしてコピー",
 	"artifacts.downloadLatest": "最新バージョンをダウンロード",
+	"artifacts.tooLargeToTransfer": "このファイルは {{size}} MB を超えているため、ここではダウンロードもコピーもできません。",
 	"artifacts.media.saveVideo": "動画を保存",
 	"artifacts.media.saveVideoFailed": "動画を保存できませんでした",
 	"artifacts.media.tryAgain": "リンクを更新しました。もう一度お試しください。",

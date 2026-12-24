@@ -1,6 +1,8 @@
 import { issueArtifactType } from "../../shared/github-issue-artifact";
 import { GitHubIssueArtifactDialog } from "./GitHubIssueArtifactDialog";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -259,7 +261,7 @@ export function ArtifactActionsMenu({
 		if (!url) throw new Error(t("files.error.loadArtifact"));
 		const response = await fetch(url);
 		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
-		return new Uint8Array(await response.arrayBuffer());
+		return readLimitedBody(response, MAX_READ_ARTIFACT_BYTES);
 	};
 	const transfer = async (send: (input: { name: string; bytes: Uint8Array }) => Promise<unknown>) => {
 		open.reset();
@@ -267,6 +269,10 @@ export function ArtifactActionsMenu({
 		try {
 			await send({ name: fileName, bytes: await readBytes() });
 		} catch (error) {
+			if (error instanceof AoError && error.code === "ARTIFACT_TOO_LARGE") {
+				setCopyError(t("artifacts.tooLargeToTransfer", { size: MAX_READ_ARTIFACT_BYTES / (1024 * 1024) }));
+				return;
+			}
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};

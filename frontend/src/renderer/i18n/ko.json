@@ -2769,6 +2769,7 @@
 	"artifacts.copyFile": "파일 복사",
 	"artifacts.copyLatestFile": "최신 버전을 파일로 복사",
 	"artifacts.downloadLatest": "최신 버전 다운로드",
+	"artifacts.tooLargeToTransfer": "이 파일은 {{size}}MB보다 커서 여기서 다운로드하거나 복사할 수 없습니다.",
 	"artifacts.media.saveVideo": "동영상 저장",
 	"artifacts.media.saveVideoFailed": "동영상을 저장할 수 없습니다",
 	"artifacts.media.tryAgain": "링크를 갱신했습니다. 다시 시도해 주세요.",

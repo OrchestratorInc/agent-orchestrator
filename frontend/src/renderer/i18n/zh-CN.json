@@ -2751,6 +2751,7 @@
 	"artifacts.copyFile": "复制文件",
 	"artifacts.copyLatestFile": "将最新版本复制为文件",
 	"artifacts.downloadLatest": "下载最新版本",
+	"artifacts.tooLargeToTransfer": "此文件超过 {{size}} MB，无法在此下载或复制。",
 	"artifacts.media.saveVideo": "保存视频",
 	"artifacts.media.saveVideoFailed": "无法保存视频",
 	"artifacts.media.tryAgain": "链接已更新，请重试。",

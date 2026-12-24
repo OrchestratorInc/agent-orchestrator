@@ -3320,6 +3320,7 @@
 	"artifacts.copyFile": "Копировать файл",
 	"artifacts.copyLatestFile": "Копировать последнюю версию как файл",
 	"artifacts.downloadLatest": "Скачать последнюю версию",
+	"artifacts.tooLargeToTransfer": "Этот файл больше {{size}} МБ, его нельзя скачать или скопировать здесь.",
 	"artifacts.media.saveVideo": "Сохранить видео",
 	"artifacts.media.saveVideoFailed": "Не удалось сохранить видео",
 	"artifacts.media.tryAgain": "Ссылка обновлена. Попробуйте ещё раз.",

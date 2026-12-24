@@ -2828,6 +2828,7 @@
 	"artifacts.copyFile": "Copier le fichier",
 	"artifacts.copyLatestFile": "Copier la dernière version comme fichier",
 	"artifacts.downloadLatest": "Télécharger la dernière version",
+	"artifacts.tooLargeToTransfer": "Ce fichier dépasse {{size}} Mo, trop volumineux pour être téléchargé ou copié ici.",
 	"artifacts.media.saveVideo": "Enregistrer la vidéo",
 	"artifacts.media.saveVideoFailed": "Impossible d’enregistrer la vidéo",
 	"artifacts.media.tryAgain": "Le lien a été renouvelé. Réessayez.",
