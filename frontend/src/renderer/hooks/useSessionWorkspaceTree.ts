@@ -82,11 +82,12 @@ export function buildWorkspaceFileTree(files: Array<Pick<WorkspaceFileSummary, "
 		const existing = dirs.get(path);
 		if (existing) return existing;
 		const segments = path.split("/");
-		const name = segments[segments.length - 1];
+		// A sibling repository (../name) is a folder beside the main one's.
+		const sibling = segments.length === 2 && segments[0] === "..";
+		const name = sibling ? path : segments[segments.length - 1];
 		const node: TreeNode = { name, path, type: "dir", hasChanges: true, children: [] };
 		dirs.set(path, node);
-		// A sibling repository (../name) is a folder beside the main one's.
-		const parentPath = segments.length === 2 && segments[0] === ".." ? "" : segments.slice(0, -1).join("/");
+		const parentPath = sibling ? "" : segments.slice(0, -1).join("/");
 		if (parentPath) ensureDir(parentPath).children!.push(node);
 		else root.push(node);
 		return node;

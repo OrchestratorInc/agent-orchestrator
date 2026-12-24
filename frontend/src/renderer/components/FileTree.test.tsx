@@ -213,9 +213,25 @@ describe("FileTree", () => {
 	});
 
 	it("lists a sibling repository's files in a folder of its own, beside the main repository's", () => {
-		const tree = buildWorkspaceFileTree(["../lib/src/a.ts", "src/b.ts", "../lib/readme.md"].map((path) => ({ path, status: "modified", binary: false })));
-		expect(tree.map(({ name, path }) => [name, path])).toEqual([["lib", "../lib"], ["src", "src"]]);
+		const tree = buildWorkspaceFileTree(["src/b.ts", "../lib/src/a.ts", "../lib/readme.md"].map((path) => ({ path, status: "modified", binary: false })));
+		expect(tree.map(({ name, path }) => [name, path])).toEqual([["../lib", "../lib"], ["src", "src"]]);
 		expect(tree[0]!.children!.map(({ path }) => path)).toEqual(["../lib/src", "../lib/readme.md"]);
+	});
+
+	it("draws a sibling repository as one folder and opens its files by their real path", async () => {
+		getMock.mockImplementation((_url, { params }) => Promise.resolve(params.query.path === "../lib"
+			? treeResponse("../lib", [{ name: "a.ts", path: "../lib/a.ts", type: "file", status: "modified" }])
+			: treeResponse("", [{ name: "../lib", path: "../lib", type: "dir" }, { name: "lib", path: "lib", type: "dir" }])));
+		const onSelectPath = vi.fn();
+		const user = userEvent.setup();
+		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={onSelectPath} selectedPath={null} sessionId="sess-1" filterText="" />);
+
+		const repository = await findTreeRow("workspace-file-tree", "..\u2215lib/");
+		expect(repository).toHaveAccessibleName("..\u2215lib");
+		await user.click(repository);
+		await user.click(await findTreeRow("workspace-file-tree", "..\u2215lib/a.ts"));
+
+		expect(onSelectPath).toHaveBeenCalledWith(expect.objectContaining({ path: "../lib/a.ts" }));
 	});
 
 	it("opens every folder of the changed tree when asked, including ones that appear later", async () => {
