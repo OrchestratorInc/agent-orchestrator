@@ -144,7 +144,10 @@ func TestImportPreparationPreservesNativeStateRetriesAndUpgradeReopen(t *testing
 	p := New()
 	p.importVersion = func(context.Context) error { return nil }
 	p.importInitialize = func(_ context.Context, root string) error { initializeImportFixture(t, root); return nil }
-	r := ports.ImportedSessionRelocation{NativeSessionID: nativeImportTestID, ConfigDir: root, SourceCWD: cwd, LaunchCWD: t.TempDir(), DataDir: t.TempDir(), SourceFingerprint: a.Fingerprint, Env: map[string]string{"XDG_CONFIG_HOME": t.TempDir()}}
+	r := ports.ImportedSessionRelocation{NativeSessionID: nativeImportTestID, ConfigDir: root, SourceCWD: cwd, LaunchCWD: t.TempDir(), DataDir: filepath.Join(t.TempDir(), "ao..data"), SourceFingerprint: a.Fingerprint, Env: map[string]string{"XDG_CONFIG_HOME": filepath.Join(t.TempDir(), "config..backup")}}
+	if err := os.Mkdir(r.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	ref, err := p.PrepareImportedSession(ctx, r)
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +242,20 @@ func TestImportPreparationPreservesNativeStateRetriesAndUpgradeReopen(t *testing
 	cancel()
 	if state, err := p.ProbeNativeSession(cancelled, ref); state != ports.NativeSessionAvailabilityUnknown || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled probe falsely marked history unavailable: %v,%v", state, err)
+	}
+	private, err := privateImportDB(ref.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := loadImportSession(ctx, private, nativeImportTestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivateAncestry(cancelled, private, stored); !errors.Is(err, context.Canceled) || errors.Is(err, ports.ErrNativeHistoryUnavailable) {
+		t.Fatalf("cancelled ancestry read = %v, want the cancellation", err)
+	}
+	if err := private.Close(); err != nil {
+		t.Fatal(err)
 	}
 	r.ConfigDir, r.SourceCWD, _ = nativeImportFixture(t)
 	r.LaunchCWD = t.TempDir()

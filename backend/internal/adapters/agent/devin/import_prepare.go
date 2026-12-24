@@ -91,6 +91,19 @@ func importEnvValue(env map[string]string, key string) string {
 	return os.Getenv(key)
 }
 
+func openImportConfig(path string) (*os.File, error) {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Open(filepath.Base(path))
+}
+
 func importOrganization(env map[string]string) (string, error) {
 	home := importEnvValue(env, "HOME")
 	if home == "" {
@@ -105,10 +118,7 @@ func importOrganization(env map[string]string) (string, error) {
 		}
 		root = filepath.Join(home, ".config")
 	}
-	if strings.Contains(root, "..") {
-		return "", errors.New("devin: native account selection path is unsupported")
-	}
-	f, err := os.Open(filepath.Join(root, "devin", "config.json"))
+	f, err := openImportConfig(filepath.Join(root, "devin", "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -350,20 +360,34 @@ func privateImportDB(root string) (*sql.DB, error) {
 	return db, err
 }
 
+// openPrivateImport opens root through its parent folder, so root itself can
+// never be a link. Only a missing or wrong-type root means missing history.
+func openPrivateImport(root string) (*os.Root, error) {
+	parent, err := os.OpenRoot(filepath.Dir(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ports.ErrNativeHistoryUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	info, err := parent.Lstat(filepath.Base(root))
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil, ports.ErrNativeHistoryUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parent.OpenRoot(filepath.Base(root))
+}
+
 func readPrivateImportFile(root, name string) ([]byte, error) {
-	if strings.Contains(root, "..") {
-		return nil, ports.ErrNativeHistoryUnavailable
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, ports.ErrNativeHistoryUnavailable
-	}
-	r, err := os.OpenRoot(root)
+	r, err := openPrivateImport(root)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = r.Close() }()
-	info, err = r.Lstat(name)
+	info, err := r.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
@@ -395,11 +419,7 @@ func readImportProof(root string) (importProof, error) {
 }
 
 func validatePrivateImport(ctx context.Context, root, id, cwd string) error {
-	if strings.Contains(root, "..") || !preparedImportNamespace(root) || !importNativeID.MatchString(id) {
-		return ports.ErrNativeHistoryUnavailable
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !preparedImportNamespace(root) || !importNativeID.MatchString(id) {
 		return ports.ErrNativeHistoryUnavailable
 	}
 	proof, err := readImportProof(root)
@@ -453,7 +473,10 @@ func validatePrivateAncestry(ctx context.Context, db *sql.DB, s importSession) e
 		var parent sql.NullInt64
 		var raw string
 		if err := db.QueryRowContext(ctx, `SELECT parent_node_id,chat_message FROM message_nodes WHERE session_id=? AND node_id=?`, s.id, id.Int64).Scan(&parent, &raw); err != nil {
-			return ports.ErrNativeHistoryUnavailable
+			if errors.Is(err, sql.ErrNoRows) {
+				return ports.ErrNativeHistoryUnavailable
+			}
+			return errors.Errorf("devin: read private ancestry: %w", err)
 		}
 		var m importNativeMessage
 		if json.Unmarshal([]byte(raw), &m) != nil || m.ID == "" {
