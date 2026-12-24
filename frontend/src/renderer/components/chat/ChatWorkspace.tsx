@@ -103,6 +103,7 @@ import {
 	inspectChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
+	clearChatElicitationDraft,
 	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
@@ -2447,6 +2448,48 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const hasSavedElicitationDraftsRef = useRef<boolean | null>(null);
+	useEffect(() => {
+		hasSavedElicitationDraftsRef.current = null;
+	}, [draftPersistenceAvailable, draftScopeKey]);
+	useEffect(() => {
+		if (!draftPersistenceAvailable || savedCopy) return;
+		if (stablePendingUserInput) {
+			hasSavedElicitationDraftsRef.current = true;
+		} else if (hasSavedElicitationDraftsRef.current === false) {
+			return;
+		}
+		const savedIds = Object.keys(readChatSessionDraft(draftScope).elicitations ?? {});
+		if (savedIds.length === 0) {
+			hasSavedElicitationDraftsRef.current = false;
+			return;
+		}
+		const turnRunning = turn?.state === "running";
+		const authoritativeHistory = !loadingQuietly && !hasOlder && settingsReady && snapshot.turns.length > 0;
+		let remaining = savedIds.length;
+		for (const savedRequestId of savedIds) {
+			const resolved = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.requestId === savedRequestId &&
+					item.status !== "running" &&
+					item.status !== "pending",
+			);
+			const stillPending = snapshot.items.some(
+				(item) =>
+					item.kind === "activity" &&
+					item.activityKind === "user_input" &&
+					item.status === "pending" &&
+					item.requestId === savedRequestId,
+			);
+			if (resolved || (authoritativeHistory && !stillPending && !turnRunning)) {
+				if (clearChatElicitationDraft(draftScope, savedRequestId).cleared) {
+					remaining -= 1;
+				}
+			}
+		}
+		hasSavedElicitationDraftsRef.current = remaining > 0;
+	}, [draftPersistenceAvailable, draftScope, hasOlder, loadingQuietly, savedCopy, settingsReady, snapshot.items, snapshot.turns.length, stablePendingUserInput, turn?.state]);
 	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
 	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
 	// A message sent after the question is not an answer to it: the card stops taking answers.
@@ -2599,9 +2642,15 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
+				<ElicitationDock
+					key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${stablePendingUserInput.id}`}
+					activity={stablePendingUserInput}
+					harness={snapshot.harness}
+					draftScope={draftPersistenceAvailable ? draftScope : undefined}
+					onResolve={onResolveInput}
+				/>
 			) : undefined,
-		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, snapshot.harness, stablePendingUserInput],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running" && !stoppingTurn;
