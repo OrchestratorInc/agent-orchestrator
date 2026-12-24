@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/freebuff"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -922,6 +923,202 @@ func TestResolveOpenInterpreterEffortUsesNativeCatalog(t *testing.T) {
 	}
 }
 
+func TestResolveFreebuffTUIAgentConfigValidatesModelEffort(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		model     string
+		effort    string
+		wantModel string
+		wantErr   error
+	}{
+		{name: "selected model supports effort", model: "z-ai/glm-5.3-flash", effort: "high", wantModel: "z-ai/glm-5.3-flash"},
+		{name: "default model supports effort", effort: "low", wantModel: "z-ai/glm-5.3-flash"},
+		{name: "selected model rejects rung", model: "z-ai/glm-5.3-flash", effort: "max", wantErr: ports.ErrUnsupportedEffort},
+		{name: "selected model has no effort", model: "mimo/mimo-v2.5", effort: "high", wantErr: ports.ErrUnsupportedEffort},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "z-ai/glm-5.3-flash", IsDefault: true, Efforts: []string{"low", "high"}},
+				{ID: "mimo/mimo-v2.5"},
+			}}}}
+			resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+				ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff,
+				RequestedMode: domain.SessionModeTUI,
+				AgentConfig:   ports.AgentConfig{Model: tt.model, Effort: tt.effort}, EffortOverride: true,
+			}, domain.ProjectConfig{})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if err == nil && (resolved.Model != tt.wantModel || resolved.Effort != tt.effort) {
+				t.Fatalf("resolved = %#v, want model %q, effort %q", resolved, tt.wantModel, tt.effort)
+			}
+		})
+	}
+}
+
+func TestResolveFreebuffTUIAgentConfigPreservesAndResetsInheritedEffort(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "z-ai/glm-5.3-flash", Efforts: []string{"low", "high"}},
+		{ID: "mimo/mimo-v2.5"},
+	}}}}
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+		Model: "z-ai/glm-5.3-flash", Effort: "high",
+	}}}
+	for _, model := range []string{"", "mimo/mimo-v2.5"} {
+		resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff,
+			AgentConfig: ports.AgentConfig{Model: model},
+		}, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEffort := "high"
+		if model != "" {
+			wantEffort = ""
+		}
+		if resolved.Effort != wantEffort {
+			t.Fatalf("model override %q: effort = %q, want %q", model, resolved.Effort, wantEffort)
+		}
+	}
+	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff,
+		EffortOverride: true,
+	}, project)
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("explicit reset = %#v, %v; want cleared inherited effort", resolved, err)
+	}
+}
+
+func TestResolveFreebuffTUIAgentConfigClearsUnsupportedInheritedEffort(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "z-ai/glm-5.3-flash", IsDefault: true, Efforts: []string{"low", "high"}},
+	}}}}
+	for _, tt := range []struct {
+		inherited, want string
+	}{{inherited: "max", want: ""}, {inherited: "high", want: "high"}} {
+		project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+			Model: "z-ai/glm-5.3-flash", Effort: tt.inherited,
+		}}}
+		resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+		}, project)
+		if err != nil || resolved.Effort != tt.want {
+			t.Fatalf("inherited %q: resolved = %#v, %v; want effort %q", tt.inherited, resolved, err, tt.want)
+		}
+	}
+	resolved, err := (&Manager{}).resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+	}, domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+		Model: "z-ai/glm-5.3-flash", Effort: "high",
+	}}})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("inherited effort without a catalog: resolved = %#v, %v; want effort cleared", resolved, err)
+	}
+	resolved, err = (&Manager{modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}).resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "high"}, EffortFromSettings: true,
+	}, domain.ProjectConfig{})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("Settings effort with an unreadable catalog: resolved = %#v, %v; want effort cleared", resolved, err)
+	}
+	_, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "max"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit unsupported effort: error = %v, want ErrUnsupportedEffort", err)
+	}
+}
+
+func TestResolveFreebuffTUIAgentConfigRequiresCapabilitiesForEffort(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		catalog *tuningCatalog
+	}{
+		{name: "unavailable"},
+		{name: "discovery error", catalog: &tuningCatalog{err: errors.New("discovery failed")}},
+		{name: "missing model", catalog: &tuningCatalog{}},
+		{name: "stale", catalog: &tuningCatalog{catalog: ports.AgentModelCatalog{Stale: true, Models: []ports.AgentModelInfo{
+			{ID: "z-ai/glm-5.3-flash", Efforts: []string{"high"}},
+		}}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Manager{}
+			if tt.catalog != nil {
+				m.modelCatalog = *tt.catalog
+			}
+			_, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+				ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff,
+				AgentConfig: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "high"}, EffortOverride: true,
+			}, domain.ProjectConfig{})
+			if !errors.Is(err, ports.ErrModelCapabilitiesUnavailable) {
+				t.Fatalf("error = %v, want ErrModelCapabilitiesUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestSpawnFreebuffIsRefusedBeforeSetupRuns(t *testing.T) {
+	m, st, _, ws := newManager()
+	m.agents = singleAgent{agent: freebuff.New()}
+	sideEffect := filepath.Join(t.TempDir(), "setup-ran")
+	project := st.projects["mer"]
+	project.Config.PostCreate = []string{"touch '" + sideEffect + "'"}
+	st.projects["mer"] = project
+	before := len(st.sessions)
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+	})
+	if !errors.Is(err, ports.ErrStandingInstructionsUnsupported) {
+		t.Fatalf("spawn err = %v, want the standing-instructions refusal", err)
+	}
+	if _, statErr := os.Stat(sideEffect); !os.IsNotExist(statErr) {
+		t.Fatalf("project setup ran for a refused session: %v", statErr)
+	}
+	if len(st.sessions) != before || ws.createCount != 0 {
+		t.Fatalf("refused session left a row or worktree: %d sessions, %d worktrees", len(st.sessions), ws.createCount)
+	}
+}
+
+func TestSpawnFreebuffTUIResolvesInheritedEffort(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		model      string
+		reset      bool
+		wantEffort string
+	}{
+		{name: "preserves supported inherited effort", wantEffort: "high"},
+		{name: "clears inherited effort for new model", model: "mimo/mimo-v2.5"},
+		{name: "explicit reset clears inherited effort", reset: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, st, _, _ := newManager()
+			agent := &recordingAgent{}
+			m.agents = singleAgent{agent: agent}
+			m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+				{ID: "z-ai/glm-5.3-flash", Efforts: []string{"low", "high"}},
+				{ID: "mimo/mimo-v2.5"},
+			}}})
+			project := st.projects["mer"]
+			project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+				Model: "z-ai/glm-5.3-flash", Effort: "high",
+			}}
+			st.projects["mer"] = project
+			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff,
+				RequestedMode: domain.SessionModeTUI,
+				AgentConfig:   ports.AgentConfig{Model: tt.model}, EffortOverride: tt.reset,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if agent.lastConfig.Effort != tt.wantEffort || rec.Metadata.Effort != tt.wantEffort {
+				t.Fatalf("launch/persisted effort = %q/%q, want %q", agent.lastConfig.Effort, rec.Metadata.Effort, tt.wantEffort)
+			}
+		})
+	}
+}
+
 func TestResolveGrokEffortIsAvailableOnlyInChat(t *testing.T) {
 	m := &Manager{}
 	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
@@ -958,7 +1155,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, perplexity, agy, and cursor agents") {
+		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, open-interpreter, perplexity, agy, cursor, and freebuff agents") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
