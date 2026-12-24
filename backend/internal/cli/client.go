@@ -22,7 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).

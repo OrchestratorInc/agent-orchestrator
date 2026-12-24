@@ -633,7 +633,7 @@ session; an earlier start that failed also counts.
 | `ao.agents.missing` | Agent readiness reports zero installed agents | Once per desktop launch |
 | `ao.agents.install_clicked` | User starts an agent install from Settings | One event per accepted click |
 
-`ao.setup.checked` reports the desktop's startup system check: `git`, `tmux`,
+`ao.setup.checked` reports the desktop's startup system check: `git`,
 `gh` and, once the app has already asked GitHub, `gh_signed_in` (booleans),
 `agents_installed` and `agents_signed_in` (counts), and
 `agents_installed_ids` and `agents_signed_in_ids` (sorted, comma-joined agent
@@ -2001,7 +2001,7 @@ identifier, or error message is sent.
 
 When desktop product telemetry is enabled, Orchestrator.inc records how new
 users move through first-run onboarding, so we can see where they stop and
-why. The flow is: the startup dependency dialog (only when git, tmux or a
+why. The flow is: the startup dependency dialog (only when git or a
 coding agent is missing, before onboarding), Your tools (the GitHub CLI and
 coding agents), how agents finish their work (defaults for the projects added
 next, beside a preview of the orchestrator chat starting its workers), the
@@ -2033,7 +2033,7 @@ by step name alone.
 Three steps are conditional sub-steps, not stages every run passes through,
 so `step_index` is an order, not a dense funnel:
 
-- `dependencies` shows only when git, tmux or a coding agent is missing, and
+- `dependencies` shows only when git or a coding agent is missing, and
   before `started`. It counts only while onboarding has not been seen yet; the
   same dialog after onboarding (a tool removed months later) sends nothing.
 - `github_auth` shows inside Your tools, or in the clone dialog opened while
@@ -2048,7 +2048,7 @@ Every step is identified by `step` and its position in the flow,
 
 | `step_index` | `step` | What it is |
 | --- | --- | --- |
-| 0 | `dependencies` | The startup dialog for missing git, tmux or a coding agent |
+| 0 | `dependencies` | The startup dialog for missing git or a coding agent |
 | 1 | `welcome` | The welcome page (not sent since it was removed; older runs only) |
 | 2 | `sign_in` | The optional AO Cloud account page |
 | 3 | `tools` | Your tools: the GitHub CLI and coding agents |
@@ -2144,7 +2144,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   by action and reason alone. Its tags are `category` `onboarding`, `code`
   `<action>:<reason>`, `action`, `reason`, `target` and `flow` `onboarding`.
   `target` is what the action was for, from a fixed list in
-  `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
+  `shared/onboarding-failures.ts` (`gh`, `claude-code`, `codex` and
   the other registry agents), or `other` for any id not on it. An
   `install_failed` issue also carries `cause`, the same closed-list value as
   PostHog's `failure_cause` (below), and an install issue that knows its
@@ -2178,7 +2178,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   in development builds only, so published builds send `first_run`). A replay
   is a separate run with its own step counts and is never counted as
   activation.
-- `missing` is a comma-separated list of `git`, `tmux`, `gh` (GitHub CLI not
+- `missing` is a comma-separated list of `git`, `gh` (GitHub CLI not
   installed), `gh_auth` (installed, signed out), `agent` (no coding agent
   installed) and `agent_auth` (installed, none signed in).
 - `agents_ready` is the number of coding agents ready to use; `gh_ready` is
@@ -2212,7 +2212,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   the change.
 - `action` is `dependency_install`, `gh_install`, `gh_sign_in`,
   `agent_install`, `agent_sign_in` or `cloud_sign_in`. `target` is the install target or agent id from AO's own
-  registry, such as `gh`, `tmux` or `claude-code`.
+  registry, such as `gh` or `claude-code`.
 - `outcome` on `action_finished` is `succeeded`, `failed`, `cancelled` (the
   person closed the login or moved on), `timed_out` (a login left open 15
   minutes), `handed_off` (the agent signs in outside AO, so its guide
@@ -2236,7 +2236,7 @@ install (`sample_rate` `1`); the daily caps above still apply.
   install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
   `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
   `download`, `manual`, or `other` for a method this build does not know.
-  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  System targets (`gh`, `git`) report `homebrew` on macOS and none
   on Windows, where theirs is always winget. An attempt that ends before its
   job does carries none: one that never started (`start_failed`,
   `request_failed`), one the daemon stopped answering for (`lost_contact`),

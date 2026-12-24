@@ -14,7 +14,6 @@
 	},
 	"scripts": {
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
-		"build:tmux": "node ./scripts/build-tmux.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
 		"cloudflared:prepare": "node ./scripts/prepare-cloudflared.mjs",
 		"build:daemon": "node ./scripts/build-daemon.mjs",
