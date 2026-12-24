@@ -964,10 +964,10 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			// the empty payload and exit 0: a failed hook must not break the
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
-			if ctx.Err() != nil {
-				// The hook deadline passed: nothing can be delivered in time.
-				return nil
-			}
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Already logged above: nothing can be delivered in time.
+			return nil
 		}
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
@@ -1229,10 +1229,10 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
-			if ctx.Err() != nil {
-				// The hook deadline passed: nothing can be delivered in time.
-				return nil
-			}
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Already logged above: nothing can be delivered in time.
+			return nil
 		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
