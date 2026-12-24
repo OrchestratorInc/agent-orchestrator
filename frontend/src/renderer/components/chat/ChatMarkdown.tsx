@@ -265,7 +265,9 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 			...parent,
 			openSession: (url: string, options?: SessionOpenOptions) => {
 				const target = parseSessionLink(url);
-				if (!target || !open(target.sessionId)) parent.openSession?.(url, options);
+				if (target && open(target.sessionId)) return;
+				if (options) parent.openSession?.(url, options);
+				else parent.openSession?.(url);
 			},
 		}),
 		[parent, open],
@@ -331,7 +333,7 @@ export function ChatLinkProvider({
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
 	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
-	const openSession = useLatestCallback((url: string, options?: SessionOpenOptions) => onSessionLinkOpen?.(url, options));
+	const openSession = useLatestCallback((url: string, options?: SessionOpenOptions) => options ? onSessionLinkOpen?.(url, options) : onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
 	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);

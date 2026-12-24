@@ -772,6 +772,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	}));
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryData(workspaceQueryKey, []);
 	renderRemoteSession(queryClient);
 	await userEvent.click(await screen.findByRole("button", { name: "Open inspector panel" }));
 	expect(await screen.findByRole("complementary", { name: "Session inspector" })).toBeInTheDocument();
@@ -1002,7 +1003,9 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 		return Response.json({});
 	}));
 	await connectHost("http://box-a:3001");
-	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryData(workspaceQueryKey, []);
+	renderRemoteSession(queryClient);
 	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
 	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
