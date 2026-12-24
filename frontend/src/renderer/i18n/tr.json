@@ -597,6 +597,8 @@
 	"agentSwitch.agents": "Aracılar",
 	"agentSwitch.notInstalled": "Yüklü değil",
 	"agentSwitch.notSignedIn": "Oturum açılmadı",
+	"agentSwitch.notConnected": "Bağlı değil",
+	"agentSwitch.orchestratorUnsupported": "Orkestratör çalıştıramaz",
 	"agentSwitch.chatUnavailable": "Sohbet kurulmadı",
 	"agentSwitch.agentWithReason": "{{agent}} · {{reason}}",
 	"agentSwitch.model": "Model",
