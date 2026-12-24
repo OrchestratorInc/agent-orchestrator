@@ -186,7 +186,7 @@ func TestServiceRunNeedsScriptsAndStampsTheArtifactFolder(t *testing.T) {
 	if err := run(forged); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]interface{}{"code": "1", "reset": false, "timeoutMs": 5000.0, "_artifactDir": "/data/artifacts/s1"}
+	want := map[string]interface{}{"code": "1", "timeoutMs": 5000.0, "_artifactDir": "/data/artifacts/s1"}
 	if !maps.Equal(runtime.args, want) {
 		t.Fatalf("args = %v, want %v", runtime.args, want)
 	}

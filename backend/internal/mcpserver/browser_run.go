@@ -39,9 +39,8 @@ func UntrustedText(value string) string {
 
 type browserRunInput struct {
 	Code      string `json:"code" jsonschema:"Async JavaScript to run"`
-	Title     string `json:"title,omitempty" jsonschema:"What the script does, in a few words the user sees, such as: Checking availability"`
+	Title     string `json:"title,omitempty" jsonschema:"A few words the user sees, such as: Checking availability"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Longest time the script may take, up to 120000. Defaults to 50000"`
-	Reset     bool   `json:"reset,omitempty" jsonschema:"Forget the variables of earlier scripts first"`
 }
 
 type browserCommandRequest struct {
@@ -116,7 +115,7 @@ func (s *server) callBrowserRun(ctx context.Context, _ *mcp.CallToolRequest, inp
 	if err := s.daemon.PostJSON(ctx, browserCommandsPath, browserCommandRequest{
 		SessionID: s.cfg.sessionID(),
 		Action:    "run",
-		Args:      map[string]any{"code": input.Code, "reset": input.Reset, "timeoutMs": input.TimeoutMS},
+		Args:      map[string]any{"code": input.Code, "timeoutMs": input.TimeoutMS},
 	}, &response); err != nil {
 		return nil, nil, err
 	}

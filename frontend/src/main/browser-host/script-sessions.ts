@@ -53,6 +53,10 @@ function decodeImage(bytes: Uint8Array): DecodedImage | null {
 	return image.isEmpty() ? null : decodedImage(image);
 }
 
+/** A page stopped by an alert or confirm answers nothing until the script closes it. */
+const unlessPaused = (work: Promise<unknown>): Promise<unknown> =>
+	Promise.race([work.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, FOCUS_LIMIT_MS))]);
+
 function vaultSecretGuard(
 	filler: NonNullable<BrowserViewHostOptions["credentialFiller"]>,
 	session: BrowserSessionEntry,
@@ -72,6 +76,12 @@ function vaultSecretGuard(
 			const entry = session.tabs.get(targetId);
 			return entry && filler.keyPressBlocked(sessionId, vaultDocumentKey(entry), vaultCdp(entry));
 		},
+		scrub: ({ sessionId, targetId }, value) => {
+			const entry = session.tabs.get(targetId);
+			return entry
+				? filler.scrubLive(sessionId, vaultDocumentKey(entry), vaultCdp(entry), value)
+				: filler.scrub(sessionId, value);
+		},
 	};
 }
 
@@ -85,11 +95,10 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 		if (!entry || entry.agentTab !== undefined)
 			throw browserError("TAB_NOT_FOUND", `Browser tab ${tabId} does not exist`);
 		await entry.ready;
+		// Keeping a tab drawn out of sight needs the debugger attached first.
+		await unlessPaused(ensureDebugger(entry));
 		await keepAgentTabPainted(session, entry);
-		if (isTabOnScreen(session, entry)) return;
-		const focused = ensureDebugger(entry).then(() => emulateAgentFocus(entry));
-		// A page stopped by an alert or confirm answers nothing until the script closes it.
-		await Promise.race([focused.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, FOCUS_LIMIT_MS))]);
+		if (!isTabOnScreen(session, entry)) await unlessPaused(emulateAgentFocus(entry));
 	};
 
 	const turnTo = async (session: BrowserSessionEntry, tabId: string): Promise<void> => {
@@ -106,7 +115,7 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 		const ownedTabs = new Set<string>();
 		const targets = agentBrowserTargets(session);
 		const tabs: ScriptTabs = {
-			listTargets: () => targets.listTargets(),
+			listTargets: () => (sessions.has(session) ? targets.listTargets() : []),
 			listOpenTabs: () =>
 				targets.listTargets().map(({ id, url, title }) => ({
 					targetId: id,
@@ -168,7 +177,6 @@ export function createScriptSessions(deps: ScriptSessionsDeps): ScriptSessions {
 				const result = await managed.script.run(typeof args.code === "string" ? args.code : "", {
 					tabId,
 					signal: AbortSignal.any([signal, on].filter((one) => one !== undefined)),
-					reset: args.reset === true,
 					...(typeof args.timeoutMs === "number" ? { timeoutMs: args.timeoutMs } : {}),
 					...(typeof args._artifactDir === "string" ? { artifactDir: args._artifactDir } : {}),
 				});

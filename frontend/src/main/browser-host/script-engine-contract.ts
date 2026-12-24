@@ -50,6 +50,8 @@ export type SecretGuard = {
 	selectorProbeBlocked(query: SecretQuery, selector: string): MaybePromise<Refusal>;
 	screenshotBlocked(query: SecretQuery): MaybePromise<Refusal>;
 	keyPressBlocked(query: SecretQuery): MaybePromise<Refusal>;
+	/** Masks filled secrets in what was read from the tab, before the script gets it. */
+	scrub<T>(query: SecretQuery, value: T): MaybePromise<T>;
 };
 
 export type CookieAccessRequest = {

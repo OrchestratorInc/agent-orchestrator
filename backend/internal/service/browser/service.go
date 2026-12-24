@@ -205,11 +205,10 @@ func (s *Service) scriptArgs(session domain.Session, args map[string]interface{}
 		)
 	}
 	code, _ := args["code"].(string)
-	reset, _ := args["reset"].(bool)
-	if len(code) > maxScriptBytes || (strings.TrimSpace(code) == "" && !reset) {
+	if len(code) > maxScriptBytes || strings.TrimSpace(code) == "" {
 		return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a script of up to 128 KiB", nil)
 	}
-	stamped := map[string]interface{}{"code": code, "reset": reset}
+	stamped := map[string]interface{}{"code": code}
 	if raw, ok := args["timeoutMs"]; ok {
 		timeout, isNumber := raw.(float64)
 		if !isNumber || timeout < 1 || timeout > maxScriptTimeoutMS {
