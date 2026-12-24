@@ -511,6 +511,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					get: async () => ({ ...uiSettings }),
 					set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),
 				},
+				browserScripts: {
+					get: async () => ({ available: false, enabled: false, cookieValues: "ask" as const }),
+					set: async () => ({ available: false, enabled: false, cookieValues: "ask" as const }),
+				},
 				keybindings: {
 					get: async () => ({}),
 					set: async (overrides) => overrides,
@@ -1629,6 +1633,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				uiSettings: {
 					get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 					set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),
+				},
+				browserScripts: {
+					get: async () => ({ available: false, enabled: false, cookieValues: "ask" as const }),
+					set: async () => ({ available: false, enabled: false, cookieValues: "ask" as const }),
 				},
 				keybindings: {
 					get: async () => ({}),
