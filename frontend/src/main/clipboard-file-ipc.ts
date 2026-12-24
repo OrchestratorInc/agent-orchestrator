@@ -33,6 +33,9 @@ export type ClipboardFileIpcDeps = {
 	markDownloaded?: (filePath: string, appName: string) => Promise<void>;
 };
 
+/** A folder another process left this long ago is no longer on anyone's clipboard. */
+const STALE_COPY_MS = 60 * 60 * 1000;
+
 const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
 
 /** The clipboard formats that name `filePath` as a copied file on macOS and Linux. */
@@ -57,6 +60,7 @@ async function setWindowsFileClipboard(filePath: string): Promise<void> {
 export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 	const setWindows = deps.setWindowsFileClipboard ?? setWindowsFileClipboard;
 	const mark = deps.markDownloaded ?? markDownloaded;
+	let lastId: string | undefined;
 	const copy = async (input: { name: string; bytes: Uint8Array }) => {
 		const id = randomUUID();
 		const dir = path.join(deps.folder, id);
@@ -73,9 +77,15 @@ export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 			await fs.rm(dir, { recursive: true, force: true });
 			throw error;
 		}
+		const previousId = lastId;
+		lastId = id;
 		try {
-			const older = (await fs.readdir(deps.folder)).filter((name) => name !== id);
-			await Promise.all(older.map((name) => fs.rm(path.join(deps.folder, name), { recursive: true, force: true })));
+			const staleBefore = Date.now() - STALE_COPY_MS;
+			const older = await Promise.all((await fs.readdir(deps.folder)).filter((name) => name !== id).map(async (name) => {
+				const target = path.join(deps.folder, name);
+				return name === previousId || (await fs.stat(target)).mtimeMs < staleBefore ? target : undefined;
+			}));
+			await Promise.all(older.filter((target) => target !== undefined).map((target) => fs.rm(target, { recursive: true, force: true })));
 		} catch (error) {
 			console.warn("AO: could not remove an older copied file", error);
 		}

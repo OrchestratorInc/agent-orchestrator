@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +44,20 @@ describe("clipboard:writeFile", () => {
 		expect(path.basename(copied)).toBe("demo.gif");
 		expect([...readFileSync(copied)]).toEqual([71, 73, 70]);
 		expect(readdirSync(folder)).toHaveLength(1);
+	});
+
+	it("removes another process's folder only once it is stale", async () => {
+		const { folder, copy } = setup("linux");
+		await copy("a.gif", new Uint8Array([1]));
+		const fresh = path.join(folder, "other-fresh");
+		const stale = path.join(folder, "other-stale");
+		mkdirSync(fresh);
+		mkdirSync(stale);
+		utimesSync(stale, new Date(0), new Date(0));
+		await copy("b.gif", new Uint8Array([2]));
+		expect(readdirSync(folder)).toContain("other-fresh");
+		expect(readdirSync(folder)).not.toContain("other-stale");
+		expect(readdirSync(folder)).toHaveLength(2);
 	});
 
 	it("keeps the current copy when its replacement can't be put on the clipboard", async () => {
