@@ -23,7 +23,6 @@ import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 type AccountOption = AccountChoice["options"][number];
 type LimitWindow = { id: string; label: string; usedPercent: number; resetsAt?: string | null };
-type Translate = ReturnType<typeof useTranslation>["t"];
 
 function mostUsed(windows: readonly LimitWindow[]) {
 	return windows.reduce<LimitWindow | undefined>((top, window) => (!top || window.usedPercent > top.usedPercent ? window : top), undefined);
@@ -34,14 +33,6 @@ function resetText(value: string | null | undefined, locale: string) {
 	const date = new Date(value);
 	const sameDay = date.toDateString() === new Date().toDateString();
 	return new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date);
-}
-
-function usageTitle(windows: readonly LimitWindow[], t: Translate, locale: string) {
-	return windows.map((window) => {
-		const reset = resetText(window.resetsAt, locale);
-		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
-		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
-	}).join("\n");
 }
 
 function usageClass(usedPercent: number) {
@@ -75,6 +66,11 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 			usedPercent: window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? 0 : window.usedPercent,
 		}))
 		: (localAccounts.data?.find((account) => account.id === accountId)?.limits?.windows ?? []);
+	const usageTitle = (limits: readonly LimitWindow[]) => limits.map((window) => {
+		const reset = resetText(window.resetsAt, i18n.language);
+		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
+		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
+	}).join("\n");
 	const windows = windowsFor(current.id);
 	const top = mostUsed(windows);
 	const status = accountSwitch.status || accountSwitch.error;
@@ -98,7 +94,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-quick-details-row=""
 						data-testid="quick-details-account-row"
-						title={windows.length > 0 ? usageTitle(windows, t, i18n.language) : current.label}
+						title={windows.length > 0 ? usageTitle(windows) : current.label}
 						type="button"
 					>
 						<span className="flex min-w-0 items-center gap-2 text-foreground">
@@ -122,7 +118,7 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 									{badge(option)}
 									<span className="min-w-0 truncate">{option.label}</span>
 									{optionTop ? (
-										<DropdownMenuShortcut className="tabular-nums" title={usageTitle(optionWindows, t, i18n.language)}>
+										<DropdownMenuShortcut className="tabular-nums" title={usageTitle(optionWindows)}>
 											{`${Math.round(optionTop.usedPercent)}%`}
 										</DropdownMenuShortcut>
 									) : null}
