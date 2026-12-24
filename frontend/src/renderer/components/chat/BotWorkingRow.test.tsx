@@ -84,12 +84,12 @@ const search = (id: string, status = "running") =>
 	({ ...step(id, "Search", "grep -rn workingPhrase src"), status }) as ConversationActivity;
 const thinking = { ...step("r", "Thinking"), activityKind: "reasoning" } as ConversationActivity;
 
-function Bot({ items, live: now, blocked }: { items: ConversationActivity[]; live?: ConversationActivity; blocked?: boolean }) {
+function Bot({ items, live: now, step: shown = now, blocked }: { items: ConversationActivity[]; live?: ConversationActivity; step?: ConversationActivity; blocked?: boolean }) {
 	const call = useBotCall(items, now);
 	return (
 		<BubbleReplies.Provider value>
 			<LiveWorkingMarkOverride.Provider value={<Face />}>
-				<LiveResponseStatus startedAt="2026-08-23T00:00:00Z" task={now ? liveTaskLabel(now) : "Thinking"} step={now} call={call} blocked={blocked} />
+				<LiveResponseStatus startedAt="2026-08-23T00:00:00Z" task={now ? liveTaskLabel(now) : "Thinking"} step={shown} call={call} blocked={blocked} />
 			</LiveWorkingMarkOverride.Provider>
 		</BubbleReplies.Provider>
 	);
@@ -112,7 +112,7 @@ describe("a bot's working row following its tool calls", () => {
 		view.rerender(<Bot items={[done, thinking]} live={thinking} />);
 		act(() => vi.advanceTimersByTime(BOT_CALL_HOLD_MS - 1));
 		expect(first).toHaveTextContent("Reading the code");
-		act(() => vi.advanceTimersByTime(1));
+		act(() => vi.advanceTimersByTime(21));
 		expect(first).toHaveTextContent("Thinking");
 		expect(row(view.container)).toBe(first);
 	});
@@ -129,7 +129,7 @@ describe("a bot's working row following its tool calls", () => {
 		view.rerender(<Bot items={[a, b]} />);
 		act(() => vi.advanceTimersByTime(BOT_CALL_HOLD_MS - 1000));
 		expect(row(view.container)).toHaveTextContent("Looking for it");
-		act(() => vi.advanceTimersByTime(1000));
+		act(() => vi.advanceTimersByTime(1020));
 		expect(row(view.container)).toHaveTextContent("Thinking");
 	});
 
@@ -158,9 +158,11 @@ describe("a bot's working row following its tool calls", () => {
 		const view = render(<Bot items={[wait("running")]} live={wait("running")} />);
 		expect(row(view.container)).toHaveTextContent("Waiting for the worker");
 		expect(face(view.container)).toBe("paused");
-		view.rerender(<Bot items={[wait("completed")]} />);
+		view.rerender(<Bot items={[wait("completed")]} step={wait("completed")} />);
 		expect(row(view.container)).toHaveTextContent("Thinking");
 		expect(face(view.container)).toBe("working");
+		view.rerender(<Bot items={[wait("completed")]} />);
+		expect(row(view.container)).toHaveTextContent("Thinking");
 	});
 
 	it("says it is waiting on you over a held call, with the face resting", () => {

@@ -2678,7 +2678,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const callParts = call && !said && !blocked ? liveStepParts(call) : undefined;
 	const callPhrase = call && callParts ? workingPhrase({ kind: call.activityKind, icon: callParts.icon, verb: callParts.verb }, task) : undefined;
 	const heldWait = callPhrase === "waiting" && call && !stepInProgress(call);
-	const phrase = said ? undefined : blocked ? "you" : (!heldWait && callPhrase) || workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	const stepPhrase = workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	const phrase = said ? undefined : blocked ? "you" : (!heldWait && callPhrase) || (stepPhrase === "waiting" && stepSettled ? "thinking" : stepPhrase);
 	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {

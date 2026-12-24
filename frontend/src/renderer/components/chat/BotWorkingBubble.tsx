@@ -85,7 +85,7 @@ export function useBotCall(items: readonly ConversationItem[], live: Conversatio
 	const expiresAt = shown && doneAt !== undefined ? doneAt + BOT_CALL_HOLD_MS : undefined;
 	useEffect(() => {
 		if (expiresAt === undefined) return;
-		const timer = window.setTimeout(() => setTick((tick) => tick + 1), Math.max(0, expiresAt - Date.now()));
+		const timer = window.setTimeout(() => setTick((tick) => tick + 1), Math.max(0, expiresAt - Date.now()) + 20);
 		return () => window.clearTimeout(timer);
 	}, [expiresAt]);
 	return shown;
