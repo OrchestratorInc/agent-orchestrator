@@ -4381,15 +4381,24 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 // agent running with its cwd inside the worktree the retirement is about to
 // force-remove (on Windows that removal then fails with "file in use").
 //
-// Unlike kill, a failed chat stop is returned rather than logged: retirement
-// always force-removes the worktree next, so an unconfirmed stop must leave the
-// old orchestrator live and intact, exactly as a failed runtime destroy does.
+// Unlike kill, an unconfirmed chat stop is returned rather than logged:
+// retirement always force-removes the worktree next. The worktree then stays,
+// and an orchestrator that lost its controller is left exited, so it can be
+// resumed or retired again. A confirmed stop whose bookkeeping failed goes on.
 func (m *Manager) stopRetiringController(ctx context.Context, rec domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
 			return nil
 		}
-		return m.chat.StopChat(ctx, rec.ID)
+		err := m.chat.StopChat(ctx, rec.ID)
+		if errors.Is(err, ports.ErrChatStopBookkeeping) {
+			m.logger.Warn("retire replacement: chat stopped with leftover bookkeeping", "sessionID", rec.ID, "error", err)
+			return nil
+		}
+		if err != nil && !m.chat.HasLiveChatController(rec.ID) {
+			err = errors.Join(err, m.recordAgentExited(ctx, rec))
+		}
+		return err
 	}
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {

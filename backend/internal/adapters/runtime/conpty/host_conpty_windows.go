@@ -5,9 +5,9 @@ package conpty
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -22,6 +22,9 @@ import (
 type conptyConn struct {
 	pty gopty.ConPty
 	cmd *gopty.Cmd
+	// pin is an open handle to the child: Windows cannot reuse its PID until
+	// the handle closes.
+	pin windows.Handle
 
 	doneOnce      sync.Once
 	doneC         chan struct{}
@@ -69,6 +72,13 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 		doneC: make(chan struct{}),
 	}
 
+	c.pin, err = windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cp.Close()
+		return nil, errors.Errorf("conpty: open child process: %w", err)
+	}
+
 	go c.wait()
 	return c, nil
 }
@@ -106,6 +116,7 @@ func (c *conptyConn) Close() error {
 		c.disposeErr = errors.Join(
 			c.pty.InputPipe().Close(),
 			c.pty.OutputPipe().Close(),
+			windows.CloseHandle(c.pin),
 		)
 	})
 	// Best-effort kill: a child that ignores ConPTY EOF still gets terminated
@@ -117,8 +128,8 @@ func (c *conptyConn) Close() error {
 }
 
 // killTree terminates the child and every descendant with taskkill /T /F,
-// the same pattern acp's chat driver uses. A child that already exited is
-// skipped so a recycled PID is never targeted.
+// the same pattern acp's chat driver uses. It names taskkill by its system
+// path because the session controls this process's PATH.
 func (c *conptyConn) killTree() {
 	if c.cmd.Process == nil {
 		return
@@ -129,9 +140,13 @@ func (c *conptyConn) killTree() {
 	if exited {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), windowsTreeKillLimit)
 	defer cancel()
-	kill := aoprocess.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(c.cmd.Process.Pid), "/T", "/F")
+	kill := aoprocess.CommandContext(ctx, filepath.Join(systemDir, "taskkill.exe"), "/PID", strconv.Itoa(c.cmd.Process.Pid), "/T", "/F")
 	_ = kill.Run()
 }
 

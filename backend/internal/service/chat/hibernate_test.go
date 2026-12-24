@@ -513,12 +513,25 @@ func TestStopClearsHibernationEvenWhenHostStopFails(t *testing.T) {
 		Sessions:         h.st,
 		StopProviderHost: func(context.Context, domain.SessionID) error { return hostErr },
 	})
-	if err := svc.Stop(ctx, testSession); !errors.Is(err, hostErr) {
-		t.Fatalf("Stop = %v, want host error", err)
+	if err := svc.Stop(ctx, testSession); !errors.Is(err, hostErr) || errors.Is(err, ports.ErrChatStopBookkeeping) {
+		t.Fatalf("Stop = %v, want only the host error", err)
 	}
 	rec, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil || rec.HibernatedAt != nil {
 		t.Fatalf("marker after failed stop = %v, err=%v", rec.HibernatedAt, err)
+	}
+}
+
+type unreadableSessions struct{ chatsvc.SessionReader }
+
+func (unreadableSessions) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+	return domain.SessionRecord{}, false, errors.New("disk read failed")
+}
+
+func TestStopSeparatesBookkeepingFailureFromFailedStop(t *testing.T) {
+	svc := chatsvc.New(chatsvc.Options{Sessions: unreadableSessions{}})
+	if err := svc.Stop(context.Background(), testSession); !errors.Is(err, ports.ErrChatStopBookkeeping) {
+		t.Fatalf("Stop = %v, want a bookkeeping failure", err)
 	}
 }
 

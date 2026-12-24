@@ -11364,8 +11364,7 @@ func TestRetireForReplacementWorkspaceProjectStopsChatControllerBeforeForceDestr
 }
 
 // An unconfirmed chat stop (host shutdown failed or timed out) may leave the
-// agent alive in the worktree, so retirement must not force-remove it and the
-// old orchestrator must stay live, matching a failed runtime destroy.
+// agent alive in the worktree, so retirement must not force-remove it.
 func TestRetireForReplacementChatStopFailureBlocksWorkspaceRelease(t *testing.T) {
 	m, st, _, ws := newLifecycleManager()
 	var sharedLog []string
@@ -11386,13 +11385,25 @@ func TestRetireForReplacementChatStopFailureBlocksWorkspaceRelease(t *testing.T)
 		t.Fatalf("RetireForReplacement err = %v, want the chat stop failure", err)
 	}
 	if st.sessions["mer-orch"].IsTerminated {
-		t.Fatal("session must remain active when its chat controller cannot be stopped")
+		t.Fatal("session must not be terminated when its chat controller cannot be stopped")
+	}
+	if got := st.sessions["mer-orch"].Activity.State; got != domain.ActivityExited {
+		t.Fatalf("orchestrator without a controller is %q, want exited so it can be resumed", got)
 	}
 	for _, call := range sharedLog {
 		if strings.HasPrefix(call, "ForceDestroy:") {
 			t.Fatalf("ForceDestroy must not run after a failed chat stop; log=%v", sharedLog)
 		}
 	}
+
+	m.chat = orderedStopLauncher{recordingLauncher: &recordingLauncher{}, log: &sharedLog, stopErr: errors.Join(ports.ErrChatStopBookkeeping, errors.New("disk full"))}
+	if err := m.RetireForReplacement(ctx, "mer-orch"); err != nil {
+		t.Fatalf("a confirmed stop with failed bookkeeping blocked retirement: %v", err)
+	}
+	if !st.sessions["mer-orch"].IsTerminated {
+		t.Fatal("stopped orchestrator was not retired")
+	}
+	assertStopBeforeForceDestroy(t, sharedLog, "StopChat:mer-orch", "ForceDestroy:mer-orch")
 }
 
 func TestRetireForReplacementWorkspaceProjectRuntimeDestroyFailureKeepsRepoInventory(t *testing.T) {
