@@ -58,6 +58,57 @@ func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fak
 
 const chatTestProject = domain.ProjectID("mer")
 
+type openCodeModelLauncher struct{ recordingLauncher }
+
+func (l *openCodeModelLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	if cfg.Model == "opencode-go/retired" {
+		return ChatStarted{}, ports.ErrChatConfigOptionInvalid
+	}
+	return l.recordingLauncher.StartChat(ctx, cfg)
+}
+
+func TestSpawnOpenCode2ChatUsesCurrentCatalogDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stale   bool
+		due     bool
+		request string
+		want    string
+		wantErr error
+	}{
+		{name: "current catalog", want: "opencode-go/current"},
+		{name: "stale catalog", stale: true},
+		{name: "catalog due for refresh", due: true},
+		{name: "explicit model", stale: true, request: "opencode-go/current", want: "opencode-go/current"},
+		{name: "explicit retired model", stale: true, request: "opencode-go/retired", wantErr: ports.ErrChatConfigOptionInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &openCodeModelLauncher{}
+			manager, store, _ := newChatManager(t, launcher)
+			project := store.projects[string(chatTestProject)]
+			project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessOpenCodeV2}
+			store.projects[string(chatTestProject)] = project
+			model := "opencode-go/current"
+			if tc.stale || tc.due {
+				model = "opencode-go/retired"
+			}
+			manager.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{
+				Stale: tc.stale, RefreshRecommended: tc.due, Models: []ports.AgentModelInfo{{ID: model, IsDefault: true}},
+			}})
+			record, _, _, err := manager.Spawn(t.Context(), ports.SpawnConfig{
+				ProjectID: chatTestProject, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat,
+				AgentConfig: ports.AgentConfig{Model: tc.request},
+			})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("spawn error = %v, want %v", err, tc.wantErr)
+			}
+			if err == nil && (len(launcher.started) != 1 || launcher.started[0].Model != tc.want || record.Metadata.Model != tc.want) {
+				t.Fatalf("chat starts = %+v, recorded model = %q, want %q", launcher.started, record.Metadata.Model, tc.want)
+			}
+		})
+	}
+}
+
 type fixedSessionModeDefaults domain.SessionMode
 
 func (d fixedSessionModeDefaults) DefaultSessionMode(context.Context) domain.SessionMode {

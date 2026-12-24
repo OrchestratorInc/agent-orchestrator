@@ -87,7 +87,7 @@ func (m *Manager) OpenCodeDefaultModel(ctx context.Context, projectID domain.Pro
 	}
 	harness := domain.HarnessOpenCodeV2
 	catalog, err := m.modelCatalog.Models(ctx, string(harness), string(projectID), false)
-	if err != nil {
+	if err != nil || catalog.Stale || catalog.RefreshRecommended {
 		return ""
 	}
 	var disabled []string

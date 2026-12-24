@@ -1197,6 +1197,52 @@ func TestRestoreReviewerRestoresDeadReviewerFromHistory(t *testing.T) {
 	}
 }
 
+func TestRestoreOpenCode2ReviewerPreservesSameModelConversation(t *testing.T) {
+	const model = "opencode-go/deepseek-v4.1-flash"
+	for _, tc := range []struct {
+		name     string
+		next     string
+		fallback bool
+		wantNew  bool
+	}{
+		{name: "same model", next: model},
+		{name: "changed model", next: "opencode-go/kimi-k3.2-flash", wantNew: true},
+		{name: "native restore unavailable", next: model, fallback: true, wantNew: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			const harness = domain.ReviewerOpenCodeV2
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: worker.ID, Harness: harness,
+					AgentSessionID: "native-review", ReviewerLaunchID: "old-launch"},
+				runs: []domain.ReviewRun{{ID: "old-run", ReviewID: "rev-1", SessionID: worker.ID, Harness: harness,
+					LaunchID: "old-launch", ReviewerModel: model, PRURL: "https://github.com/o/r/pull/1", TargetSHA: "old-head",
+					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved}},
+			}
+			project := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: harness}}}}
+			launcher := &fakeLauncher{handle: "review-pane", restoreFallback: tc.fallback}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), project, launcher)
+			engine.openCodeDefaultModel = func(context.Context, domain.ProjectID) string { return tc.next }
+			restored, err := engine.RestoreReviewer(t.Context(), worker.ID)
+			if err != nil || !restored.Restored || launcher.gotSpec.AgentSessionID != "native-review" ||
+				store.review.ReviewerLaunchID == "old-launch" {
+				t.Fatalf("restore = %+v, err = %v, spec = %+v", restored, err, launcher.gotSpec)
+			}
+			launcher.launchID = ""
+			result, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Harness: harness, Source: domain.ReviewTriggerAuto})
+			if err != nil || !result.Created || launcher.spawned != tc.wantNew || launcher.notified == tc.wantNew {
+				t.Fatalf("auto-review created = %v, spawned = %v, notified = %v, err = %v", result.Created, launcher.spawned, launcher.notified, err)
+			}
+			if tc.wantNew && launcher.gotSpec.AgentSessionID != "" {
+				t.Fatalf("replacement resumed %q", launcher.gotSpec.AgentSessionID)
+			}
+			if !tc.wantNew && (launcher.gotSpec.AgentSessionID != "native-review" || result.Run.ReviewerModel != model) {
+				t.Fatalf("reused review session = %q, run model = %q", launcher.gotSpec.AgentSessionID, result.Run.ReviewerModel)
+			}
+		})
+	}
+}
+
 func TestRestoreReviewerFallsBackFromUnavailableChat(t *testing.T) {
 	old := domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerCodex,
 		InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "conv-1", AgentSessionID: "conv-1"}
