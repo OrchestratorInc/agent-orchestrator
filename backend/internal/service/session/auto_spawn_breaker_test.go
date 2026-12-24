@@ -630,6 +630,33 @@ func TestAgentSpawnPausesAfterThreeIdenticalLaunchFailures(t *testing.T) {
 	}
 }
 
+func TestAgentChatRefusalsDoNotPauseTerminalSpawns(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	inMode := func(cfg ports.SpawnConfig, mode domain.SessionMode) ports.SpawnConfig {
+		cfg.RequestedMode = mode
+		return cfg
+	}
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrChatDriverIncompatible)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), inMode(agentStart, domain.SessionModeChat))
+	}
+	fc.spawnErr = nil
+	for _, cfg := range []ports.SpawnConfig{agentStart, inMode(agentStart, domain.SessionModeTUI), inMode(manualStart, domain.SessionModeTUI)} {
+		if _, _, _, err := svc.Spawn(t.Context(), cfg); err != nil {
+			t.Fatalf("start in mode %q = %v, want Chat refusals to leave it alone", cfg.RequestedMode, err)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), inMode(agentStart, domain.SessionModeChat)); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("Chat spawn after a manual Terminal success = %v, want it still paused", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), inMode(manualStart, domain.SessionModeChat)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), inMode(agentStart, domain.SessionModeChat)); err != nil {
+		t.Fatalf("Chat spawn after a manual Chat success = %v, want the pause ended", err)
+	}
+}
+
 func TestAgentSpawnTaskFailuresNeverPause(t *testing.T) {
 	svc, _, fc, attempts := newBreakerService(t)
 	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)

@@ -68,11 +68,19 @@ type autoSpawnKey struct {
 	// agent separates agent spawns from intake and schedules: those pause on
 	// any repeated failure, which must not stop an agent's other work.
 	agent bool
+	// mode is the interface asked for, empty for intake and schedules: a Chat
+	// refusal says nothing about Terminal.
+	mode domain.SessionMode
 }
 
 // sameLaunch reports whether two keys name one launch configuration,
-// whichever automation, tracker intake or agent started it.
+// whichever automation, tracker intake or agent started it. A Terminal start
+// proves nothing about a Chat streak.
 func (k autoSpawnKey) sameLaunch(other autoSpawnKey) bool {
+	if k.mode == domain.SessionModeChat && other.mode == domain.SessionModeTUI {
+		return false
+	}
+	k.mode, other.mode = "", ""
 	k.automation, other.automation = "", ""
 	k.agent, other.agent = false, false
 	return k == other
@@ -279,8 +287,12 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
 			byAgent := agentSpawn(cfg)
 			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, agent: byAgent}
+			automatic := automaticSpawn(cfg)
+			if !automatic {
+				key.mode = cfg.RequestedMode
+			}
 			var pause *domain.AutoSpawnPause
-			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automatic || byAgent, s.now())
 			if pause != nil && byAgent {
 				// The agent reads this, so it says what to fix and not to retry.
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
