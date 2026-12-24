@@ -952,6 +952,12 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	repositories?: { url: string; commit: string }[];
+}
+
+export interface CloudCpSessionStartResponse {
+	state: "starting" | "placed" | "failed";
+	error?: { code: string; message: string };
 }
 
 export interface CloudCpSessionRepo {
@@ -2348,7 +2354,8 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 export interface CloudCpMovePreviewResponse {
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
-	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean; repository?: string }[];
+	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
 }
@@ -2375,6 +2382,7 @@ export interface CloudCpMoveExportResponse {
 		issueId?: string;
 		/** URLs of the session's open pull requests. */
 		pullRequests?: string[];
+		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
