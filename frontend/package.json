@@ -15,6 +15,7 @@
 	"scripts": {
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
+		"browser-engine:prepare": "node ./scripts/prepare-browser-engine.mjs",
 		"cloudflared:prepare": "node ./scripts/prepare-cloudflared.mjs",
 		"build:daemon": "node ./scripts/build-daemon.mjs",
 		"build:wake-helper": "node ./scripts/build-wake-helper.mjs",
