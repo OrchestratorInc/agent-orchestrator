@@ -196,6 +196,37 @@ func TestClaudeACPLaunchEnvTurnsArtifactsOffByDefault(t *testing.T) {
 	})
 }
 
+func TestClaudeACPLaunchEnvDisablesAutoUpdaterByDefault(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got := env["DISABLE_AUTOUPDATER"]; got != "1" {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want 1", got)
+		}
+	})
+	t.Run("project env", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "")
+		env := claudeACPLaunchEnv(map[string]string{"DISABLE_AUTOUPDATER": "0"}, "/opt/claude", "", nil)
+		if got := env["DISABLE_AUTOUPDATER"]; got != "0" {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want the project's value kept", got)
+		}
+	})
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "0")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got, set := env["DISABLE_AUTOUPDATER"]; set {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want the inherited value left alone", got)
+		}
+	})
+	t.Run("blank project value keeps daemon choice", func(t *testing.T) {
+		t.Setenv("DISABLE_AUTOUPDATER", "0")
+		env := claudeACPLaunchEnv(map[string]string{"DISABLE_AUTOUPDATER": " "}, "/opt/claude", "", nil)
+		if got, set := env["DISABLE_AUTOUPDATER"]; set {
+			t.Fatalf("DISABLE_AUTOUPDATER = %q, want no overlay so the daemon's value reaches Claude", got)
+		}
+	})
+}
+
 func TestClaudeACPLaunchEnvAdvertisesSelectedModelWithoutProviderCatalog(t *testing.T) {
 	t.Setenv("CLAUDE_MODEL_CONFIG", "")
 	env := claudeACPLaunchEnv(nil, "/opt/claude", "claude-opus-4-7", nil)

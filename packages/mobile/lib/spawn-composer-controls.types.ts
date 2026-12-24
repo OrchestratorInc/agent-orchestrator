@@ -49,6 +49,10 @@ export type SpawnComposerVoice = {
 };
 
 export type SpawnComposerControlsProps = {
+	/** The send button's name; "Start task" unless set. */
+	sendLabel?: string;
+	/** Leaves out who runs the task and how: the text goes to an orchestrator. */
+	hideRunSettings?: boolean;
 	hosts: readonly SpawnComposerOption[];
 	hostId: string | null;
 	onSelectHost: (hostId: string) => void;

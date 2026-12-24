@@ -90,9 +90,10 @@ vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
-vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+const machineState = vi.hoisted(() => ({ current: null as null | { kind: string; text: string }, hostIds: [] as (string | undefined)[] }));
+vi.mock("./useComposerMachineState", () => ({ useComposerMachineState: (hostId: string | undefined) => { machineState.hostIds.push(hostId); return machineState.current; } }));
+vi.mock("../store", () => {
+	const snapshot = () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
@@ -106,8 +107,14 @@ vi.mock("../store", () => ({
 		setWorkerPinned: vi.fn(),
 		setWorkerRead: fixtures.setWorkerRead,
 		kill: vi.fn(),
-	}),
-}));
+		waitForConnection: vi.fn(),
+	});
+	return {
+		useApp: snapshot,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof snapshot>) => T) => selector(snapshot()),
+		useAppSnapshot: () => snapshot,
+	};
+});
 vi.mock("../session/useInterfaceTransition", async () => ({
 	...(await vi.importActual<typeof import("../session/interfaceTransition")>("../session/interfaceTransition")),
 	useInterfaceTransition: () => fixtures.interfaceSwitch,
@@ -118,8 +125,11 @@ vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), He
 vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
+vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }), useShownOrchestratorModes: () => () => "v1" }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -129,6 +139,8 @@ vi.mock("./api", () => ({
 	forkSession: () => Promise.resolve(undefined),
 }));
 vi.mock("./requestDockModel", () => ({ requestDockModel: () => undefined }));
+vi.mock("./useConnectorRequests", () => ({ useConnectorRequests: () => ({ model: null, actions: {}, dismissed: false, dismiss: () => {}, restore: () => {} }) }));
+vi.mock("./ConnectorRequestCard", async () => ({ ConnectorRequestCard: await host("ConnectorRequestCard") }));
 vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
@@ -169,6 +181,7 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("../orchestrator/SettingUpOrchestrator", () => ({ SettingUpOrchestrator: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
@@ -664,15 +677,22 @@ describe("A send waiting for the machine's connection", () => {
 
 describe("Chat whose machine is down", () => {
 	// A machine that is off (a shut-down Mac mini) cannot be read: the chat keeps
-	// the saved transcript and says why it is not updating, as the board does.
-	it("shows the machine's status line over the transcript, and Retry checks the machine and reads the chat again", async () => {
-		await mount();
-		const [line] = find("FreshnessLine");
-		expect(line?.props.hostId).toBe("host-1");
-		fixtures.conversation.refresh.mockClear();
-		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
-		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
-		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	// the saved transcript and its composer says why it is not updating, as the
+	// board does, with Retry where Send was.
+	it("hands the machine's state to the composer, whose Retry checks the machine and reads the chat again", async () => {
+		machineState.current = { kind: "unreachable", text: "Can't reach machine-1" };
+		try {
+			await mount();
+			expect(machineState.hostIds.at(-1)).toBe("host-1");
+			expect(composer().props.machineState).toEqual({ kind: "unreachable", text: "Can't reach machine-1" });
+			expect(find("FreshnessLine")).toHaveLength(0);
+			fixtures.conversation.refresh.mockClear();
+			await act(async () => { (composer().props.onRetryMachine as () => void)(); });
+			expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+			expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+		} finally {
+			machineState.current = null;
+		}
 	});
 });
 

@@ -51,7 +51,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 		return nil, err
 	}
 	here := map[string]bool{}
-	if caller := callerSession(); caller != "" {
+	if caller := s.cfg.callerSession(); caller != "" {
 		var mine struct {
 			Connectors []map[string]any `json:"connectors"`
 		}
@@ -74,7 +74,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 }
 
 func callConnectorPropose(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
 		return nil, errors.New("connector_propose works only inside an Orchestrator session")
 	}

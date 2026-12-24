@@ -450,3 +450,39 @@ func TestABriefDueWhileTheProjectWasPausedDeliversTheDigestBeforeTheUnpauseWake(
 		t.Fatalf("digest deliveries = %v, want one, before the unpause wake", sentBeforeDigest)
 	}
 }
+
+func TestABriefWhoseDigestFailedWaitsForItWhileOtherRoutinesRun(t *testing.T) {
+	f := newFlow(t)
+	f.addCatchUpRoutine("rt_brief", "Morning brief", "0 9 * * *", "")
+	f.addCatchUpRoutine("rt_other", "Inbox", "0 9 * * *", "")
+	f.editConfig(func(c *domain.ProjectConfig) { c.Routines[0].DeliversDigest = true })
+	h := f.routineLoop()
+	failing := true
+	var sentBeforeDigest []int
+	h.SetDigestDelivery(func(context.Context, domain.ProjectID, string) error {
+		if failing {
+			return errors.New("digest write failed")
+		}
+		sentBeforeDigest = append(sentBeforeDigest, len(f.delivery.sent))
+		return nil
+	})
+	for _, minute := range []int{0, 1} {
+		f.now = time.Date(2026, 12, 14, 9, minute, 30, 0, time.UTC)
+		_ = h.Tick(f.ctx)
+	}
+	if len(f.delivery.sent) != 1 || strings.Contains(f.delivery.sent[0].message, "Morning brief") ||
+		!strings.Contains(f.delivery.sent[0].message, "Routine 'Inbox' is due") {
+		t.Fatalf("wakes = %+v, want only the other routine", f.delivery.sent)
+	}
+	if got := f.routineRun("rt_brief"); got.LastResult != "" {
+		t.Fatalf("the brief was recorded without its digest: %+v", got)
+	}
+	failing = false
+	f.at(h, 14, 9, 2)
+	if len(f.delivery.sent) != 2 || !strings.Contains(f.delivery.sent[1].message, "Routine 'Morning brief' is due") {
+		t.Fatalf("wakes = %+v, want the brief next", f.delivery.sent)
+	}
+	if len(sentBeforeDigest) != 1 || sentBeforeDigest[0] != 1 {
+		t.Fatalf("digest deliveries = %v, want one, before the brief", sentBeforeDigest)
+	}
+}

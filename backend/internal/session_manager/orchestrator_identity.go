@@ -25,17 +25,29 @@ var promptRetryDelay = 31 * time.Second
 
 const maxPromptRetries = 20
 
+// unknownPromptKey never equals a current key, so an adopted process nobody recorded counts as stale.
+const unknownPromptKey = ""
+
 // orchestratorIdentityState records the prompt key each live orchestrator started with.
 type orchestratorIdentityState struct {
 	mu      sync.Mutex
 	mode    func(context.Context) (domain.OrchestratorMode, error)
+	built   map[domain.SessionID]string
 	told    map[domain.SessionID]string
 	retries map[domain.SessionID]*promptRetry
+	// updateRestart is held by the one restart after an update that may run at a time.
+	updateRestart chan struct{}
 }
 
 type promptRetry struct {
-	timer    *time.Timer
-	attempts int
+	timer       *time.Timer
+	attempts    int
+	afterUpdate bool
+}
+
+type promptLaunchStore interface {
+	PutOrchestratorPromptLaunch(ctx context.Context, id domain.SessionID, generation, key string) error
+	OrchestratorPromptLaunch(ctx context.Context, id domain.SessionID, generation string) (string, bool, error)
 }
 
 // SetOrchestratorMode supplies the V1/V2 setting; without it sessions get the V1 prompt.
@@ -118,7 +130,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
 		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
-			m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
 		}
 		return nil
 	}
@@ -127,7 +139,11 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		return err
 	}
 	cfg.V2 = true
-	cfg.Identity = string(identity)
+	shown, err := m.orchestratorIdentity(ctx, withoutObjective(project))
+	if err != nil {
+		return err
+	}
+	cfg.Identity = string(shown)
 	cfg.IdentityFile = m.writeIdentityFile(project.ID, identity)
 	// V2 also points at OBJECTIVE.md for the current objective, for now.
 	setObjective(cfg, project, m.writeObjectiveFile(project))
@@ -135,9 +151,20 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		cfg.Project.Name = identity.Name
 	}
 	if sessionID != "" {
-		m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, identity))
+		m.noteBuiltPrompt(sessionID, orchestratorPromptKey(mode, identity))
 	}
 	return nil
+}
+
+// withoutObjective leaves the objective and its rules out of the identity shown in the prompt, which states them in their own section.
+func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
+	if project.Config.Identity == nil {
+		return project
+	}
+	identity := *project.Config.Identity
+	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.PRWatch, identity.PRWatchLimit = "", "", "", false, 0
+	project.Config.Identity = &identity
+	return project
 }
 
 func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
@@ -145,7 +172,55 @@ func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string
 		return string(domain.OrchestratorModeV1)
 	}
 	sum := sha256.Sum256(identity)
-	return string(mode) + ":" + hex.EncodeToString(sum[:])
+	return string(mode) + ":" + builtInV2PromptHash() + ":" + hex.EncodeToString(sum[:])
+}
+
+// noteBuiltPrompt remembers the key of the prompt last built for id, until a launch or adoption reports what the
+// process really runs on.
+func (m *Manager) noteBuiltPrompt(id domain.SessionID, key string) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	if m.identity.built == nil {
+		m.identity.built = make(map[domain.SessionID]string)
+	}
+	m.identity.built[id] = key
+}
+
+func (m *Manager) builtPromptKey(id domain.SessionID) string {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	return m.identity.built[id]
+}
+
+// recordPromptLaunch notes the prompt a live controller runs on. An adopted process keeps the instructions it was
+// launched with, so its key comes from the saved record and never from the prompt just built.
+func (m *Manager) recordPromptLaunch(ctx context.Context, id domain.SessionID, generation, builtKey string, adopted bool) {
+	if builtKey == "" {
+		return
+	}
+	v1 := builtKey == orchestratorPromptKey(domain.OrchestratorModeV1, nil)
+	launches, ok := m.store.(promptLaunchStore)
+	key := builtKey
+	switch {
+	case adopted:
+		saved, found := "", false
+		if ok {
+			var err error
+			if saved, found, err = launches.OrchestratorPromptLaunch(ctx, id, generation); err != nil {
+				m.logger.Warn("read the prompt an orchestrator was launched with", "session", id, "error", err)
+			}
+		}
+		if found {
+			key = saved
+		} else if !v1 {
+			key = unknownPromptKey
+		}
+	case ok && !v1:
+		if err := launches.PutOrchestratorPromptLaunch(context.WithoutCancel(ctx), id, generation, key); err != nil {
+			m.logger.Warn("record the prompt an orchestrator was launched with", "session", id, "error", err)
+		}
+	}
+	m.noteOrchestratorPrompt(id, key)
 }
 
 func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
@@ -226,11 +301,62 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 		if !liveOrchestratorChat(rec) {
 			continue
 		}
-		if err := m.refreshOrchestratorPrompt(ctx, rec.ID); err != nil {
+		if err := m.refreshOrchestratorPrompt(ctx, rec.ID, false); err != nil {
 			errs = append(errs, errors.Errorf("refresh prompt of %s: %w", rec.ID, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose adopted process runs on a
+// prompt this build has replaced. Busy ones follow once idle.
+func (m *Manager) RefreshOrchestratorPromptsAfterStart(ctx context.Context) error {
+	if m.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return nil
+	}
+	recs, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, rec := range recs {
+		if !liveOrchestratorChat(rec) {
+			continue
+		}
+		if err := m.refreshOrchestratorPrompt(ctx, rec.ID, true); err != nil {
+			errs = append(errs, errors.Errorf("refresh prompt of %s: %w", rec.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// holdUpdateRestart waits for its turn to restart an orchestrator after an update.
+func (m *Manager) holdUpdateRestart(ctx context.Context) (func(), error) {
+	m.identity.mu.Lock()
+	if m.identity.updateRestart == nil {
+		m.identity.updateRestart = make(chan struct{}, 1)
+	}
+	turn := m.identity.updateRestart
+	m.identity.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// waitForPromptRestart outlives the caller's deadline: the next restart may begin only once this start has settled.
+func (m *Manager) waitForPromptRestart(id domain.SessionID) {
+	waiter, ok := m.chat.(interface {
+		WaitForWake(ctx context.Context, id domain.SessionID) error
+	})
+	if !ok {
+		return
+	}
+	if err := waiter.WaitForWake(m.versionContext(), id); err != nil {
+		m.logger.Warn("wait for an orchestrator to start on its updated prompt", "session", id, "error", err)
+	}
 }
 
 func (m *Manager) refreshOrchestratorPromptsInBackground(projectID domain.ProjectID) {
@@ -264,10 +390,19 @@ func (m *Manager) orchestratorPromptStale(ctx context.Context, rec domain.Sessio
 	return !known || told != key, nil
 }
 
-func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.SessionID) error {
+func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.SessionID, afterUpdate bool) error {
 	restarter, ok := m.chat.(ChatPromptRestarter)
 	if !ok {
 		return nil
+	}
+	if afterUpdate {
+		release, err := m.holdUpdateRestart(ctx)
+		if err != nil {
+			m.markPromptWaiting(id, true)
+			m.schedulePromptRetry(id)
+			return err
+		}
+		defer release()
 	}
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
@@ -279,14 +414,18 @@ func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.Sessi
 		return err
 	}
 	// Registered first, so a turn that ends during the attempt finds it.
-	m.markPromptWaiting(id)
+	m.markPromptWaiting(id, afterUpdate)
 	restarted, err := m.restartForPrompt(ctx, restarter, id)
 	if err != nil {
+		m.schedulePromptRetry(id)
 		return err
 	}
 	if restarted {
 		m.clearPromptRetry(id)
 		m.logger.Info("orchestrator restarted with its updated prompt", "session", id, "projectID", rec.ProjectID)
+		if afterUpdate {
+			m.waitForPromptRestart(id)
+		}
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityIdle {
@@ -295,7 +434,7 @@ func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.Sessi
 	return nil
 }
 
-func (m *Manager) markPromptWaiting(id domain.SessionID) {
+func (m *Manager) markPromptWaiting(id domain.SessionID, afterUpdate bool) {
 	m.identity.mu.Lock()
 	defer m.identity.mu.Unlock()
 	if m.identity.retries == nil {
@@ -304,6 +443,7 @@ func (m *Manager) markPromptWaiting(id domain.SessionID) {
 	if m.identity.retries[id] == nil {
 		m.identity.retries[id] = &promptRetry{}
 	}
+	m.identity.retries[id].afterUpdate = afterUpdate
 }
 
 // restartForPrompt takes the idle-hibernation claim so a restore, kill or switch in progress wins.
@@ -338,6 +478,7 @@ func (m *Manager) schedulePromptRetry(id domain.SessionID) {
 		return
 	}
 	retry.attempts++
+	afterUpdate := retry.afterUpdate
 	retry.timer = time.AfterFunc(promptRetryDelay, func() {
 		m.identity.mu.Lock()
 		if current := m.identity.retries[id]; current != nil {
@@ -346,7 +487,7 @@ func (m *Manager) schedulePromptRetry(id domain.SessionID) {
 		m.identity.mu.Unlock()
 		ctx, cancel := context.WithTimeout(m.versionContext(), 2*time.Minute)
 		defer cancel()
-		if err := m.refreshOrchestratorPrompt(ctx, id); err != nil {
+		if err := m.refreshOrchestratorPrompt(ctx, id, afterUpdate); err != nil {
 			m.logger.Warn("refresh orchestrator prompt", "session", id, "error", err)
 		}
 	})
@@ -403,5 +544,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
+		cfg.ObjectiveRules, cfg.PRWatch, cfg.PRWatchLimit = identity.ObjectiveRules, identity.PRWatch, identity.PRWatchMax()
 	}
 }

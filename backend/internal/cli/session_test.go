@@ -477,9 +477,35 @@ func TestSessionGet_SuccessWithProjectScope(t *testing.T) {
 		!strings.Contains(out, "model: gpt-6.1-sol") || !strings.Contains(out, "effort: high") {
 		t.Fatalf("unexpected get output:\n%s", out)
 	}
-	want := []string{"GET /api/v1/sessions/demo-1"}
+	want := []string{"GET /api/v1/sessions/demo-1", "GET /api/v1/reports?projectId=demo&sessionId=demo-1"}
 	if got := log.all(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
+	}
+}
+
+func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/reports" {
+			_, _ = io.WriteString(w, `{"reports":[{"state":"waiting","note":"CI running","createdAt":"2026-12-20T09:00:00Z"},`+
+				`{"state":"done","note":"theme picker works","createdAt":"2026-12-20T10:00:00Z","outputs":[{"kind":"pr_created","reference":"https://example.test/pr/1"}]}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","prs":[]}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "latest report: done at 2026-12-20T10:00:00Z: theme picker works\n  pr_created: https://example.test/pr/1\n") || strings.Contains(out, "CI running") {
+		t.Fatalf("latest report: err=%v stderr=%s\n%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
+	var got sessionDetailsResponse
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" {
+		t.Fatalf("latest report JSON: err=%v\n%s", err, out)
 	}
 }
 
@@ -837,6 +863,7 @@ func TestSessionRestore_FailedStartRetries(t *testing.T) {
 			out, _, err = executeCLI(t, deps, "session", "restore", "demo-1")
 			want := []string{
 				"GET /api/v1/sessions/demo-1",
+				"GET /api/v1/reports?projectId=demo&sessionId=demo-1",
 				"GET /api/v1/sessions/demo-1",
 				"POST /api/v1/sessions/demo-1/resume-agent",
 				"GET /api/v1/sessions/demo-1",

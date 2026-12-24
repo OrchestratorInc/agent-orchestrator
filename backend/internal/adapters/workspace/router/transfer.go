@@ -20,10 +20,10 @@ func (w *Workspace) gitTransfer() (ports.WorkspaceTransfer, error) {
 }
 
 // CheckTransfer delegates to the Git adapter.
-func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo) error {
+func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
 	t, err := w.gitTransfer()
 	if err != nil {
-		return err
+		return "", err
 	}
 	return t.CheckTransfer(ctx, info)
 }

@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import type { components } from "../../api/schema";
 import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { useSharedPollingOwner } from "../hooks/useSharedPollingOwner";
 import { useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { playH264, playMjpeg } from "../lib/device-stream";
 import { deviceHubUrl, deviceStreamRoutes, encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type TouchPhase } from "../lib/device-input";
@@ -43,7 +44,7 @@ const FOLD_LEAD_MS = 3000;
 const screenShape = (screen: ScreenConfig) => `${screen.screenId} ${screen.orientation} ${screen.width}x${screen.height}`;
 // Under devicesQueryKey, so invalidating the status refreshes it too.
 const deviceSupportQueryKey = ["devices", "support"] as const;
-const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
+export const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
 
 async function fetchDeviceStatus(): Promise<DeviceStatus> {
 	const { data, error } = await apiClient.GET("/api/v1/devices");
@@ -96,11 +97,12 @@ async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
  * device is worth polling while it is off. Undefined until the first answer.
  */
 function useDeviceSupportOn(enabled: boolean): boolean | undefined {
+	const ownsPoll = useSharedPollingOwner("devices:support", enabled);
 	const support = useQuery({
 		queryKey: deviceSupportQueryKey,
 		queryFn: fetchDeviceSupportOn,
 		enabled,
-		refetchInterval: 30_000,
+		refetchInterval: ownsPoll ? 30_000 : false,
 	});
 	// A failed check counts as off, as before: a dead daemon is not polled.
 	return support.isError ? false : support.data;

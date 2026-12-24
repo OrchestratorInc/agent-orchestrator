@@ -26,7 +26,7 @@ func (s *Service) QueueUserMessage(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return s.queueWithoutController(ctx, record, msg, false)
+	return s.queueWithoutController(ctx, record, msg, false, true)
 }
 
 func (s *Service) queueWithoutController(
@@ -34,6 +34,7 @@ func (s *Service) queueWithoutController(
 	record domain.SessionRecord,
 	msg ports.ChatUserMessage,
 	behindAccountMove bool,
+	asyncDrain bool,
 ) (domain.ConversationTurn, error) {
 	if msg.ClientPayloadHash == "" {
 		var err error
@@ -135,7 +136,11 @@ func (s *Service) queueWithoutController(
 	// here closes both races; NextQueuedTurn still owns ordering. A parked
 	// message waits for the user's next message or a release instead.
 	if controller, controllerErr := s.Controller(record.ID); controllerErr == nil && controller.State() != ports.ChatControllerStopped && !msg.Parked {
-		_ = controller.drainOne(ctx) // The message is already accepted; drain logs failures.
+		if asyncDrain {
+			controller.triggerDrain()
+		} else {
+			_ = controller.drainOne(ctx)
+		}
 	}
 	return turn, nil
 }
