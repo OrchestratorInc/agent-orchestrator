@@ -1,6 +1,7 @@
 import dagre, { type GraphEdge, type Node } from "@dagrejs/dagre";
 import { useMemo, useState } from "react";
-import type { PilotTask, PlanChange } from "../../shared/pilot-tree";
+import { useTranslation } from "react-i18next";
+import { canSplit, type PilotTask, type PlanChange } from "../../shared/pilot-tree";
 import type { PlanTarget } from "./PilotPlan";
 import { contextParts, dropdownParts, PrerequisitePicker, TaskMenuItems, type TaskCommand } from "./PilotDependencyMenu";
 import { Ellipsis } from "./app-icons";
@@ -13,19 +14,26 @@ function flattenGroups(tasks: PilotTask[]): PilotTask[] {
 	return tasks.flatMap(task => task.summary ? [task, ...flattenGroups(task.children ?? [])] : []);
 }
 
-function leaves(tasks: PilotTask[]): PilotTask[] {
-	return tasks.flatMap(task => task.summary ? leaves(task.children ?? []) : [task]);
+function graphItems(tasks: PilotTask[]): PilotTask[] {
+	return tasks.flatMap(task => task.summary ? graphItems(task.children ?? []) : [task]);
 }
 
-// Use real prerequisite edges, never parent relationships. A shared prerequisite
-// occupies one node even if several downstream tasks depend on it.
+function members(task: PilotTask): PilotTask[] {
+	return [task, ...(task.children ?? []).flatMap(members)];
+}
+
+// A split uses one node at this level. Edges across splits connect the groups.
 export function dependencyLayout(tasks: PilotTask[]) {
-	const items = leaves(tasks);
+	const items = graphItems(tasks);
+	const groups = new Map(items.flatMap(task => members(task).map(member => [member.id, task.id] as const)));
 	const graph = new dagre.graphlib.Graph().setGraph({ rankdir: "LR", ranksep: 62, nodesep: 18, marginx: 16, marginy: 14 });
 	for (const task of items) graph.setNode(task.id, { width, height });
 	for (const task of items) {
-		for (const id of task.dependencies ?? []) {
-			if (graph.hasNode(id)) graph.setEdge(id, task.id, {});
+		for (const member of members(task)) {
+			for (const id of member.dependencies ?? []) {
+				const prerequisite = groups.get(id);
+				if (prerequisite && prerequisite !== task.id) graph.setEdge(prerequisite, task.id, {});
+			}
 		}
 	}
 	if (items.length) dagre.layout(graph);
@@ -47,7 +55,11 @@ type GraphProps = {
 };
 
 export function DependencyGraph({ tasks, actor, plan, tree, apply, archive, archiveAllowed }: GraphProps) {
-	const { nodes, edges, size } = useMemo(() => dependencyLayout(tasks), [tasks]);
+	const { t } = useTranslation();
+	const [path, setPath] = useState<string[]>([]);
+	const cluster = path.reduce<PilotTask | undefined>((parent, id, index) =>
+		graphItems(index === 0 ? tasks : parent?.children ?? []).find(task => task.id === id), undefined);
+	const { nodes, edges, size } = useMemo(() => dependencyLayout(cluster?.children ?? tasks), [cluster, tasks]);
 	const [selected, select] = useState("");
 	const [adding, setAdding] = useState<PilotTask>();
 	const groups = useMemo(() => flattenGroups(tree), [tree]);
@@ -68,6 +80,7 @@ export function DependencyGraph({ tasks, actor, plan, tree, apply, archive, arch
 	if (!nodes.length) return tasks.length ? <p>No individual tasks in these groups.</p> : null;
 	return <>
 		<div className="pilot-graph-tools">
+			{cluster && <button onClick={() => { setPath(path.slice(0, -1)); select(cluster.id); }}>{t("pilot.split.back")}</button>}
 			<span>Prerequisite → Dependent</span>
 			<button aria-label="Zoom out" disabled={zoom <= .5} onClick={() => setZoom(zoom - .25)}>−</button>
 			<button aria-label="Reset zoom" onClick={() => setZoom(1)}>{zoom * 100}%</button>
@@ -90,6 +103,7 @@ export function DependencyGraph({ tasks, actor, plan, tree, apply, archive, arch
 									onClick={() => select(selected === task.id ? "" : task.id)}>
 									<span><small>{task.id} · {task.priority}</small><small className={task.state === "done" ? "pilot-green" : ""}>{task.state}</small></span>
 									<strong>{task.title}</strong>
+									{task.split && task.progress && <small>{t("pilot.split.progress", task.progress)}</small>}
 								</button>
 								<DropdownMenu>
 									<DropdownMenuTrigger asChild>
@@ -106,6 +120,8 @@ export function DependencyGraph({ tasks, actor, plan, tree, apply, archive, arch
 		</div>
 		{current && <div className="pilot-graph-tools">
 			<span>{current.id} · {current.title}<br />Depends on {current.dependencies?.join(", ") || "no tasks"}</span>
+			{current.split && <button onClick={() => { setPath([...path, current.id]); select(""); }}>{t("pilot.split.show")}</button>}
+			{canSplit(current, actor) && <button onClick={() => plan({ split: current })}>{t("pilot.split.action")}</button>}
 		</div>}
 		{adding && <PrerequisitePicker task={adding} tree={tree} close={() => setAdding(undefined)} pick={prerequisite => {
 			apply({ kind: "add", prerequisite: prerequisite.id, id: adding.id, revision: adding.revision, requestId: crypto.randomUUID() },
