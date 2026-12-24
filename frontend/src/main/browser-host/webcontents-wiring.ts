@@ -127,7 +127,7 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
+  const blockUnsafeNavigation = (event: Electron.Event, url: string, redirected: boolean) => {
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
@@ -135,7 +135,7 @@ export function hardenWebContents(
         openSessionLink(url);
         return;
       }
-      if (parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
+      if (!redirected && parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
         openArtifactLink(url);
         return;
       }
@@ -147,8 +147,8 @@ export function hardenWebContents(
       cancelAnnotation(options, entry, "navigation");
     }
   };
-  contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-navigate", (event, url) => blockUnsafeNavigation(event, url, false));
+  contents.on("will-redirect", (event, url) => blockUnsafeNavigation(event, url, true));
 }
 
 export function wireNavEvents(

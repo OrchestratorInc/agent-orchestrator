@@ -792,7 +792,11 @@ export const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost
 export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
 export const DEFAULT_AGENT_TAB_PRIME_MS = 300;
 export const LINK_INPUT_WINDOW_MS = 1_000;
-export const LINK_INPUT_TYPES: ReadonlySet<string> = new Set(["mouseUp", "rawKeyDown", "keyDown", "keyUp", "gestureTap", "touchEnd"]);
+const LINK_POINTER_TYPES: ReadonlySet<string> = new Set(["mouseUp", "gestureTap", "touchEnd"]);
+const LINK_KEY_TYPES: ReadonlySet<string> = new Set(["rawKeyDown", "keyDown"]);
+export function isLinkInput(input: { type: string; key?: string }): boolean {
+  return LINK_POINTER_TYPES.has(input.type) || (LINK_KEY_TYPES.has(input.type) && (input.key === "Enter" || input.key === " "));
+}
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;

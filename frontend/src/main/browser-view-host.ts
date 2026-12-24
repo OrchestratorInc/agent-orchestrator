@@ -68,7 +68,7 @@ import {
   DEFAULT_AGENT_IDLE_RELEASE_MS,
   DEFAULT_AGENT_TAB_PRIME_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
-  LINK_INPUT_TYPES,
+  isLinkInput,
   LINK_INPUT_WINDOW_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
@@ -988,7 +988,7 @@ export function createBrowserViewHost(
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
     view.webContents.on("input-event", (_event, input) => {
-      if (LINK_INPUT_TYPES.has(input.type) && !agentActiveHere()) lastUserInputAt = performance.now();
+      if (isLinkInput(input) && !agentActiveHere()) lastUserInputAt = performance.now();
       if (
         !isCurrentEntry() ||
         !session.agentPreserveShellFocus ||

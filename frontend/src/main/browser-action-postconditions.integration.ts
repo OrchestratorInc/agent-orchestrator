@@ -146,6 +146,7 @@ async function run(): Promise<void> {
 	await app.whenReady();
 	const fixture = await readFile(fixturePath, "utf8");
 	const dragFixture = await readFile(path.join(path.dirname(fixturePath), "drag-regions.html"), "utf8");
+	let artifactRedirects = 0;
 	const server = createServer((request, response) => {
 		if (request.url?.startsWith("/native-tab?")) {
 			const name = new URL(request.url, "http://fixture").searchParams.get("name");
@@ -173,6 +174,12 @@ async function run(): Promise<void> {
 			response.end(`<!doctype html><title>Artifact link</title><style>html,body{margin:0}a{display:block;height:100vh}</style>
 				<a id="open" href="${artifactAppLink}">Open on orchestrator</a>
 				<script>window.blurs = 0; addEventListener("blur", () => window.blurs++);</script>`);
+			return;
+		}
+		if (request.url === "/artifact-redirect") {
+			artifactRedirects++;
+			response.writeHead(302, { location: artifactAppLink });
+			response.end();
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -600,6 +607,7 @@ async function run(): Promise<void> {
 			const focused = await contents.executeJavaScript("document.hasFocus()") as boolean;
 			for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: 100, y: 100, button: "left", clickCount: 1 });
 			await openedCount(1);
+			assert.ok(focused || !process.env.CI, "CI must check that the page loses focus");
 			if (focused) assert.ok(await contents.executeJavaScript("window.blurs") > 0, "the page must lose focus, or it offers a download");
 
 			await settle(1_100);
@@ -608,10 +616,23 @@ async function run(): Promise<void> {
 			await openedCount(1);
 
 			contents.focus();
+			contents.sendInputEvent({ type: "keyDown", keyCode: "a" });
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
 			await contents.executeJavaScript("document.getElementById('open').focus()");
 			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
 			contents.sendInputEvent({ type: "char", keyCode: "\r" });
 			contents.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+			await openedCount(2);
+
+			contents.focus();
+			await contents.executeJavaScript("document.activeElement.blur()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			await contents.executeJavaScript("setTimeout(() => { location.href = '/artifact-redirect'; }, 0); 0");
+			await settle(300);
+			assert.equal(artifactRedirects, 1);
 			await openedCount(2);
 			process.stdout.write(`browser shared artifact link integration passed (page focus checked: ${focused})\n`);
 		} finally {

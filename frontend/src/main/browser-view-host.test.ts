@@ -5156,12 +5156,12 @@ describe("agent browser runtime", () => {
 		await invoke("browser:navigate", { viewId, url: "https://orchestrator.inc/artifact/abc123" });
 		const { listeners } = views.find((view) => view.listeners.has("will-navigate"))!;
 		const fire = (event: string, ...args: unknown[]) => (listeners.get(event) as unknown as (...args: unknown[]) => void)(...args);
-		const input = (type: string) => fire("input-event", {}, { type });
+		const input = (type: string, key?: string) => fire("input-event", {}, { type, key });
 		const appLink = (page: string) => `ao-app://shared-artifact?${new URLSearchParams({ url: page })}`;
 		const artifact = appLink("https://orchestrator.inc/artifact/abc123");
-		const follow = (url: string) => {
+		const follow = (url: string, event = "will-navigate") => {
 			const preventDefault = vi.fn();
-			fire("will-navigate", { preventDefault }, url);
+			fire(event, { preventDefault }, url);
 			expect(preventDefault).toHaveBeenCalled();
 		};
 		const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
@@ -5195,7 +5195,17 @@ describe("agent browser runtime", () => {
 			input("mouseUp");
 			fire("did-navigate");
 			follow(artifact);
+			input("rawKeyDown", "a");
+			follow(artifact);
+			input("keyUp", "Enter");
+			follow(artifact);
 			expect(openSessionLink).toHaveBeenCalledOnce();
+
+			input("rawKeyDown", "Enter");
+			follow(artifact, "will-redirect");
+			expect(openSessionLink).toHaveBeenCalledOnce();
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledTimes(2);
 
 			now.mockReturnValue(30_000);
 			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
@@ -5209,7 +5219,7 @@ describe("agent browser runtime", () => {
 			});
 			await host.execute("sess-1", "snapshot");
 			follow(artifact);
-			expect(openSessionLink).toHaveBeenCalledOnce();
+			expect(openSessionLink).toHaveBeenCalledTimes(2);
 		} finally {
 			now.mockRestore();
 		}
