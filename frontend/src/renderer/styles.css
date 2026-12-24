@@ -2773,28 +2773,30 @@ textarea,
 
 .sidebar-tree[data-orchestrator-workers="detailed"] {
 	--tree-tail: calc(var(--spacing) * 7);
+	--tree-row-head: calc(var(--spacing) * 12);
+	--tree-expansion-extra: 2px;
 }
 
-/* An expanded row's arm stays on its 32px title line; data-session-expanded counts its added 18px lines. */
+/* An expanded row's arm stays on its head (32px line or 48px card); data-session-expanded counts its added 18px lines. */
 .sidebar-tree-item[data-session-expanded]::before {
 	bottom: auto;
-	height: calc(var(--spacing) * 8);
+	height: var(--tree-row-head, calc(var(--spacing) * 8));
 }
 
 .sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-session-expanded]:last-child::after {
-	top: calc(var(--spacing) * 4 - var(--tree-elbow));
+	top: calc(var(--tree-row-head, calc(var(--spacing) * 8)) / 2 - var(--tree-elbow));
 }
 
 .sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="1"])::before {
-	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 4.5);
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 4.5 + var(--tree-expansion-extra, 0px));
 }
 
 .sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="2"])::before {
-	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 9);
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 9 + var(--tree-expansion-extra, 0px));
 }
 
 .sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="3"])::before {
-	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 13.5);
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 13.5 + var(--tree-expansion-extra, 0px));
 }
 
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
