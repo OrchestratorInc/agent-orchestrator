@@ -1889,6 +1889,36 @@ func (s *Store) BindTurnToProvider(ctx context.Context, turnID, providerTurnID s
 	return nil
 }
 
+// SetTurnStartUnconfirmed records that a turn may get its provider id before its prompt goes out.
+func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetConversationTurnStartUnconfirmed(ctx, turnID); err != nil {
+		return errors.Errorf("record pending start of turn %s: %w", turnID, err)
+	}
+	return nil
+}
+
+// MarkFailedTurnNeverSent records that a failed turn certainly did not reach the provider.
+func (s *Store) MarkFailedTurnNeverSent(ctx context.Context, turnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.MarkFailedConversationTurnNeverSent(ctx, turnID); err != nil {
+		return errors.Errorf("record turn %s as never sent: %w", turnID, err)
+	}
+	return nil
+}
+
+// ConfirmTurnStart records that a running turn's prompt went out.
+func (s *Store) ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.ConfirmConversationTurnStart(ctx, gen.ConfirmConversationTurnStartParams{ConversationID: conversationID, ProviderTurnID: providerTurnID}); err != nil {
+		return errors.Errorf("confirm start of provider turn %s: %w", providerTurnID, err)
+	}
+	return nil
+}
+
 // ErrTurnSettled means the turn already reached a terminal state, so a late provider acceptance must not reopen it.
 var ErrTurnSettled = errors.New("turn is already settled")
 
@@ -5560,6 +5590,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
 		ProviderSwitchJSON: row.ProviderSwitchJson,
+
+		DeliveredWithTurnID: row.PromotedToTurnID.String,
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String
@@ -5573,6 +5605,10 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 	if row.StartedAt.Valid {
 		started := row.StartedAt.Time
 		turn.StartedAt = &started
+	}
+	switch end := domain.ConversationQueueEnd(row.FailureCode); end {
+	case domain.ConversationQueueEndNeverSent, domain.ConversationQueueEndWithdrawn, domain.ConversationQueueEndUnconfirmed:
+		turn.QueueEnd, turn.FailureCode = end, ""
 	}
 	if row.CompletedAt.Valid {
 		completed := row.CompletedAt.Time

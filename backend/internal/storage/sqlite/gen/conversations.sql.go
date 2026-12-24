@@ -500,8 +500,9 @@ func (q *Queries) BumpConversationConfigOptionsRevision(ctx context.Context, arg
 
 const cancelAllQueuedConversationTurns = `-- name: CancelAllQueuedConversationTurns :execrows
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued'
+SET state = 'interrupted', completed_at = ?1,
+    failure_code = CASE WHEN promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END
+WHERE conversation_id = ?2 AND state = 'queued'
 `
 
 type CancelAllQueuedConversationTurnsParams struct {
@@ -547,7 +548,8 @@ func (q *Queries) CancelQueuedConversationTurnByID(ctx context.Context, arg Canc
 
 const cancelQueuedConversationTurns = `-- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
+SET state = 'interrupted', completed_at = ?,
+    failure_code = CASE WHEN conversation_turns.promotion_started_at IS NULL THEN 'withdrawn' ELSE failure_code END
 WHERE conversation_turns.conversation_id = ?2
   AND conversation_turns.state = 'queued'
   AND conversation_turns.requested_at <= ?3
@@ -653,6 +655,22 @@ func (q *Queries) CompleteQueuedConversationTurnPromotion(ctx context.Context, a
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const confirmConversationTurnStart = `-- name: ConfirmConversationTurnStart :exec
+UPDATE conversation_turns
+SET failure_code = ''
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running' AND failure_code = 'start_unconfirmed'
+`
+
+type ConfirmConversationTurnStartParams struct {
+	ConversationID string
+	ProviderTurnID string
+}
+
+func (q *Queries) ConfirmConversationTurnStart(ctx context.Context, arg ConfirmConversationTurnStartParams) error {
+	_, err := q.db.ExecContext(ctx, confirmConversationTurnStart, arg.ConversationID, arg.ProviderTurnID)
+	return err
 }
 
 const consumeConversationTurnAutoResume = `-- name: ConsumeConversationTurnAutoResume :execrows
@@ -1674,6 +1692,7 @@ const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurn
 UPDATE conversation_turns
 SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
     error_message = '',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
@@ -2246,6 +2265,17 @@ func (q *Queries) MarkConversationTurnsRolledBack(ctx context.Context, arg MarkC
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const markFailedConversationTurnNeverSent = `-- name: MarkFailedConversationTurnNeverSent :exec
+UPDATE conversation_turns
+SET failure_code = 'never_sent'
+WHERE id = ? AND state = 'failed' AND failure_code = '' AND provider_turn_id = ''
+`
+
+func (q *Queries) MarkFailedConversationTurnNeverSent(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, markFailedConversationTurnNeverSent, id)
+	return err
 }
 
 const markQueuedConversationBatchStarted = `-- name: MarkQueuedConversationBatchStarted :exec
@@ -6176,6 +6206,17 @@ func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg Set
 	return err
 }
 
+const setConversationTurnStartUnconfirmed = `-- name: SetConversationTurnStartUnconfirmed :exec
+UPDATE conversation_turns
+SET failure_code = 'start_unconfirmed'
+WHERE id = ? AND state IN ('queued', 'running')
+`
+
+func (q *Queries) SetConversationTurnStartUnconfirmed(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setConversationTurnStartUnconfirmed, id)
+	return err
+}
+
 const setConversationTurnUsageLimitReset = `-- name: SetConversationTurnUsageLimitReset :execrows
 UPDATE conversation_turns
 SET usage_limit_resets_at = ?1
@@ -6359,7 +6400,9 @@ func (q *Queries) SettleConversationMessage(ctx context.Context, arg SettleConve
 
 const settleConversationTurn = `-- name: SettleConversationTurn :exec
 UPDATE conversation_turns
-SET state = ?1, error_message = ?2, failure_code = ?3,
+SET state = ?1, error_message = ?2,
+    failure_code = CASE WHEN failure_code = 'start_unconfirmed' AND CAST(?3 AS TEXT) = ''
+        AND CAST(?1 AS TEXT) <> 'completed' THEN failure_code ELSE CAST(?3 AS TEXT) END,
     started_at = COALESCE(started_at, ?4),
     completed_at = COALESCE(completed_at, ?5),
     usage_limit_resets_at = COALESCE(?6, usage_limit_resets_at)
@@ -6376,6 +6419,7 @@ type SettleConversationTurnParams struct {
 	ID                 string
 }
 
+// A turn that ends without a cause of its own does not prove that its prompt went out.
 func (q *Queries) SettleConversationTurn(ctx context.Context, arg SettleConversationTurnParams) error {
 	_, err := q.db.ExecContext(ctx, settleConversationTurn,
 		arg.State,
@@ -6393,6 +6437,7 @@ const settleOrphanedConversationTurns = `-- name: SettleOrphanedConversationTurn
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND state IN ('queued', 'running')
@@ -6469,6 +6514,7 @@ const settleStoppedControllerTurns = `-- name: SettleStoppedControllerTurns :exe
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = ?1
 WHERE handled_by_session_id = ?2
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL

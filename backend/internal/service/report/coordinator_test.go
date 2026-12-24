@@ -110,6 +110,24 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	}
 }
 
+func TestCoordinatorFailsAnUnclearStuckReportWithoutInterruptingAgain(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	stuck := reportAt("stuck-1", "worker", now, now, "cannot continue")
+	stuck.State = domain.ReportStuck
+	store.add(stuck)
+	delivery := &coordinatorDelivery{submitErr: ErrDeliveryUnclear}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	for range 30 {
+		_, _ = c.RunDue(context.Background())
+		now = now.Add(time.Minute)
+	}
+	if len(delivery.interrupts) != 1 || c.UndeliveredCount("p") != 1 {
+		t.Fatalf("interrupts = %d, undelivered = %d, want one of each", len(delivery.interrupts), c.UndeliveredCount("p"))
+	}
+}
+
 func TestCoordinatorMultiWorkerStuckBatchInterruptsOnce(t *testing.T) {
 	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
 	store := newCoordinatorStore(now)
@@ -1109,6 +1127,9 @@ func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.
 		}
 	}
 	return count, nil
+}
+func (s *coordinatorStore) SetAsideReportBatch(ctx context.Context, project domain.ProjectID, token, reason string) (int, error) {
+	return s.DeferReportBatch(ctx, project, token, domain.ReportHeldUntil, reason)
 }
 func (s *coordinatorStore) AcquireReportInterrupt(_ context.Context, worker domain.SessionID, at time.Time, window time.Duration) (bool, time.Time, error) {
 	s.mu.Lock()

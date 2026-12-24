@@ -184,6 +184,10 @@ const (
 // ReportHeldPaused is the filter reason of a report held while its orchestrator is paused.
 const ReportHeldPaused = "held: paused"
 
+// ReportHeldStopped is the filter reason of a report whose chat message was cancelled before the agent got it.
+// It goes with the next message to the orchestrator and never causes one.
+const ReportHeldStopped = "its message was cancelled; goes with the next one"
+
 // ReportStuckCooldownPrefix starts the filter reason of a stuck repeat waiting out its cooldown; a pause holds it like a wake.
 const ReportStuckCooldownPrefix = "cooldown: "
 

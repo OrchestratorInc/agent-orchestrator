@@ -792,14 +792,32 @@ UPDATE conversation_turns
 SET provider_turn_id = ?, started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- name: SetConversationTurnStartUnconfirmed :exec
+UPDATE conversation_turns
+SET failure_code = 'start_unconfirmed'
+WHERE id = ? AND state IN ('queued', 'running');
+
+-- name: MarkFailedConversationTurnNeverSent :exec
+UPDATE conversation_turns
+SET failure_code = 'never_sent'
+WHERE id = ? AND state = 'failed' AND failure_code = '' AND provider_turn_id = '';
+
+-- name: ConfirmConversationTurnStart :exec
+UPDATE conversation_turns
+SET failure_code = ''
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running' AND failure_code = 'start_unconfirmed';
+
 -- name: MarkConversationTurnStarted :execrows
 UPDATE conversation_turns
 SET state = 'running', started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- A turn that ends without a cause of its own does not prove that its prompt went out.
 -- name: SettleConversationTurn :exec
 UPDATE conversation_turns
-SET state = sqlc.arg(state), error_message = sqlc.arg(error_message), failure_code = sqlc.arg(failure_code),
+SET state = sqlc.arg(state), error_message = sqlc.arg(error_message),
+    failure_code = CASE WHEN failure_code = 'start_unconfirmed' AND CAST(sqlc.arg(failure_code) AS TEXT) = ''
+        AND CAST(sqlc.arg(state) AS TEXT) <> 'completed' THEN failure_code ELSE CAST(sqlc.arg(failure_code) AS TEXT) END,
     started_at = COALESCE(started_at, sqlc.narg(started_at)),
     completed_at = COALESCE(completed_at, sqlc.narg(completed_at)),
     usage_limit_resets_at = COALESCE(sqlc.narg(usage_limit_resets_at), usage_limit_resets_at)
@@ -937,6 +955,7 @@ WHERE status = 'running'
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND state IN ('queued', 'running')
@@ -950,6 +969,7 @@ WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
@@ -971,6 +991,7 @@ WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
 UPDATE conversation_turns
 SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
     error_message = '',
+    failure_code = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END,
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
@@ -1693,7 +1714,8 @@ WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_
 
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
+SET state = 'interrupted', completed_at = ?,
+    failure_code = CASE WHEN conversation_turns.promotion_started_at IS NULL THEN 'withdrawn' ELSE failure_code END
 WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   AND conversation_turns.state = 'queued'
   AND conversation_turns.requested_at <= sqlc.arg(requested_at)
@@ -1719,8 +1741,9 @@ WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ? AND promoti
 -- durable queue.
 -- name: CancelAllQueuedConversationTurns :execrows
 UPDATE conversation_turns
-SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued';
+SET state = 'interrupted', completed_at = sqlc.arg(completed_at),
+    failure_code = CASE WHEN promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END
+WHERE conversation_id = sqlc.arg(conversation_id) AND state = 'queued';
 
 -- Remove one queued turn without disturbing the running turn or later queue items.
 -- name: CancelQueuedConversationTurnByID :execrows

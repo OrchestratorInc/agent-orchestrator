@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 type fakeRoutineWorkers struct {
@@ -50,6 +51,29 @@ func (w *fakeRoutineWorkers) Stop(ctx context.Context, id domain.SessionID) erro
 func (w *fakeRoutineWorkers) Remove(_ context.Context, id domain.SessionID) error {
 	w.removed = append(w.removed, id)
 	return nil
+}
+
+func TestAnUnclearWakeAboutARoutineWorkerIsNotRepeated(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityActive, domain.ActivityWaitingInput} {
+		t.Run(string(state), func(t *testing.T) {
+			f := newFlow(t)
+			f.addWorkerRoutine("rt_brief", "Morning brief")
+			h, workers := f.workerRoutineLoop()
+			f.at(h, 14, 9, 0)
+			f.setActivity(workers.started[0], state)
+			f.delivery.failNext = reportsvc.ErrDeliveryUnclear
+			if state == domain.ActivityActive {
+				f.now = f.now.Add(RoutineWorkerTimeout)
+			}
+			for range 3 {
+				f.tick(h)
+				f.now = f.now.Add(time.Minute)
+			}
+			if len(f.delivery.sent) != 1 || (len(workers.stopped) == 1) != (state == domain.ActivityActive) {
+				t.Fatalf("sent %+v, stopped %v, want one wake and only a timed-out worker stopped", f.delivery.sent, workers.stopped)
+			}
+		})
+	}
 }
 
 func (f *flow) workerRoutineLoop() (*HealthLoop, *fakeRoutineWorkers) {

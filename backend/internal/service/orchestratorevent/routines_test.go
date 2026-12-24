@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 const brief = "Summarize what each worker did overnight and what needs me"
@@ -82,6 +83,19 @@ func TestRoutineWakesAtItsTimeWhenTheProjectChanged(t *testing.T) {
 	}
 	if got := f.routineRun("rt_brief"); got.LastResult != domain.RoutineRunWoke {
 		t.Fatalf("run = %+v, want woke", got)
+	}
+}
+
+func TestRoutineWhoseWakeIsUnclearDoesNotRunAgain(t *testing.T) {
+	f := newFlow(t)
+	f.addRoutine("rt_brief", "Morning brief", "0 9 * * *", false)
+	h := f.routineLoop()
+	f.delivery.failNext = reportsvc.ErrDeliveryUnclear
+	for minute := range 3 {
+		f.at(h, 14, 9, minute)
+	}
+	if got := f.routineRun("rt_brief"); len(f.routineWakes()) != 1 || got.LastResult != domain.RoutineRunWoke || got.LastRunAt.IsZero() {
+		t.Fatalf("run = %+v after %+v, want one closed run", got, f.delivery.sent)
 	}
 }
 

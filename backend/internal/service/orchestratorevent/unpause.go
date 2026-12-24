@@ -1,11 +1,13 @@
 package orchestratorevent
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // PausedCheck reports, from the store on every call, whether a project's V2 orchestrator is paused.
@@ -76,16 +78,22 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 			held = append(held, rec)
 		}
 	}
+	// A wake carries one batch: naming only its reports keeps a retried wake's key and leaves the rest for their own wake.
+	batch := slices.DeleteFunc(slices.Clone(held), func(rec domain.ReportRecord) bool { return rec.DeliveryBatchID != held[0].DeliveryBatchID })
 	var payload domain.UnpausedPayload
-	payload.Reports = summarizeHeld(held)
+	payload.Reports = summarizeHeld(batch, false)
 	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	payload.Watches = matchedWatches(followUps, held)
+	payload.Watches = matchedWatches(followUps, batch)
 	matched := map[string]bool{}
-	for _, w := range payload.Watches {
+	for _, w := range matchedWatches(followUps, held) {
 		matched[w.FollowUpID] = true
+	}
+	// Checkpoints alone need no wake, but a batch of them must not keep back a later one that does.
+	if payload.Empty() && (len(matched) > 0 || len(summarizeHeld(held, false)) > 0) {
+		payload.Reports = summarizeHeld(batch, true)
 	}
 	due, err := h.dueFollowUps(ctx, t.now)
 	if err != nil {
@@ -129,11 +137,27 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 		delete(h.wasPaused, projectID)
 		return workerErr
 	}
-	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil {
+	err = h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now))
+	switch {
+	case errors.Is(err, reportsvc.ErrDeliveryUnclear):
+		// It can never be repeated, so holding the project for it would hold it for good. Its watches stay open.
+		payload.Watches = nil
+		if errors.Is(err, reportsvc.ErrFailureNotSaved) {
+			workerErr = errors.Join(workerErr, err)
+		}
+	case err != nil:
 		return errors.Join(err, workerErr)
 	}
 	delete(h.wasPaused, projectID)
 	errs := []error{workerErr}
+	if len(payload.Watches) > 0 {
+		// A report filed meanwhile can take this wake, so a watch whose report is still held waits for the wake that carries it.
+		still, err := h.store.ListHeldReports(ctx)
+		errs = append(errs, err)
+		payload.Watches = slices.DeleteFunc(payload.Watches, func(w domain.FiredWatch) bool {
+			return err != nil || slices.ContainsFunc(still, func(rec domain.ReportRecord) bool { return rec.ID == w.ReportID })
+		})
+	}
 	for _, w := range payload.Watches {
 		if _, err := h.store.FireOrchestratorFollowUp(ctx, w.FollowUpID, w.ReportID, t.now); err != nil {
 			errs = append(errs, err)
@@ -188,22 +212,23 @@ func (h *HealthLoop) fireDeliveredPausedWatches(ctx context.Context, t *tickStat
 	return errors.Join(errs...)
 }
 
-// summarizeHeld counts held reports per worker and state, repeats included; confirmations are named by their watch instead.
-func summarizeHeld(held []domain.ReportRecord) []domain.HeldReportSummary {
+// summarizeHeld counts held reports per worker and state, repeats included. Checkpoints wake nobody, so they count only when asked for.
+func summarizeHeld(held []domain.ReportRecord, checkpoints bool) []domain.HeldReportSummary {
 	var out []domain.HeldReportSummary
 	index := map[[2]string]int{}
 	for _, rec := range held {
-		if rec.State == domain.ReportCheckpoint || rec.State == "" {
+		state := cmp.Or(rec.State, domain.ReportCheckpoint)
+		if state == domain.ReportCheckpoint && !checkpoints {
 			continue
 		}
 		count := max(int(rec.RepeatCount), 1)
-		key := [2]string{string(rec.SessionID), string(rec.State)}
+		key := [2]string{string(rec.SessionID), string(state)}
 		if i, ok := index[key]; ok {
 			out[i].Count += count
 			continue
 		}
 		index[key] = len(out)
-		out = append(out, domain.HeldReportSummary{SessionID: rec.SessionID, State: rec.State, Count: count})
+		out = append(out, domain.HeldReportSummary{SessionID: rec.SessionID, State: state, Count: count})
 	}
 	return out
 }

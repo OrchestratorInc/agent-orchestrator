@@ -750,3 +750,38 @@ func TestWatchRefusesAWorkerThatReportsToAParentWorker(t *testing.T) {
 		t.Fatalf("timer about a child worker: %v", err)
 	}
 }
+
+func TestReportWhoseMessageWasCancelledNeverWakesButKeepsItsInstruction(t *testing.T) {
+	f := newFlow(t)
+	worker := f.session(domain.KindWorker)
+	if _, err := f.followUps().Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), WorkerID: worker, State: "done", Instruction: "review and merge"}); err != nil {
+		t.Fatal(err)
+	}
+	done := f.report(worker, domain.ReportDone, "merged")
+	f.delivery.err = reportsvc.ErrDeliveryWithdrawn
+	f.runDue()
+	if got := f.get(done.ID); got.DeliveryState != domain.ReportPending || got.FilterReason != domain.ReportHeldStopped {
+		t.Fatalf("done = %s %q, want set aside", got.DeliveryState, got.FilterReason)
+	}
+	f.delivery.err = nil
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	for range 3 {
+		f.now = f.now.Add(RideAlongLimit + 2*time.Hour)
+		f.settle(h)
+	}
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a cancelled message was sent again: %+v", f.delivery.sent)
+	}
+
+	repeat := f.report(worker, domain.ReportDone, "merged")
+	f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which color?")
+	f.afterGather()
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "review and merge") {
+		t.Fatalf("submissions = %+v, want one new wake with the instruction", f.delivery.sent)
+	}
+	for _, id := range []string{done.ID, repeat.ID} {
+		if got := f.get(id); got.DeliveredTurnID != "turn-1" {
+			t.Fatalf("report %s went to %q, want the new wake", id, got.DeliveredTurnID)
+		}
+	}
+}

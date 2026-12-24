@@ -420,6 +420,10 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	}
 	var earlier []domain.ReportRecord
 	for _, rec := range pending {
+		// A repeat of a report whose message was cancelled wakes like any new one.
+		if rec.FilterReason == domain.ReportHeldStopped {
+			continue
+		}
 		if self.ID != "" && rec.ID != id && !rec.CreatedAt.After(self.CreatedAt) {
 			earlier = append(earlier, rec)
 		}

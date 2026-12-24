@@ -126,6 +126,67 @@ func TestACPDisconnectReleasesTransport(t *testing.T) {
 	}
 }
 
+func TestACPPromptIsSubmittedOnlyOnceItWasWritten(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	conv := newConversation(&process{stdin: daemon, stdout: daemon, stop: daemon.Close}, slog.New(slog.DiscardHandler), "", nil, nil)
+	conv.sessionID = "session"
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case event := <-conv.Events():
+			if event.Kind == ports.ChatEventPromptSubmitted {
+				t.Fatal("the prompt counted as submitted before the agent's input took it")
+			}
+			continue
+		case <-time.After(50 * time.Millisecond):
+		}
+		break
+	}
+	if line, err := bufio.NewReader(host).ReadString('\n'); err != nil || !strings.Contains(line, "session/prompt") {
+		t.Fatalf("agent read %q, err = %v", line, err)
+	}
+	if event := nextEvent(t, conv.Events()); event.Kind != ports.ChatEventPromptSubmitted || event.ProviderTurnID != ref.ProviderTurnID {
+		t.Fatalf("event = %+v, want the submitted prompt", event)
+	}
+}
+
+type brokenStdin struct{ io.WriteCloser }
+
+func (brokenStdin) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestACPPromptThatCouldNotBeWrittenIsNeverSubmitted(t *testing.T) {
+	daemon, host := net.Pipe()
+	defer host.Close()
+	conv := newConversation(&process{stdin: brokenStdin{daemon}, stdout: daemon, stop: daemon.Close}, slog.New(slog.DiscardHandler), "", nil, nil)
+	conv.sessionID = "session"
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventPromptSubmitted {
+			t.Fatal("a prompt the agent never got counted as submitted")
+		}
+		if event.Kind == ports.ChatEventTurnCompleted {
+			if event.TurnState != domain.TurnStateFailed || event.FailureCode != "" {
+				t.Fatalf("event = %+v, want a failure without a code", event)
+			}
+			return
+		}
+	}
+}
+
 func TestPersistentACPPromptDisconnectPreservesTurn(t *testing.T) {
 	daemon, host := net.Pipe()
 	defer host.Close()

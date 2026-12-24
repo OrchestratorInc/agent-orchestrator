@@ -85,6 +85,9 @@ type Store interface {
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
+	SetTurnStartUnconfirmed(ctx context.Context, turnID string) error
+	MarkFailedTurnNeverSent(ctx context.Context, turnID string) error
+	ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2456,6 +2459,13 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to settle queued batch", "error", err)
 		}
 	}
+	recordNeverSent := func(turnIDs ...string) {
+		for _, id := range turnIDs {
+			if err := c.store.MarkFailedTurnNeverSent(context.WithoutCancel(ctx), id); err != nil {
+				c.log.Error("failed to record an unsent turn", "error", err)
+			}
+		}
+	}
 	// A provider can accept this turn and then lose its SQLite binding to ENOSPC.
 	// Move it out of the durable queue before crossing that boundary, or a live
 	// reconnect can drain the same prompt after the provider completes it. ACP's
@@ -2536,6 +2546,10 @@ func (c *Controller) dispatch(
 		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
 		}
+		if hasDeferredStart {
+			// Such a send only prepares the turn; the prompt had not gone out yet.
+			recordNeverSent(append([]string{turnID}, followers...)...)
+		}
 		return domain.ConversationTurn{
 			ID:                 turnID,
 			ConversationID:     c.conversation.ID,
@@ -2554,7 +2568,15 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
 	}
-	if err := c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
+	var bindErr error
+	if hasDeferredStart {
+		// A crash before the prompt goes out would otherwise look like a turn the provider took.
+		bindErr = c.store.SetTurnStartUnconfirmed(context.WithoutCancel(ctx), turnID)
+	}
+	if bindErr == nil {
+		bindErr = c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now())
+	}
+	if err := bindErr; err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
 		failFollowers("batch provider binding is uncertain: " + err.Error())
@@ -2590,12 +2612,14 @@ func (c *Controller) dispatch(
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
+			recordNeverSent(followers...)
 			c.mu.Lock()
 			c.pendingTurnID = ""
 			c.artifactBaseline = nil
 			c.mu.Unlock()
-			if settleErr := c.store.SettleTurnByID(
-				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			if settleErr := c.store.SettleTurnWithFailureCode(
+				context.WithoutCancel(ctx), c.conversation.ID, ref.ProviderTurnID, domain.TurnStateFailed, err.Error(),
+				domain.ConversationFailureCode(domain.ConversationQueueEndNeverSent), time.Time{}, c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
@@ -4559,6 +4583,9 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}
 		}
 		return nil
+
+	case ports.ChatEventPromptSubmitted:
+		return c.store.ConfirmTurnStart(ctx, c.conversation.ID, event.ProviderTurnID)
 
 	case ports.ChatEventUserMessageCompleted:
 		if event.ProviderTurnID == "" || event.Text == "" {

@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/prwatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -329,6 +330,33 @@ func (s *failingFireStore) FireOrchestratorFollowUp(ctx context.Context, id, rep
 		return false, errors.New("store busy")
 	}
 	return s.Store.FireOrchestratorFollowUp(ctx, id, reportID, at)
+}
+
+func TestReminderInAnUnclearWakeIsNotSentAgain(t *testing.T) {
+	for _, how := range []string{"unpause wake", "report wake", "reminder wake"} {
+		t.Run(how, func(t *testing.T) {
+			f := newFlow(t)
+			h := f.healthLoop(domain.OrchestratorModeV2)
+			f.setPaused(how == "unpause wake")
+			f.settle(h)
+			if how != "reminder wake" {
+				f.report(f.session(domain.KindWorker), domain.ReportNeedsInput, "which color?")
+			}
+			f.timerAt("timer", f.now.Add(time.Second))
+			f.now = f.now.Add(time.Hour)
+			f.setPaused(false)
+			f.delivery.failNext = reportsvc.ErrDeliveryUnclear
+			if how == "report wake" {
+				_, _ = f.coordinator.RunDue(f.ctx)
+			}
+			_ = h.Tick(f.ctx)
+			f.now = f.now.Add(time.Hour)
+			f.settle(h)
+			if len(f.delivery.sent) != 1 || f.followUp("timer").Status != domain.FollowUpFired {
+				t.Fatalf("timer = %s, sent %+v, want it fired in one wake", f.followUp("timer").Status, f.delivery.sent)
+			}
+		})
+	}
 }
 
 func TestWatchFireRetriedAfterAFailureFollowingTheUnpauseWake(t *testing.T) {

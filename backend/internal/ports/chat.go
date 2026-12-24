@@ -1225,6 +1225,8 @@ type ChatEventKind string
 const (
 	ChatEventTurnStarted   ChatEventKind = "turn.started"
 	ChatEventTurnCompleted ChatEventKind = "turn.completed"
+	// ChatEventPromptSubmitted follows a deferred turn's start once its prompt was written to the provider.
+	ChatEventPromptSubmitted ChatEventKind = "turn.prompt_submitted"
 	// ChatEventUserMessageCompleted is a settled user message recovered from the
 	// provider's native history. Live sends are already durable before dispatch and
 	// therefore never emit this event; history readers use it to reconstruct turns

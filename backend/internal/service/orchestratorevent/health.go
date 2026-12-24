@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // Health loop timing.
@@ -478,12 +479,22 @@ func (h *HealthLoop) reportSilentStop(ctx context.Context, rec domain.SessionRec
 	return h.handleReport(ctx, created)
 }
 
+// send hands event over. An unclear wake counts as sent: its key can never be delivered again, so a retry would not end.
+func (h *HealthLoop) send(ctx context.Context, event domain.OrchestratorEvent) error {
+	err := h.handle(ctx, event)
+	if errors.Is(err, reportsvc.ErrDeliveryUnclear) {
+		h.logger.Warn("orchestrator wake is unclear and is not sent again", "projectID", event.ProjectID, "event", event.Kind, "error", err)
+		return nil
+	}
+	return err
+}
+
 func (h *HealthLoop) handleReport(ctx context.Context, rec domain.ReportRecord) error {
 	event, err := domain.EventFromReport(rec)
 	if err != nil {
 		return err
 	}
-	return h.handle(ctx, event)
+	return h.send(ctx, event)
 }
 
 func (h *HealthLoop) dueFollowUps(ctx context.Context, now time.Time) ([]domain.OrchestratorFollowUp, error) {
@@ -512,7 +523,7 @@ func (h *HealthLoop) fireTimers(ctx context.Context, t *tickState) error {
 			continue
 		}
 		fired[f.ProjectID] = true
-		if err := h.handle(ctx, domain.FollowUpDueEvent(f, t.now)); err != nil {
+		if err := h.send(ctx, domain.FollowUpDueEvent(f, t.now)); err != nil {
 			errs = append(errs, errors.Errorf("follow-up %s: %w", f.ID, err))
 		}
 	}
@@ -526,8 +537,9 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	}
 	byProject := map[domain.ProjectID][]domain.ReportRecord{}
 	for _, rec := range waiting {
-		// A task the user started rides along on the next turn; it never wakes the orchestrator by itself.
-		if rec.FilterReason == domain.ReportReasonUserStarted {
+		// A task the user started rides along on the next turn, and so does a report whose message was cancelled;
+		// neither wakes the orchestrator by itself.
+		if rec.FilterReason == domain.ReportReasonUserStarted || rec.FilterReason == domain.ReportHeldStopped {
 			continue
 		}
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
@@ -553,7 +565,7 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 		if scheduled {
 			continue
 		}
-		if err := h.handle(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), t.now)); err != nil {
+		if err := h.send(ctx, domain.WorkersIdleEvent(projectID, last.ID, len(done), t.now)); err != nil {
 			errs = append(errs, errors.Errorf("project %s workers idle: %w", projectID, err))
 		}
 	}

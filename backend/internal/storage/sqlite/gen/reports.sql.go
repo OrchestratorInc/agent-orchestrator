@@ -160,7 +160,7 @@ func (q *Queries) AcknowledgeReportBatch(ctx context.Context, arg AcknowledgeRep
 const addReportRepeats = `-- name: AddReportRepeats :execrows
 UPDATE reports
 SET repeat_count = repeat_count + ?1
-WHERE id = ?2 AND delivery_state = 'pending'
+WHERE id = ?2 AND delivery_state = 'pending' AND unacknowledged_attempts = 0
 `
 
 type AddReportRepeatsParams struct {
@@ -728,7 +728,8 @@ UPDATE reports
 SET filter_decision = 'ride_along',
     filter_reason = CASE WHEN filter_decision = 'ride_along' AND filter_reason NOT LIKE ?1 THEN filter_reason ELSE ?2 END,
     available_at = ?3,
-    delivery_batch_id = ''
+    -- A batch the orchestrator may already have keeps exactly its reports.
+    delivery_batch_id = CASE WHEN unacknowledged_attempts > 0 THEN delivery_batch_id ELSE '' END
 WHERE project_id = ?4 AND target_session_id = '' AND delivery_state = 'pending'
 `
 
@@ -960,7 +961,7 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 const listPendingReportsByProjectSchedule = `-- name: ListPendingReportsByProjectSchedule :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id, filter_decision, filter_reason, follow_up_id, wake_key FROM reports
 WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
-ORDER BY available_at, created_at, id
+ORDER BY available_at, filter_reason IS NOT 'held: paused', created_at, id
 LIMIT ?
 `
 
@@ -970,6 +971,7 @@ type ListPendingReportsByProjectScheduleParams struct {
 	Limit           int64
 }
 
+// An unpause wake names the reports held for the pause (domain.ReportHeldPaused), so it must carry them.
 func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg ListPendingReportsByProjectScheduleParams) ([]Report, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingReportsByProjectSchedule, arg.ProjectID, arg.TargetSessionID, arg.Limit)
 	if err != nil {
@@ -1371,13 +1373,14 @@ func (q *Queries) ListRetainableReportIDs(ctx context.Context, arg ListRetainabl
 const listRideAlongReportsCreatedBefore = `-- name: ListRideAlongReportsCreatedBefore :many
 SELECT id, project_id FROM reports
 WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= ?1
-  AND filter_reason IS NOT ?2
+  AND filter_reason IS NOT ?2 AND filter_reason IS NOT ?3
 ORDER BY created_at, id
 `
 
 type ListRideAlongReportsCreatedBeforeParams struct {
-	Cutoff     time.Time
-	HeldReason sql.NullString
+	Cutoff        time.Time
+	HeldReason    sql.NullString
+	StoppedReason sql.NullString
 }
 
 type ListRideAlongReportsCreatedBeforeRow struct {
@@ -1386,7 +1389,7 @@ type ListRideAlongReportsCreatedBeforeRow struct {
 }
 
 func (q *Queries) ListRideAlongReportsCreatedBefore(ctx context.Context, arg ListRideAlongReportsCreatedBeforeParams) ([]ListRideAlongReportsCreatedBeforeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, arg.Cutoff, arg.HeldReason)
+	rows, err := q.db.QueryContext(ctx, listRideAlongReportsCreatedBefore, arg.Cutoff, arg.HeldReason, arg.StoppedReason)
 	if err != nil {
 		return nil, err
 	}
@@ -1603,6 +1606,7 @@ func (q *Queries) ReleaseReportBatch(ctx context.Context, arg ReleaseReportBatch
 const requeueClaimedReports = `-- name: RequeueClaimedReports :execrows
 UPDATE reports
 SET delivery_state = 'pending', claim_token = '', claimed_at = NULL,
+    unacknowledged_attempts = max(unacknowledged_attempts, 1),
     last_error = 'delivery claim recovered after daemon restart'
 WHERE delivery_state = 'claimed'
 `
@@ -1643,6 +1647,82 @@ func (q *Queries) RetireFilteredReport(ctx context.Context, arg RetireFilteredRe
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setAsideReportBatch = `-- name: SetAsideReportBatch :many
+UPDATE reports
+SET delivery_state = 'pending', available_at = ?1, delivery_batch_id = '',
+    unacknowledged_attempts = 0, filter_decision = 'ride_along',
+    filter_reason = CASE WHEN filter_reason = ?2 THEN filter_reason ELSE ?3 END,
+    claim_token = '', claimed_at = NULL, last_error = ?4
+WHERE project_id = ?5 AND delivery_state = 'claimed'
+  AND claim_token = ?6
+RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id, delivered_turn_id, filter_decision, filter_reason, follow_up_id, wake_key
+`
+
+type SetAsideReportBatchParams struct {
+	AvailableAt       time.Time
+	UserStartedReason sql.NullString
+	FilterReason      sql.NullString
+	LastError         string
+	ProjectID         string
+	ClaimToken        string
+}
+
+// The message that carried them was cancelled: they join the next message under a new batch and wake nobody.
+func (q *Queries) SetAsideReportBatch(ctx context.Context, arg SetAsideReportBatchParams) ([]Report, error) {
+	rows, err := q.db.QueryContext(ctx, setAsideReportBatch,
+		arg.AvailableAt,
+		arg.UserStartedReason,
+		arg.FilterReason,
+		arg.LastError,
+		arg.ProjectID,
+		arg.ClaimToken,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Report{}
+	for rows.Next() {
+		var i Report
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.State,
+			&i.Note,
+			&i.Message,
+			&i.CreatedAt,
+			&i.DeliveryState,
+			&i.AvailableAt,
+			&i.SettlementDeadline,
+			&i.RepeatCount,
+			&i.ClaimToken,
+			&i.ClaimedAt,
+			&i.DeliveryAttempts,
+			&i.AcknowledgedAt,
+			&i.LastError,
+			&i.DeliveryBatchID,
+			&i.UnacknowledgedAttempts,
+			&i.TargetSessionID,
+			&i.DeliveredTurnID,
+			&i.FilterDecision,
+			&i.FilterReason,
+			&i.FollowUpID,
+			&i.WakeKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setReportFilterDecision = `-- name: SetReportFilterDecision :execrows

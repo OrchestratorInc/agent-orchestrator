@@ -123,3 +123,25 @@ func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg
 	}
 	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
 }
+
+// TurnByClientMessageID finds the turn that already carries a client message id, whatever its text.
+// A message that went out in another turn's input has that turn's outcome.
+func (s *Service) TurnByClientMessageID(ctx context.Context, id domain.SessionID, clientMessageID string) (domain.ConversationTurn, bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return domain.ConversationTurn{}, false, nil
+	}
+	if err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("find sent turn: %w", err)
+	}
+	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+	if err != nil || turn.DeliveredWithTurnID == "" {
+		return turn, found, err
+	}
+	carrier, err := s.store.TurnByID(ctx, turn.DeliveredWithTurnID)
+	if err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("find the turn that carried %s: %w", turn.ID, err)
+	}
+	turn.State, turn.ProviderTurnID, turn.QueueEnd = carrier.State, carrier.ProviderTurnID, carrier.QueueEnd
+	return turn, true, nil
+}

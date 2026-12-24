@@ -2356,11 +2356,88 @@ type reportSemanticDelivery struct {
 	}
 }
 
+var errWakeNeverSent = errors.New("the wake ended before it was sent")
+
+// maxUnsentWakes bounds how many turns one wake may use up, so an agent that never takes it cannot keep AO sending.
+const maxUnsentWakes = 5
+
+// A prompt normally goes out within milliseconds of its turn's start.
+const (
+	promptWriteWait = 2 * time.Second
+	promptWritePoll = 25 * time.Millisecond
+)
+
+// recordedTurn finds the turn a wake is in. It gives a prompt that is just being written time to go out or fail.
+func (d reportSemanticDelivery) recordedTurn(ctx context.Context, id domain.SessionID, key string) (domain.ConversationTurn, bool, error) {
+	for deadline := time.Now().Add(promptWriteWait); ; {
+		turn, found, err := d.chat.TurnByClientMessageID(ctx, id, key)
+		if err != nil || !found || turn.State != domain.TurnStateRunning ||
+			turn.QueueEnd != domain.ConversationQueueEndUnconfirmed || time.Now().After(deadline) {
+			return turn, found, err
+		}
+		select {
+		case <-ctx.Done():
+			return domain.ConversationTurn{}, false, ctx.Err()
+		case <-time.After(promptWritePoll):
+		}
+	}
+}
+
+// wakeOutcome says why a recorded wake did not reach the agent; nil means it did or will.
+func wakeOutcome(turn domain.ConversationTurn) error {
+	switch {
+	case turn.QueueEnd == domain.ConversationQueueEndNeverSent:
+		return errWakeNeverSent
+	case turn.QueueEnd == domain.ConversationQueueEndUnconfirmed && turn.State != domain.TurnStateRunning:
+		return reportsvc.ErrDeliveryUnclear
+	case turn.ProviderTurnID != "":
+		return nil
+	case turn.QueueEnd == domain.ConversationQueueEndWithdrawn, turn.State == domain.TurnStateCancelled:
+		return reportsvc.ErrDeliveryWithdrawn
+	case turn.State == domain.TurnStateFailed, turn.State == domain.TurnStateInterrupted && turn.StartedAt == nil:
+		return reportsvc.ErrDeliveryUnclear
+	default:
+		return nil
+	}
+}
+
+// wentToChat keeps an older Chat turn from deciding a send that went to a terminal. Neither a terminal nor a repeated Chat send has to name a turn.
+func (d reportSemanticDelivery) wentToChat(ctx context.Context, id domain.SessionID, turnID string, sendErr error) bool {
+	if sendErr == nil && turnID != "" {
+		return true
+	}
+	rec, ok, err := d.store.GetSession(ctx, id)
+	return err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+}
+
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
+	for unsent := 1; d.chat != nil && d.wentToChat(ctx, id, turnID, err); unsent++ {
+		turn, found, lookupErr := d.recordedTurn(ctx, id, idempotencyKey)
+		if lookupErr != nil {
+			err = errors.Join(err, lookupErr)
+		}
+		if lookupErr != nil || !found {
+			break
+		}
+		outcome := wakeOutcome(turn)
+		if outcome == nil {
+			return turn.ID, nil
+		}
+		if !errors.Is(outcome, errWakeNeverSent) || (err != nil && !errors.Is(err, domain.ErrClientMessageConflict)) {
+			return "", errors.Errorf("turn %s: %w", turn.State, errors.Join(outcome, err))
+		}
+		if unsent == maxUnsentWakes {
+			return "", errors.Errorf("given up after %d unsent turns: %w", unsent, reportsvc.ErrDeliveryUnclear)
+		}
+		// Each unsent turn names the next key, so every later retry finds the same turns.
+		idempotencyKey = "delivery:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(idempotencyKey+turn.ID)).String()
+		turnID, err = d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}

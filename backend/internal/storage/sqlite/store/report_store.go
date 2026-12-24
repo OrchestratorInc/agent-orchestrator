@@ -209,6 +209,23 @@ func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID
 	return len(rows), nil
 }
 
+// SetAsideReportBatch returns the matching project batch to pending, to go out with the next message and wake nobody.
+func (s *Store) SetAsideReportBatch(ctx context.Context, projectID domain.ProjectID, token, reason string) (int, error) {
+	if token == "" {
+		return 0, domain.ErrInvalidReport
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetAsideReportBatch(ctx, gen.SetAsideReportBatchParams{
+		ProjectID: string(projectID), ClaimToken: token, AvailableAt: domain.ReportHeldUntil,
+		FilterReason: nullString(domain.ReportHeldStopped), UserStartedReason: nullString(domain.ReportReasonUserStarted), LastError: reason,
+	})
+	if err != nil {
+		return 0, errors.Errorf("set aside project report batch: %w", err)
+	}
+	return len(rows), nil
+}
+
 // FailReportBatch marks the matching project batch permanently failed after reaching the attempt limit.
 func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
 	if token == "" || at.IsZero() {
@@ -447,7 +464,7 @@ func (s *Store) RetireFilteredReport(ctx context.Context, id string, decision do
 	return n > 0, nil
 }
 
-// AbsorbRepeatReport counts repeat in kept's repeat_count and retires repeat; false when kept is no longer pending.
+// AbsorbRepeatReport counts repeat in kept's repeat_count and retires repeat; false when kept is no longer pending or may already be delivered.
 func (s *Store) AbsorbRepeatReport(ctx context.Context, kept, repeat domain.ReportRecord, reason string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -551,10 +568,10 @@ func (s *Store) FireReportWatches(ctx context.Context, reportID string, followUp
 	return fired, nil
 }
 
-// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause, with only ID and ProjectID set.
+// ListRideAlongReportsCreatedBefore returns pending ride-along reports created at or before cutoff that are not held for a pause or a cancelled message, with only ID and ProjectID set.
 func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff time.Time) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListRideAlongReportsCreatedBefore(ctx, gen.ListRideAlongReportsCreatedBeforeParams{
-		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused),
+		Cutoff: cutoff.UTC(), HeldReason: nullString(domain.ReportHeldPaused), StoppedReason: nullString(domain.ReportHeldStopped),
 	})
 	if err != nil {
 		return nil, errors.Errorf("list ride-along reports: %w", err)
@@ -566,7 +583,7 @@ func (s *Store) ListRideAlongReportsCreatedBefore(ctx context.Context, cutoff ti
 	return out, nil
 }
 
-// HoldPendingProjectReports holds a project's pending orchestrator reports for a pause and puts them in one batch.
+// HoldPendingProjectReports holds a project's pending orchestrator reports for a pause and puts them in one batch, apart from batches that may already be delivered.
 func (s *Store) HoldPendingProjectReports(ctx context.Context, projectID domain.ProjectID) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
