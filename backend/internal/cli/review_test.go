@@ -305,6 +305,21 @@ func TestReviewSubmitBatchReportsEveryPost(t *testing.T) {
 	}
 }
 
+func TestReviewSubmitJSONKeepsARefusedPost(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"approved","publishState":"failed","publishError":"line 99"}}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, aliveDeps(), "review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved",
+		"--comment-path", "src/calc.py ", "--comment-line", "99", "--comment-body", "x", "--json")
+	if err == nil || !strings.Contains(out, `"publishError": "line 99"`) {
+		t.Fatalf("err = %v, stdout = %q, want an error and the recorded run", err, out)
+	}
+	if !strings.Contains(capture.body, `"path":"src/calc.py "`) {
+		t.Fatalf("body = %s, want the path as given", capture.body)
+	}
+}
+
 func TestReviewSubmitBatchRetriesAcrossDaemonRestart(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested"}]}`)

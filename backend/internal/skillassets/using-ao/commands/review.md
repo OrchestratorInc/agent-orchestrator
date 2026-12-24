@@ -99,7 +99,7 @@ ao review submit [worker-session-id] [flags]
 
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
-seconds. The command returns after Orchestrator posted the review to GitHub. Validation errors return immediately. If the daemon remains unavailable,
+seconds. The command waits for the GitHub post. If it says the post may or may not have gone through, do not submit again. Validation errors return immediately. If the daemon remains unavailable,
 the command reports failure and can be repeated safely; daemon idempotency
 handles the case where an earlier connection dropped after committing the result.
 

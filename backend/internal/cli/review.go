@@ -456,11 +456,14 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if strings.TrimSpace(res.Review.ID) == "" || strings.TrimSpace(res.Review.Verdict) == "" {
 		return fmt.Errorf("daemon returned empty review result for %s", session)
 	}
-	recorded, err := publishOutcome(fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session), res.Review)
-	if err != nil {
+	recorded, unposted := publishOutcome(fmt.Sprintf("recorded %s review for %s", res.Review.Verdict, session), res.Review)
+	if unposted != nil && !c.json {
+		return unposted
+	}
+	if err := c.printResult(cmd.OutOrStdout(), res, recorded); err != nil {
 		return err
 	}
-	return c.printResult(cmd.OutOrStdout(), res, recorded)
+	return unposted
 }
 
 // publishOutcome adds Orchestrator's GitHub post to a recorded-review line. A
@@ -487,13 +490,13 @@ func reviewComments(opts reviewSubmitOptions) ([]reviewComment, error) {
 	}
 	comments := make([]reviewComment, 0, n)
 	for i := range n {
-		comment := reviewComment{Path: strings.TrimSpace(opts.commentPaths[i]), Body: strings.TrimSpace(opts.commentBodies[i])}
+		comment := reviewComment{Path: opts.commentPaths[i], Body: strings.TrimSpace(opts.commentBodies[i])}
 		line, deleted := strings.CutPrefix(strings.TrimSpace(opts.commentLines[i]), "LEFT:")
 		if deleted {
 			comment.Side = "LEFT"
 		}
 		comment.Line, _ = strconv.Atoi(line)
-		if comment.Path == "" || comment.Line <= 0 || comment.Body == "" {
+		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || comment.Body == "" {
 			return nil, usageError{fmt.Errorf("usage: inline comment %d needs a file, a line above 0 and a body", i+1)}
 		}
 		comments = append(comments, comment)

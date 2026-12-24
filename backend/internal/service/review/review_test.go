@@ -72,7 +72,10 @@ func (f *fakeStore) UpdateReviewActivity(_ context.Context, id string, state dom
 	return true, nil
 }
 
-func (f *fakeStore) GetReviewRun(_ context.Context, id string) (domain.ReviewRun, bool, error) {
+func (f *fakeStore) GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error) {
+	if ctx.Err() != nil {
+		return domain.ReviewRun{}, false, ctx.Err()
+	}
 	for _, run := range f.batchRuns {
 		if run.ID == id {
 			return run, true, nil
@@ -182,6 +185,9 @@ func (f *fakeStore) updateRun(id string, guard func(domain.ReviewRun) bool, chan
 }
 
 func (f *fakeStore) ResubmitReviewRunAfterFailedPublish(_ context.Context, id, body string, findings []domain.ReviewFinding) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim()
+	}
 	return f.updateRun(id, func(r domain.ReviewRun) bool {
 		return r.Status == domain.ReviewRunCompleted && r.PublishState == domain.ReviewPublishFailed
 	}, func(r *domain.ReviewRun) {
@@ -1565,6 +1571,24 @@ func TestSubmitPublishesTheReviewItself(t *testing.T) {
 		st.beforeClaim = func() { st.run.PublishState = domain.ReviewPublishPublishing }
 		if run := submit(t, svc, finding); len(pub.requests) != 0 || run.PublishState != domain.ReviewPublishPublishing {
 			t.Fatalf("posts %d, run %+v, want publishing", len(pub.requests), run)
+		}
+	})
+
+	t.Run("a correction that lost to another one reports the posted review", func(t *testing.T) {
+		st, pub, svc := setup(fmt.Errorf("%w: line 99 is not in the diff", ports.ErrSCMRejected))
+		submit(t, svc, finding)
+		st.beforeClaim = func() { st.run.PublishState, st.run.GithubReviewID = domain.ReviewPublishPublished, "777" }
+		if run := submit(t, svc, finding); len(pub.requests) != 1 || run.PublishState != domain.ReviewPublishPublished || run.GithubReviewID != "777" {
+			t.Fatalf("posts %d, run %+v, want the other submit's review", len(pub.requests), run)
+		}
+	})
+
+	t.Run("an expired request still returns the outcome", func(t *testing.T) {
+		_, pub, svc := setup()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if run, err := svc.Submit(ctx, "mer-1", "run-1", domain.VerdictApproved, "LGTM", ""); err != nil || len(pub.requests) != 1 || run.GithubReviewID != "555" {
+			t.Fatalf("err %v, posts %d, run %+v, want it posted", err, len(pub.requests), run)
 		}
 	})
 

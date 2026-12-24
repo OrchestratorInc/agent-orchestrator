@@ -928,10 +928,12 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	if s.store == nil {
 		return nil, errors.Errorf("review service store is not configured")
 	}
+	// Posting a batch can outlast the request; every outcome must still be recorded and returned.
+	submitCtx := context.WithoutCancel(ctx)
 	runs := make([]domain.ReviewRun, 0, len(reviews))
 	var supersededRunIDs []string
 	for _, review := range reviews {
-		run, err := s.submitOne(ctx, workerID, review)
+		run, err := s.submitOne(submitCtx, workerID, review)
 		if err != nil {
 			// A newer trigger or lifecycle cancellation may have made one queued
 			// run terminal while the reviewer was working. That run is no longer
@@ -1057,15 +1059,11 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			if body == "" {
 				body = run.Body
 			}
-			resubmitted, err := s.store.ResubmitReviewRunAfterFailedPublish(ctx, run.ID, body, review.Findings)
-			if err != nil {
+			if _, err := s.store.ResubmitReviewRunAfterFailedPublish(ctx, run.ID, body, review.Findings); err != nil {
 				return domain.ReviewRun{}, err
 			}
-			if resubmitted {
-				run.Body, run.Findings = body, review.Findings
-				run.PublishState, run.PublishError = domain.ReviewPublishPending, ""
-				s.publish(ctx, &run)
-			}
+			run.PublishState, run.PublishError = domain.ReviewPublishPending, ""
+			s.publish(ctx, &run)
 			break
 		}
 		if body != "" && body != run.Body {
@@ -1101,7 +1099,6 @@ func (s *Service) publish(ctx context.Context, run *domain.ReviewRun) {
 	if !claimed {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
 	state, publishErr, reviewID := domain.ReviewPublishFailed, "could not read the recorded review", ""
 	if err == nil && ok {
 		state, publishErr, reviewID = s.postReview(ctx, *run)
