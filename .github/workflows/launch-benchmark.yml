@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
         side: [base, head]
     runs-on: ${{ matrix.os }}
     defaults:
@@ -97,11 +97,6 @@ jobs:
       - name: Install product UI dependencies
         run: npm ci
         working-directory: packages/product-ui
-      # Same reason as build-artifacts.yml: Electron's V8 headers need clang 15+
-      # for the better-sqlite3 rebuild on Ubuntu 22.04.
-      - name: Use clang++-15 for native modules
-        if: runner.os == 'Linux'
-        run: echo "CXX=clang++-15" >> "$GITHUB_ENV"
       - name: Package
         run: npm run package
       # A tarball keeps the bundle's symlinks and executable bits, which an
@@ -128,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
