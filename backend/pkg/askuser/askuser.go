@@ -7,7 +7,9 @@ package askuser
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 )
 
 // ToolName and the limits are the tool's name and how much one call may ask;
@@ -23,6 +25,25 @@ const (
 
 	customAnswerMetaKey = "_askUserQuestionCustomAnswer"
 )
+
+// LongWait is how long a call waits for the answer under a harness whose tool
+// calls may run that long. ShortWait stays under the 60 s tool-call limit of
+// the TypeScript MCP SDK's default, which Cursor and many others keep.
+const (
+	LongWait  = 100 * time.Second
+	ShortWait = 50 * time.Second
+)
+
+var longWaitHarnesses = []string{"claude-code", "codex", "agy", "gemini", "qwen", "goose"}
+
+// Wait is how long a call from harness waits for the answer before it reports
+// the question still open.
+func Wait(harness string) time.Duration {
+	if slices.Contains(longWaitHarnesses, harness) {
+		return LongWait
+	}
+	return ShortWait
+}
 
 // Description is the tool's description, which tells agents to prefer it.
 const Description = "Asks the user one to four questions in a question card in their chat and waits for the answers. " +

@@ -13,9 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 
-// askWait stays under the tool server's two-minute daemon call.
-const askWait = 100 * time.Second
-
 const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
@@ -28,14 +25,15 @@ type askQuestion struct {
 // AskQuestions shows an agent's ask_user questions in the session's chat and
 // waits for the answers.
 func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questions []askuser.Question) (askuser.Response, error) {
-	if _, err := s.requireChatSession(ctx, id); err != nil {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
 		return askuser.Response{}, err
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	return controller.AskQuestions(ctx, questions, askWait)
+	return controller.AskQuestions(ctx, questions, askuser.Wait(string(record.Harness)))
 }
 
 // AskQuestions draws the questions as a pending question in the chat, the
