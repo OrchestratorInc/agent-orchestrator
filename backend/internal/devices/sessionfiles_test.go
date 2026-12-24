@@ -216,7 +216,13 @@ func TestDeleteSessionFilesKeepsARepositoryInsidePackages(t *testing.T) {
 	runGit(t, clone, "init", "-q")
 	submodule := lab.app("ios", "Pods", "Fork", ".git")
 	mkfile(t, submodule, "gitdir: ../elsewhere")
+	runGit(t, lab.worktree, "init", "-q", "--bare", lab.app("ios", "build", "SourcePackages", "repositories", "swift-lib-1a2b"))
 	mkfile(t, lab.app("ios", "build", "SourcePackages", "checkouts", "swift-lib", ".git", "HEAD"), "ref")
+	bare := filepath.Join(lab.worktree, "packages", "web", "node_modules", "cache", "mirror.git")
+	mkdir(t, filepath.Dir(bare))
+	runGit(t, lab.worktree, "init", "-q", "--bare", bare)
+	mine := filepath.Join(lab.worktree, "packages", "api", "node_modules", "SourcePackages", "checkouts", "lib", ".git")
+	mkfile(t, filepath.Join(mine, "HEAD"), "ref")
 	svc := lab.service()
 	measured(t, svc)
 	for _, size := range svc.sizes.byTree {
@@ -229,8 +235,10 @@ func TestDeleteSessionFilesKeepsARepositoryInsidePackages(t *testing.T) {
 	if err := deleteFiles(svc, "s-1"); err != nil {
 		t.Fatal(err)
 	}
-	if !exists(filepath.Join(clone, "index.js")) || !exists(submodule) {
-		t.Error("deleted a repository inside the packages")
+	for _, kept := range []string{filepath.Join(clone, "index.js"), submodule, filepath.Join(bare, "HEAD"), mine} {
+		if !exists(kept) {
+			t.Errorf("deleted a repository inside the packages: %s", kept)
+		}
 	}
 	if exists(filepath.Join(lab.worktree, "node_modules")) || exists(lab.app("ios", "build")) {
 		t.Error("kept packages or a build that hold no one's work")

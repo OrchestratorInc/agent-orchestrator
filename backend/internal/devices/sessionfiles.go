@@ -299,8 +299,9 @@ func (s *Service) usedByProcess(commands string, folder sessionFolder, dirs []st
 }
 
 // deleteSessionFiles deletes the packages and builds in the session's folder
-// that git ignores entirely and that hold no repository. It moves each folder aside before deleting it, so
-// none is left half deleted, and stops when one cannot be moved.
+// that git ignores entirely and that hold no repository. It moves each folder
+// aside before deleting it, so none is left half deleted, and stops when one
+// cannot be moved.
 func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) error {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()

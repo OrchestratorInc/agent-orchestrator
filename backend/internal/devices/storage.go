@@ -451,23 +451,38 @@ func deletable(ctx context.Context, worktree, dir string) bool {
 	return removable(worktree, dir) && !holdsWork(ctx, worktree, dir) && !holdsRepository(ctx, dir)
 }
 
-// holdsRepository reports whether a git repository sits anywhere below dir: an
-// ignored one may hold commits that exist nowhere else. Xcode's own checkouts
-// of Swift packages do not count. What cannot be read may hide one.
+// holdsRepository reports whether a git repository, bare or not, sits anywhere
+// below dir: an ignored one may hold commits that exist nowhere else. Those
+// Xcode clones into an iOS build for Swift packages do not count. What cannot
+// be read may hide one.
 func holdsRepository(ctx context.Context, dir string) bool {
-	checkouts := filepath.Join(dir, "SourcePackages", "checkouts")
+	cloned := ""
+	if filepath.Base(dir) == "build" && filepath.Base(filepath.Dir(dir)) == "ios" {
+		cloned = filepath.Join(dir, "SourcePackages")
+	}
 	found := false
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || ctx.Err() != nil || d.Name() == ".git" {
+		if err != nil || ctx.Err() != nil || d.Name() == ".git" || (d.Name() == "HEAD" && isGitDir(filepath.Dir(path))) {
 			found = true
 			return fs.SkipAll
 		}
-		if path == checkouts && d.IsDir() {
+		if path == cloned && d.IsDir() {
 			return fs.SkipDir
 		}
 		return nil
 	})
 	return found
+}
+
+// isGitDir reports whether a folder holding a HEAD is a repository's own
+// folder, which a bare repository has under any name.
+func isGitDir(dir string) bool {
+	for _, name := range []string{"objects", "refs"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 // managedRoots is the worktree root as written and as resolved, so a path
