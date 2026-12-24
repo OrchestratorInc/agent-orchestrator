@@ -17,6 +17,7 @@ import {
 	trackOptimisticProjectRemoval,
 } from "./optimistic-project-removals";
 import { cloudAutomationsQueryKey } from "./useCloudAutomations";
+import { keptArtifactsQueryKey } from "./useKeptArtifacts";
 import { useLatestCallback } from "./useStable";
 import {
 	cloudProjectsQueryKey,
@@ -30,6 +31,18 @@ import {
 
 /** How long the error toast for a failed removal stays, so there is time to press Retry. */
 export const PROJECT_REMOVE_ERROR_TOAST_MS = 12_000;
+
+function removalToastKey(projectId: string, hostId?: string, cloud = false) {
+	return `project-remove:${cloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
+}
+
+export function resetRemovalForAddedProject(projectId: string, hostId?: string) {
+	clearOptimisticProjectRemoval(projectId, hostId);
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	const key = removalToastKey(projectId, hostId);
+	const stale = globalToasts.find((toast) => toast.dedupeKey === key);
+	if (stale) dismissGlobalToast(stale.nonce);
+}
 
 type RemoveTarget = {
 	workspace: WorkspaceSummary;
@@ -164,14 +177,22 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			cloud: isCloud,
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
 		};
-		const toastKey = `project-remove:${isCloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
-		const showFailure = (message: string) => showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
-			tone: "error",
-			dismissible: true,
-			durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
-			dedupeKey: toastKey,
-			action: { label: t("shell.removeProjectRetry"), run: () => remove(projectId, hostId, isCloud) },
-		});
+		const toastKey = removalToastKey(projectId, hostId, isCloud);
+		const cachedProject = () => queryClient.getQueryData<WorkspaceSummary[]>(target.cacheKey)?.find((row) => row.id === projectId);
+		const showFailure = (message: string) => {
+			const restored = isCloud ? undefined : cachedProject();
+			const retry = () => {
+				if (!isCloud && (!restored || cachedProject() !== restored || restored.path !== workspace.path)) return;
+				remove(projectId, hostId, isCloud);
+			};
+			showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
+				tone: "error",
+				dismissible: true,
+				durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
+				dedupeKey: toastKey,
+				action: { label: t("shell.removeProjectRetry"), run: retry },
+			});
+		};
 		if (!hostId) {
 			void addRendererExceptionStep("Project removal requested", telemetryContext(projectId));
 		}
@@ -217,6 +238,12 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			// if the same folder is added again. Remote rows are not pinnable.
 			if (!hostId) useSidebarOrderStore.getState().setProjectPinned(projectId, false);
 		};
+		// A removed local project's session artifacts become kept ones. The
+		// optimistic removal above took it out of the workspace list before the
+		// daemon removed it, so the event transport's list watch fired too early.
+		const refreshKept = () => {
+			if (!isCloud && !hostId) void queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey });
+		};
 
 		try {
 			await sendRemove(target, orgId);
@@ -228,6 +255,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			// up has removed the project, and putting it back would be wrong.
 			const read = await refetchLists(queryClient, target);
 			if (read && !serverStillLists(queryClient, target)) {
+				refreshKept();
 				unpin();
 				return;
 			}
@@ -248,6 +276,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		// as it accepted the deletion: read them again now, not at the list's
 		// next poll, so their rows say Paused at once.
 		if (isCloud) void queryClient.invalidateQueries({ queryKey: cloudAutomationsQueryKey });
+		refreshKept();
 		unpin();
 		const read = await refetchLists(queryClient, target);
 		// A cloud archive finishes after the request returns and its ids are never

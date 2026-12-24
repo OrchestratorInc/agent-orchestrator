@@ -14,6 +14,7 @@ import (
 type mergePRRequest struct {
 	PRURL           string `json:"prUrl"`
 	ExpectedHeadSHA string `json:"expectedHeadSha"`
+	Admin           bool   `json:"admin,omitempty"`
 }
 
 type mergePRResponse struct {
@@ -51,13 +52,14 @@ func newPRCommand(ctx *commandContext) *cobra.Command {
 
 func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	var prURL, expectedHeadSHA string
-	var asJSON bool
+	var asJSON, admin bool
 	cmd := &cobra.Command{
 		Use:   "merge <pr-number>",
 		Short: "Merge a pull request",
 		Long: "Merge a tracked pull request at the exact head you reviewed. Both --url and " +
-			"--expected-head-sha are required; the daemon rechecks merge readiness and rejects a changed head. " +
-			"Where the base branch requires a merge queue, the pull request is added to the queue instead.",
+			"--expected-head-sha are required. The daemon rejects a changed head. By default it checks " +
+			"readiness and uses the merge queue where required. With --admin, the CLI first confirms " +
+			"admin merge access, then requests a direct merge subject to provider enforcement.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			prNumber, err := normalizePRNumber(args[0])
@@ -67,12 +69,25 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 			req := mergePRRequest{
 				PRURL:           strings.TrimSpace(prURL),
 				ExpectedHeadSHA: strings.TrimSpace(expectedHeadSHA),
+				Admin:           admin,
 			}
 			if req.PRURL == "" || req.ExpectedHeadSHA == "" {
 				return usageError{errors.New("usage: --url and --expected-head-sha are required")}
 			}
+			path := "prs/" + url.PathEscape(prNumber)
+			if admin {
+				var access struct {
+					CanMergeAsAdmin bool `json:"canMergeAsAdmin"`
+				}
+				if err := ctx.getJSON(cmd.Context(), path+"/merge-access?prUrl="+url.QueryEscape(req.PRURL), &access); err != nil {
+					return err
+				}
+				if !access.CanMergeAsAdmin {
+					return errors.New("could not confirm admin merge access for this pull request")
+				}
+			}
 			var res mergePRResponse
-			if err := ctx.postJSON(cmd.Context(), "prs/"+url.PathEscape(prNumber)+"/merge", req, &res); err != nil {
+			if err := ctx.postJSON(cmd.Context(), path+"/merge", req, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -96,7 +111,8 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&prURL, "url", "", "Full URL of the tracked pull request (required)")
 	cmd.Flags().StringVar(&expectedHeadSHA, "expected-head-sha", "", "Head commit SHA reviewed and approved for merge (required)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	cmd.Flags().BoolVar(&admin, "admin", false, "Skip readiness checks and the merge queue after confirming admin merge access")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -135,7 +151,7 @@ func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 

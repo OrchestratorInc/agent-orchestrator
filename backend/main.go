@@ -11,7 +11,11 @@ import (
 )
 
 func main() {
-	if err := daemon.Run(""); err != nil {
+	if len(os.Args) > 1 {
+		fmt.Fprintln(os.Stderr, "ao backend daemon takes no arguments. For CLI help, run go run ./cmd/ao --help from backend/.")
+		os.Exit(2)
+	}
+	if err := daemon.Run("", nil); err != nil {
 		fmt.Fprintln(os.Stderr, "ao backend daemon: "+err.Error())
 		os.Exit(1)
 	}

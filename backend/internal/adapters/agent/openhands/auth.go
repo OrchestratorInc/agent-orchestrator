@@ -3,13 +3,13 @@ package openhands
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -32,13 +32,21 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	status, err := settingsAuthStatus(path)
 	if status == ports.AgentAuthStatusAuthorized {
 		ports.RecordAuthEvidence(ctx, authprobe.FileSource(path))
+		return status, nil
 	}
-	return status, err
+	cloudPath := cloudAPIKeyPath()
+	cloudStatus, cloudErr := cloudAPIKeyAuthStatus(cloudPath)
+	if cloudStatus == ports.AgentAuthStatusConfigured {
+		ports.RecordAuthEvidence(ctx, authprobe.FileSource(cloudPath))
+		return cloudStatus, nil
+	}
+	if status == ports.AgentAuthStatusUnknown {
+		return status, err
+	}
+	return cloudStatus, cloudErr
 }
 
-// settingsPath mirrors OpenHands' persistence dir: OPENHANDS_PERSISTENCE_DIR,
-// else ~/.openhands.
-func settingsPath() string {
+func persistenceDir() string {
 	dir := strings.TrimSpace(os.Getenv("OPENHANDS_PERSISTENCE_DIR"))
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -47,7 +55,42 @@ func settingsPath() string {
 		}
 		dir = filepath.Join(home, ".openhands")
 	}
+	return dir
+}
+
+// settingsPath mirrors OpenHands' persistence dir: OPENHANDS_PERSISTENCE_DIR,
+// else ~/.openhands.
+func settingsPath() string {
+	dir := persistenceDir()
+	if dir == "" {
+		return ""
+	}
 	return filepath.Join(dir, "agent_settings.json")
+}
+
+func cloudAPIKeyPath() string {
+	dir := persistenceDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "cloud", "api_key.txt")
+}
+
+func cloudAPIKeyAuthStatus(path string) (ports.AgentAuthStatus, error) {
+	if path == "" {
+		return ports.AgentAuthStatusUnknown, nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // fixed OpenHands cloud token location
+	if errors.Is(err, os.ErrNotExist) {
+		return ports.AgentAuthStatusUnauthorized, nil
+	}
+	if err != nil {
+		return ports.AgentAuthStatusUnknown, err
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return ports.AgentAuthStatusUnauthorized, nil
+	}
+	return ports.AgentAuthStatusConfigured, nil
 }
 
 func settingsAuthStatus(path string) (ports.AgentAuthStatus, error) {

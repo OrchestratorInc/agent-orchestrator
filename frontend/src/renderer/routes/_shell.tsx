@@ -1,21 +1,20 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
+import { useSyncNotificationsRevamp } from "../hooks/useSyncNotificationsRevamp";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
+import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
 import { AppBrowserLinkContext } from "../components/AppLink";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
-import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus } from "@/components/app-icons";
-import { motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { shellPanelTransition } from "@/lib/motion-spring";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
 import { useLatestCallback } from "../hooks/useStable";
-import { isRemoveTarget, useRemoveProject } from "../hooks/useRemoveProject";
-import { clearOptimisticProjectRemoval } from "../hooks/optimistic-project-removals";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "../hooks/useRemoveProject";
 import { CenterPanelShell } from "../components/CenterPanelShell";
 import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
@@ -27,17 +26,18 @@ import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
-import { BotOnboarding } from "../components/bots/BotOnboarding";
+import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
+import { SidebarToastProvider } from "../components/SidebarToastSlot";
 import { GlobalToast } from "../components/GlobalToast";
-import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
@@ -46,10 +46,15 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { SidebarV2 } from "../components/SidebarV2";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -68,13 +73,15 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
-import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, getApiDaemonStatus, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
+import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -86,8 +93,8 @@ import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
-import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
-import { applyWindowTranslucency } from "../lib/window-translucency";
+import { applyPointerCursor } from "../lib/pointer-cursor";
+import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
@@ -101,26 +108,32 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
+import { parseAppLink } from "../lib/app-links";
+import { LinkNoAccessDialog, type LinkNoAccess } from "../components/LinkNoAccessDialog";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
+import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
+import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
 import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
-import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
+import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
@@ -160,17 +173,9 @@ function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
 }
 
-const LAST_PROJECT_KEY = "ao.newTask.lastProject";
-
-/** The last project the user was in, while it still exists. */
-function lastProjectId(workspaces: WorkspaceSummary[]): string | undefined {
-	let id: string | null = null;
-	try {
-		id = localStorage.getItem(LAST_PROJECT_KEY);
-	} catch {
-		return undefined;
-	}
-	return workspaces.some((workspace) => workspace.id === id && !isScratchpadWorkspace(workspace)) ? id ?? undefined : undefined;
+/** The control plane hides what isn't shared with you: a link to it answers 404, or 403. */
+function isNoAccess(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
 }
 
 export const Route = createFileRoute("/_shell")({
@@ -178,16 +183,23 @@ export const Route = createFileRoute("/_shell")({
 	// children); pairs with the router's defaultPreload: "intent" so a hovered
 	// nav target is warm before the click.
 	loader: async ({ context }) => {
-		await refreshDaemonStatus().catch(() => undefined);
+		const liveReady =
+			!usesPreviewWorkspaceData &&
+			getApiDaemonStatus().state === "ready" &&
+			hasTrustedApiBaseUrl() &&
+			getEventsConnectionState() === "connected";
+		if (!liveReady) {
+			await refreshDaemonStatus().catch(() => undefined);
+		}
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
-		// Fresh on navigation, but deduped: a hover preload followed by its click,
-		// or a quick run of navigations, shares one /projects + /sessions fetch
-		// instead of one each. Mutations and CDC events invalidate regardless.
-		// A refetch of the same key (e.g. a session's refreshWorkspaces while this
-		// navigation loads) cancels this fetch. The newer fetch warms the same
-		// cache, so a cancellation must not fail the whole shell match.
+		if (useUiStore.getState().firstRunLaunch) return;
+		const errored = context.queryClient.getQueryState?.(workspaceQueryKey)?.status === "error";
+		if (liveReady && !errored) {
+			const cached = context.queryClient.getQueryData?.(workspaceQueryKey);
+			if (cached !== undefined) return cached;
+		}
 		return context.queryClient
-			.fetchQuery({ ...workspaceQueryOptions, staleTime: SHELL_LOADER_STALE_MS })
+			.fetchQuery({ ...workspaceQueryOptions, staleTime: errored ? 0 : SHELL_LOADER_STALE_MS })
 			.catch((error: unknown) => {
 				if (isCancelledError(error)) return undefined;
 				throw error;
@@ -223,10 +235,9 @@ function useRoutedProjectIsCloud(): boolean {
 }
 
 function ShellLayoutWithSettings() {
-	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
-		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
-			<ShellLayout />
+		<SettingsProvider useRoutedProjectIsCloud={useRoutedProjectIsCloud}>
+			<MemoShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />
 			{/* Outside ShellLayout, so links it holds survive every route and the
@@ -351,7 +362,6 @@ const macTrafficLightBand = hidesShellTopbar();
  */
 const ShellCenter = memo(function ShellCenter({
 	isSessionRoute,
-	isHomeRoute,
 	isNewChatRoute,
 	selfFramedCenterPanel,
 	startingOrchestrator,
@@ -361,7 +371,6 @@ const ShellCenter = memo(function ShellCenter({
 	startingHarness,
 }: {
 	isSessionRoute: boolean;
-	isHomeRoute: boolean;
 	isNewChatRoute: boolean;
 	selfFramedCenterPanel: boolean;
 	startingOrchestrator: boolean;
@@ -380,15 +389,14 @@ const ShellCenter = memo(function ShellCenter({
 		<div className={startingOrchestrator ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingOrchestrator || undefined}><Outlet /></div>
 		{startingChat ? <CenterPanelShell notifications>{startingChat}</CenterPanelShell> : null}
 	</>;
-	// Pages own their header content; the panel owns the shared workspace controls,
-	// so every page carries the bell except the welcome start page.
+	// Pages own their header content; the panel owns the shared workspace controls.
 	if (selfFramedCenterPanel) return selfFramedOutlet;
 	return (
 		<CenterPanelShell
 			className={panelClassName}
-			notifications={!isHomeRoute || startingOrchestrator}
-			// The home and unsent new chat pages have no top bar, so their panel takes the band back.
-			topbar={pageHasTopbar({ isHomeRoute, isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
+			notifications
+			// The unsent new chat page (Home too) has no top bar, so its panel takes the band back.
+			topbar={pageHasTopbar({ isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
 		>
 			<ShellOutlet startingChat={startingChat} />
 		</CenterPanelShell>
@@ -413,36 +421,49 @@ function ShellLayout() {
 	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
+	useSyncPersonalSkillsToCloud();
+	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	const canGoForward = useCanGoForward();
+	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
+	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
+	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
-	// show, so the shell's frame changes in the same commit as the page inside it.
+	const pointerCursor = useUiStore((state) => state.pointerCursor);
+	// Reads the rendered matches, the ones the Outlet and useParams show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
 	// for a frame in the bare, no-top-bar frame of the page it came from.
 	const routeKind = useRouterState({
 		select: (state) =>
-			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
+			shellRouteKind(state.matches.at(-1)?.pathname ?? state.location.pathname),
 	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient, ready: cloudReady } = useCloudCp();
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
-	const { loading: cloudGateLoading } = useCloudGate();
+	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
+	const prevCloudScopeKey = useRef(cloudScopeKey);
+	useEffect(() => {
+		if (prevCloudScopeKey.current === cloudScopeKey) return;
+		prevCloudScopeKey.current = cloudScopeKey;
+		evictArtifactFramesForCloud();
+		keepArtifactFrameHosts([]);
+	}, [cloudScopeKey]);
+	const { loading: cloudGateLoading, cloudEnabled } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
 	// startup run past the update helper's budget and surface its window.
 	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSettingsPolling();
+	useSyncNotificationsRevamp();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
 	useHostUpdatePolling(remoteHosts);
+	useOrchestratorModeHostSync();
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -452,12 +473,16 @@ function ShellLayout() {
 		void syncRemoteCache(queryClient, remoteHostIds);
 		// Pins removed here for a host that is no longer saved have no row left to hide.
 		useRemoteUnpinStore.getState().keepHosts(remoteHostIds);
+		keepArtifactFrameHosts(remoteHostIds);
 	}, [queryClient, remoteHostIds, remoteHostsListed]);
 	// Pins removed here while a host was unreachable reach it once its list loads.
 	useEffect(() => watchRemoteUnpins(queryClient), [queryClient]);
 	const refusedRemoteHostKey = remoteHosts.filter((host) => host.failureReason === "unauthorized").map((host) => host.hostId).join("\0");
 	useEffect(() => {
-		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) void forgetRemoteHost(queryClient, hostId);
+		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) {
+			evictArtifactFramesForHost(hostId);
+			void forgetRemoteHost(queryClient, hostId);
+		}
 	}, [queryClient, refusedRemoteHostKey]);
 	const { data: remoteWorkspaces, failedHostIds: remoteFailedHostIds, loadedProjectHostIds: remoteLoadedProjectHostIds, loadedSessionHostIds: remoteLoadedSessionHostIds } = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
 	useAutoSpawnPauseNotice([...(workspaceQuery.data ?? EMPTY_PAUSE_PROJECTS), ...(remoteWorkspaces ?? EMPTY_PAUSE_PROJECTS)]);
@@ -477,8 +502,9 @@ function ShellLayout() {
 			preloadXtermTerminal();
 			preloadOrchestratorStartingChat();
 			preloadSessionView();
+			void router.preloadRoute?.({ to: "/new" })?.catch(() => undefined);
 		});
-	}, [daemonIsReady]);
+	}, [daemonIsReady, router]);
 	// Keyed by the daemon that waited out its launch, so a replacement is not
 	// checked on its first render, before the cleanup below resets the flag.
 	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
@@ -498,12 +524,12 @@ function ShellLayout() {
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
-	const prefersReducedMotion = useReducedMotion();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
+	const firstRunLaunch = useUiStore((state) => state.firstRunLaunch);
 	// While the full-window onboarding shows, the shell behind it takes no
 	// focus or clicks; Settings opened from it lifts that, as it steps aside.
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
@@ -514,14 +540,7 @@ function ShellLayout() {
 		limitHistory: Promise.resolve(),
 		devices: Promise.resolve(),
 	});
-	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const toggleSidebar = useUiStore((state) => state.toggleSidebar);
-	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
-	// The drag strip above the sidebar must be exactly as wide as the sidebar.
-	// `--ao-sidebar-w` only reaches the strip if it already exists when the
-	// sidebar first applies its saved width, so measure the sidebar instead
-	// (see the effect after `isStartupLoading`).
-	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const requestCreateProjectFromPath = useUiStore((state) => state.requestCreateProjectFromPath);
@@ -587,7 +606,7 @@ function ShellLayout() {
 		.flatMap((workspace) => workspace.sessions)
 		.find((session) => session.id === routeParams.sessionId && session.hostId === routeParams.hostId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
-	const canOpenBrowserLink = linkSession?.kind === "worker" && sessionIsActive(linkSession);
+	const canOpenBrowserLink = linkSession?.kind === "worker" && !linkSession.cloud && sessionIsActive(linkSession);
 	useEffect(() => {
 		document.addEventListener("click", handleModifierLinkClick);
 		return () => document.removeEventListener("click", handleModifierLinkClick);
@@ -739,12 +758,11 @@ function ShellLayout() {
 				}
 			});
 	}, [queryClient, scopedProjectId]);
-	// The root route is the intentionally minimal home surface, regardless of
-	// whether projects have already been registered.
+	// Home is the New session page with its recents.
 	const isHomeRoute = routeKind === "home";
 	// The new chat page is a session that does not exist yet, so it takes the
 	// session frame and the session view replaces it without the chrome moving.
-	const isNewChatRoute = routeKind === "new";
+	const isNewChatRoute = routeKind === "new" || isHomeRoute;
 	// The new chat page keeps its host in the search, not the path.
 	const newChatHost = useRouterState({
 		select: (state) => (isNewChatRoute ? (state.location.search as { host?: string }).host : undefined),
@@ -764,9 +782,9 @@ function ShellLayout() {
 	// rounded center panel. Settings owns its complete frame and remains
 	// self-framed.
 	const selfFramedCenterPanel = isSettingsRoute;
-	// macOS, home and settings reserve only the traffic-light band above the sidebar;
+	// macOS and settings reserve only the traffic-light band above the sidebar;
 	// other routes reserve a full toolbar row.
-	const trafficLightBand = isHomeRoute || selfFramedCenterPanel || macTrafficLightBand;
+	const trafficLightBand = selfFramedCenterPanel || macTrafficLightBand;
 	const restartingProjectIds = useUiStore((state) => state.restartingProjectIds);
 	const setProjectRestarting = useUiStore((state) => state.setProjectRestarting);
 	const orchestratorReplacementErrors = useUiStore((state) => state.orchestratorReplacementErrors);
@@ -804,29 +822,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [workspaceShown]);
-	// The startup loader renders no sidebar, so measure again once the shell
-	// mounts it. Otherwise the strip keeps the 240px default and its fill
-	// paints over the center panel's top-left corner beside a narrower sidebar.
-	useEffect(() => {
-		if (!isMac || !sidebarHasLayout || isStartupLoading) return;
-		let observer: ResizeObserver | undefined;
-		const frame = requestAnimationFrame(() => {
-			const el = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-			if (!el) return;
-			observer = new ResizeObserver(([entry]) => setSidebarWidthPx(entry.target.getBoundingClientRect().width));
-			observer.observe(el);
-		});
-		return () => {
-			cancelAnimationFrame(frame);
-			observer?.disconnect();
-		};
-	}, [sidebarHasLayout, isStartupLoading]);
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback(() => {
+	const sidebarSessionOrder = useCallback((includeCollapsed = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
+			includeCollapsed,
 			workspaces: workspacesRef.current,
 			remoteWorkspaces: remoteWorkspacesRef.current,
 			projectOrder,
@@ -846,7 +848,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				sidebarSessionOrder(),
+				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -975,7 +977,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			// Ids come from the folder name: a folder removed and added again is the same id.
-			clearOptimisticProjectRemoval(workspace.id);
+			resetRemovalForAddedProject(workspace.id);
 			useSidebarOrderStore.getState().moveProjectToTop(workspace.id);
 			updateWorkspaces((current) => [workspace, ...current.filter((item) => item.id !== workspace.id)]);
 			setOrchestratorStartupError(workspace.id, null);
@@ -1176,7 +1178,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 		}
 		if (!projectId) throw Object.assign(apiErrorException(error, "Could not add project on this host."), { code: apiErrorCode(error) });
-		clearOptimisticProjectRemoval(projectId, hostId);
+		resetRemovalForAddedProject(projectId, hostId);
 		const showProject = (sessionId?: string) => {
 			void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
 			void navigate(sessionId ? sessionNavigateTarget(projectId, sessionId, hostId) : projectNavigateTarget(projectId, hostId));
@@ -1278,15 +1280,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
 		[openProjectSettings],
 	);
-	const retryRemoteHosts = useCallback(() => {
-		void retryRemoteHostsNow();
+	const retryRemoteHosts = useCallback(async () => {
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
+		await retryRemoteHostsNow();
 	}, [queryClient, retryRemoteHostsNow]);
-	// A new handler on every shell render would rebuild the sidebar context and
-	// re-render every row button that reads it.
+	// Read the current visibility from the store inside the handler so toggling
+	// the sidebar never invalidates this callback or re-renders AppShell.
 	const handleSidebarOpenChange = useCallback((open: boolean) => {
-		if (open !== isSidebarOpen) toggleSidebar();
-	}, [isSidebarOpen, toggleSidebar]);
+		if (open !== sidebarIsVisible(useUiStore.getState())) toggleSidebar();
+	}, [toggleSidebar]);
 
 	const restartOrchestrator = useCallback(
 		async (projectId: string, mode?: "chat" | "tui", approvalMode?: "bypass-permissions") => {
@@ -1417,27 +1419,39 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// translucent plate over the native vibrancy blur (styles.css, "macOS window
 	// transparency").
 	const windowTranslucent = isMac && windowTranslucency;
+	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
+	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
-	// Match the native window background to the sidebar fill, following both the
+	const nativeBackgroundToken = isWindows && onboardingCoversShell ? "--background" : "--sidebar";
+	// Match the native window background to the visible surface, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
 	// data-style-theme have been applied before the token is read. A translucent
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
-		if (windowTranslucent) return;
-		const frame = requestAnimationFrame(() => {
-			const color = resolveCssColorToHex("--sidebar");
-			if (color) void aoBridge.theme?.setWindowBackground(color);
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
+		if (activeWindowTranslucent) return;
+		const syncColors = () => {
+			const color = resolveCssColorToHex(nativeBackgroundToken);
+			if (color) {
+				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
+				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
+			}
+		};
+		const frame = requestAnimationFrame(syncColors);
+		const observer = isWindows ? new MutationObserver(syncColors) : null;
+		observer?.observe(document.documentElement, { attributeFilter: ["data-style-theme"] });
+		return () => {
+			cancelAnimationFrame(frame);
+			observer?.disconnect();
+		};
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
 	}, [windowTranslucent]);
 	useEffect(() => {
-		applyNewDesktopUi(newDesktopUi);
-	}, [newDesktopUi]);
+		applyPointerCursor(pointerCursor);
+	}, [pointerCursor]);
 
 	useFollowSystemTheme();
 
@@ -1448,7 +1462,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		// The palette's own list claims the digits while it is open.
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
-		const target = index === undefined ? undefined : sidebarSessionOrder()[index];
+		if (index === undefined) return;
+		if (sidebarV2) {
+			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
+			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			if (bot) void navigate(projectBotTarget(bot));
+			return;
+		}
+		const target = sidebarSessionOrder()[index];
 		if (target) openNavSession(target);
 	});
 	useAppShortcut("previous-attention-session", () => navigateSession(-1, true));
@@ -1475,27 +1497,26 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-session", (handler) => aoBridge.app.onNewSessionShortcut(handler), () => {
-			// On the new chat page, stay with the project and host it shows.
-			if (newChatHost) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
-				return;
-			}
-			if (isNewChatRoute) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID);
-				return;
-			}
-			if (routeParams.hostId) {
-				if (routeParams.projectId) requestNewTask(routeParams.projectId, routeParams.hostId);
-				else requestNewTask(STANDALONE_WORKSPACE_ID, routeParams.hostId);
-				return;
-			}
-				if (scopedProjectId) {
-					requestNewTask(scopedProjectId);
-				} else {
-					requestNewTask(lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				if (newChatHost) {
+					requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
+					return;
 				}
+				if (routeParams.hostId) {
+					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
+					return;
+				}
+				const targetProject = isNewChatRoute
+					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
+					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				openNewTask({
+					projectId: targetProject,
+					isNewChatRoute,
+					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
+					navigate,
+					requestNewTask,
+				});
 			}),
-		[isNewChatRoute, newChatHost, newChatProject, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -1523,6 +1544,25 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const resolveQuitConfirm = useCallback((confirmed: boolean) => {
 		setIsQuitConfirmOpen(false);
 		aoBridge.app.resolveQuitConfirm(confirmed);
+	}, []);
+	useEffect(
+		() =>
+			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
+				const risks = flushAndGetWindowChatDraftRisks();
+				aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+			}),
+		[],
+	);
+	useEffect(() => {
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			const risks = flushAndGetWindowChatDraftRisks();
+			if (risks.length === 0) return;
+			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	}, []);
 
 	// A folder was dropped on the app's taskbar icon/shortcut (main process,
@@ -1607,15 +1647,67 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
-	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading;
+	const { isLoading: sharedCloudLoading } = useSharedCloudWorkspacesQuery();
+	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const sessionDeepLinkRequestRef = useRef(0);
+	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
+	// Another account's lookup must not answer for this one.
+	useEffect(() => {
+		sessionDeepLinkRequestRef.current += 1;
+		setLinkNoAccess(null);
+	}, [cloudScopeKey]);
+	// Someone just added by the sender is told no until the shared list's next read, so read it now.
+	const sharedListHas = useCallback(async (found: (entry: WorkspaceSummary) => boolean) => {
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).catch(() => undefined);
+		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }).some(([, data]) => data?.some(found) === true);
+	}, [queryClient]);
+	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
+	const handleProjectDeepLink = useCallback(
+		(rawUrl: string, projectId: string, request: number) => {
+			const local = workspacesRef.current.find((entry) => entry.id === projectId);
+			const remote = local ? undefined : remoteWorkspacesRef.current.find((entry) => entry.id === projectId);
+			const open = (hostId?: string) => {
+				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				void navigate(projectNavigateTarget(projectId, hostId));
+			};
+			if (local || remote) return open(remote?.hostId);
+			if (cloudLookupPending) {
+				pendingSessionDeepLinkRef.current = rawUrl;
+				return;
+			}
+			const showMiss = () => useUiStore.getState().showGlobalToast(t("deepLink.projectUnavailable"));
+			if (!cloudReady) return cloudEnabled ? setLinkNoAccess({ kind: "project", signedOut: true }) : showMiss();
+			if (!cloudOrg) return showMiss();
+			const orgId = cloudOrg.id;
+			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
+				if (request !== sessionDeepLinkRequestRef.current) return;
+				retainLinkedCloudProject(queryClient, cloudBaseUrl, cloudUserId, orgId, project);
+				open();
+			}, (error: unknown) => {
+				if (request !== sessionDeepLinkRequestRef.current) return;
+				if (!isNoAccess(error)) return showMiss();
+				void sharedListHas((entry) => entry.id === projectId).then((shared) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					if (shared) open();
+					else setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email });
+				});
+			});
+		},
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, sharedListHas, t],
+	);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
 			const request = ++sessionDeepLinkRequestRef.current;
 			pendingSessionDeepLinkRef.current = null;
+			setLinkNoAccess(null);
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
+			const place = parseAppLink(link);
+			if (place?.kind === "project") {
+				handleProjectDeepLink(rawUrl, place.projectId, request);
+				return;
+			}
 			const artifact = parseArtifactLink(link);
 			const target = parseSessionLink(link) ?? artifact;
 			const workspaces = workspacesRef.current;
@@ -1636,13 +1728,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
 				: remoteWorkspace;
-			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
-				// Same refusal as in-app ao:// links; a terminated session's
-				// artifact files are still served.
-				if (isTerminated && !artifact) {
-					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
-					return;
-				}
+			const open = (projectId: string, sessionId: string, hostId?: string) => {
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
@@ -1659,26 +1745,36 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					pendingSessionDeepLinkRef.current = rawUrl;
 					return;
 				}
+				// Signing in can't bring back a session of a project known to live on this computer or a paired one.
+				const knownElsewhere = target !== undefined && (workspaces.some((entry) => entry.id === target.projectId && entry.kind !== CLOUD_PROJECT_KIND)
+					|| remoteWorkspaces.some((entry) => entry.id === target.projectId));
+				if (target && !cloudReady && cloudEnabled && !missOnFailedHost && !knownElsewhere) return setLinkNoAccess({ kind: "session", signedOut: true });
 				if (!target || !cloudReady) return showMiss(missOnFailedHost);
 				if (!cloudOrg) return showMiss(true);
 				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					if (session.projectId === target.projectId) open(session.projectId, session.id);
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					showMiss(missOnFailedHost || !(error instanceof CloudCpError && error.status === 404));
+					if (missOnFailedHost || !isNoAccess(error)) return showMiss(true);
+					void sharedListHas((entry) => entry.id === target.projectId && entry.sessions.some((session) => session.id === target.sessionId)).then((shared) => {
+						if (request !== sessionDeepLinkRequestRef.current) return;
+						if (shared) open(target.projectId, target.sessionId);
+						else setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email });
+					});
 				});
 				return;
 			}
-			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
+			open(resolved.projectId, resolved.sessionId, workspace.hostId);
 		},
-		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
+		[cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, sharedListHas, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
 				sessionDeepLinkRequestRef.current += 1;
+				setLinkNoAccess(null);
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
@@ -1706,31 +1802,40 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
 		[navigate],
 	);
+	// Keep context action identities permanent so workspace updates never push a
+	// new ShellContext value through every useShell() consumer in the app.
+	const stableCloneProject = useLatestCallback(cloneProject);
+	const stableCreateProject = useLatestCallback(createProject);
+	const stableInitializeProjectRepository = useLatestCallback(initializeProjectRepository);
+	const stableOpenRemoteProjectSettings = useLatestCallback((hostId: string, projectId: string) => openProjectSettings(projectId, hostId));
+	const stableRemoveProject = useLatestCallback(removeProject);
+	const stableRetryRemoteHosts = useLatestCallback(retryRemoteHosts);
+	const stableValidateImport = useLatestCallback(validateImport);
 	const shellContextValue = useMemo(
 		() => ({
 			daemonStatus,
 			workspaceStartupState,
-			cloneProject,
-			createProject,
-			initializeProjectRepository,
-			openRemoteProjectSettings: (hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
+			cloneProject: stableCloneProject,
+			createProject: stableCreateProject,
+			initializeProjectRepository: stableInitializeProjectRepository,
+			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			removeProject: stableRemoveProject,
+			retryRemoteHosts: stableRetryRemoteHosts,
+			validateImport: stableValidateImport,
 		}),
 		[
-			cloneProject,
-			createProject,
 			daemonStatus,
-			initializeProjectRepository,
-			openProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			stableCloneProject,
+			stableCreateProject,
+			stableInitializeProjectRepository,
+			stableOpenRemoteProjectSettings,
+			stableRemoveProject,
+			stableRetryRemoteHosts,
+			stableValidateImport,
 			workspaceStartupState,
 		],
 	);
@@ -1744,7 +1849,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const quitConfirmDialog = (
 		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
 	);
-	if (isStartupLoading) {
+	// A first run opens straight onto the onboarding instead of the startup
+	// screen. The onboarding covers the window, so nothing renders behind it
+	// until the shell is ready, and it sits in the same place in both trees so
+	// the daemon coming up does not remount it. If it closes before then, the
+	// startup screen takes over.
+	if (isStartupLoading && !firstRunLaunch) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
@@ -1752,6 +1862,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</>
 		);
 	}
+	const shellReady = !isStartupLoading;
 
 	return (
 		<ShellProvider
@@ -1759,6 +1870,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+			<SidebarToastProvider>
+				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime />
@@ -1773,7 +1886,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					>
 						<div className="relative isolate flex w-[min(420px,calc(100vw-48px))] flex-col items-center gap-3 rounded-welcome-panel border border-dashed border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] p-8 text-center shadow-[var(--shadow-import-modal)]">
 							<span className="grid size-11 place-items-center rounded-xl bg-[var(--color-bg-import-chip)] text-[var(--color-text-import-muted)]">
-								<FolderPlus className="size-5" aria-hidden="true" />
+								<FolderPlus className="size-icon-lg" aria-hidden="true" />
 							</span>
 							<p className="text-subtitle font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.dropToAdd")}
@@ -1782,21 +1895,34 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
-				<FirstRunOnboarding />
+				<LinkNoAccessDialog
+					noAccess={linkNoAccess}
+					onOpenChange={(next) => {
+						if (!next) setLinkNoAccess(null);
+					}}
+					onSignIn={() => {
+						setLinkNoAccess(null);
+						void aoBridge.cloud.signIn();
+					}}
+				/>
+				</>) : null}
+				<FirstRunOnboarding shellReady={shellReady} />
+				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
-				<BotOnboarding />
+				<ArchiveOnMergeNotice />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
-				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
+				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
+					orchestratorV2={sidebarV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
@@ -1826,56 +1952,44 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} />
-				{/* Controlled by the ui-store so TitlebarNav / Topbar toggles (which
-			    call the store directly) stay in sync. Direct dragging scopes its
-			    width override to the sidebar's layout consumers. */}
-				<SidebarProvider
-					className="min-h-0 flex-1 flex-col overflow-x-hidden"
-					keyboardShortcut={false}
+				<WindowTitlebar onBack={settingsPage?.close} sidebarV2={sidebarV2} />
+				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
+			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
+				<ShellSidebarFrame
+					isStartupLoading={isStartupLoading}
+					isFullScreen={isFullScreen}
+					trafficLightBand={trafficLightBand}
+					trafficLightDragActive={trafficLightDragActive}
+					sidebarDragStripRef={sidebarDragStripRef}
 					onOpenChange={handleSidebarOpenChange}
-					open={!isStartupLoading && isSidebarOpen}
-					style={
-						{
-							"--sidebar-width": "var(--size-sidebar-default)",
-							"--sidebar-width-icon": "var(--size-sidebar-icon)",
-						} as CSSProperties
+					sidebar={
+						<LeftSidebar
+							underTopbar={isMac || isWindows || isLinux}
+							topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
+							onCloneProject={cloneProject}
+							onCreateProject={createProject}
+							onInitializeProject={initializeProjectRepository}
+							onRemoveProject={removeProject}
+							resizeAuxiliaryTargetRef={sidebarDragStripRef}
+							workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
+							workspaces={workspaces}
+							remoteHosts={remoteHosts}
+							onCreateRemoteProject={createRemoteProject}
+							onInitializeRemoteProject={initializeRemoteProject}
+							onOpenRemoteProject={openRemoteProjectFromSidebar}
+							onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
+							onConfigureRemoteProject={configureRemoteProjectFromSidebar}
+							onRemoveRemoteProject={removeRemoteProjectFromSidebar}
+							onRetryRemoteHosts={retryRemoteHosts}
+							remoteWorkspaces={remoteWorkspaces}
+							remoteFailedHostIds={remoteFailedHostIds}
+						/>
 					}
-				>
-					<div
-						className="flex min-h-0 w-full flex-1 overflow-x-hidden"
-						data-testid="shell-content-row"
-					>
-						{/* macOS + Linux reserve a titlebar band for the fixed TitlebarNav
-			      cluster above a full-height sidebar; Windows hangs the sidebar
-			      below its custom titlebar. */}
-					<Sidebar
-						underTopbar={isMac || isWindows || isLinux}
-						topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
-						onCloneProject={cloneProject}
-						onCreateProject={createProject}
-						onInitializeProject={initializeProjectRepository}
-						onRemoveProject={removeProject}
-						resizeAuxiliaryTargetRef={sidebarDragStripRef}
-						workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
-						workspaces={workspaces}
-						remoteHosts={remoteHosts}
-						onCreateRemoteProject={createRemoteProject}
-						onInitializeRemoteProject={initializeRemoteProject}
-						onOpenRemoteProject={openRemoteProjectFromSidebar}
-						onOpenRemoteOrchestrator={openRemoteOrchestratorFromSidebar}
-						onConfigureRemoteProject={configureRemoteProjectFromSidebar}
-						onRemoveRemoteProject={removeRemoteProjectFromSidebar}
-						onRetryRemoteHosts={retryRemoteHosts}
-						remoteWorkspaces={remoteWorkspaces}
-						remoteFailedHostIds={remoteFailedHostIds}
-					/>
-					<main className={cn("flex min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
+					center={
 						<div className="relative min-h-0 flex-1 overflow-x-hidden" ref={centerPaneRef}>
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
 								isSessionRoute={Boolean(routeParams.sessionId) || isNewChatRoute}
-								isHomeRoute={isHomeRoute}
 								isNewChatRoute={isNewChatRoute}
 								selfFramedCenterPanel={selfFramedCenterPanel}
 								startingOrchestrator={openingOrchestrator}
@@ -1891,61 +2005,22 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								forward: () => router.history.forward(),
 							}} />
 						</div>
-						</main>
-					</div>
-					<DaemonFailureBanner status={daemonStatus} />
-					{/* On macOS, keep a window-drag strip over
-              the traffic-light band only. The fixed TitlebarNav renders after
-              this strip so its no-drag buttons remain clickable. */}
-					{trafficLightBand && isMac ? (
-						<div
-							aria-hidden="true"
-							data-slot="titlebar-drag-region"
-							className={cn(
-								// The strip itself only carries the drag region and its sizing; the
-								// opaque fills are the two child layers below. The shell root goes
-								// transparent while a live native browser page shows, so the fills
-								// must stay opaque rather than reveal the darker native window.
-								"fixed top-0 left-0 z-chrome transition-[height] duration-moderate ease-out motion-reduce:transition-none",
-								sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
-								isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
-							)}
-							ref={sidebarDragStripRef}
-							style={{
-								...(sidebarHasLayout && sidebarWidthPx ? { width: sidebarWidthPx } : null),
-								...(trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : null),
-							}}
-						>
-							{/* Sidebar-colored top of the sidebar. Rides the sidebar's own spring,
-							    so the fake top and the real sidebar slide in and out together. */}
-							<motion.div
-								animate={{ x: sidebarHasLayout ? "0%" : "-100%" }}
-								className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar"
-								// Same measured width as the strip: the fill overflows the strip,
-								// so a var fallback wider than the sidebar would cover the panel.
-								style={sidebarWidthPx ? { width: sidebarWidthPx } : undefined}
-								initial={false}
-								transition={prefersReducedMotion ? { duration: 0 } : shellPanelTransition(newDesktopUi)}
-							/>
-						</div>
-					) : null}
-					{/* Fixed macOS titlebar cluster beside the traffic lights — rendered
-              once here so the toggle/history buttons never move when the
-              sidebar collapses or expands. History arrows stay visible but
-              locked on the empty start page. MUST come after the drag strip
-              (the page topbars or the welcome substitute) in the DOM: Electron
-              builds the window-drag region in document order (drag rects add,
-              no-drag rects subtract), so the cluster's no-drag holes only
-              survive if they're processed after the drag strips they overlap.
-              Rendered first, real clicks get swallowed by window-drag even
-              though DOM hit-testing looks correct. */}
-					<TitlebarNav
-						onBack={settingsPage?.close}
-						historyLocked={isHomeRoute}
-						isFullScreen={isFullScreen}
-						zoomFactor={windowZoomFactor}
-					/>
-				</SidebarProvider>
+					}
+					afterContent={
+						<>
+							<DaemonFailureBanner status={daemonStatus} />
+						</>
+					}
+					titlebarNav={
+						<TitlebarNav
+							sidebarV2={sidebarV2}
+							onBack={settingsPage?.close}
+							historyLocked={isHomeRoute}
+							isFullScreen={isFullScreen}
+							zoomFactor={windowZoomFactor}
+						/>
+					}
+				/>
 				<OrchestratorReplacementDialog
 					pending={Boolean(replacementErrorProjectId && restartingProjectIds.has(replacementErrorProjectId))}
 					pendingCount={replacementErrorCount}
@@ -1964,14 +2039,104 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					<CommandPalette />
 				</div>
 				</TerminalCacheProvider>
+				</>) : quitConfirmDialog}
+			</SidebarToastProvider>
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>
 	);
 }
 
+// The shell takes no props. Without the memo, every render of its parent (which
+// reads the Cloud project and session lists to place the route) re-rendered the
+// whole app beneath it.
+const MemoShellLayout = memo(ShellLayout);
+
 /** Retries the last step of moves that failed after their session started elsewhere. */
 function UnfinishedMoves() {
 	useFinishUnfinishedMoves();
 	return null;
+}
+
+const SIDEBAR_PROVIDER_STYLE = {
+	"--sidebar-width": "var(--size-sidebar-default)",
+	"--sidebar-width-icon": "var(--size-sidebar-icon)",
+} as CSSProperties;
+
+/** Isolates sidebar open/collapsed subscriptions from the 1,900-line ShellLayout
+ *  so pressing ⌘B does not re-render ShellLayout, ShellCenter, or dialogs. */
+function ShellSidebarFrame({
+	isStartupLoading,
+	isFullScreen,
+	trafficLightBand,
+	trafficLightDragActive,
+	sidebarDragStripRef,
+	onOpenChange,
+	sidebar,
+	center,
+	afterContent,
+	titlebarNav,
+}: {
+	isStartupLoading: boolean;
+	isFullScreen: boolean;
+	trafficLightBand: boolean;
+	trafficLightDragActive: boolean;
+	sidebarDragStripRef: React.RefObject<HTMLDivElement | null>;
+	onOpenChange: (open: boolean) => void;
+	sidebar: React.ReactNode;
+	center: React.ReactNode;
+	afterContent: React.ReactNode;
+	titlebarNav: React.ReactNode;
+}) {
+	const isSidebarOpen = useUiStore(sidebarIsVisible);
+	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
+	useLayoutEffect(() => {
+		const strip = sidebarDragStripRef.current;
+		if (!strip || !sidebarHasLayout || isStartupLoading) return;
+		const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+		const width = sidebar?.style.getPropertyValue("--ao-sidebar-w");
+		if (width) strip.style.setProperty("--ao-sidebar-w", width);
+	}, [sidebarDragStripRef, sidebarHasLayout, isStartupLoading, trafficLightBand]);
+
+	return (
+		<SidebarProvider
+			className="min-h-0 flex-1 flex-col overflow-x-hidden"
+			keyboardShortcut={false}
+			onOpenChange={onOpenChange}
+			open={!isStartupLoading && isSidebarOpen}
+			style={SIDEBAR_PROVIDER_STYLE}
+		>
+			<div
+				className="flex min-h-0 w-full flex-1 overflow-x-hidden"
+				data-testid="shell-content-row"
+			>
+				{sidebar}
+				<main className={cn("flex min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
+					{center}
+				</main>
+			</div>
+			{afterContent}
+			{trafficLightBand && isMac ? (
+				<div
+					aria-hidden="true"
+					data-slot="titlebar-drag-region"
+					className={cn(
+						"fixed top-0 left-0 z-chrome",
+						sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
+						isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
+					)}
+					ref={sidebarDragStripRef}
+					style={trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined}
+				>
+					<div
+						className="pointer-events-none absolute inset-y-0 left-0 w-full bg-sidebar"
+						style={{
+							transform: sidebarHasLayout ? "translate3d(0%, 0, 0)" : "translate3d(-100%, 0, 0)",
+						}}
+					/>
+				</div>
+			) : null}
+			{titlebarNav}
+		</SidebarProvider>
+	);
 }

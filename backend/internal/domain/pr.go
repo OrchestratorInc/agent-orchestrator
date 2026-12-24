@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -196,12 +195,16 @@ const MaxPullRequestCommentBodyBytes = 8 * 1024
 // PullRequestConversationComment is one top-level (non-review) comment on a
 // pull request's conversation.
 type PullRequestConversationComment struct {
-	ID        string    `json:"id"`
-	Author    string    `json:"author"`
-	IsBot     bool      `json:"isBot,omitempty"`
-	Body      string    `json:"body"`
-	URL       string    `json:"url,omitempty"`
-	CreatedAt time.Time `json:"createdAt,omitempty"`
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	IsBot  bool   `json:"isBot,omitempty"`
+	Body   string `json:"body"`
+	// BodyTruncated is set when Body was cut to MaxPullRequestCommentBodyBytes;
+	// BodyHash then identifies the whole body, so an edit past the cut counts.
+	BodyTruncated bool      `json:"bodyTruncated,omitempty"`
+	BodyHash      string    `json:"bodyHash,omitempty"`
+	URL           string    `json:"url,omitempty"`
+	CreatedAt     time.Time `json:"createdAt,omitempty"`
 }
 
 // PullRequestDetails is the slow-changing, view-only part of a pull request.
@@ -247,17 +250,6 @@ type PullRequestComment struct {
 	IsBot            bool
 	CreatedAt        time.Time
 	AutoInjectReview bool
-}
-
-// IsActionableReviewComment reports whether a review comment should block
-// ready-to-merge state and be surfaced to the agent. Human comments are always
-// actionable; bot comments need a concrete file and line anchor so status
-// chatter does not become a merge blocker.
-func IsActionableReviewComment(resolved, isBot bool, file string, line int) bool {
-	if resolved {
-		return false
-	}
-	return !isBot || (strings.TrimSpace(file) != "" && line > 0)
 }
 
 // PullRequestReviewThread is one normalized review thread for a pull request.

@@ -68,6 +68,7 @@ const {
 		acknowledgeAcceptedTurn: vi.fn(),
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
+		rollback: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -110,6 +111,8 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
+	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
+	rollback: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -119,6 +122,25 @@ const stageAttachmentsMock = vi.hoisted(() => vi.fn());
 // A plain function, not a vi.fn(): mock resets must not leave the lease
 // renewal without a promise to chain on.
 const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
+const goalState = vi.hoisted(() => ({
+	supported: false,
+	unsupported: false,
+	setStatus: { mutateAsync: vi.fn(), isPending: false },
+}));
+vi.mock("../../hooks/useConversationGoal", () => ({
+	useConversationGoal: () => ({
+		supported: goalState.supported,
+		unsupported: goalState.unsupported,
+		goal: undefined,
+		start: { mutateAsync: vi.fn(), isPending: false },
+		setStatus: goalState.setStatus,
+		clear: { mutateAsync: vi.fn(), isPending: false },
+		pending: false,
+		error: null,
+		reset: vi.fn(),
+	}),
+}));
+
 vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
@@ -205,14 +227,18 @@ vi.mock("./ChatWorkspace", async () => {
 			onStageAttachments,
 			settingsReady,
 			connectorDock,
+			connectorsMenu,
 			composerNotice,
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
 			welcomeHeading,
+			onRollback,
 		}: {
+			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
+			onRollback?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -244,9 +270,11 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
+			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
+			sideMocks.rollback = onRollback;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -305,6 +333,7 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
 import {
@@ -370,6 +399,9 @@ beforeEach(() => {
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
+	goalState.supported = false;
+	goalState.unsupported = false;
+	goalState.setStatus.mutateAsync = vi.fn().mockResolvedValue({ supported: true });
 	catalogObserverState.enabled = [];
 	useUiStore.setState({ inspectorSessions: {}, developerMode: false });
 });
@@ -424,13 +456,30 @@ describe("SessionChatSurface recovery", () => {
 	});
 });
 
+describe("SessionChatSurface rollback", () => {
+	// The undo control is drawn only when ChatWorkspace gets a callback, so an
+	// agent that cannot discard history must not get one.
+	it("offers no undo for an agent that cannot discard history", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "agy", capabilities: ["streaming"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.rollback).toBeUndefined();
+	});
+
+	it("offers the undo when the agent advertises rollback", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["rollback"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.rollback).toBe(conversationCommandState.rollback);
+	});
+});
+
 describe("SessionChatSurface connector restart", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true }));
 
-	it("shows no connector menu or card while Developer mode is off", () => {
+	it("keeps the connector request dock available but hides the menu with Developer mode off", () => {
 		useUiStore.setState({ developerMode: false });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.connectorRestart).toBeUndefined();
+		expect(sideMocks.connectorRestart).toBeDefined();
+		expect(sideMocks.connectorsMenu).toBeUndefined();
 	});
 
 	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {
@@ -471,6 +520,27 @@ describe("SessionChatSurface connector restart", () => {
 		await expect(sideMocks.connectorRestart?.restart()).rejects.toThrow("Another app still has this chat open.");
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		act(() => sideMocks.connectorRestart?.offer());
+	});
+});
+
+describe("SessionChatSurface /goal", () => {
+	it("sends /goal to the goal route while a Codex chat's goal support is still unknown", async () => {
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).toHaveBeenCalledWith("paused");
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+	});
+
+	it("passes /goal to the agent as typed once it said it has no goals", async () => {
+		goalState.unsupported = true;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("/goal pause", undefined, "goal-message");
+		});
+		expect(goalState.setStatus.mutateAsync).not.toHaveBeenCalled();
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/goal pause" }));
 	});
 });
 
@@ -897,6 +967,26 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
 	});
 
+	it("carries the pick's Ultracode over once a switch that waited in the queue has run", async () => {
+		const codex = snapshotFor(session.id);
+		conversationState.snapshot = codex;
+		conversationCommandState.send.mockResolvedValueOnce({
+			turnId: "turn-for-claude", state: "queued", providerSwitchPending: true,
+			providerSwitchState: { harness: "codex", conversationId: codex.conversationId, latestSequence: 0 },
+		});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { sideMocks.agentSwitch?.onPendingChange({ harness: "claude-code", ultracode: true }); });
+		await act(async () => { await sideMocks.workspaceSend?.("Over to Claude.", undefined, "for-claude"); });
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		// The daemon switches when the message's turn comes; no answer to a send says so.
+		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
+	});
+
 	it("sends nothing with a switch until the agent's permission modes are known", async () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
@@ -953,10 +1043,12 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
-	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", () => {
+	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
-		const client = new QueryClient();
+		// The chat stays open past the time the cache keeps what nothing observes.
+		const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 		expect(clearCatalogsMock).not.toHaveBeenCalled();
 		// Switched from another window: this one only sees the new agent.
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
@@ -1096,10 +1188,62 @@ describe("SessionChatSurface usage-limited chat", () => {
 	it.each([
 		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
 		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
-	])("still blocks the picker when %s", (_name, turns) => {
+	])("queues a message for another agent picked while %s", async (_name, turns) => {
 		withTurns(turns);
+		const stillOnClaude = { harness: "claude-code", conversationId: conversationState.snapshot!.conversationId, latestSequence: 0 };
+		conversationCommandState.send
+			.mockResolvedValueOnce({ turnId: "turn-for-codex", state: "queued", providerSwitchPending: true, providerSwitchState: stillOnClaude })
+			.mockResolvedValueOnce({ duplicate: true, providerSwitchPending: true, providerSwitchState: stillOnClaude });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
+		// The switch comes later, so no "Switched" line is drawn with the message.
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			clientMessageId: "for-codex",
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", queueWhenBusy: true }),
+			switchDisplay: undefined,
+		}));
+		// The chat has not moved yet, so the pick stands for the next message.
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
+		// A retry of that message, as after a lost answer, is told the switch is still to come.
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
+	});
+
+	it("applies a picker change while the first queued send awaits acknowledgement", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }]);
+		const send = Promise.withResolvers<{ turnId: string; state: string }>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			void sideMocks.workspaceSend?.("First follow-up", undefined, "follow-up");
+		});
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		await act(async () => send.resolve({ turnId: "waiting", state: "queued" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
+		}));
+	});
+
+	it("updates waiting messages when the composer changes without sending another message", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
+		}));
+		await act(async () => sideMocks.agentSwitch?.onPendingChange(undefined));
+		expect(providerSwitchMock).toHaveBeenLastCalledWith(expect.objectContaining({
+			targetHarness: "claude-code", queueWhenBusy: true,
+		}));
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
@@ -2147,13 +2291,22 @@ describe("SessionChatSurface link routing", () => {
 	});
 
 	it("offers the interface switch when the conversation cannot be loaded", () => {
+		vi.useFakeTimers();
+		const reportSetUp = vi.fn();
 		conversationState.snapshot = undefined;
 		conversationState.error = "Could not load this conversation.";
 		render(
 			<Wrapper client={new QueryClient()}>
-				<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				<ReportChatSetUp.Provider value={reportSetUp}>
+					<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				</ReportChatSetUp.Provider>
 			</Wrapper>,
 		);
+		// A loader over this screen is cleared after a wait, so the error can be read.
+		expect(reportSetUp).not.toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(reportSetUp).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 		expect(screen.getByText("Could not load this conversation.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Switch to terminal UI" })).toBeInTheDocument();
 	});
@@ -2406,6 +2559,16 @@ describe("side command routing", () => {
 			);
 		},
 	);
+	it("hands /btw back where the chat has no Side chat tab, without making a side chat or sending to the agent", async () => {
+		sideMocks.create.mockReset();
+		const mainSend = vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as { send?: unknown }).send = mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} sideChatsHosted={false} /></Wrapper>);
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "panel-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NEEDS_SESSION_PAGE" });
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).not.toHaveBeenCalled();
+		delete (conversationCommandState as { send?: unknown }).send;
+	});
 	it.each(["/side", "/side question"])("sends literal %s to the main agent even when side creation is available", async text => {
 		sideMocks.create.mockReset();
 		const mainSend=vi.fn().mockResolvedValue(undefined);

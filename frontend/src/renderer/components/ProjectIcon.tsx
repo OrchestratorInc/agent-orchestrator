@@ -20,7 +20,8 @@ const PROJECT_LETTER_TILE_COLORS = [
 	"bg-pink-400/20",
 ] as const;
 
-function projectTileColor(seed: string): string {
+/** A project's letter-tile colour, the same for its path wherever it shows. */
+export function projectTileColor(seed: string): string {
 	let hash = 0;
 	for (let index = 0; index < seed.length; index++) hash = (hash * 31 + seed.charCodeAt(index)) | 0;
 	return PROJECT_LETTER_TILE_COLORS[Math.abs(hash) % PROJECT_LETTER_TILE_COLORS.length];
@@ -53,11 +54,11 @@ export function ProjectIcon({
 	const loaded = showAvatar && loadedUrl === avatarUrl;
 	const letter = name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? "?";
 	return (
-		<span className={cn("relative inline-flex shrink-0", className ?? "size-icon-md")}>
+		<span className={cn("relative inline-flex shrink-0", className ?? "size-icon-sm")}>
 			{loaded ? null : (
 				<span
 					className={cn(
-						"inline-flex size-full items-center justify-center rounded-[4px] font-semibold leading-none text-foreground/80",
+						"inline-flex size-full items-center justify-center rounded-xs font-semibold leading-none text-foreground",
 						className ? "text-xs" : "text-glyph",
 						projectTileColor(seed),
 					)}
@@ -68,7 +69,7 @@ export function ProjectIcon({
 			{showAvatar ? (
 				<img
 					alt=""
-					className={cn("absolute inset-0 size-full rounded-[4px] object-cover", !loaded && "invisible")}
+					className={cn("absolute inset-0 size-full rounded-xs object-cover", !loaded && "invisible")}
 					draggable={false}
 					onError={() => setFailedUrl(avatarUrl)}
 					onLoad={() => setLoadedUrl(avatarUrl)}

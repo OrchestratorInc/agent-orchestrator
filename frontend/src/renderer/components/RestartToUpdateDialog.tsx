@@ -47,7 +47,7 @@ function RestartToUpdateDialogBody() {
 	const { t, i18n } = useTranslation();
 	const close = useUiStore((state) => state.closeUpdateInstallPrompt);
 	const status = useUpdateStatus(undefined, true);
-	const workspace = useWorkspaceQuery();
+	const workspace = useWorkspaceQuery({ includeCloud: false });
 
 	const [pending, setPending] = useState(false);
 	const [targetChanged, setTargetChanged] = useState(false);
@@ -134,6 +134,7 @@ function RestartToUpdateDialogBody() {
 		installStartedStatus.current = status;
 		setConfirmedBuild({ version, releaseNotes });
 		setPending(true);
+		setTargetChanged(false);
 		setFailureDetail(null);
 		try {
 			const result = await aoBridge.updates.install(version);
@@ -233,14 +234,13 @@ function RestartToUpdateDialogBody() {
 						{t("confirm.cancel")}
 					</Button>
 					<Button
+						loading={pending} loadingLabel={t("update.restart.preparing")}
 						type="button"
 						variant="primary"
 						onClick={hasFailed ? retry : confirm}
-						disabled={pending || (!hasFailed && !version)}
+						disabled={!hasFailed && !version}
 					>
-						{pending
-							? t("update.restart.preparing")
-							: hasFailed
+						{hasFailed
 								? t("update.restart.retry")
 								: t("update.restart.confirm")}
 					</Button>

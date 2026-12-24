@@ -10,7 +10,6 @@ import { useSettings } from "./useSettings";
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
 export type CanvasComment = components["schemas"]["CanvasComment"];
-export type CanvasElementRef = components["schemas"]["CanvasElementRef"];
 
 const EVENTSOURCE_CLOSED = 2;
 
@@ -163,6 +162,11 @@ export function canvasFrameUrl(sessionId: string, frame: Pick<CanvasFrame, "id" 
 	return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/frames/${encodeURIComponent(frame.id)}?v=${frame.revision}`;
 }
 
+export const sessionCanvasQueryOptions = (sessionId: string) => ({
+	queryKey: sessionCanvasQueryKey(sessionId),
+	queryFn: ({ signal }: { signal: AbortSignal }) => fetchCanvas(sessionId, signal),
+});
+
 /**
  * A local session's design canvas, kept current while the agent draws: the
  * daemon's canvas stream sends invalidation edges and each rereads the canvas.
@@ -179,8 +183,7 @@ export function useSessionCanvas(sessionId: string | undefined, enabled: boolean
 		});
 	}, [active, live, queryClient, sessionId]);
 	return useQuery({
-		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
-		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
+		...sessionCanvasQueryOptions(sessionId ?? ""),
 		enabled: active,
 		// The stream invalidates on every change; nothing else needs a refetch.
 		staleTime: Number.POSITIVE_INFINITY,

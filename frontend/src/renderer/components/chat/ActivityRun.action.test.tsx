@@ -54,7 +54,7 @@ describe("AO action batching", () => {
 		await user.click(screen.getByRole("button", { name: "Spawned 2 agents" }));
 		expect(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i })).toHaveAttribute("aria-expanded", "false");
 		await user.click(screen.getByRole("button", { name: /Spawned an agent, Completed, Reviewer/i }));
-		expect(screen.getByRole("link", { name: "Open session" })).toHaveAttribute("href", "ao://sessions/mer/child");
+		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/mer/child");
 		expect(screen.getByText("Reviewer")).toBeInTheDocument();
 		expect(screen.getByText("codex")).toBeInTheDocument();
 		expect(screen.queryByText("unused prose")).not.toBeInTheDocument();
@@ -67,11 +67,11 @@ describe("AO action batching", () => {
 		const user = userEvent.setup();
 		const base = action("9", "session.renamed", { previousDisplayName: "Old", displayName: "New" });
 		const { rerender } = render(<ActivityRow activity={base} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a session/i })).toHaveLength(1);
-		await user.click(screen.getByRole("button", { name: /Renamed a session/i }));
+		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: /Renamed a worker/i }));
 		expect(screen.getByText("Old -> New")).toBeInTheDocument();
 		rerender(<ActivityRow activity={{ ...base, revision: 3, status: "failed", detail: { ...base.detail, error: "name rejected" } }} />);
-		expect(screen.getAllByRole("button", { name: /Renamed a session/i })).toHaveLength(1);
+		expect(screen.getAllByRole("button", { name: /Renamed a worker/i })).toHaveLength(1);
 		expect(screen.getByText("name rejected")).toBeInTheDocument();
 		expect(screen.getAllByText("Failed").length).toBeGreaterThan(0);
 	});
@@ -139,11 +139,12 @@ describe("a failed spawn", () => {
 		const row = screen.getByRole("button", { name: /Auto-approved.*medium risk/ });
 		expect(row).toHaveAttribute("aria-expanded", "false");
 		expect(row.querySelector("svg.icon-chevron-right")).not.toHaveClass("rotate-90");
-		// Closed, only the row's one-line summary names it.
-		expect(screen.getAllByText("ao spawn --project market-place --name 'background config snapshot'")).toHaveLength(1);
+		// Closed, the row shows the human-readable summary chip rather than the raw command.
+		expect(screen.getByText("Started background config snapshot")).toBeInTheDocument();
+		expect(screen.queryByText("ao spawn --project market-place --name 'background config snapshot'")).not.toBeInTheDocument();
 		await user.click(row);
 		expect(row).toHaveAttribute("aria-expanded", "true");
 		expect(row.querySelector("svg.icon-chevron-right")).toHaveClass("rotate-90");
-		expect(screen.getAllByText("ao spawn --project market-place --name 'background config snapshot'")).toHaveLength(2);
+		expect(screen.getByText("ao spawn --project market-place --name 'background config snapshot'")).toBeInTheDocument();
 	});
 });

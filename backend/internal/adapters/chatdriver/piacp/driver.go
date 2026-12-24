@@ -10,7 +10,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -27,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -72,13 +72,19 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 		HistoryUserChunkIsMessage: true,
 		InstallCheck: func(ctx context.Context) error {
 			if _, err := resolve(ctx); err != nil {
-				return fmt.Errorf("pi-acp is not installed; install it with npm i -g %s", distributionName)
+				return errors.Errorf("pi-acp is not installed; install it with npm i -g %s", distributionName)
 			}
 			return nil
 		},
 		Probe: func(ctx context.Context) error {
-			if _, err := resolve(ctx); err != nil {
-				return fmt.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
+			binary, err := resolve(ctx)
+			if err != nil {
+				return errors.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
+			}
+			if installed, ok := installedPackageVersion(binary); ok {
+				if err := checkVersion(installed); err != nil {
+					return err
+				}
 			}
 			status, err := plugin.AuthStatus(ctx)
 			if err == nil && status == ports.AgentAuthStatusUnauthorized {
@@ -92,10 +98,10 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			binary, err := resolve(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: pi-acp is not installed: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if !filepath.IsAbs(cfg.DataDir) {
-				return acpdriver.Launch{}, fmt.Errorf("pi-acp requires an absolute Orchestrator data directory, got %q", cfg.DataDir)
+				return acpdriver.Launch{}, errors.Errorf("pi-acp requires an absolute Orchestrator data directory, got %q", cfg.DataDir)
 			}
 			env := cloneEnv(cfg.Env)
 			agentDirs.add(env)
@@ -302,7 +308,7 @@ func preloadCurrentModels(cfg acpdriver.LaunchConfig, binary string, env map[str
 	script := filepath.Join(dir, "models-preload.mjs")
 	// BUN_OPTIONS splits on whitespace and takes no quotes.
 	if strings.ContainsAny(script, " \t\n") {
-		return fmt.Errorf("the preload path %q has whitespace, which BUN_OPTIONS cannot carry", script)
+		return errors.Errorf("the preload path %q has whitespace, which BUN_OPTIONS cannot carry", script)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -337,14 +343,14 @@ func prepareStandingInstructions(ctx context.Context, cfg acpdriver.LaunchConfig
 	}
 	dir := instructionDir(cfg)
 	if err := os.MkdirAll(filepath.Join(dir, "agent"), 0o700); err != nil {
-		return fmt.Errorf("prepare Pi ACP instructions: %w", err)
+		return errors.Errorf("prepare Pi ACP instructions: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	content := strings.TrimRight(cfg.SystemPrompt, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(content), 0o600); err != nil {
-		return fmt.Errorf("write Pi ACP instructions: %w", err)
+		return errors.Errorf("write Pi ACP instructions: %w", err)
 	}
 	return nil
 }
@@ -390,17 +396,61 @@ func validateInitialize(init acpsdk.InitializeResponse) error {
 		if init.AgentInfo != nil {
 			got = init.AgentInfo.Name
 		}
-		return fmt.Errorf("unsupported Pi ACP distribution %q; install %s", got, distributionName)
+		return errors.Errorf("unsupported Pi ACP distribution %q; install %s", got, distributionName)
 	}
-	installed, ok := parseVersion(init.AgentInfo.Version)
+	if _, ok := parseVersion(init.AgentInfo.Version); !ok {
+		return errors.Errorf("unrecognized %s version %q", distributionName, init.AgentInfo.Version)
+	}
+	return checkVersion(init.AgentInfo.Version)
+}
+
+func checkVersion(installed string) error {
+	parsed, ok := parseVersion(installed)
 	minimum, _ := parseVersion(minimumVersion)
-	if !ok {
-		return fmt.Errorf("unrecognized %s version %q", distributionName, init.AgentInfo.Version)
-	}
-	if installed.less(minimum) {
-		return fmt.Errorf("%s %s is older than Orchestrator's tested minimum %s", distributionName, init.AgentInfo.Version, minimumVersion)
+	if ok && parsed.less(minimum) {
+		return errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessPi, Product: "pi-acp", Installed: installed, Minimum: minimumVersion,
+			UpdateCommand: "npm i -g " + distributionName + "@latest",
+		})
 	}
 	return nil
+}
+
+// installedPackageVersion reads the version of the npm package behind the
+// resolved pi-acp launcher, without starting it.
+func installedPackageVersion(binary string) (string, bool) {
+	dir, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return "", false
+	}
+	for range 4 {
+		dir = filepath.Dir(dir)
+		// A Windows npm shim sits beside node_modules rather than in the package.
+		for _, path := range []string{
+			filepath.Join(dir, "package.json"),
+			filepath.Join(dir, "node_modules", filepath.FromSlash(distributionName), "package.json"),
+		} {
+			if installed, ok := packageVersion(path); ok {
+				return installed, true
+			}
+		}
+	}
+	return "", false
+}
+
+func packageVersion(path string) (string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Name != distributionName {
+		return "", false
+	}
+	return manifest.Version, true
 }
 
 type version [3]int

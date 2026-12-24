@@ -28,11 +28,14 @@ function openPage(url: string) {
 	void Promise.resolve().then(() => aoBridge.app.openExternal(url)).catch(() => undefined);
 }
 
-export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose }: {
+export function ConnectorSignInDialog({ connector, hostId, own, agentId, blocked, portalContainer, onClose }: {
 	connector: Pick<Connector, "id" | "name" | "signedIn">;
 	hostId?: string;
 	own?: { sessionId: string; ready: boolean; refused?: string };
 	agentId?: string;
+	/** The chat is changing controllers, so nothing may be started or finished yet. */
+	blocked?: boolean;
+	portalContainer?: HTMLElement | null;
 	onClose: (signedIn: boolean) => void;
 }) {
 	const { t } = useTranslation();
@@ -116,7 +119,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 
 	return (
 		<Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(480px,calc(100vw-24px))]")} data-connector-sign-in aria-describedby={undefined}>
+			<DialogContent portalContainer={portalContainer} showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(480px,calc(100vw-24px))]")} data-connector-sign-in aria-describedby={undefined}>
 				<DialogClose asChild>
 					<CloseButton floating aria-label={t("confirm.close")} />
 				</DialogClose>
@@ -127,27 +130,27 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 					{done ? (
 						<>
 							<p className="flex items-center gap-2 text-sm text-settings-label" role="status">
-								<Check className="size-4 text-success" aria-hidden="true" />
+								<Check className="size-icon-md text-success" aria-hidden="true" />
 								{t(start.isSuccess && !page && !connector.signedIn && !start.data.connector?.signedIn ? "settings.connectors.signInDialog.notNeeded" : "settings.connectors.signInDialog.done")}
 							</p>
 							<Button type="button" variant="primary" className="self-end" onClick={close}>{t("settings.connectors.signInDialog.close")}</Button>
 						</>
 					) : start.isPending ? (
 						<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
-							<Loader2 className="size-4 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
 							{t("settings.connectors.signInDialog.starting")}
 						</p>
 					) : refused ? (
 						<>
 							<p role="alert" className="text-caption leading-4 text-error">{refused}</p>
-							<Button type="button" variant="secondary" size="sm" className="self-start" onClick={() => { finish.reset(); startSignIn(); }}>
+							<Button type="button" variant="secondary" size="sm" className="self-start" disabled={blocked} onClick={() => { finish.reset(); startSignIn(); }}>
 								{t("settings.connectors.signInDialog.again")}
 							</Button>
 						</>
 					) : !page ? null : (
 						<>
 							<p className="flex items-center gap-2 text-sm text-settings-label" role="status">
-								<Loader2 className="size-4 animate-spin text-settings-muted" aria-hidden="true" />
+								<Loader2 className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" />
 								{t("settings.connectors.signInDialog.waiting")}
 							</p>
 							<div className="flex flex-wrap gap-2">
@@ -167,7 +170,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 								className="flex flex-col gap-1.5"
 								onSubmit={(event) => {
 									event.preventDefault();
-									if (address.trim()) finish.mutate();
+									if (address.trim() && !blocked) finish.mutate();
 								}}
 							>
 								<Label htmlFor="connector-callback-address" className="text-control font-medium text-settings-label">
@@ -181,7 +184,7 @@ export function ConnectorSignInDialog({ connector, hostId, own, agentId, onClose
 										placeholder={start.data?.callbackUrl}
 										onChange={(event) => setAddress(event.target.value)}
 									/>
-									<Button type="submit" variant="secondary" disabled={!address.trim() || finish.isPending}>
+									<Button type="submit" variant="secondary" disabled={blocked || !address.trim() || finish.isPending}>
 										{t("settings.connectors.signInDialog.finish")}
 									</Button>
 								</div>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AUTOMATIC_MODEL, type AgentSwitchTarget } from "../agentSwitch";
 import type { AgentSwitchMenu } from "../chat/useAgentSwitchMenu";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
-import { menuModels } from "../spawnModel";
+import { MENU_MODEL_LIMIT, menuModels } from "../spawnModel";
 import type { CloudClient } from "./client";
 import { agentModelCatalog } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
@@ -20,6 +20,7 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 	agents: readonly AgentSwitchTarget[] | undefined;
 }): AgentSwitchMenu | undefined {
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
+	const [allModels, setAllModels] = useState<Record<string, SpawnAgentModels>>({});
 	const ids = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	useEffect(() => {
 		if (!orgId || !ids) return;
@@ -29,10 +30,12 @@ export function useCloudAgentSwitchMenu({ client, orgId, agents }: {
 				(catalog) => cloudModelCatalog(id, catalog).models,
 				() => [],
 			).then((listed) => {
-				if (!cancelled) setModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL) }));
+				if (cancelled) return;
+				setModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL, MENU_MODEL_LIMIT, id) }));
+				setAllModels((current) => ({ ...current, [id]: menuModels(listed, AUTOMATIC_MODEL, Number.POSITIVE_INFINITY, id) }));
 			});
 		}
 		return () => { cancelled = true; };
 	}, [client, ids, orgId]);
-	return useMemo(() => (agents?.length ? { agents: [...agents], models } : undefined), [agents, models]);
+	return useMemo(() => (agents?.length ? { agents: [...agents], models, allModels } : undefined), [agents, models, allModels]);
 }
