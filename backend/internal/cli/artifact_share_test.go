@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -537,7 +538,7 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 	repoRequestPoll = 0
 	t.Cleanup(func() { repoRequestPoll = poll })
 	commands := [][]string{{"secrets"}, {"skills", "list"}, {"skills", "fetch", "review"}, {"skills", "save", "my-skill"},
-		{"repo-request", "o/r", "--wait"}, {"worker", "pause", "child-1"}}
+		{"repo-request", "o/r", "--wait"}, {"repo-request", "o/r", "--wait", "--json"}, {"worker", "pause", "child-1"}}
 	for _, args := range commands {
 		if _, _, err := executeCLI(t, Deps{}, args...); err == nil || !strings.Contains(err.Error(), "works only in an Orchestrator Cloud session") {
 			t.Fatalf("%v outside Cloud: %v", args, err)
@@ -579,7 +580,7 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 	}
 	wants := []string{"GH    proxy  ao-secret-GH  base URL http://relay/GH/api.github.com", "review  yes        Reviews code",
 		"/home/u/.claude/skills/review", `saved My skill (2 files) to your skill library as "my-skill"`,
-		"Waiting for the project's owner to decide on o/r...\nChecked out o/r at /w/r", "worker child-1 pausing"}
+		"Waiting for the project's owner to decide on o/r...\nChecked out o/r at /w/r", `"status": "approved"`, "worker child-1 pausing"}
 	for i, args := range commands {
 		if out, _, err := executeCLI(t, Deps{}, args...); err != nil || !strings.Contains(out, wants[i]) {
 			t.Fatalf("%v: %q (%v), want %q", args, out, err, wants[i])
@@ -594,7 +595,8 @@ func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
 	if !slices.Contains(calls, "POST /api/v1/sessions/child-1/pause") || !slices.Contains(calls, "GET /api/v1/sessions/w1/repo-requests/rr1") {
 		t.Fatalf("calls = %q", calls)
 	}
-	if got := bodies["POST /api/v1/sessions/w1/personal-skills"]; !strings.Contains(got, `"folder":""`) || !strings.Contains(got, `"dir":"/`) {
+	var save struct{ Folder, Dir string }
+	if got := bodies["POST /api/v1/sessions/w1/personal-skills"]; json.Unmarshal([]byte(got), &save) != nil || save.Folder != "" || !filepath.IsAbs(save.Dir) {
 		t.Fatalf("save body = %s, want an absolute dir", got)
 	}
 }

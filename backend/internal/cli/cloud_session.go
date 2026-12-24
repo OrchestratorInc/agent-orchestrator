@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -207,28 +208,44 @@ func newRepoRequestCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), base+"/repo-requests", map[string]string{"repository": args[0], "action": action}, &res); err != nil {
 				return err
 			}
-			if res.Status == "pending" && wait && !asJSON {
-				_, _ = fmt.Fprintf(out, "Waiting for the project's owner to decide on %s...\n", res.Repository)
+			if res.Status == "pending" && wait {
+				if !asJSON {
+					_, _ = fmt.Fprintf(out, "Waiting for the project's owner to decide on %s...\n", res.Repository)
+				}
 				deadline := time.Now().Add(timeout)
 				for res.Status == "pending" {
-					if time.Now().After(deadline) {
+					remaining := time.Until(deadline)
+					if remaining <= 0 {
+						if asJSON {
+							if err := writeJSON(out, res); err != nil {
+								return err
+							}
+						}
 						return exitError{code: exitTimedOut, err: fmt.Errorf("%s is still waiting for a decision; run `ao repo-request %s --wait` again later", res.Repository, res.Repository)}
 					}
 					select {
 					case <-cmd.Context().Done():
 						return cmd.Context().Err()
-					case <-time.After(repoRequestPoll):
+					case <-time.After(min(repoRequestPoll, remaining)):
 					}
-					if err := ctx.getJSON(cmd.Context(), base+"/repo-requests/"+url.PathEscape(res.ID), &res); err != nil {
+					getCtx, cancel := context.WithDeadline(cmd.Context(), deadline)
+					err := ctx.getJSON(getCtx, base+"/repo-requests/"+url.PathEscape(res.ID), &res)
+					cancel()
+					if err != nil && getCtx.Err() == nil {
 						return err
 					}
 				}
 			}
 			if asJSON {
-				return writeJSON(out, res)
+				if err := writeJSON(out, res); err != nil {
+					return err
+				}
 			}
 			if res.Status == "declined" {
 				return errors.New(res.Message)
+			}
+			if asJSON {
+				return nil
 			}
 			_, err = fmt.Fprintln(out, res.Message)
 			return err
