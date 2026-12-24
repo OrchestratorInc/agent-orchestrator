@@ -333,4 +333,22 @@ func TestSelectConversationLivenessForSessionsTracksWriteAndRunningTool(t *testi
 	if !got[session.ID].LastLifeAt.Equal(doneAt) {
 		t.Fatalf("LastLifeAt = %v, want %v", got[session.ID].LastLifeAt, doneAt)
 	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID:             "act-retry-1",
+		ProviderItemID: "item-retry-1",
+		TurnID:         "turn-a",
+		Kind:           domain.ActivityKindSystem,
+		Status:         domain.ActivityStatusRunning,
+		Summary:        "Reconnecting to Claude, attempt 2 of 10.",
+		Detail:         []byte(`{"event":"provider.failure"}`),
+	}, doneAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.SelectConversationLivenessForSessions(ctx, []domain.SessionID{session.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[session.ID].LastLifeAt.Equal(doneAt) {
+		t.Fatalf("retry notice moved LastLifeAt to %v, want %v", got[session.ID].LastLifeAt, doneAt)
+	}
 }

@@ -4009,6 +4009,7 @@ conversation_life AS (
     WHERE a.conversation_id IN (
         SELECT conversation_id FROM session_conversation WHERE conversation_id IS NOT NULL
     )
+      AND NOT (json_valid(a.detail_json) AND COALESCE(json_extract(a.detail_json, '$.event'), '') = 'provider.failure')
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
        MAX(conversation_life.updated_at) AS last_life_at,
@@ -4038,7 +4039,8 @@ type SelectConversationLivenessForSessionsRow struct {
 	HasRunningTool int64
 }
 
-// Newest sign of life per active Chat session (latest message or activity write)
+// Newest sign of life per active Chat session (latest message or activity write,
+// not a provider retry notice)
 // plus whether a tool call is still running on the active branch.
 func (q *Queries) SelectConversationLivenessForSessions(ctx context.Context, jsonEach interface{}) ([]SelectConversationLivenessForSessionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, selectConversationLivenessForSessions, jsonEach)
