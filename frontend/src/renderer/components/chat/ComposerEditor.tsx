@@ -70,7 +70,7 @@ import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
 import { markComposerTyping } from "./chat-entrance";
-import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
+import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import {
@@ -183,9 +183,9 @@ function ComposerImageChip({ path }: { path: string }) {
 			<span
 				data-composer-token="image-pending"
 				contentEditable={false}
-				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong px-1.5 py-0.5 align-middle text-[0.9em] leading-none text-muted-foreground select-none"
+				className={cn(COMPOSER_CHIP_CLASS, "rounded-sm border border-dashed border-border-strong bg-transparent leading-4.5 text-muted-foreground select-none")}
 			>
-				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0 self-center" />
 				…
 			</span>
 		);
@@ -196,15 +196,15 @@ function ComposerImageChip({ path }: { path: string }) {
 			data-value={path}
 			contentEditable={false}
 			title={image?.name}
-			className="mx-0.5 inline-flex max-w-48 items-center gap-1 rounded-md border border-border-strong bg-interactive-hover py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none text-foreground select-none"
+			className={cn(IMAGE_CHIP_CLASS, !image?.src && "pl-1.5", "max-w-48 select-none")}
 		>
 			{image?.src ? (
-				<img src={image.src} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
+				<img src={image.src} alt="" className={IMAGE_CHIP_THUMB_CLASS} />
 			) : (
-				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
-			<span className="-my-[0.15em] truncate py-[0.15em]">
+			<span className="min-w-0 overflow-clip text-ellipsis">
 				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
 			</span>
 		</span>
