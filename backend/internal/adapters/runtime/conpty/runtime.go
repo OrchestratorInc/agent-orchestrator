@@ -60,9 +60,6 @@ type hostSession struct {
 	currentOwner     bool
 	protocolVersion  int
 	protocolResolved bool
-	// tree is the host's process tree as Destroy recorded it. It stays set after
-	// a failed Destroy, because a retry can no longer walk it from a dead host.
-	tree map[int]procmem.Identity
 }
 
 // Options configures the Runtime. All fields are optional; zero values use
@@ -96,9 +93,6 @@ type Runtime struct {
 	destroyPoll    time.Duration
 	// processTable reads every process, for RunningWorkloadCommands.
 	processTable func(context.Context) ([]procmem.Process, error)
-	// identities lets Destroy confirm that the agent died with its host. Nil
-	// where the host itself confirms that (everywhere but Windows).
-	identities func(context.Context) (map[int]procmem.Identity, error)
 
 	mu       sync.Mutex
 	sessions map[string]*hostSession // sessionID -> live session
@@ -125,7 +119,6 @@ func New(opts Options) *Runtime {
 		destroyWait:    hostExitWait(),
 		destroyPoll:    25 * time.Millisecond,
 		processTable:   snapshotProcesses,
-		identities:     treeIdentities(),
 		sessions:       make(map[string]*hostSession),
 	}
 }
@@ -231,7 +224,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		r.mu.Lock()
 		r.sessions[id] = &hostSession{addr: addr, pid: pid, launchID: cfg.Env[runtimeLaunchIDEnv], currentOwner: true, startedBy: spawnedBy}
 		r.mu.Unlock()
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*r.destroyWait+time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.destroyWait+time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
 		if cleanupErr != nil {
@@ -257,7 +250,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		RegisteredAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
 		handle := ports.RuntimeHandle{ID: id}
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*r.destroyWait+time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.destroyWait+time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
 		cause := errors.Errorf("conpty: register pty-host for %q: %w", id, err)
@@ -284,8 +277,7 @@ func hostExitWait() time.Duration {
 }
 
 // Destroy gracefully kills the pty-host, then force-kills it when necessary.
-// The session remains registered until its PID, and on Windows every process
-// below it, is confirmed gone so callers
+// The session remains registered until its PID is confirmed gone so callers
 // never receive a false-success teardown while a provider may still be alive.
 // Unknown/already-gone sessions remain idempotent.
 func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -298,10 +290,6 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 	}
 	if sess.addr == unresolvedHostAddress && !sess.currentOwner {
 		return errors.Errorf("conpty: recovered unresolved ownership for %q cannot be safely killed by PID alone: %w", handle.ID, ports.ErrRuntimeProbeInconclusive)
-	}
-
-	if err := r.recordTree(ctx, sess); err != nil {
-		return errors.Errorf("conpty: record process tree of %q: %w", handle.ID, err)
 	}
 
 	// Ask a READY host to shut down gracefully (triggers shutdown() in Serve).
@@ -331,9 +319,6 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 	}
 	if !exited {
 		return errors.Join(gracefulErr, forceErr, errors.Errorf("conpty: pty-host pid %d is still alive after teardown", sess.pid))
-	}
-	if err := r.endTree(ctx, sess); err != nil {
-		return errors.Join(gracefulErr, forceErr, err)
 	}
 
 	if err := r.unregisterHost(ctx, handle.ID); err != nil {
