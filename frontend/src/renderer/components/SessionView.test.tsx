@@ -691,12 +691,14 @@ vi.mock("./BrowserPanel", () => ({
 }));
 vi.mock("./SessionFileExplorer", () => ({
 	SessionFileExplorer: ({
+		hostId,
 		isMaximized,
 		onOpenFile,
 		onSplitChange,
 		onToggleMaximized,
 		split,
 	}: {
+		hostId?: string;
 		isMaximized?: boolean;
 		onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void;
 		onSplitChange?: (split: boolean) => void;
@@ -704,6 +706,7 @@ vi.mock("./SessionFileExplorer", () => ({
 		split?: boolean;
 	}) => {
 		const topbarHost = useFilesTopbarHost();
+		if (hostId?.startsWith("cloud:")) return <CloudFilesMock isMaximized={isMaximized} onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} />;
 		return <div>
 			{topbarHost ? createPortal(<input aria-label="files filter" />, topbarHost) : null}
 			<button type="button" onClick={() => onToggleMaximized?.(!isMaximized)}>
@@ -731,7 +734,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
+	SessionFileWorkspace: ({ active, annotation, annotationRange, commitSha, fileKey, hostId, onDirtyChange, onSaveReady, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -739,6 +742,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 			targets: Array<{ path: string }>;
 		};
 		active: boolean;
+		hostId?: string;
 		initialEditing?: boolean;
 		initialLine?: number;
 		initialMode?: string;
@@ -749,7 +753,8 @@ vi.mock("./SessionFileWorkspace", () => ({
 		scope?: string;
 		source?: { kind: string };
 		split: boolean;
-	}) => {
+	} & Omit<Parameters<typeof CloudFileMock>[0], "initialMode" | "path" | "scope" | "source">) => {
+		if (hostId?.startsWith("cloud:")) return <CloudFileMock annotationRange={annotationRange} commitSha={commitSha} fileKey={fileKey} initialMode={initialMode} onDirtyChange={onDirtyChange} onSaveReady={onSaveReady} path={path} scope={scope} source={source} />;
 		return (
 			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
@@ -762,8 +767,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 }));
 const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
 const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+function CloudFileMock({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) {
 		const tabKey = fileKey ?? path;
 		const [dirty, setDirty] = useState(false);
 		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
@@ -780,16 +784,17 @@ vi.mock("./CloudWorkspaceDiff", () => ({
 		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
 		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
 		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
-	},
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
+}
+function CloudFilesMock({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) {
+	return (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
 			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
-	),
-}));
+	);
+}
 // What the session view tells the cloud notification reader.
 vi.mock("./CloudSessionNotificationReader", () => ({
 	CloudSessionNotificationReader: ({ conversationShown = true }: { conversationShown?: boolean }) => (

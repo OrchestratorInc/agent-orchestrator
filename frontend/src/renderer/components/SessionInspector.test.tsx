@@ -55,7 +55,6 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       cancelSessionReviews: vi.fn(),
       getSessionReviewState: vi.fn(),
       // Pending unless a test answers: most suites never read a Cloud files count.
-      getWorkspaceReview: vi.fn(() => new Promise(() => {})),
       inspectSessionReviewerHarnesses: vi.fn(),
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
@@ -8352,13 +8351,14 @@ describe("SessionInspector Cloud reviews", () => {
   ])("shows a Cloud worker's branch and changes in Summary before any pull request ($view)", async ({ prView }) => {
     useUiStore.setState({ developerMode: prView, prView });
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
-    const file = (path: string, additions: number) => ({ path, status: "untracked", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
-    cloudCpMock.getWorkspaceReview.mockResolvedValue({
-      workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false, commits: [],
-      compareBaseRef: "refs/remotes/origin/main",
-      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
+    const file = (path: string, additions: number) => ({ path, status: "added", additions, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: path });
+    const respond = commonGetsResponder();
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/workspace/manifest" ? { data: {
+      sessionId: "sess-branch", workspaceVersion: "v1", files: [file("notes/cloud-audit.md", 1)], truncated: false,
+      compareBaseRef: "origin/main", degraded: false, stale: false, refreshing: false,
+      sections: { staged: [], unstaged: [], untracked: [file("notes/cloud-audit.md", 1)], uncommitted: [file("notes/cloud-audit.md", 1)], committed: [file("src/app.ts", 4)] },
       summary: { files: 2, additions: 5, deletions: 0 },
-    });
+    } } : respond(path));
     try {
       // Its own id: a worker's ready workspace is remembered per session.
       const view = renderWithQuery(<SessionInspector session={session([], { id: "sess-branch", cloud: { orgId: "org-1" }, runtimeConnected: true, branch: "ao/cloud-audit" })} />);
@@ -8368,36 +8368,28 @@ describe("SessionInspector Cloud reviews", () => {
       expect(within(branch).getByText("→ main")).toBeInTheDocument();
       // No push facts to plan from: the rows report the work, with no git button.
       expect(within(branch).queryByRole("button", { name: /Commit|Push|Create PR/ })).toBeNull();
-      // Unmounted here, so no read of its review lands after the mock is reset.
+      expect(sessionHostMock).toHaveBeenCalledWith("cloud:org-1", "/api/v1/sessions/{sessionId}/workspace/manifest");
       view.unmount();
     } finally {
-      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
       useUiStore.setState({ developerMode: false, prView: false });
     }
   });
   it("does not ask a waking session's absent worker for its files count", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
-    cloudCpMock.getWorkspaceReview.mockResolvedValue({
-      workspaceVersion: "v1", files: [], truncated: false, commits: [],
-      sections: { staged: [], unstaged: [], untracked: [], committed: [] },
-      summary: { files: 2, additions: 3, deletions: 1 },
-    });
-    try {
-      const waking = session([], { cloud: { orgId: "org-1" }, runtimeConnected: false });
-      const view = renderWithQuery(<SessionInspector session={waking} />);
-      await waitFor(() => expect(cloudCpMock.listChatEvents).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(cloudCpMock.getWorkspaceReview).not.toHaveBeenCalled();
-      // Its worker is back: the count is read.
-      view.rerender(
-        <QueryClientProvider client={view.queryClient}>
-          <TooltipProvider><SessionInspector session={{ ...waking, runtimeConnected: true }} /></TooltipProvider>
-        </QueryClientProvider>,
-      );
-      await waitFor(() => expect(cloudCpMock.getWorkspaceReview).toHaveBeenCalledWith("org-1", "sess-1"));
-    } finally {
-      cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
-    }
+    sessionHostMock.mockClear();
+    const manifest = "/api/v1/sessions/{sessionId}/workspace/manifest";
+    const waking = session([], { cloud: { orgId: "org-1" }, runtimeConnected: false });
+    const view = renderWithQuery(<SessionInspector session={waking} />);
+    await waitFor(() => expect(cloudCpMock.listChatEvents).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sessionHostMock).not.toHaveBeenCalledWith("cloud:org-1", manifest);
+    // Its worker is back: the count is read.
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <TooltipProvider><SessionInspector session={{ ...waking, runtimeConnected: true }} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(sessionHostMock).toHaveBeenCalledWith("cloud:org-1", manifest));
   });
 });
 

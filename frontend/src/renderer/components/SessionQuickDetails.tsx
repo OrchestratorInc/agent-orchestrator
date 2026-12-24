@@ -28,7 +28,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useSettings } from "../hooks/useSettings";
-import { useCloudCp } from "../hooks/useCloudCp";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -43,7 +43,7 @@ import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSession
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -51,7 +51,6 @@ import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
 	sessionDeliverables,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
@@ -150,32 +149,14 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
- * committed yet counts; a Cloud session has no such split and keeps its totals.
+ * committed yet counts.
  */
 function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
-	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
-	const localQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
-		enabled: localEnabled,
-		refetchInterval: false,
+	const filesReady = useSessionFilesReady(session);
+	const { data } = useQuery({
+		...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)),
+		enabled: !orchestrator && filesReady,
 	});
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-
-	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
-	}
-
-	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
 		// The session's own list is the whole branch too, so it says nothing here.
 		const fallback = shipped ? [] : (session.changedFiles ?? []);

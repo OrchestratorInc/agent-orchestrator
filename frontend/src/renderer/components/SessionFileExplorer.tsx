@@ -1,7 +1,7 @@
 import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Query, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
 	Folders,
@@ -18,6 +18,7 @@ import {
 } from "@/components/app-icons";
 import {
 	sessionSourceFileQueryOptions,
+	sessionWorkspaceFilesQueryKey,
 	sessionWorkspaceFilesQueryOptions,
 	clearMissingWorkspace,
 	isMissingWorkspaceError,
@@ -53,7 +54,8 @@ import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
 import { ReviewChangesMenu } from "./diffs/ReviewChangesMenu";
 import { ReviewBranchMenu } from "./diffs/ReviewBranchMenu";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
+import { manifestPollingStopped } from "../lib/workspace-manifest-poll";
 import { isSvgPath } from "../lib/image-files";
 import type { ProjectKind } from "../types/workspace";
 
@@ -81,6 +83,8 @@ type SessionFileExplorerProps = {
 	split?: boolean;
 	/** The session's worktree is still being made, so there is nothing to read yet. */
 	workspacePending?: boolean;
+	/** False while a Cloud session's worker cannot answer: nothing is read, and what was read stays. */
+	workspaceReady?: boolean;
 	/** "View in diff": the review thread to bring into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -113,6 +117,7 @@ function SessionFileExplorerContent({
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
+	workspaceReady = true,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
@@ -141,9 +146,13 @@ function SessionFileExplorerContent({
 
 	const filesQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
-		refetchInterval: (query) => isMissingWorkspaceError(query.state.error)
-			? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
+		enabled: workspaceReady,
+		...(cloudHostOrg(hostId) ? {} : {
+			refetchInterval: (query: Query<WorkspaceFilesResponse>) => isMissingWorkspaceError(query.state.error)
+				? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
+		}),
 	});
+	const pollingStopped = Boolean(cloudHostOrg(hostId)) && manifestPollingStopped(queryClient.getQueryCache().find({ queryKey: sessionWorkspaceFilesQueryKey(sessionId, hostId), exact: true }));
 	useLayoutEffect(() => {
 		if (filesQuery.data) markFileViewerPerformance("manifest-ready");
 	}, [filesQuery.data?.workspaceVersion]);
@@ -613,6 +622,7 @@ function SessionFileExplorerContent({
 						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
 							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
 							: filesQuery.error.message || t("files.error.loadWorkspace")}
+						{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
 					</PanelMessage>
 				) : filesData ? (
 					isMaximized ? (

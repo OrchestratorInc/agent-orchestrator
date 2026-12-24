@@ -11,7 +11,8 @@ import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
+import { manifestFailedPolls, manifestPollInterval, manifestPollingStopped } from "../lib/workspace-manifest-poll";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { officeKind } from "../lib/office-files";
@@ -993,8 +994,17 @@ export function sessionWorkspaceFilesQueryOptions(sessionId: string, errorMessag
 		queryFn: ({ signal }: { signal?: AbortSignal } = {}) => fetchSessionWorkspaceFiles(sessionId, errorMessage, hostId, signal),
 		retry: retryWorkspaceRead,
 		refetchOnWindowFocus: false,
+		...(cloudHostOrg(hostId) ? CLOUD_MANIFEST_POLLING : {}),
 	};
 }
+
+// A Cloud session has no change stream, so its manifest is polled. Each timeout
+// already waited out the control plane's limit: the next poll asks again.
+const CLOUD_MANIFEST_POLLING = {
+	retry: (failureCount: number, error: Error) => !(error instanceof WorkspaceRequestError && error.status === 504) && retryWorkspaceRead(failureCount, error),
+	refetchInterval: (query: Parameters<typeof manifestFailedPolls>[0]) => manifestPollInterval(manifestFailedPolls(query)),
+	refetchOnWindowFocus: manifestPollingStopped,
+};
 
 const historyKeyPrefix = (sessionId: string, hostId?: string) =>
 	hostId ? ["session-workspace-history", hostId, sessionId] as const : ["session-workspace-history", sessionId] as const;
@@ -1098,15 +1108,12 @@ function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: str
 	}
 }
 
-export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
+export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string, enabled = true): number | undefined {
 	const queryClient = useQueryClient();
 	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId ?? "", "Unable to load workspace files", hostId),
-		enabled: Boolean(sessionId),
-		// Live invalidations keep the inactive tab fresh; polling starts only
-		// when the full Files view is visible.
-		refetchInterval: false,
+		enabled: enabled && Boolean(sessionId),
 		select: (data: WorkspaceFilesResponse) => data.files.filter(isChangedWorkspaceFile).length,
 	});
 	useEffect(() => {
@@ -1119,7 +1126,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 		};
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
-		if (!sessionId || query.data === undefined) return;
+		if (!sessionId || query.data === undefined || cloudHostOrg(hostId)) return;
 		const key = sessionUiKey(sessionId, hostId);
 		const currentWorkspace = () => {
 			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;

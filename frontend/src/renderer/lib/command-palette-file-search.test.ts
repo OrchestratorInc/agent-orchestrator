@@ -6,7 +6,6 @@ import {
 	CLOUD_CHAT_SEARCH_DEBOUNCE_MS,
 	COMMAND_PALETTE_FILE_SEARCH_LIMIT,
 	commandPaletteCloudChatSearchQueryOptions,
-	commandPaletteContentSearchQueryOptions,
 	commandPaletteFileSearchAvailable,
 	commandPaletteFileSearchQueryOptions,
 	markSearchMatches,
@@ -25,12 +24,11 @@ describe("command palette file search", () => {
 	it("uses the bounded local or connected-host workspace search", async () => {
 		localGet.mockResolvedValue({ data: { results: [{ path: "src/App.tsx", status: "modified", binary: false }], truncated: false } });
 		remoteGet.mockResolvedValue({ data: { results: [{ path: "README.md", status: "unmodified", binary: false }], truncated: false } });
-		const cloud = { client: {} as CloudCpClient, baseUrl: "", ready: false };
 		const local = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s" }, query: "App", errorMessage: "failed", cloud,
+			target: { projectId: "p", sessionId: "s" }, query: "App", errorMessage: "failed",
 		});
 		const remote = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s", hostId: "host-a" }, query: "read", errorMessage: "failed", cloud,
+			target: { projectId: "p", sessionId: "s", hostId: "host-a" }, query: "read", errorMessage: "failed",
 		});
 
 		expect(local.queryKey).toEqual(["session-workspace-search", "s", "App", COMMAND_PALETTE_FILE_SEARCH_LIMIT]);
@@ -44,29 +42,11 @@ describe("command palette file search", () => {
 		expect(remoteGet).toHaveBeenCalledTimes(1);
 	});
 
-	it("uses the Cloud review search without falling back to the daemon", async () => {
-		const searchWorkspaceReview = vi.fn().mockResolvedValue({
-			results: [{ path: "cloud.ts", status: "added", size: 3, binary: false, fileFingerprint: "v1" }],
-			truncated: false,
-		});
-		const options = commandPaletteFileSearchQueryOptions({
-			target: { projectId: "p", sessionId: "s", cloudOrgId: "org-1" },
-			query: "cloud",
-			errorMessage: "failed",
-			cloud: {
-				client: { searchWorkspaceReview } as unknown as CloudCpClient,
-				baseUrl: "https://cloud.example",
-				ready: true,
-			},
-		});
-		const controller = new AbortController();
-		expect((await options.queryFn({ signal: controller.signal })).results[0]?.path).toBe("cloud.ts");
-		expect(searchWorkspaceReview).toHaveBeenCalledWith(
-			"org-1",
-			"s",
-			{ query: "cloud", limit: 20 },
-			{ signal: controller.signal },
-		);
+	it("searches a Cloud session's files through its organization's host", async () => {
+		remoteGet.mockResolvedValue({ data: { results: [{ path: "cloud.ts", status: "added", binary: false }], truncated: false } });
+		const options = commandPaletteFileSearchQueryOptions({ target: { projectId: "p", sessionId: "s", cloudOrgId: "org-1" }, query: "cloud", errorMessage: "failed" });
+		expect(options.queryKey).toEqual(["session-workspace-search", "cloud:org-1", "s", "cloud", COMMAND_PALETTE_FILE_SEARCH_LIMIT]);
+		expect((await options.queryFn()).results[0]?.path).toBe("cloud.ts");
 		expect(localGet).not.toHaveBeenCalled();
 	});
 
@@ -81,23 +61,6 @@ describe("command palette Cloud content and chat search", () => {
 	it("marks every case-insensitive match", () => {
 		expect(markSearchMatches("Needle and needle", "needle")).toBe("\u0002Needle\u0003 and \u0002needle\u0003");
 		expect(markSearchMatches("nothing", "needle")).toBe("nothing");
-	});
-
-	it("searches a Cloud session's lines through its worker, one row per match", async () => {
-		const searchWorkspaceReview = vi.fn().mockResolvedValue({
-			query: "needle", truncated: false,
-			results: [
-				{ path: "src/app.ts", status: "modified", size: 1, binary: false, fileFingerprint: "f", matches: [{ line: 3, text: "a needle" }] },
-				{ path: "docs/needle.md", status: "unmodified", size: 1, binary: false, fileFingerprint: "g" },
-			],
-		});
-		const options = commandPaletteContentSearchQueryOptions(
-			{ projectId: "p", sessionId: "s", cloudOrgId: "org" }, "needle", "failed",
-			{ client: { searchWorkspaceReview } as unknown as CloudCpClient, baseUrl: "https://cp" },
-		);
-		expect(await options.queryFn()).toEqual({ results: [{ path: "src/app.ts", line: 3, text: "a \u0002needle\u0003" }] });
-		expect(searchWorkspaceReview).toHaveBeenCalledWith("org", "s", { query: "needle", limit: COMMAND_PALETTE_FILE_SEARCH_LIMIT, mode: "content" }, expect.anything());
-		expect(localGet).not.toHaveBeenCalled();
 	});
 
 	it("waits for typing to pause, and asks nothing for a query replaced while it waits", async () => {

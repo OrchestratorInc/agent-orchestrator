@@ -212,6 +212,12 @@ describe("FileTree", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("lists a sibling repository's files in a folder of its own, beside the main repository's", () => {
+		const tree = buildWorkspaceFileTree(["../lib/src/a.ts", "src/b.ts", "../lib/readme.md"].map((path) => ({ path, status: "modified", binary: false })));
+		expect(tree.map(({ name, path }) => [name, path])).toEqual([["lib", "../lib"], ["src", "src"]]);
+		expect(tree[0]!.children!.map(({ path }) => path)).toEqual(["../lib/src", "../lib/readme.md"]);
+	});
+
 	it("opens every folder of the changed tree when asked, including ones that appear later", async () => {
 		const nested = (paths: string[]): TreeNode[] => buildWorkspaceFileTree(paths.map((path) => ({ path, status: "modified", binary: false })));
 		const tree = (paths: string[]) => (

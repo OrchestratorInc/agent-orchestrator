@@ -18,11 +18,11 @@ import {
 	Pencil,
 	RefreshCw,
 } from "@/components/app-icons";
-import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { sessionUiKey } from "../lib/hosts";
+import { sessionHostId, sessionUiKey } from "../lib/hosts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { BranchNamingLabel } from "./BranchNamingLabel";
@@ -30,7 +30,7 @@ import { ChangeCounts, ChangedFilesList } from "./ChangedFilesList";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { useSessionGitActionStore, type SessionGitActionKind } from "../stores/session-git-action-store";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { type SessionBranchState, type WorkspaceSession, sessionIsActive, sessionWorkspaceReady } from "../types/workspace";
+import { type SessionBranchState, type WorkspaceSession, sessionIsActive } from "../types/workspace";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import { Button } from "./ui/button";
@@ -125,21 +125,14 @@ export function SessionBranchSummary({
 	const { t } = useTranslation();
 	const issue = useSessionIssueLink(session, hostId);
 	// Orchestrators coordinate workers rather than shipping a branch of their
-	// own. An imported chat has no branch until it is opened. A Cloud worker's
-	// work comes from its worker's review summary, not this computer.
+	// own. An imported chat has no branch until it is opened.
 	const showGit = session.kind !== "orchestrator" && !session.needsResume;
-	const localGit = showGit && !session.cloud;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: localGit && sessionWorkspaceReady(session) });
-	const cloudFacts = useCloudBranchFacts(session, showGit && Boolean(session.cloud));
+	const filesReady = useSessionFilesReady(session);
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)), enabled: showGit && filesReady });
 
 	const sections = manifest.data?.sections;
-	const facts: GitFacts = cloudFacts ? {
-		loaded: cloudFacts.loaded,
-		uncommitted: cloudFacts.uncommitted,
-		committed: cloudFacts.committed,
-		base: displayBaseRef(cloudFacts.baseRef),
-	} : {
+	const facts: GitFacts = {
 		loaded: manifest.data !== undefined,
 		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
 		committed: sections?.committed ?? [],
@@ -148,7 +141,7 @@ export function SessionBranchSummary({
 		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
 	};
 	// A Cloud branch has no push facts to plan a git step from; its rows only report the work.
-	const plan = cloudFacts ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
+	const plan = session.cloud ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
 	const { pending, run, error: sendError } = useAgentGitAction(session, hostId, "", (kind) => gitActionDone(kind, facts, openPRNumber, openPRConflicting));
 
 	const renderCards = (work: BranchWork | undefined) => {

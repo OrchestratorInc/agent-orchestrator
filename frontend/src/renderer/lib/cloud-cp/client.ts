@@ -203,24 +203,11 @@ import type { CloudCpCreditLedger,
 	CloudCpStartInterfaceTransitionResponse,
 	CloudCpWorkspaceDiff,
 	CloudCpWorkspaceDiffFileDetail,
-	CloudCpWorkspaceReviewDiffsRequest,
-	CloudCpWorkspaceReviewDiffsResponse,
-	CloudCpWorkspaceReviewFileQuery,
-	CloudCpWorkspaceReviewFileResponse,
-	CloudCpWorkspaceReviewResponse,
 	CloudCpWorkspaceReviewRevisionQuery,
 	CloudCpWorkspaceReviewRevisionResponse,
 	CloudCpWorkspaceReviewSearchQuery,
 	CloudCpWorkspaceReviewSearchResponse,
 	CloudCpWorkspaceReviewTreeResponse,
-	CloudCpWorkspaceReviewWriteRequest,
-	CloudCpWorkspaceReviewWriteResponse,
-	CloudCpWorkspaceReviewView,
-	CloudCpWorkspaceBranchesResponse,
-	CloudCpWorkspaceHistoryQuery,
-	CloudCpWorkspaceHistoryResponse,
-	CloudCpWorkspaceCommitSelectionRequest,
-	CloudCpWorkspaceCommitSelectionResponse,
 	CloudCpFileReferenceResolveRequest,
 	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
@@ -261,16 +248,6 @@ export interface CloudCpClientOptions {
 
 export interface CloudCpRequestOptions {
 	signal?: AbortSignal;
-}
-
-/**
- * Options for a session workspace call (/sessions/{id}/workspace/*). In a
- * multi-repository session, `repository` is the folder name of one of the
- * session's additional repositories (from the review summary's
- * `repositories`); absent means the main repository.
- */
-export interface CloudCpWorkspaceRequestOptions extends CloudCpRequestOptions {
-	repository?: string;
 }
 
 /**
@@ -716,19 +693,9 @@ export interface CloudCpClient {
 		path: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpWorkspaceDiffFileDetail>;
-	getWorkspaceReview(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewResponse>;
-	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
-	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
-	getWorkspaceReviewFile(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewFileQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewFileResponse>;
-	getWorkspaceReviewDiffs(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewDiffsRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewDiffsResponse>;
-	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
-	updateWorkspaceReviewFile(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewWriteRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewWriteResponse>;
-	/** The branches and PRs a review can show instead of the worktree. 501 `WORKSPACE_VIEW_UNSUPPORTED` from a worker that predates views. */
-	getWorkspaceBranches(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceBranchesResponse>;
-	/** A branch's or PR's commits, newest first, with the tip and base later reads fence to. */
-	getWorkspaceHistory(orgId: string, sessionId: string, query: CloudCpWorkspaceHistoryQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceHistoryResponse>;
-	/** The files picked commits of a view change together (none picked: the view's whole range). */
-	getWorkspaceCommitSelection(orgId: string, sessionId: string, body: CloudCpWorkspaceCommitSelectionRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceCommitSelectionResponse>;
+	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
+	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
+	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	/** Where a sent chat file reference's lines are now. A sibling repository's reference names it in the body. */
 	resolveFileReference(orgId: string, sessionId: string, body: CloudCpFileReferenceResolveRequest, options?: CloudCpRequestOptions): Promise<CloudCpFileReferenceResolution>;
 	/** Re-provision a deleted session, keeping its conversation and work intact. */
@@ -1117,28 +1084,22 @@ function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 	return url;
 }
 
-/** A review view's query parameters; `commitShas` repeats once per SHA. Undefined fields are left out. */
-function viewQuery(view: CloudCpWorkspaceReviewView): QueryParams {
-	return {
-		branch: view.branch, prNumber: view.prNumber, sourceUrl: view.sourceUrl,
-		expectedTipSha: view.expectedTipSha, expectedBaseSha: view.expectedBaseSha, commitShas: view.commitShas,
-	};
-}
-
-/** The `repository` query parameter of a workspace call; undefined for the main repository. */
-function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): QueryParams | undefined {
-	const repository = options?.repository?.trim();
-	return repository ? { repository } : undefined;
-}
-
 /** Build one path segment from a caller-supplied identifier. */
 function seg(value: string): string {
 	return encodeURIComponent(value);
 }
 
 /** A view of another branch or a pull request still being prepared: asked again after Retry-After. */
-const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
-const VIEW_PREPARING_RETRIES = 3;
+export const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
+export const VIEW_PREPARING_RETRIES = 3;
+
+/** Waits as long as the control plane asked before the next try; an abort ends the wait. */
+export async function waitForPreparingView(error: CloudCpError, signal: AbortSignal | null | undefined): Promise<void> {
+	await new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, error.retryAfterMs ?? 3_000);
+		signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+	});
+}
 
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
@@ -1169,7 +1130,7 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
 	return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
-async function errorFromResponse(response: Response): Promise<CloudCpError> {
+export async function errorFromResponse(response: Response): Promise<CloudCpError> {
 	let message = statusOnlyCloudCpMessage(response.status);
 	let code: string | undefined;
 	let requestId: string | undefined;
@@ -1288,10 +1249,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				return await requestJson<T>(method, path, init);
 			} catch (error) {
 				if (!(error instanceof CloudCpError) || error.code !== VIEW_PREPARING_CODE || attempt >= VIEW_PREPARING_RETRIES || init.signal?.aborted) throw error;
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, error.retryAfterMs ?? 3_000);
-					init.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
-				});
+				await waitForPreparingView(error, init.signal);
 				if (init.signal?.aborted) throw error;
 			}
 		}
@@ -1735,48 +1693,20 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { path },
 				signal: o?.signal,
 			}),
-		getWorkspaceReview: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review`, {
-				query: repositoryQuery(o), signal: o?.signal,
-			}),
 		getWorkspaceReviewTree: (orgId, sessionId, path, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/tree`, {
-				query: { path, ...repositoryQuery(o) }, signal: o?.signal,
+				query: { path }, signal: o?.signal,
 			}),
 		searchWorkspaceReview: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/search`, {
-				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode, ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		getWorkspaceReviewFile: (orgId, sessionId, query, o) =>
-			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		getWorkspaceReviewDiffs: (orgId, sessionId, body, o) =>
-			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
-				body, query: repositoryQuery(o), signal: o?.signal,
+				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode }, signal: o?.signal,
 			}),
 		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
 			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
 				query: {
 					path: query.path, scope: query.scope, side: query.side, workspaceVersion: query.workspaceVersion,
-					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o),
+					expectedRevision: query.expectedRevision, commitSha: query.commitSha,
 				}, signal: o?.signal,
-			}),
-		updateWorkspaceReviewFile: (orgId, sessionId, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				body, query: repositoryQuery(o), signal: o?.signal,
-			}),
-		getWorkspaceBranches: (orgId, sessionId, o) =>
-			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/branches`, {
-				query: repositoryQuery(o), signal: o?.signal,
-			}),
-		getWorkspaceHistory: (orgId, sessionId, query, o) =>
-			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history`, {
-				query: { branch: query.branch, prNumber: query.prNumber, sourceUrl: query.sourceUrl, ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		getWorkspaceCommitSelection: (orgId, sessionId, body, o) =>
-			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history/selection`, {
-				body, query: repositoryQuery(o), signal: o?.signal,
 			}),
 		resolveFileReference: (orgId, sessionId, body, o) =>
 			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {

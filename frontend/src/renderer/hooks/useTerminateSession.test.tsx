@@ -88,9 +88,7 @@ beforeEach(() => {
 describe("useTerminateSession", () => {
 	it.each([true, false])("clears review state only after a successful cloud termination (success=%s)", async (succeeds) => {
 		useUiStore.setState({ inspectorSessions: {} });
-		useUiStore.getState().setCloudReviewSelection(localSession.id, "sibling", { scope: "committed", commitSha: "abc123" });
-		useUiStore.getState().setCloudReviewRepository(localSession.id, "sibling");
-		useUiStore.getState().setCloudReviewUi(localSession.id, "sibling", { filter: "src" });
+		useUiStore.getState().setFilesSelection(localSession.id, { branch: { kind: "checked_out" }, changes: { kind: "staged" } });
 		const before = useUiStore.getState().inspectorSessions[localSession.id];
 		if (!succeeds) deleteSessionMock.mockRejectedValue(new Error("delete failed"));
 		const queryClient = newQueryClient();
@@ -101,9 +99,7 @@ describe("useTerminateSession", () => {
 		});
 		const after = useUiStore.getState().inspectorSessions[localSession.id];
 		if (succeeds) {
-			expect(after.cloudReviewSelection).toBeUndefined();
-			expect(after.cloudReviewRepository).toBeUndefined();
-			expect(after.cloudReviewUi).toBeUndefined();
+			expect(after.filesSelection).toBeUndefined();
 		} else {
 			expect(after).toBe(before);
 		}

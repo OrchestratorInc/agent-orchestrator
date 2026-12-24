@@ -11,6 +11,7 @@ import { File } from "@pierre/diffs/react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { useAskInChat } from "../lib/chat-context-bus";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useHostMediaSrc } from "../hooks/useHostMediaSrc";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceDiffScope, WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
 import { useUiStore } from "../stores/ui-store";
@@ -173,6 +174,7 @@ export function ReadOnlyFileView({
 		revealRequestedLine();
 		annotationReveal.reveal();
 	});
+	const image = useHostMediaSrc(hostId, detail.binary && detail.imageMediaType ? imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl) : undefined);
 	const activeTargets = useMemo(
 		() => annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null),
 		[annotation.targets, detail.path],
@@ -190,10 +192,10 @@ export function ReadOnlyFileView({
 			return (
 				<div className="grid place-items-center p-3">
 					<img
-						crossOrigin={mediaCrossOrigin(imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl))}
+						crossOrigin={mediaCrossOrigin(image.src)}
 						alt={detail.path}
 						className="max-h-[70vh] max-w-full object-contain"
-						src={imageUrl ?? workspaceRawImageUrl(sessionId, detail.path, side, hostId, remoteBaseUrl)}
+						src={image.src}
 					/>
 				</div>
 			);
