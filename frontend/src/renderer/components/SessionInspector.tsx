@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import type { UiSurface } from "../lib/ui-surfaces";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -6,7 +7,9 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { CloudDesktopPanel } from "./CloudDesktopPanel";
+import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
 import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
@@ -118,7 +121,7 @@ import {
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
-import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
+import { getAgentActivityView, getSessionStatusDotView, getSessionTimelinePillView } from "../lib/session-presentation";
 import { BrowserPanelView, BrowserTabIcon, type BrowserAnnotationQueueModel } from "./BrowserPanel";
 import { browserTabLabel } from "../lib/browser-tab-label";
 import { terminalTabActionClassName } from "./TerminalTabFrame";
@@ -167,6 +170,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
 	reviews: "inspector_reviews",
 	browser: "inspector_browser",
+	desktop: "inspector_desktop",
 	device: "inspector_device",
 	sideChat: "inspector_side_chat",
 	subagents: "inspector_subagents",
@@ -177,6 +181,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
 	pullRequests: "inspector_pull_requests",
+	session: "inspector_session",
 };
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
@@ -185,18 +190,20 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
+type ListedPanel = Exclude<InspectorPanel, "session">;
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly ListedPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
-	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
+	id: ListedPanel;
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
+	{ id: "desktop", labelKey: "inspector.desktop", icon: <Monitor aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
 	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
@@ -255,11 +262,20 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange,
 	standaloneAgent = false,
 	summaryTab,
+	prSessions,
+	sessionTabs,
+	cloudDesktopOffered = false,
 }: {
+	/** The control plane offers Cloud Desktop (offering.features cloud-desktop): the Desktop tab shows, and polls, only then. */
+	cloudDesktopOffered?: boolean;
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
 	summaryTab?: { label: string; icon: ReactNode; lead: ReactNode };
+	/** A bot's page: its sessions, whose PRs can open in this rail's PR tabs too. */
+	prSessions?: readonly WorkspaceSession[];
+	/** A bot's rail: the sessions whose chats open as tabs here (`session:<id>`), how one is drawn, and how it opens on its own page. */
+	sessionTabs?: { sessions: readonly WorkspaceSession[]; pending: boolean; render: (session: WorkspaceSession) => ReactNode; onOpenPage: (session: WorkspaceSession) => void };
 	session?: WorkspaceSession;
 	/** The session is a Cloud standalone agent's, alone in its own project. */
 	standaloneAgent?: boolean;
@@ -290,6 +306,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange?: (view: InspectorView) => void;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 	const hostId = hostIdProp ?? session?.hostId;
@@ -519,6 +536,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
 	const sidebarPRsEnabled = session !== undefined;
+	const keptPROwnersRef = useRef(new Map<string, string>());
 	const sidebarScmSummary = useSessionScmSummary(
 		sidebarPRsEnabled ? session.id : undefined,
 		sidebarPRsEnabled,
@@ -532,9 +550,29 @@ export const SessionInspector = memo(function SessionInspector({
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
 	// session fact's URL; the list may hold the SCM summary's spelling of the same
 	// PR, so match by canonical identity.
-	const sidebarPRFor = (target: InspectorView | undefined) => {
+	// A PR one of `prSessions` owns is read from that session, and stays with it while it lists the PR.
+	const sidebarPROwnerFor = (target: InspectorView | undefined) => {
 		const url = prSidebarUrl(target);
-		return url === undefined ? undefined : sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+		if (url === undefined) return undefined;
+		const own = sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+		if (own && session) return { pr: own, session };
+		const ownerKey = `${uiKey}\n${url}`;
+		const keptId = keptPROwnersRef.current.get(ownerKey);
+		const owners = prSessions ?? [];
+		const kept = keptId === undefined ? undefined : owners.find((owner) => owner.id === keptId);
+		for (const owner of kept ? [kept, ...owners] : owners) {
+			const pr = sessionPRDisplaySummaries(owner).find((candidate) => Boolean(candidate.url) && samePRUrl(candidate.url, url));
+			if (pr) {
+				keptPROwnersRef.current.set(ownerKey, owner.id);
+				return { pr, session: owner };
+			}
+		}
+		return undefined;
+	};
+	const sidebarPRFor = (target: InspectorView | undefined) => sidebarPROwnerFor(target)?.pr;
+	const sessionTabFor = (target: InspectorView | undefined) => {
+		const id = sessionTabId(target);
+		return id === undefined ? undefined : sessionTabs?.sessions.find((candidate) => candidate.id === id);
 	};
 	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
 	// The launcher's Pull request opens the next listed PR without a tab, or the first.
@@ -595,6 +633,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
 	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
+	const cloudDesktopOn = useCloudDesktopStats(
+		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		cloudDesktopAvailable && session?.isTerminated !== true,
+	).data?.running === true && session?.isTerminated !== true;
 	// A device the session holds is running: the Device tab keeps its dot, so
 	// it shows from any tab (and on + while the tab is closed).
 	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
@@ -605,6 +649,7 @@ export const SessionInspector = memo(function SessionInspector({
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.
 		|| (entry.id === "files" && Boolean(filesView))
+		|| (entry.id === "desktop" && cloudDesktopAvailable)
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -615,6 +660,7 @@ export const SessionInspector = memo(function SessionInspector({
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
+			&& (entry.id !== "desktop" || cloudDesktopAvailable)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
@@ -627,6 +673,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => {
 		if (prSidebarUrl(target) !== undefined) return sidebarPRFor(target) !== undefined;
+		if (sessionTabId(target) !== undefined) return sessionTabFor(target) !== undefined;
 		const browserTabId = browserTabIdFromView(target);
 		if (browserTabId !== undefined) {
 			return modularBrowserTabs && liveBrowserTabById.has(browserTabId) && availableViewDefs.some((entry) => entry.id === "browser");
@@ -634,7 +681,9 @@ export const SessionInspector = memo(function SessionInspector({
 		return target !== "pr" && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
 	};
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
-	const activePR = sidebarPRFor(view);
+	const activePROwner = sidebarPROwnerFor(view);
+	const activePR = activePROwner?.pr;
+	const activeSessionTab = sessionTabFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
 	// shown once a reading has frames, so a pending or failed load keeps the badge.
 	useEffect(() => {
@@ -652,7 +701,8 @@ export const SessionInspector = memo(function SessionInspector({
 	// The chat reports its subagents just after it mounts, so on the way back to a
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
-	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR
+		|| (sessionTabId(requestedView) !== undefined && sessionTabs?.pending === true);
 	// A panel docked in the center pane and asked for from outside the sidebar
 	// (a subagent's row, an artifact's link) comes forward where it is, before
 	// the sidebar falls back to another tab below.
@@ -678,9 +728,11 @@ export const SessionInspector = memo(function SessionInspector({
 			return rawOpenTabIds.filter((id) => (
 				prSidebarUrl(id) !== undefined
 					? sidebarPRFor(id) !== undefined
-					: browserTabIdFromView(id) !== undefined
-						? false
-						: id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)
+					: sessionTabId(id) !== undefined
+						? sessionTabFor(id) !== undefined
+						: browserTabIdFromView(id) !== undefined
+							? false
+							: id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)
 			));
 		}
 		const liveIds = new Set(liveBrowserTabs.map((tab) => browserTabView(tab.id)));
@@ -710,7 +762,11 @@ export const SessionInspector = memo(function SessionInspector({
 				if (sidebarPRFor(id) !== undefined) pushUnique(id);
 				continue;
 			}
-			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)) {
+			if (sessionTabId(id) !== undefined) {
+				if (sessionTabFor(id) !== undefined) pushUnique(id);
+				continue;
+			}
+			if (id !== "pr" && !dockedSet.has(id) && availableById.has(id as ListedPanel)) {
 				pushUnique(id);
 			}
 		}
@@ -838,7 +894,7 @@ export const SessionInspector = memo(function SessionInspector({
 		return {
 			...entry,
 			icon: iconOf(entry),
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "desktop" && cloudDesktopOn) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			closable: true,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
@@ -878,16 +934,45 @@ export const SessionInspector = memo(function SessionInspector({
 			statusDotClassName: status.dotClassName,
 		};
 	};
+	const buildSessionTab = (id: InspectorView, tabSession: WorkspaceSession): InspectorTab => {
+		const openLabel = t("inspector.workersOpenSession");
+		return {
+			closable: true,
+			icon: tabSession.provider ? <AgentAvatar className="size-icon-sm" decorative provider={tabSession.provider} /> : <Chat />,
+			id,
+			label: tabSession.title || tabSession.id,
+			statusDotClassName: getSessionStatusDotView(tabSession, t).className,
+			trailingAction: (
+				<Pressable
+					aria-label={openLabel}
+					className={terminalTabActionClassName}
+					onClick={(event) => {
+						event.stopPropagation();
+						sessionTabs?.onOpenPage(tabSession);
+					}}
+					onDoubleClick={(event) => event.stopPropagation()}
+					title={openLabel}
+					type="button"
+				>
+					<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+				</Pressable>
+			),
+		};
+	};
 	const buildBrowserTab = (id: InspectorView, tab: BrowserViewModel["tabs"][number]): InspectorTab => {
-		const label = browserTabLabel(tab.title, tab.url);
+		const isActiveBrowserTab = tab.id === activeBrowserTabId;
+		const pendingUrl = tab.pendingUrl ?? (isActiveBrowserTab ? browserView?.navState.pendingUrl : undefined);
+		const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+		const label = browserTabLabel(tab.title, tabUrl);
+		const tabLoading = Boolean(tab.isLoading) || (isActiveBrowserTab && Boolean(browserView?.navState.isLoading));
 		const muted = tab.muted === true;
 		const showMute = tab.remote === undefined && (muted || tab.audible === true);
 		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
 		return {
-			badge: browserUnseen && tab.id === activeBrowserTabId,
+			badge: browserUnseen && isActiveBrowserTab,
 			closable: true,
 			displayLabel: label.title,
-			icon: <BrowserTabIcon favicon={tab.favicon} />,
+			icon: <BrowserTabIcon favicon={tab.favicon} isLoading={tabLoading} />,
 			id,
 			label: label.title,
 			trailingAction: showMute ? (
@@ -914,12 +999,14 @@ export const SessionInspector = memo(function SessionInspector({
 	const tabs: InspectorTab[] = openTabIds.flatMap((id) => {
 		const pr = sidebarPRFor(id);
 		if (pr) return [buildPRTab(id, pr)];
+		const tabSession = sessionTabFor(id);
+		if (tabSession) return [buildSessionTab(id, tabSession)];
 		const browserTabId = browserTabIdFromView(id);
 		if (browserTabId !== undefined) {
 			const browserTab = liveBrowserTabById.get(browserTabId);
 			return browserTab ? [buildBrowserTab(id, browserTab)] : [];
 		}
-		const entry = availableById.get(id as InspectorPanel);
+		const entry = availableById.get(id as ListedPanel);
 		return entry ? [buildTab(entry)] : [];
 	});
 	// The tab shortcuts act on these tabs while the person works in the sidebar
@@ -1117,11 +1204,24 @@ export const SessionInspector = memo(function SessionInspector({
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
 				subagentsView={dockedSet.has("subagents") ? undefined : panelNodes.subagents}
 				activeView={view}
-				ariaLabel={t("inspector.aria")}
+				ariaLabel={t(workerLabels ? "worker.details" : "inspector.aria")}
 				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
 				pullRequestsView={session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={(url) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url))} prs={sidebarPRs} session={session} /> : undefined}
 				browserPoppedOut={browserPoppedOut}
 				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
+				desktopView={
+					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
+						<CloudDesktopPanel
+							baseUrl={cloudBaseUrl}
+							detectedRunning={cloudDesktopOn}
+							ended={session.isTerminated === true}
+							isActive={isInspectorVisible && view === "desktop"}
+							key={session.id}
+							orgId={session.cloud.orgId}
+							sessionId={session.id}
+						/>
+					) : undefined
+				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible} key={session.id} sessionId={session.id} /> : undefined}
 				computerUseView={dockedSet.has("computerUse") ? undefined : panelNodes.computerUse}
 				browserView={
@@ -1181,21 +1281,22 @@ export const SessionInspector = memo(function SessionInspector({
 				onTabDragStart={startSidebarTabDrag}
 				onViewChange={setView}
 				prView={
-					session && activePR ? (
+					session && activePR && activePROwner ? (
 						<PRTabPane
 							// The inspector reports this view's surface; the pane's own would count it twice.
 							active={false}
 							hostId={hostId}
-							key={`${sessionUiKey(session.id, hostId)}:${activePR.url}`}
+							key={`${sessionUiKey(session.id, hostId)}:${activePROwner.session.id}:${activePR.url}`}
 							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
 							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
-							session={session}
+							session={activePROwner.session}
 							url={activePR.url}
 							variant="sidebar"
 						/>
 					) : undefined
 				}
 				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
+				sessionView={activeSessionTab ? sessionTabs?.render(activeSessionTab) : undefined}
 				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
 				tabStripRef={modularTabScrollRef}
 				tabs={tabs}
@@ -1237,6 +1338,12 @@ const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
 const BROWSER_TAB_PREFIX = "browser:";
 const PENDING_BROWSER_TAB_ID = "__pending__";
 const browserTabView = (tabId: string): InspectorView => `${BROWSER_TAB_PREFIX}${tabId}`;
+/** The right sidebar's tab id for a worker session's chat: each opens in a tab of its own. */
+export const sessionTabView = (sessionId: string): InspectorView => `session:${sessionId}`;
+
+const sessionTabId = (view: InspectorView | undefined): string | undefined =>
+	view?.startsWith("session:") ? view.slice("session:".length) : undefined;
+
 const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
 	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
 
@@ -1346,8 +1453,9 @@ const SummaryView = memo(function SummaryView({
 	const showSessionControls = hasPRs || scratchpadSession || stopTurn;
 	// Cloud orchestrators list the workers they spawned; local orchestrators
 	// have no parent/child model and every other session has no children.
+	// A bot's page lists them under Sessions, in its own details.
 	const showWorkers =
-		session.kind === "orchestrator" && (session.cloud !== undefined || usePreviewData);
+		session.kind === "orchestrator" && (session.cloud !== undefined || usePreviewData) && lead === undefined;
 	// Reached through a share: this person sees the session's pull requests but
 	// leaves managing them, and the session's policies, to its owner.
 	const guest = session.cloud?.shared === true;
@@ -1719,6 +1827,7 @@ function canStopTurn(session: WorkspaceSession): boolean {
 
 function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
@@ -1813,7 +1922,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 					session={session}
 					trigger={
 						<Button
-							aria-label={t("inspector.archive")}
+							aria-label={t(workerLabels ? "worker.archive" : "inspector.archive")}
 							size="icon-sm"
 							variant="quiet"
 							onClick={() => {
@@ -1844,7 +1953,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 
 	if (isStandaloneSession) {
 		return (
-			<Section title={t("inspector.sessionControls")}>
+			<Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 				{interruptAction}
 				{terminateAction}
 			</Section>
@@ -1852,11 +1961,11 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	}
 
 	if (!policies) {
-		return <Section title={t("inspector.sessionControls")}>{interruptAction}</Section>;
+		return <Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>{interruptAction}</Section>;
 	}
 
 	return (
-		<Section title={t("inspector.sessionControls")}>
+		<Section title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
@@ -1866,9 +1975,9 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			) : ownMergePolicy ? (
 				<>
 					<InspectorPolicyRow
-						ariaLabel={t("inspector.terminateOnMerge")}
+						ariaLabel={t(workerLabels ? "inspector.terminateOnMergeShort" : "inspector.terminateOnMerge")}
 						checked={Boolean(session.terminateOnPrMerge)}
-						description={t("inspector.terminateOnMergeDescription")}
+						description={t(workerLabels ? "worker.mergeHint" : "inspector.terminateOnMergeDescription")}
 						disabled={policy.isPending}
 						id={`merge-policy-${sessionUiKey(session.id, hostId)}`}
 						label={t("inspector.terminateOnMergeShort")}

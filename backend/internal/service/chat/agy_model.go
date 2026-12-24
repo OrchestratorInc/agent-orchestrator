@@ -45,7 +45,11 @@ func (s *Service) prepareAgyOpeningModel(ctx context.Context, controller *Contro
 				return nil, nil
 			}
 		}
-		next, _ := settingsFromConfigOptions(domain.HarnessAgy, previous, options)
+		approvalFixed, err := s.sessionPermissionsFixed(ctx, controller)
+		if err != nil {
+			return nil, err
+		}
+		next, _ := settingsFromConfigOptions(domain.HarnessAgy, previous, options, approvalFixed)
 		next.Model = live
 		branchID := controller.conversation.ActiveBranchID
 		if boundary != nil {

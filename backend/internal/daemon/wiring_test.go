@@ -248,6 +248,7 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessOpenInterpreter, "open-interpreter"},
 		{domain.HarnessMemcode, "memcode"},
 		{domain.HarnessStakpak, "stakpak"},
+		{domain.HarnessPerplexity, "perplexity"},
 		{domain.HarnessFreebuff, "freebuff"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
@@ -1122,6 +1123,9 @@ func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)  
 func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
 }
 func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+func (*fakeSessionLifecycle) RefreshOrchestratorPromptsAfterStart(context.Context) error {
+	return nil
+}
 
 func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
 	return nil

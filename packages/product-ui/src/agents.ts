@@ -45,6 +45,7 @@ export const AGENT_OPTIONS = [
 	"memcode",
 	"hermes",
 	"stakpak",
+	"perplexity",
 	"freebuff",
 ] as const;
 
@@ -101,6 +102,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	memcode: "memcode",
 	"hermes": "Hermes Agent",
 	stakpak: "Stakpak",
+	perplexity: "Perplexity",
 	freebuff: "Freebuff",
 };
 

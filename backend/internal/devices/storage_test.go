@@ -374,7 +374,9 @@ func TestPlutilReadsAWorkspacePath(t *testing.T) {
 
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+	// A commit starts maintenance in the background, whose lock file comes and
+	// goes while a test walks the folder.
+	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "maintenance.auto=false"}, args...)...).CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }

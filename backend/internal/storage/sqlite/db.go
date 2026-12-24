@@ -2455,7 +2455,8 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsTau := !strings.Contains(schema, "'tau'")
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
 	needsFreebuff := !strings.Contains(schema, "'freebuff'")
-	if !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau && !needsFreebuff {
+	needsPerplexity := !strings.Contains(schema, "'perplexity'")
+	if !needsFreebuff && !needsPerplexity && !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2524,13 +2525,19 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		needsMastraCode = true
 	}
 	if !needsFreebuff {
-		// Freebuff's migration runs after Mastra Code's, so it is last before
+		// Freebuff's migration runs after Perplexity's, so it is last before
 		// 'fake' on a fresh database. Remove it the same way and append it
-		// again after Mastra Code.
+		// again after Perplexity.
 		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''freebuff'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
 			return errors.Errorf("schema repair: normalize Freebuff constraint: %w", err)
 		}
 		needsFreebuff = true
+	}
+	if !needsPerplexity {
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''perplexity'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Perplexity constraint: %w", err)
+		}
+		needsPerplexity = true
 	}
 	type replacement struct {
 		old string
@@ -2677,7 +2684,10 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsMastraCode {
 		repairs = append(repairs, replacement{"'fake'))", "'mastra-code', 'fake'))"})
 	}
-	// Freebuff's migration runs after Mastra Code's, so it follows it.
+	if needsPerplexity {
+		repairs = append(repairs, replacement{"'fake'))", "'perplexity', 'fake'))"})
+	}
+	// Freebuff's migration runs after Perplexity's, so it follows it.
 	if needsFreebuff {
 		repairs = append(repairs, replacement{"'fake'))", "'freebuff', 'fake'))"})
 	}
@@ -2756,6 +2766,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'mastra-code'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
+	}
+	if !strings.Contains(schema, "'perplexity'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Perplexity")
 	}
 	if !strings.Contains(schema, "'freebuff'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Freebuff")

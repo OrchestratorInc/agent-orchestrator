@@ -33,10 +33,21 @@ import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
 import { Button, EmptyState, ListSectionHeader } from "../../../lib/ui";
 import { reachIsLoading } from "../../../lib/machineConnection";
+import { useExperiment } from "../../../lib/experiments/store";
+import { useOrchestratorModes } from "../../../lib/orchestratorMode";
+import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { orchestratorListSections, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
+import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
-const projectRowKey = (row: HostedProjectRow) => hostedProjectKey(row.project);
+// On a V2 machine its orchestrators come first, as a messaging list, then the
+// projects every other machine shows.
+type ListItem =
+	| { kind: "header"; key: string; label: string; count: number }
+	| { kind: "orchestrator"; key: string; entry: OrchestratorEntry }
+	| { kind: "project"; key: string; row: HostedProjectRow };
+const listItemKey = (item: ListItem) => item.key;
 
 export default function ProjectsScreen() {
 	const t = useTheme();
@@ -74,9 +85,13 @@ export default function ProjectsScreen() {
 	// A project goes on a connected machine, from one of its folders or a
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
-	const newProject = useCallback(() => router.push("/cloud/new-project"), [router]);
+	// On an Orchestrator V2 machine a new project is a new orchestrator.
+	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const modeOf = useOrchestratorModes();
+	const newOrchestrator = orchestratorsOn && hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2");
+	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
 	// With no machine connected the sheet can only make a cloud project, so it says so.
-	const newProjectLabel = canCreateLocalProject ? "New project" : "New cloud project";
+	const newProjectLabel = newOrchestrator ? "New orchestrator" : canCreateLocalProject ? "New project" : "New cloud project";
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
@@ -95,7 +110,7 @@ export default function ProjectsScreen() {
 		accessory: freshnessLine,
 	});
 	const tabBar = useTabBarFrost();
-	const listRef = useRef<FlatList<HostedProjectRow>>(null);
+	const listRef = useRef<FlatList<ListItem>>(null);
 	useScrollToTopOnReselect("(projects)", listRef);
 	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
@@ -113,6 +128,17 @@ export default function ProjectsScreen() {
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
 	);
+	const items = useMemo((): ListItem[] => {
+		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
+		if (!orchestratorsOn) return plain(rows);
+		const { orchestrators, projects } = orchestratorListSections(rows, (hostId) => modeOf(hostId));
+		if (orchestrators.length === 0) return plain(rows);
+		return [
+			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
+			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
+			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
+		];
+	}, [modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();
@@ -158,16 +184,24 @@ export default function ProjectsScreen() {
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
 	}, [router]);
-	const renderProjectCard = useCallback(({ item }: { item: HostedProjectRow }) => (
-		<ProjectCard
-			row={item}
-			busy={busyProjects.has(hostedProjectKey(item.project))}
-			showMachine={showMachine}
-			freshness={showMachine ? freshness.get(item.project.hostId) : undefined}
-			onOpenProject={openProject}
-			onOrchestrator={openOrchestrator}
-		/>
-	), [busyProjects, freshness, openOrchestrator, openProject, showMachine]);
+	const openEntry = useCallback((entry: OrchestratorEntry) => openOrchestrator(entry.row), [openOrchestrator]);
+	const openDetails = useCallback((entry: OrchestratorEntry) => {
+		router.push({ pathname: "/orchestrator/[projectId]", params: { projectId: entry.row.project.id, hostId: entry.row.project.hostId } });
+	}, [router]);
+	const renderItem = useCallback(({ item }: { item: ListItem }) => {
+		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
+		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} onOpen={openEntry} onLongPress={openDetails} />;
+		return (
+			<ProjectCard
+				row={item.row}
+				busy={busyProjects.has(hostedProjectKey(item.row.project))}
+				showMachine={showMachine}
+				freshness={showMachine ? freshness.get(item.row.project.hostId) : undefined}
+				onOpenProject={openProject}
+				onOrchestrator={openOrchestrator}
+			/>
+		);
+	}, [busyProjects, freshness, openDetails, openEntry, openOrchestrator, openProject, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -196,8 +230,8 @@ export default function ProjectsScreen() {
 			) : (
 				<FlatList
 					ref={listRef}
-					data={rows}
-					keyExtractor={projectRowKey}
+					data={items}
+					keyExtractor={listItemKey}
 					initialNumToRender={10}
 					maxToRenderPerBatch={8}
 					windowSize={7}
@@ -209,7 +243,7 @@ export default function ProjectsScreen() {
 					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
-					renderItem={renderProjectCard}
+					renderItem={renderItem}
 					ListEmptyComponent={
 						// Only shared projects: they are the list, with no "No projects" over them.
 						sharedSection ? undefined : cloudFailed ? (

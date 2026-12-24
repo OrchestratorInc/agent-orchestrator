@@ -126,6 +126,8 @@ export interface AgentSwitchProps {
 	 * running or pending agent; then it shows dimmed with that reason and opens its setup.
 	 */
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
+	/** A side chat's picks are its own: they are not remembered for later agent switches. */
+	sideChat?: boolean;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
@@ -171,6 +173,8 @@ export interface PickerSource {
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
 	onPickEffort?: (value: string) => void;
+	/** Resets the saved effort to the agent's default. */
+	onClearEffort?: () => void;
 	/** Undefined when the agent has no speed setting. */
 	fast?: boolean;
 	onToggleFast?: (next: boolean) => void;
@@ -384,7 +388,7 @@ export function AgentModelPicker({
 	// Ultracode stays live: it only adds a word to the chat's next message and never touches the agent.
 	const currentSource: PickerSource = disabled || starting
 		? {
-			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
+			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onClearEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
 			ultracode: live.ultracode, onToggleUltracode: live.onToggleUltracode,
 		}
 		: live;
@@ -466,7 +470,7 @@ export function AgentModelPicker({
 	const pickModel = (harness: string, id: string) => {
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
-		rememberLastModel(harness, id);
+		if (!agentSwitch.sideChat) rememberLastModel(harness, id);
 		if (harness !== currentHarness) {
 			// Another model for the pending agent, or one of another agent's found by search: either at
 			// the effort last picked for that agent.
@@ -603,7 +607,7 @@ export function AgentModelPicker({
 							onSelect={() => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"
@@ -612,6 +616,17 @@ export function AgentModelPicker({
 							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
 						</OptionMenuItem>
 					))}
+					{source.onClearEffort ? (
+						<OptionMenuItem
+							className="text-xs text-foreground"
+							onSelect={() => {
+								markModelPick();
+								source.onClearEffort?.();
+							}}
+						>
+							{t("settings.models.clearEffort")}
+						</OptionMenuItem>
+					) : null}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>

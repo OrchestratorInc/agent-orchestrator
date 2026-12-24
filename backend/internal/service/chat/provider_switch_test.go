@@ -27,9 +27,7 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	// Give the source a complete durable exchange so the target assertion proves
 	// the bootstrap came from AO's canonical rows, not provider scrollback.
 	completeTurn(t, h, "keep this context", "provider-turn-1")
-	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-		return len(snapshot.Messages) == 2
-	})
+	awaitIdleWithMessages(t, h, 2)
 
 	// A turn this session had in the Terminal UI lives in the terminal turn
 	// table. The note is built from both stores, merged by time.
@@ -346,7 +344,6 @@ func startChildThatOutlivesItsParent(t *testing.T, h *harness) {
 		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-child-1", ProviderConversationID: "child-thread-1"},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted},
 	)
-	awaitControllerReady(t, h)
 	// The child's turn exists before the next prompt is sent, and is older than it.
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
 		for _, turn := range snapshot.Turns {
@@ -356,6 +353,7 @@ func startChildThatOutlivesItsParent(t *testing.T, h *harness) {
 		}
 		return false
 	})
+	awaitControllerReady(t, h)
 }
 
 // A Codex child keeps running after its parent turn completes, with nothing pending
@@ -1638,6 +1636,62 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	}
 	if got := h.conv.sentTexts(); len(got) != 2 {
 		t.Fatalf("Codex received %q, want nothing after the two messages meant for it", got)
+	}
+}
+
+func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["long task"] == domain.TurnStateRunning
+	})
+	_, err = h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first follow-up", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-claude", QueueWhenBusy: true}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	turn, switched, err := switchAndSend(ctx, h, testSession, request, message)
+	if err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("queued switch = %+v, switched %v, err %v", turn, switched, err)
+	}
+	request.Model = "claude-target-model"
+	request.IdempotencyKey = "latest-pick"
+	if _, err := h.svc.SwitchProviderReport(ctx, testSession, request); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
+		if err := h.ctrl.BeginIdleProviderSwitchHandoff(ctx, ""); !errors.Is(err, chatsvc.ErrTurnRunning) {
+			t.Fatalf("direct switch during cleanup = %v, want ErrTurnRunning", err)
+		}
+		if got := claude.sentTexts(); len(got) != 0 {
+			t.Fatalf("Claude received %q during the previous turn's cleanup", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(claude.sentTexts()) > 0 })
+	active, err := h.svc.Controller(testSession)
+	if err != nil || active.Settings().Model != request.Model {
+		t.Fatalf("expected queued messages to follow the latest composer model %q, err %v", request.Model, err)
+	}
+	if got := claude.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "first follow-up") || strings.Index(got[0], "first follow-up") >= strings.Index(got[0], message.Text) {
+		t.Fatalf("Claude received %q, want both waiting messages in order", got)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("Codex received %q, want only the original task", got)
 	}
 }
 
@@ -3545,6 +3599,7 @@ func TestSwitchProviderTakesTheModeV2Replaced(t *testing.T) {
 	ctx := context.Background()
 	h, _, driver := newEditHarness(t, false)
 	completeTurn(t, h, "keep this context", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions}); err != nil {
 		t.Fatal(err)
 	}

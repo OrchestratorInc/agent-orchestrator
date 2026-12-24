@@ -50,6 +50,8 @@ linters:
     - forbidigo # keep daemon subprocesses on the centralized hidden-process path
     # --- security ---
     - gosec
+    # --- suppressions ---
+    - nolintlint # //nolint must name its linter and say why
 
   settings:
     errcheck:
@@ -59,6 +61,10 @@ linters:
       disable:
         - fieldalignment # struct field ordering is not worth the churn
         - shadow # shadowing `err` in nested scopes is idiomatic Go
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: true # which directives are unused depends on GOOS and the packages linted
     revive:
       rules:
         - { name: exported } # doc comments on every exported symbol
@@ -164,6 +170,79 @@ linters:
           deny:
             - pkg: errors
               desc: use internal/errors to record stacks
+        # docs/architecture.md: core code reaches adapters and SQLite through
+        # internal/ports, and the daemon wires them. Known violations are the
+        # "layering" exclusions below; only remove entries from them.
+        layering-adapters:
+          files:
+            - "**/internal/**"
+            - "!**/internal/adapters/**"
+            - "!**/internal/daemon/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/adapters
+              desc: "layering: depend on internal/ports and let internal/daemon wire the adapter"
+        layering-storage:
+          files:
+            - "**/internal/**"
+            - "!**/internal/storage/**"
+            - "!**/internal/daemon/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/storage
+              desc: "layering: depend on a store interface and let internal/daemon wire SQLite"
+        layering-httpd:
+          files:
+            - "**/internal/httpd/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager
+              desc: "layering: controllers call internal/service"
+        layering-adapter-imports:
+          files:
+            - "**/internal/adapters/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+        layering-domain:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/ports/**"
+            - "!$test"
+          list-mode: lax
+          allow:
+            - github.com/aoagents/agent-orchestrator/backend/internal/domain$
+            - github.com/aoagents/agent-orchestrator/backend/internal/domain/
+            - github.com/aoagents/agent-orchestrator/backend/internal/errors$
+            - github.com/aoagents/agent-orchestrator/backend/internal/errors/
+            - github.com/aoagents/agent-orchestrator/backend/internal/ports$
+            - github.com/aoagents/agent-orchestrator/backend/internal/ports/
+          deny:
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal
+              desc: "layering: domain and ports import no other internal package"
     forbidigo:
       analyze-types: true
       forbid:
@@ -199,6 +278,62 @@ linters:
       # reported, not a failure of the status command itself.
       - path: internal/cli/status\.go
         linters: [nilerr]
+      # Layering violations that predate the depguard layering rules: package, then
+      # the imports it may keep. Only remove entries.
+      - path: ^internal/cli/[^/]+\.go$
+        text: "backend/internal/adapters/(agent/activitydispatch|agent/binaryutil|agent/claudecode|agent/codex|agent/copilot|agent/cursor|agent/memcode|agent/opencode|agent/openinterpreter|agent/registry|agent/tau|chatdriver/bridgeacp|chatdriver/commanddetail|chatdriver/persistenthost|chatdriver/unrealagent|runtime/conpty|scm/gitlab|telemetry)' .*layering:"
+        linters: [depguard]
+      - path: ^internal/nativetransfer/[^/]+\.go$
+        text: "backend/internal/adapters/agent/nativeconfig' .*layering:"
+        linters: [depguard]
+      - path: ^internal/review/[^/]+\.go$
+        text: "backend/internal/adapters/agent/kiro' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/agent/[^/]+\.go$
+        text: "backend/internal/adapters/(agent/codex|agent/opencode|agent/opencodev2|agent/registry)' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/agentaccounts/[^/]+\.go$
+        text: "backend/internal/adapters/agent/codex' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/agentauth/[^/]+\.go$
+        text: "backend/internal/adapters/(agent/claudecode|agent/copilot|agent/deepseekharness|agent/gemini|agent/kimi|agent/mastracode|agent/minimaxcode|agent/omp|agent/opencode|agent/opencodev2|agent/primeagent|agent/terminalui)' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/agentmcp/[^/]+\.go$
+        text: "backend/internal/adapters/chatdriver/processenv' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/chat/[^/]+\.go$
+        text: "backend/internal/adapters/chatdriver/backgroundtasks' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/session/[^/]+\.go$
+        text: "backend/internal/adapters/agent/hookutil' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/sessionimport/[^/]+\.go$
+        text: "backend/internal/adapters/(agent/agy|agent/aider|agent/claudecode|agent/codewhalestore|agent/crush|agent/cursorstore|agent/deepseekharness|agent/droid|agent/kimi|agent/memcode|agent/nativeconfig|agent/opencode|agent/openhands)' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/shellterm/[^/]+\.go$
+        text: "backend/internal/adapters/agent/terminalui' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/systeminstall/[^/]+\.go$
+        text: "backend/internal/adapters/agent/hermes' .*layering:"
+        linters: [depguard]
+      - path: ^internal/service/systeminstall/update_version\.go$
+        text: "backend/internal/adapters/agent/grok' .*layering:"
+        linters: [depguard]
+      - path: ^internal/session_manager/[^/]+\.go$
+        text: "backend/internal/adapters/(agent/agy|agent/codex|agent/cursorstore|agent/kiro|agent/memcode|agent/modelcatalog|chatdriver/opencodeidentity|chatdriver/persistenthost|workspace/dirseed|workspace/forkseed)' .*layering:"
+        linters: [depguard]
+      - path: ^internal/webhook/[^/]+\.go$
+        text: "backend/internal/adapters/agent/hookutil' .*layering:"
+        linters: [depguard]
+      - path: ^internal/adapters/telemetry/[^/]+\.go$
+        text: "backend/internal/storage/sqlite/store' .*layering:"
+        linters: [depguard]
+      - path: ^internal/cli/[^/]+\.go$
+        text: "backend/internal/storage/sqlite' .*layering:"
+        linters: [depguard]
+      - path: ^internal/httpd/controllers/[^/]+\.go$
+        text: "backend/internal/session_manager' .*layering:"
+        linters: [depguard]
       # The reflect/unsafe field-inspection test is intentional.
       - path: wiring_test\.go
         linters: [gosec]
