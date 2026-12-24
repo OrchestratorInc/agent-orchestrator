@@ -149,6 +149,10 @@ func isLANControlBlockedPath(path string) bool {
 	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
 		return true
 	}
+	// Installing on a device reads any path on this computer.
+	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(trimmedPath, "/device/install") {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
 		return true
 	}
