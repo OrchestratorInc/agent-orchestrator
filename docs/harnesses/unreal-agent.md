@@ -61,5 +61,6 @@ durable. Unacknowledged events replay after daemon replacement or provider
 restart, while a dead provider resumes from Unreal's stored session.
 
 All Unreal-owned state remains under `AO_DATA_DIR` (normally `~/.ao`). Windows
-builds keep working, but this harness reports unavailable there because Unreal
-v0.1.1's process primitives are Unix-only.
+builds keep working, but they do not include this harness, because Unreal v0.1.1's
+process primitives are Unix-only: it shows as **Not installed** there, never as
+**Built in**.

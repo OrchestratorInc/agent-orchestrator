@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -198,7 +199,7 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		interrupt, canInterrupt := item.Agent.(ports.TurnInterruptKey)
 		canInterrupt = canInterrupt && interrupt.InterruptKey() != ""
 		c.entries[id] = &readinessEntry{snapshot: domain.AgentReadinessSnapshot{
-			ID: id, Label: label, CanStopTurn: canInterrupt, BuiltIn: item.Harness.BuiltIn(),
+			ID: id, Label: label, CanStopTurn: canInterrupt, BuiltIn: item.Harness.BuiltInOn(runtime.GOOS),
 			Installation: domain.AgentInstallationObservation{
 				State: domain.AgentInstallationUnknown, Freshness: domain.AgentReadinessStale,
 				ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Installation has not been checked yet.",
@@ -741,7 +742,7 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false
 	}
 	if err == nil && path != "" {
-		if item.Harness.BuiltIn() {
+		if item.Harness.BuiltInOn(runtime.GOOS) {
 			return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is built into Orchestrator."), false
 		}
 		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false
