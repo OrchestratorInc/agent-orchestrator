@@ -1,0 +1,180 @@
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { Clock, Eye } from "@/components/app-icons";
+import type { OrchestratorFollowUp, OrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
+import type { MessageKey } from "../../i18n";
+import { useUiStore } from "../../stores/ui-store";
+import { Button } from "../ui/button";
+import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popover";
+
+const WATCH_EVENT_KEYS: Record<string, MessageKey> = {
+	ci_finished: "followUps.pr.ciFinished",
+	closed: "followUps.pr.closed",
+	new_commits: "followUps.pr.newCommits",
+	review_requested: "followUps.pr.reviewRequested",
+	addressed: "followUps.pr.addressed",
+	done: "followUps.worker.done",
+	needs_input: "followUps.worker.needsYou",
+	blocked: "followUps.worker.needsYou",
+	stuck: "followUps.worker.needsYou",
+	silent: "followUps.worker.silent",
+	checkpoint: "followUps.worker.confirms",
+	any: "followUps.worker.confirms",
+	user_replied: "followUps.user.replied",
+	question_answered: "followUps.user.answered",
+	user_returned: "followUps.user.returned",
+};
+
+/** "Today 9:00", "Tomorrow 9:00", "Fri 9:00" or "Jan 3, 9:00", in the reader's locale. */
+export function followUpTimeText(iso: string, language?: string, now = new Date()): string {
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return "";
+	const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const ahead = Math.round((day(at) - day(now)) / 86_400_000);
+	const time = new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }).format(at);
+	if (ahead === 0 || ahead === 1 || ahead === -1) {
+		const word = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(ahead, "day");
+		return `${word.charAt(0).toLocaleUpperCase(language)}${word.slice(1)} ${time}`;
+	}
+	if (ahead > 1 && ahead < 7) return new Intl.DateTimeFormat(language, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(at);
+	return new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+}
+
+/** A PR as the chat names it: "#412". */
+function shortPr(pr: string): string {
+	const at = pr.lastIndexOf("#");
+	return at >= 0 ? pr.slice(at) : pr;
+}
+
+export function isReminder(f: OrchestratorFollowUp): boolean {
+	return f.kind === "timer";
+}
+
+/** What it waits for, in words: "until CI finishes", "for new commits". */
+export function followUpCondition(f: OrchestratorFollowUp, t: TFunction): string {
+	const key = f.event ? WATCH_EVENT_KEYS[f.event] : undefined;
+	return key ? t(key) : "";
+}
+
+/** The quiet line's words: "Watching #412 until CI finishes", "Reminder set · Tomorrow 9:00". */
+export function followUpLineText(f: OrchestratorFollowUp, t: TFunction, language: string | undefined, workerName?: string): string {
+	if (isReminder(f)) return f.dueAt ? t("followUps.line.reminderAt", { time: followUpTimeText(f.dueAt, language) }) : t("followUps.line.reminder");
+	const condition = followUpCondition(f, t);
+	if (f.target === "pr") return t("followUps.line.watching", { what: shortPr(f.pr ?? ""), condition });
+	if (f.target === "user") return condition || t("followUps.line.waitingOnYou");
+	return t("followUps.line.watching", { what: workerName || t("followUps.aWorker"), condition });
+}
+
+type TurnFollowUpsValue = {
+	followUps: OrchestratorFollowUp[];
+	ops: OrchestratorFollowUps;
+	workerName: (id: string) => string | undefined;
+	onManage?: () => void;
+};
+
+const TurnFollowUps = createContext<TurnFollowUpsValue | null>(null);
+
+/** Gives a bot's chat the reminders and watches its orchestrator set up, so each reply shows the ones it set up. */
+export function TurnFollowUpsProvider({ ops, workerName, onManage, children }: {
+	ops?: OrchestratorFollowUps;
+	workerName: (id: string) => string | undefined;
+	onManage?: () => void;
+	children: ReactNode;
+}) {
+	const value = useMemo(() => (ops?.data ? { followUps: ops.data, ops, workerName, onManage } : null), [ops, workerName, onManage]);
+	return <TurnFollowUps.Provider value={value}>{children}</TurnFollowUps.Provider>;
+}
+
+/** The turn's open reminders and watches, and whether a reminder fired into it. */
+export function useTurnFollowUps(turnId: string | undefined): { set: OrchestratorFollowUp[]; fired: boolean; hinted: boolean } {
+	const value = useContext(TurnFollowUps);
+	return useMemo(() => {
+		if (!value || !turnId) return { set: [], fired: false, hinted: false };
+		const open = value.followUps.filter((f) => f.status === "open" && f.createdTurnId);
+		const set = open.filter((f) => f.createdTurnId === turnId);
+		return {
+			set,
+			fired: value.followUps.some((f) => f.firedTurnId === turnId),
+			hinted: set.length > 0 && open.at(-1)?.createdTurnId === turnId,
+		};
+	}, [turnId, value]);
+}
+
+/** The muted label on a reply a reminder woke the orchestrator for. */
+export function ReminderAskedForLabel() {
+	const { t } = useTranslation();
+	return (
+		<div className="flex items-center gap-1.5 text-caption text-muted-foreground" data-follow-up-fired="">
+			<Clock className="size-icon-xs" aria-hidden="true" />
+			<span>{t("followUps.firedLabel")}</span>
+		</div>
+	);
+}
+
+/** The quiet lines under the reply that set reminders or watches up; the newest one teaches them once. */
+export function TurnFollowUpLines({ followUps, hinted }: { followUps: OrchestratorFollowUp[]; hinted: boolean }) {
+	const value = useContext(TurnFollowUps);
+	if (!value || followUps.length === 0) return null;
+	return (
+		<div className="flex flex-col gap-1" data-follow-up-lines="">
+			{followUps.map((f, index) => <FollowUpQuietLine key={f.id} followUp={f} value={value} hinted={hinted && index === followUps.length - 1} />)}
+		</div>
+	);
+}
+
+function FollowUpQuietLine({ followUp, value, hinted }: { followUp: OrchestratorFollowUp; value: TurnFollowUpsValue; hinted: boolean }) {
+	const { t, i18n } = useTranslation();
+	const seen = useUiStore((state) => state.followUpLineHintSeen);
+	const markSeen = useUiStore((state) => state.markFollowUpLineHintSeen);
+	const reminder = isReminder(followUp);
+	const removing = value.ops.canceling.includes(followUp.id);
+	const Icon = reminder ? Clock : Eye;
+	const line = (
+		<div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-follow-up-line={followUp.id}>
+			<Icon className="size-icon-xs shrink-0" aria-hidden="true" />
+			<span className="min-w-0 truncate" title={followUp.instruction}>
+				{followUpLineText(followUp, t, i18n.language, followUp.workerSessionId ? value.workerName(followUp.workerSessionId) : undefined)}
+			</span>
+			{reminder && value.ops.cancel ? (
+				<>
+					<span aria-hidden="true">·</span>
+					<Button type="button" variant="link" className="shrink-0" disabled={removing} onClick={() => value.ops.cancel?.(followUp.id)}>{t("followUps.undo")}</Button>
+				</>
+			) : !reminder && value.onManage ? (
+				<>
+					<span aria-hidden="true">·</span>
+					<Button type="button" variant="link" className="shrink-0" onClick={value.onManage}>{t("followUps.manage")}</Button>
+				</>
+			) : null}
+		</div>
+	);
+	if (!hinted || seen) return line;
+	return (
+		<Popover open>
+			<PopoverAnchor asChild>{line}</PopoverAnchor>
+			<PopoverContent
+				side="bottom"
+				align="start"
+				sideOffset={8}
+				hideWhenDetached
+				data-follow-up-hint=""
+				aria-label={t("followUps.hint.title")}
+				className="w-64"
+				onOpenAutoFocus={(event) => event.preventDefault()}
+				onCloseAutoFocus={(event) => event.preventDefault()}
+				onInteractOutside={(event) => event.preventDefault()}
+				onEscapeKeyDown={markSeen}
+			>
+				<div className="flex flex-col p-3">
+				<p className="text-control font-medium text-foreground">{t("followUps.hint.title")}</p>
+				<p className="mt-1 text-xs text-muted-foreground">{t("followUps.hint.body")}</p>
+				<div className="mt-3 flex justify-end">
+					<Button type="button" size="xs" variant="primary" onClick={markSeen}>{t("followUps.hint.gotIt")}</Button>
+				</div>
+				</div>
+				<PopoverArrow />
+			</PopoverContent>
+		</Popover>
+	);
+}

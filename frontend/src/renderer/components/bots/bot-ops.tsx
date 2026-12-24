@@ -4,11 +4,13 @@ import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
+import { type OrchestratorFollowUps, useOrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
+import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 
 /**
@@ -85,6 +87,10 @@ export type BotOps = {
 		/** The routines whose pause is being saved. */
 		pausing?: readonly string[];
 	};
+	/** A project orchestrator's reminders and watches, shown under the replies that set them up. */
+	followUps?: OrchestratorFollowUps;
+	/** Opens the orchestrator's settings, where its reminders and watches are listed. */
+	openSettings?: () => void;
 };
 
 /** A routine as the panel shows it. */
@@ -194,6 +200,11 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		// A guest can't read them, and only a V2 orchestrator has any in Cloud.
 		enabled: readRoutines && (!cloudOrgId || (!readOnly && workspace.cloudOrchestratorMode === "v2")),
 	});
+	const followUps = useOrchestratorFollowUps(projectId, target, {
+		enabled: readRoutines && (!cloudOrgId || workspace.cloudOrchestratorMode === "v2"),
+		readOnly,
+	});
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
 	const pauseKey = ["project-routine-pause", routinesScope, projectId];
@@ -330,6 +341,8 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				...(readOnly ? {} : { setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }) }),
 				pausing,
 			},
+			followUps,
+			...(readOnly ? {} : { openSettings: () => openProjectSettings(projectId, cloudOrgId ? { cloudOrgId } : { hostId }) }),
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, followUps, homeSessionId, hostId, hostLabel, openProjectSettings, pauseRoutine, pausing, projectId, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }
