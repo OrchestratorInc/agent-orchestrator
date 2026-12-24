@@ -382,6 +382,7 @@ var shippedMigrations = map[int64]string{
 	20261223155716666: "20261223155716666_session_browser_temporary.sql",
 	20261224060000000: "20261224060000000_allow_freebuff_harness.sql",
 	20261224100449762: "20261224100449762_switch_continue_outcomes.sql",
+	20261224144628000: "20261224144628000_limit_agent_fallback_changed_at.sql",
 	20261224165821249: "20261224165821249_orchestrator_open_wakes.sql",
 	20261224171214639: "20261224171214639_follow_up_turns.sql",
 	20261224200401603: "20261224200401603_transition_message_sender_name.sql",

@@ -45,6 +45,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
 		LimitAgentFallbacks:       row.LimitAgentFallbacks,
+		LimitFallbacksChangedAt:   row.LimitFallbacksChangedAt,
 		StandaloneDefault:         row.StandaloneDefault,
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
