@@ -156,6 +156,12 @@ func (c *conversation) SetConfigOption(
 		c.unofferedModel = ""
 		c.mu.Unlock()
 	}
+	if id == "effort" || option.Category == "thought_level" {
+		c.mu.Lock()
+		c.rejectedEffort = ""
+		c.restoredEffort = ""
+		c.mu.Unlock()
+	}
 	// ACP marks the response's configOptions required and defines it as the full
 	// rebuilt catalog, but some agents accept the change and answer without it.
 	// Replacing wholesale on that emptied the catalog and made the entire

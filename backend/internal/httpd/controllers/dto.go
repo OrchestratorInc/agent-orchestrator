@@ -1738,6 +1738,9 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	// Delivery is what the daemon knew about the message when it answered. It is
+	// omitted by older daemons; a client treats that as accepted.
+	Delivery string `json:"delivery,omitempty" enum:"seen_active,dispatched,queued,accepted" description:"What the daemon knew when it answered: seen_active, a terminal agent was seen taking the message up; dispatched, a Chat turn was started with it, which the provider can still refuse; queued, it is held behind the running turn, a sleeping session, or an interface handoff, and its delivery is not confirmed; accepted, it was written or recorded with no signal that the agent took it up. None of these means the agent acted on it."`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
@@ -4516,6 +4519,41 @@ type ResolveConversationApprovalRequest struct {
 type ResolveConversationInputRequest struct {
 	Action  string         `json:"action" enum:"accept,decline,cancel"`
 	Content map[string]any `json:"content,omitempty"`
+}
+
+// AskConversationQuestionsRequest is an agent's ask_user call: questions to
+// show in the chat's question card.
+type AskConversationQuestionsRequest struct {
+	Questions []AskConversationQuestion `json:"questions"`
+}
+
+// AskConversationQuestion is one question of an ask_user call.
+type AskConversationQuestion struct {
+	Question    string                          `json:"question"`
+	Header      string                          `json:"header,omitempty"`
+	Options     []AskConversationQuestionOption `json:"options,omitempty"`
+	MultiSelect bool                            `json:"multiSelect,omitempty"`
+}
+
+// AskConversationQuestionOption is one choice a question offers.
+type AskConversationQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// AskConversationQuestionsResponse is the user's answer, a skip, or pending
+// when the user has not answered within the wait; a pending question's answer
+// is sent to the agent as the user's next message.
+type AskConversationQuestionsResponse struct {
+	Status    string                          `json:"status" enum:"answered,skipped,pending"`
+	RequestID string                          `json:"requestId,omitempty"`
+	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
+}
+
+// AskConversationQuestionAnswer is the user's answers to one question.
+type AskConversationQuestionAnswer struct {
+	Question string   `json:"question"`
+	Answers  []string `json:"answers"`
 }
 
 // CompactConversationResponse reports a compaction the provider accepted.

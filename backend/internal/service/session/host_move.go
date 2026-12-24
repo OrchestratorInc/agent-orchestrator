@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // HostMoveRequest starts a move to another computer that this daemon runs.
@@ -200,7 +201,13 @@ func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id doma
 			if !m.waitForTurn(ctx) {
 				return
 			}
-			run.set(func(st *HostMoveStatus) { st.State, st.Step = "moving", "prepare" })
+			run.mu.Lock()
+			if run.status.Code == "MOVE_CANCELLED" {
+				run.mu.Unlock()
+				return
+			}
+			run.status.State, run.status.Step = "moving", "prepare"
+			run.mu.Unlock()
 		}
 		err := m.move(ctx)
 		// The user started another turn while this one waited: wait for that too.
@@ -275,6 +282,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
+		if errors.Is(err, sessionmanager.ErrTransferDestinationConflict) {
+			return err
+		}
 		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
