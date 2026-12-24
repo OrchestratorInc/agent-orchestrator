@@ -248,6 +248,7 @@ import {
 	workerUpdatesOf,
 	isOpeningBrief,
 	OpeningBrief,
+	ChatProject,
 	OpeningBriefTitle,
 	openingBriefTitle,
 } from "./WorkerUpdates";
@@ -3238,6 +3239,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<ChatProject.Provider value={session?.workspaceId}>
 								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
@@ -3316,6 +3318,7 @@ function ChatWorkspaceContent({
 									arriving={arrivingInChat}
 								/>
 								</OpeningBriefTitle.Provider>
+								</ChatProject.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>

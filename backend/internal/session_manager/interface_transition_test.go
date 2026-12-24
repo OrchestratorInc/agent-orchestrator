@@ -790,7 +790,7 @@ func (c *transitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStar
 	}
 	return started, nil
 }
-func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string, domain.SessionID) (string, error) {
+func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string, ports.PromptSender) (string, error) {
 	return "", nil
 }
 func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, _ ports.MessageDeliveryOptions) (string, error) {
@@ -2858,14 +2858,14 @@ func TestInterfaceTransitionChatToTUIPreflightFailureReopensArmedSource(t *testi
 func TestBotAutomationDoesNotQueueAcrossInterfaceTransition(t *testing.T) {
 	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
 	store.transitions["switch"] = domain.SessionInterfaceTransition{ID: "switch", SessionID: "session-1", Phase: domain.SessionInterfaceTransitionDraining}
-	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); !errors.Is(err, ErrInterfaceTransitionInProgress) {
+	if err := manager.SendAutomationPrompt(t.Context(), "session-1", "check", "run", "Nightly", "bot"); !errors.Is(err, ErrInterfaceTransitionInProgress) {
 		t.Fatalf("send during transition: %v", err)
 	}
 	if len(store.messages) != 0 || len(chat.relayIDs) != 0 {
 		t.Fatal("prompt escaped ownership check")
 	}
 	delete(store.transitions, "switch")
-	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); err != nil {
+	if err := manager.SendAutomationPrompt(t.Context(), "session-1", "check", "run", "Nightly", "bot"); err != nil {
 		t.Fatal(err)
 	}
 	if fmt.Sprint(chat.relayIDs) != "[run]" {
@@ -3377,7 +3377,7 @@ func TestInterfaceTransitionStatusReportsUnverifiedWhenInspectionFails(t *testin
 	}
 }
 
-func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
+func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 
