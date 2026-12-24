@@ -3665,8 +3665,6 @@
 	"settings.legacySidebarSaveFailed": "Das Seitenleistenlayout konnte nicht gespeichert werden. Es kann beim Neustart der App zurückgesetzt werden.",
 	"settings.pointerCursor": "Zeiger-Cursor",
 	"settings.pointerCursorHint": "Zeigt über Schaltflächen, Tabs und Zeilen eine Zeigehand statt des Desktop-Pfeils an.",
-	"settings.prView": "PR-Ansicht",
-	"settings.prViewHint": "Einen Pull Request in einem eigenen Tab öffnen, mit Beschreibung, Kommentaren, Checks und Stack.",
 	"settings.notificationsRevamp": "Überarbeitete Benachrichtigungen",
 	"settings.notificationsRevampHint": "Experimentell. Die überarbeiteten Benachrichtigungen ausprobieren: die Glocke unten in der Seitenleiste mit schlichteren Zeilen, Pop-ups in der App, sobald Benachrichtigungen eintreffen, und eine Benachrichtigung gilt als gelesen, sobald du ihre Sitzung öffnest.",
 	"settings.projectInstructions": "Projektanweisungen",

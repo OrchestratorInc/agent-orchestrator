@@ -29,7 +29,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -82,11 +82,8 @@ import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
-import { usePRViewEnabled } from "../lib/pr-view";
-import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
 import { ScriptRunPanel } from "./ScriptRunPanel";
 import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
@@ -1459,7 +1456,6 @@ const SummaryView = memo(function SummaryView({
 	// Reached through a share: this person sees the session's pull requests but
 	// leaves managing them, and the session's policies, to its owner.
 	const guest = session.cloud?.shared === true;
-	const prView = usePRViewEnabled();
 	return (
 		<SessionInspectorSummaryView
 			// Activity is hidden for now. To restore it, uncomment these two props:
@@ -1480,7 +1476,7 @@ const SummaryView = memo(function SummaryView({
 				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} session={session} /> : undefined
 			}
 			artifactTitle={hasArtifacts ? artifactSectionTitle : undefined}
-			branch={orchestrator ? undefined : prView ? (
+			branch={orchestrator ? undefined : (
 				<SessionBranchSummary
 					conflictFiles={branchPR?.mergeability.conflictFiles?.map((file) => file.path)}
 					openPRConflicting={branchPR?.mergeability.state === "conflicting"}
@@ -1525,34 +1521,6 @@ const SummaryView = memo(function SummaryView({
 									/>
 								</div>
 							) : null}
-							{linkedPRs.map((pr) => <LinkedPRCard external={isExternalRepository(pr, projectRepositories)} key={pr.url} pr={pr} />)}
-						</>
-					) : null}
-					session={session}
-					title={prSectionTitle}
-				/>
-			) : (
-				<ClassicSessionBranchSummary
-					hostId={hostId}
-					merged={prSummaries.some((pr) => pr.state === "merged" && pr.headSha === session.branchState?.remoteHead)}
-					onOpenFiles={onOpenFiles}
-					openPRNumber={prSummaries.find((pr) => pr.state === "open" || pr.state === "draft")?.number}
-					pullRequests={hasPRs ? (
-						<>
-							{prSummaries.map((pr) => (
-								<PRSummaryCard
-									canOpenReviews={canOpenReviews}
-									key={pr.url || pr.htmlUrl || pr.number}
-									showRepository={prsSpanRepositories(prSummaries)}
-									onOpenReviews={onOpenReviews}
-									pr={pr}
-									hostId={hostId}
-									sessionId={session.id}
-									cloudOrgId={session.cloud?.orgId}
-									guest={guest}
-									projectId={session.workspaceId}
-								/>
-							))}
 							{linkedPRs.map((pr) => <LinkedPRCard external={isExternalRepository(pr, projectRepositories)} key={pr.url} pr={pr} />)}
 						</>
 					) : null}
@@ -2026,16 +1994,7 @@ function BranchWorkElsewhere({ branchPR }: { branchPR: SessionPRSummary }) {
 	);
 }
 
-
-/**
- * A PR's card: the PR view's (one PR in focus, its own tab, one action button)
- * while that Developer mode preview is on, else the card as it was before it.
- */
-export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
-	return usePRViewEnabled() ? <PRViewSummaryCard {...props} /> : <ClassicPRSummaryCard {...props} />;
-}
-
-function PRViewSummaryCard({
+export function PRSummaryCard({
 	elsewhere,
 	hostId,
 	cloudOrgId,
@@ -2246,157 +2205,6 @@ function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId
 /** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
 function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
 	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
-}
-
-/** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
-function ClassicPRSummaryCard({
-	canOpenReviews,
-	hostId,
-	cloudOrgId,
-	guest = false,
-	onOpenReviews,
-	pr,
-	projectId,
-	liveSessionId,
-	sessionId,
-	showRepository = false,
-}: {
-	canOpenReviews: boolean;
-	hostId?: string;
-	cloudOrgId?: string;
-	/** Reached through a share: this person asks the project's owner to merge. */
-	guest?: boolean;
-	onOpenReviews: () => void;
-	pr: SessionPRSummary;
-	/** The cloud project, for a guest's merge requests. */
-	projectId?: string;
-	/** The session on screen, whose live stream says when merge requests change; the card's own by default. */
-	liveSessionId?: string;
-	sessionId: string;
-	/** Label the card with its repository: the session has PRs on several. */
-	showRepository?: boolean;
-}) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
-	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
-	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
-	const presentation = prCardPresentation(pr);
-	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
-	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
-	const mergePr = useMutation({
-		mutationFn: async () => {
-			if (usePreviewData) return;
-			if (cloudOrgId) {
-				await cloudClient.mergePullRequest(cloudOrgId, sessionId, pr.number, pr.url, pr.headSha);
-				return;
-			}
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
-				params: { path: { id: String(pr.number) } },
-				body: { prUrl: pr.url, expectedHeadSha: pr.headSha },
-			});
-			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
-			return data;
-		},
-		onSuccess: async (result) => {
-			if (!cloudOrgId && result?.state === "merged") {
-				queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] }>(
-					sessionScmSummaryQueryKey(sessionId, hostId),
-					(current) => current ? {
-						...current,
-						prs: current.prs.map((cached) => cached.url === pr.url ? {
-							...cached,
-							state: result.state,
-							stateChangedAt: result.stateChangedAt,
-							updatedAt: result.stateChangedAt,
-						} : cached),
-					} : current,
-				);
-				await queryClient.invalidateQueries({ queryKey: workspaceKey });
-				return;
-			}
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: cloudOrgId ? ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] : sessionScmSummaryQueryKey(sessionId, hostId) }),
-				queryClient.invalidateQueries({ queryKey: workspaceKey }),
-			]);
-		},
-		// A refused Cloud merge can change what the card offers: the control
-		// plane records who may merge when GitHub refuses.
-		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
-	});
-	const asksToMerge = guest && Boolean(cloudOrgId);
-	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
-	const mergeRequestActions = useMergeRequestActions(cloudOrgId, projectId);
-	const pendingRequest = pendingMergeRequestFor(mergeRequests.data, pr.url);
-	const requestMerge = mergeRequestActions.request;
-	const mergeFailure = asksToMerge ? requestMerge.error : mergePr.error;
-	const mergeError = mergeFailure instanceof Error ? mergeFailure.message : null;
-	const viewModel: InspectorPullRequest = {
-		...pr,
-		card: presentation,
-		href: prBrowserUrl(pr),
-		stateLabel: t(prStateLabelKeys[pr.state]),
-		// The provider's count, once the PR's details are read; the branch rows count local commits.
-		commitCount: prCommitCount(pr),
-		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
-		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
-			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
-				<span className="text-xs">{t("pr.review.viewDetails")} ↗</span>
-			</Button>
-		) : undefined,
-	};
-	// A PR's card links open it in its own tab, local or Cloud; a modified click
-	// still leaves for the provider.
-	const opensInApp = Boolean(pr.url);
-	const openPRFor = (href: string) => opensInApp && href === viewModel.href
-		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
-		: undefined;
-	return (
-		<CardPRLinkContext.Provider value={openPRFor}>
-		<InspectorPullRequestCardView
-			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
-			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />}
-			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
-			mergeAction={
-				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
-					<Button
-						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
-						aria-label={t("pr.merge.requestFor", { number: pr.number })}
-						className="gap-1 px-2"
-						disabled={Boolean(pendingRequest)}
-						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
-						size="sm"
-						type="button"
-						variant="secondary"
-						data-request-merge
-					>
-						<GitMerge className="size-icon-sm" aria-hidden="true" />
-						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
-					</Button>
-				) : canMerge ? (
-					<Button
-						aria-label={t("pr.merge.actionFor", { number: pr.number })}
-						className="gap-1 bg-success px-2 text-on-foreground hover:bg-success/80 active:bg-success/70"
-						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
-						onClick={() => mergePr.mutate()}
-						size="sm"
-						type="button"
-					>
-						<GitMerge className="size-icon-sm" aria-hidden="true" />
-						{t("pr.merge.action")}
-					</Button>
-				) : undefined
-			}
-			mergeError={mergeError}
-			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
-			openLabel={t("inspector.openPR", { number: pr.number })}
-			openedViaLabel={t("pr.openedVia")}
-			pr={viewModel}
-			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
-		/>
-		</CardPRLinkContext.Provider>
-	);
 }
 
 /** The row holds as many previews as fit at this width or wider, up to the maximum. */

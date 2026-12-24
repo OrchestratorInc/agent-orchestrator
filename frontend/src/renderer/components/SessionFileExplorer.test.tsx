@@ -264,15 +264,15 @@ describe("SessionFileExplorer", () => {
 		const docked = renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} sessionId="sess-layout-docked" />);
 		expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
 		// Docked, the tree opens plain files in the centre: nothing here to lay out.
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		docked.unmount();
 
 		useUiStore.getState().setFilesChangedOnly("sess-layout-max", false);
 		renderWithQuery(<SessionFileExplorer isMaximized sessionId="sess-layout-max" />);
 		expect(await screen.findByTestId("content-pane")).toHaveTextContent("none");
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
-		expect(screen.getByRole("button", { name: "Split diff view" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
 	});
 
 	it("keeps the header in place when switching between the Changes and Files views", async () => {
@@ -305,7 +305,7 @@ describe("SessionFileExplorer", () => {
 		const start = titlebar.querySelector(".files-popout-titlebar__start");
 		const end = titlebar.querySelector(".files-popout-titlebar__end");
 		expect(start).toContainElement(changes);
-		expect(end).toContainElement(screen.getByRole("button", { name: "Split diff view" }));
+		expect(end).toContainElement(screen.getByRole("button", { name: "View options" }));
 		expect(end).toContainElement(screen.getByRole("tab", { name: "Changes" }));
 		expect(end?.lastElementChild).toContainElement(screen.getByRole("button", { name: "Return to panel" }));
 		expect(container.querySelector("header")).toBeNull();
@@ -329,7 +329,7 @@ describe("SessionFileExplorer", () => {
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 		expect(filterHost).toContainElement(screen.getByRole("textbox", { name: "Filter files" }));
 		expect(actionsHost).toContainElement(screen.getByRole("button", { name: "Maximize" }));
-		const viewOptions = screen.getByRole("button", { name: "Split diff view" });
+		const viewOptions = screen.getByRole("button", { name: "View options" });
 		expect(actionsHost).not.toContainElement(viewOptions);
 		const header = viewOptions.closest("header");
 		expect(header).not.toBeNull();
@@ -356,7 +356,7 @@ describe("SessionFileExplorer", () => {
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 		// One row: the Changes / Files switch first, the layout toggle after it, no header of its own.
 		const changes = screen.getByRole("tab", { name: "Changes" });
-		const layout = screen.getByRole("button", { name: "Split diff view" });
+		const layout = screen.getByRole("button", { name: "View options" });
 		expect(rowHost).toContainElement(changes);
 		expect(rowHost).toContainElement(layout);
 		expect(changes.closest("header")).toBeNull();
@@ -420,7 +420,7 @@ describe("SessionFileExplorer", () => {
 		// included, so the tree starts right under the top bar.
 		expect(screen.queryByRole("button", { name: /^Changes to review/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /^Branch to review/ })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		expect(container.querySelector("header")).toBeNull();
 		titlebar.remove();
 	});
@@ -577,33 +577,38 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: "Wrap lines" })).not.toBeInTheDocument();
 	});
 
-	it("switches the diff layout directly", async () => {
+	it("switches the diff layout through View options", async () => {
 		window.localStorage.setItem("ao.files.diffStyle", "unified");
 		const onSplitChange = vi.fn();
 		renderWithQuery(<SessionFileExplorer onSplitChange={onSplitChange} sessionId="sess-explorer-3" />);
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button",{name:"Split diff view"}));
-  expect(screen.getByRole("button",{name:"Unified diff view"})).toHaveAttribute("aria-pressed","true");
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Split" }));
 
 		expect(onSplitChange).toHaveBeenCalledWith(true);
 		expect(window.localStorage.getItem("ao.files.diffStyle")).toBe("split");
 	});
 
-	it("collapses and expands all files with one click", async () => {
+	it("collapses and expands all files through View options", async () => {
 		renderWithQuery(<SessionFileExplorer sessionId="sess-explorer-collapse" />);
 		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
 
-		expect(screen.getByRole("button", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
-		await userEvent.click(screen.getByRole("button", { name: "Collapse all files" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Collapse all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("collapse:1");
 
 		// Once the review reports every file collapsed, the menu offers the way back.
 		await userEvent.click(screen.getByRole("button", { name: "Report all collapsed" }));
-		expect(screen.getByRole("button", { name: "Expand all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-up-down");
-		await userEvent.click(screen.getByRole("button", { name: "Expand all files" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Expand all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-up-down");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Expand all files" }));
 		expect(screen.getByTestId("review-collapse")).toHaveTextContent("expand:2");
 		await userEvent.click(screen.getByRole("button", { name: "Report an expanded file" }));
-		expect(screen.getByRole("button", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(screen.getByRole("menuitem", { name: "Collapse all files" }).querySelector("svg")).toHaveClass("icon-list-chevrons-down-up");
 	});
 
 	it("opens the maximize tooltip on hover or keyboard focus, not when focus is handed back", async () => {
@@ -715,8 +720,7 @@ describe("SessionFileExplorer review pickers", () => {
 		});
 		renderWithQuery(<SessionFileExplorer sessionId="sess-empty-scope" />);
 
-		expect(await screen.findByRole("button", { name: "Collapse all files" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Split diff view" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
 		// Nothing is staged, so the menu leaves Staged out.
 		await userEvent.click(changesTrigger());
 		expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent?.replace(/[+−]\d+/g, ""))).toEqual(["Uncommitted", "Unstaged"]);
@@ -725,15 +729,13 @@ describe("SessionFileExplorer review pickers", () => {
 		// Staged picked earlier and since emptied.
 		act(() => useUiStore.getState().setFilesSelection("sess-empty-scope", { branch: { kind: "checked_out" }, changes: { kind: "staged" } }));
 		await waitFor(() => expect(screen.getByTestId("review-target")).toHaveTextContent("staged"));
-		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Collapse all files" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		// The view tabs stay: All files still has something to show.
 		expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
 
 		await userEvent.click(changesTrigger());
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Unstaged/ }));
-		expect(await screen.findByRole("button", { name: "Split diff view" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Collapse all files" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "View options" })).toBeInTheDocument();
 	});
 
 	it("drops the maximized changed-files rail while the review has no files", async () => {

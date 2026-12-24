@@ -2432,8 +2432,6 @@
 	"settings.legacySidebarSaveFailed": "Kenar çubuğu düzeni kaydedilemedi. Uygulamayı yeniden başlattığınızda sıfırlanabilir.",
 	"settings.pointerCursor": "İşaretçi imleci",
 	"settings.pointerCursorHint": "Düğmelerin, sekmelerin ve satırların üzerinde masaüstü oku yerine el imleci göster.",
-	"settings.prView": "PR görünümü",
-	"settings.prViewHint": "Bir çekme isteğini açıklaması, yorumları, denetimleri ve PR zinciriyle kendi sekmesinde açar.",
 	"settings.notificationsRevamp": "Yenilenen bildirimler",
 	"settings.notificationsRevampHint": "Deneysel. Yenilenen bildirimleri deneyin: kenar çubuğunun altında daha sade satırlarla zil, bildirimler geldiğinde uygulama içi açılır pencereler ve oturumunu açtığınızda okundu olarak işaretlenen bildirimler.",
 	"settings.projectInstructions": "Proje talimatları",

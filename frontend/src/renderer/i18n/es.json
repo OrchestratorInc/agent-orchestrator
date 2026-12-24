@@ -3756,8 +3756,6 @@
 	"settings.legacySidebarSaveFailed": "No se pudo guardar el diseño de la barra lateral. Puede restablecerse al reiniciar la aplicación.",
 	"settings.pointerCursor": "Cursor de puntero",
 	"settings.pointerCursorHint": "Muestra una mano al pasar sobre botones, pestañas y filas en lugar de la flecha de escritorio.",
-	"settings.prView": "Vista de PR",
-	"settings.prViewHint": "Abre un pull request en su propia pestaña, con su descripción, comentarios, comprobaciones y pila.",
 	"settings.notificationsRevamp": "Notificaciones renovadas",
 	"settings.notificationsRevampHint": "Experimental. Prueba las notificaciones renovadas: la campana en el pie de la barra lateral con filas más sencillas, avisos emergentes en la app cuando llegan notificaciones y una notificación marcada como leída al abrir su sesión.",
 	"settings.projectInstructions": "Instrucciones del proyecto",

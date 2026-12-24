@@ -3756,8 +3756,6 @@
 	"settings.legacySidebarSaveFailed": "Impossible d’enregistrer la disposition de la barre latérale. Elle risque d’être réinitialisée au redémarrage de l’application.",
 	"settings.pointerCursor": "Curseur pointeur",
 	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
-	"settings.prView": "Vue PR",
-	"settings.prViewHint": "Ouvrir une pull request dans son propre onglet, avec sa description, ses commentaires, ses vérifications et sa pile.",
 	"settings.notificationsRevamp": "Notifications repensées",
 	"settings.notificationsRevampHint": "Expérimental. Essayez les notifications repensées : la cloche en bas de la barre latérale avec des lignes plus simples, des fenêtres contextuelles dans l'app à l'arrivée des notifications, et une notification marquée comme lue dès que vous ouvrez sa session.",
 	"settings.projectInstructions": "Instructions du projet",
