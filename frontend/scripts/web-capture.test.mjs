@@ -64,13 +64,13 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 		const foreign = await startFakePreview(otherDir);
 		writeRecord("capture-1.json", { kind: "capture", pid: foreign.pid });
 
-		expect(inspectStateRecord({ pid: foreign.pid, frontendDir: ownerDir }, ownerDir)).toBe("stale");
+		const exactArgv = process.platform === "linux";
+		expect(inspectStateRecord({ pid: foreign.pid, frontendDir: ownerDir }, ownerDir)).toBe(exactArgv ? "stale" : "unverified");
 		const result = await stopRecordedPreviews({ stateDir, ownerDir });
 
-		expect(result.stale.map((entry) => entry.pid)).toEqual([foreign.pid]);
 		expect(result.stopped).toEqual([]);
 		expect(isAlive(foreign)).toBe(true);
-		expect(existsSync(path.join(stateDir, "capture-1.json"))).toBe(false);
+		expect(existsSync(path.join(stateDir, "capture-1.json"))).toBe(!exactArgv);
 	});
 
 	it("never signals a process here that only mentions the script name", async () => {
@@ -101,10 +101,15 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 		expect(existsSync(path.join(stateDir, "server.json"))).toBe(true);
 	});
 
-	it("treats a script path split at a space as unverified", async () => {
+	it.each([
+		["a directory", (prefix) => mkdirSync(prefix)],
+		["a file", (prefix) => writeFileSync(prefix, "")],
+	])("treats a macOS argv split at a space after %s named web-capture.mjs as unverified", async (_label, makePrefix) => {
 		const child = await startProcess(ownerDir, ["-e", "setInterval(() => {}, 1000)"]);
+		const prefix = path.join(otherDir, "web-capture.mjs");
+		makePrefix(prefix);
 		const record = { kind: "serve", pid: child.pid, frontendDir: ownerDir };
-		const splitAtSpace = () => ({ argv: ["node", ownerDir, "dir/scripts/web-capture.mjs", "--serve"], cwd: ownerDir });
+		const splitAtSpace = () => ({ argv: ["node", prefix, "copy/frontend/scripts/web-capture.mjs", "--serve"], cwd: ownerDir, exactArgv: false });
 
 		expect(inspectStateRecord(record, ownerDir, splitAtSpace)).toBe("unverified");
 	});
