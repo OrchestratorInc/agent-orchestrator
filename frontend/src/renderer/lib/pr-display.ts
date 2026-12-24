@@ -29,7 +29,7 @@ export {
 	prSummaryBlockReason,
 };
 export type { PRBlockReason, PRReviewer };
-import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
+import type { PRState, PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
@@ -138,7 +138,7 @@ function mergeReasons(pr: SessionPRSummary): string[] {
  * still matches the session fact.
  */
 function canonicalKey(url: string, number: number): string {
-	return canonicalURL(url) || `number:${number}`;
+	return canonicalPRUrl(url) || `number:${number}`;
 }
 
 /** The key that tells two observations of one pull request apart from others. */
@@ -154,41 +154,57 @@ export function prDisplayKey(pr: { url: string; number: number }): string {
 export function samePRUrl(a: string | undefined, b: string | undefined): boolean {
 	if (!a || !b) return false;
 	if (a === b) return true;
-	const canonical = canonicalURL(a);
-	return canonical !== undefined && canonical !== "" && canonical === canonicalURL(b);
+	const canonical = canonicalPRUrl(a);
+	return canonical !== undefined && canonical !== "" && canonical === canonicalPRUrl(b);
 }
 
-function canonicalURL(rawUrl: string): string | undefined {
-	return prURL({ url: rawUrl, htmlUrl: rawUrl, mergeability: { prUrl: rawUrl } } as SessionPRSummary);
+export function canonicalPRUrl(rawUrl: string): string | undefined {
+	const url = normalizedPRUrl(rawUrl);
+	return url?.startsWith("https://github.com/") ? url.toLowerCase() : url;
+}
+
+// A merge is final. Otherwise use the latest observation, preferring
+// the detailed summary on a tie.
+export function newerPRState(next: Pick<PullRequestFacts, "state" | "updatedAt">, current: Pick<PullRequestFacts, "state" | "updatedAt">) {
+	if (next.state !== current.state && (next.state === "merged" || current.state === "merged")) return next.state === "merged";
+	return Date.parse(next.updatedAt) > Date.parse(current.updatedAt);
+}
+
+function latestByUrl<T extends Pick<PullRequestFacts, "url" | "number" | "state" | "updatedAt">>(prs: T[]) {
+	const latest = new Map<string, T>();
+	for (const pr of prs) {
+		const key = prDisplayKey(pr);
+		const previous = latest.get(key);
+		if (!previous || newerPRState(pr, previous)) latest.set(key, pr);
+	}
+	return latest;
+}
+
+// Workspace updates and the detailed SCM read arrive independently. Keep
+// the details, but don't undo a newer state or display its old timestamp.
+function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): SessionPRSummary {
+	if (!newerPRState(fact, summary)) return summary;
+	const ci = toCIState(fact.ci);
+	const changed = summary.state !== fact.state;
+	const checksChanged = ci !== summary.ci.state && Date.parse(fact.updatedAt) > Date.parse(summary.ciObservedAt ?? summary.updatedAt);
+	if (!changed && !checksChanged) return summary;
+	return {
+		...summary,
+		...(changed && { state: fact.state, stateChangedAt: undefined }),
+		...(checksChanged && { ci: { ...summary.ci, state: ci, checks: [], failingChecks: fact.failingChecks ?? [] }, ciObservedAt: fact.updatedAt }),
+	};
 }
 
 export function sessionPRDisplaySummaries(
 	session: WorkspaceSession,
 	summaries: SessionPRSummary[] = [],
 ): SessionPRSummary[] {
-	// Key by canonical web URL so a GitHub PR #7 and a GitLab MR #7 (or any
-	// same-numbered PRs across providers/repos) both appear instead of one
-	// hiding the other. The key normalizes known URL shapes (e.g. GitHub
-	// issues/7 → pull/7, query params/fragments stripped) so the same PR
-	// observed under different URL variants collapses to one card.
-	// Non-standard URLs (API URLs, etc.) fall back to `number:${number}` so
-	// the enriched summary still matches the session fact.
-	const summariesByUrl = new Map<string, SessionPRSummary>();
-	for (const s of summaries) {
-		const key = canonicalKey(s.url, s.number);
-		if (!summariesByUrl.has(key)) summariesByUrl.set(key, s);
+	const byUrl = latestByUrl(summaries);
+	for (const [key, fact] of latestByUrl(session.prs)) {
+		const summary = byUrl.get(key);
+		byUrl.set(key, summary ? withLatestFacts(summary, fact) : sessionPRFactToSummary(session, fact));
 	}
-	const seen = new Set<string>();
-	const fromFactsMap = new Map<string, SessionPRSummary>();
-	for (const pr of sortedPRs(session)) {
-		const key = canonicalKey(pr.url, pr.number);
-		seen.add(key);
-		if (!fromFactsMap.has(key)) {
-			fromFactsMap.set(key, summariesByUrl.get(key) ?? sessionPRFactToSummary(session, pr));
-		}
-	}
-	const summaryOnly = [...summariesByUrl.values()].filter((s) => !seen.has(canonicalKey(s.url, s.number)));
-	return [...fromFactsMap.values(), ...summaryOnly].sort(comparePRDisplaySummaries);
+	return [...byUrl.values()].sort(comparePRDisplaySummaries);
 }
 
 /**
@@ -1065,7 +1081,10 @@ function prBaseUrl(pr: SessionPRSummary): string | undefined {
 }
 
 function prURL(pr: SessionPRSummary): string | undefined {
-	const raw = pr.htmlUrl || pr.mergeability.prUrl || pr.url;
+	return normalizedPRUrl(pr.htmlUrl || pr.mergeability.prUrl || pr.url);
+}
+
+function normalizedPRUrl(raw: string): string | undefined {
 	if (!raw) {
 		return undefined;
 	}
@@ -1074,7 +1093,7 @@ function prURL(pr: SessionPRSummary): string | undefined {
 		// GitHub: /owner/repo/pull/N or /issues/N
 		const ghMatch = url.pathname.match(/^(\/[^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)(?:\/.*)?$/);
 		if (ghMatch) {
-			url.pathname = `${ghMatch[1]}/pull/${ghMatch[2]}`;
+			url.pathname = `${ghMatch[1]}/pull/${ghMatch[2].replace(/^0+(?=\d)/, "")}`;
 			url.search = "";
 			url.hash = "";
 			return url.toString();

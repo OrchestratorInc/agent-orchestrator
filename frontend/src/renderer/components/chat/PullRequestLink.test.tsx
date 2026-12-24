@@ -1,8 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { WorkspaceSession } from "../../types/workspace";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
-import { preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { queryClient } from "../../lib/query-client";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
@@ -25,6 +27,26 @@ function seed(url: string, preview: Partial<PullRequestPreview>) {
 		url, repo: "acme/api", number: 12, title: "Fix the share menu", state: "open",
 		additions: 0, deletions: 0, changedFiles: 0, ...preview,
 	} satisfies PullRequestPreview);
+}
+
+const updatedAt = "2026-06-15T00:00:00Z";
+const fact = { url: PR, number: 12, state: "open", ci: "pending", review: "none", mergeability: "unknown", reviewComments: false, updatedAt } as const;
+const worker: WorkspaceSession = {
+	id: "worker", workspaceId: "project", workspaceName: "api", title: "Agent task",
+	provider: "codex", status: "working", updatedAt, prs: [fact],
+};
+const summary = {
+	...fact, title: "Share menu", repo: "acme/api", headSha: "abc", sourceBranch: "fix/share", targetBranch: "main",
+	ci: { state: "passing" }, additions: 20, deletions: 1, changedFiles: 3,
+};
+
+function Chat({ sessions, text = PR, current = { ...worker, prs: [] } }: { sessions: WorkspaceSession[]; text?: string; current?: WorkspaceSession }) {
+	const owners = useChatPROwners({ ...current, id: "orchestrator", kind: "orchestrator" }, sessions);
+	return <ChatPROwners.Provider value={owners}><ChatMarkdown text={text} /></ChatPROwners.Provider>;
+}
+
+function Wrapper({ children }: { children: React.ReactNode }) {
+	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
 describe("pullRequestChipLabel", () => {
@@ -107,70 +129,85 @@ describe("pull request links in chat", () => {
 		expect(within(card).getByText(/3 files/)).toBeInTheDocument();
 	});
 
-	it("updates a visible orchestrator card and chip when the owning Cloud session reports a merge", async () => {
+	it("reads the owning Cloud session on first hover and follows its sidebar through close, reopen and merge", async () => {
+		const cloud = { ...worker, cloud: { orgId: "org" } };
 		const other = "https://github.com/acme/other/pull/12";
-		seed(PR, { stateChangedAt: "2025-01-01T00:00:00Z", checks: "passing" });
+		const key = ["cloud-session-scm-summary", "cloud", "org", "worker"];
+		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "cloud" });
+		queryClient.setQueryData(key, { prs: [summary] });
+		seed(PR, { state: "draft" });
 		seed(other, { repo: "acme/other" });
-		render(<ChatMarkdown text={`See ${PR} and [acme/other#12](${other})`} />);
+		render(<Chat current={cloud} sessions={[cloud]} text={`See ${PR} and [acme/other#12](${other})`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
-		expect(within(card).getByText("Open")).toBeInTheDocument();
-
-		const stateChangedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
-		const pr = { url: "https://github.com/Acme/API/pull/12/", number: 12, state: "merged", stateChangedAt };
-		act(() => {
-			queryClient.setQueryData(["cloud-session-scm-summary", "cloud", "org", "worker"], { prs: [pr] });
-			queryClient.setQueryData(["cloud-sessions", "cloud", "org"], [{ prs: [{ ...pr, state: "open" }] }]);
-		});
-		expect(await within(card).findByText("Merged")).toBeInTheDocument();
-		expect(within(card).getByText("2 days ago")).toBeInTheDocument();
-		expect(within(card).getByText("Checks passing")).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
+		expect(card).toHaveTextContent("Share menu");
+		expect(card).toHaveTextContent("Checks passing");
+		for (const state of ["closed", "open", "merged"]) {
+			act(() => {
+				queryClient.setQueryData(key, { prs: [{ ...summary, state, ci: { state: "failing" } }] });
+			});
+			expect(await within(card).findByText(new RegExp(`^${state}$`, "i"))).toBeInTheDocument();
+			expect(card).toHaveTextContent("Checks failing");
+			expect(screen.getByRole("link", { name: `#12, ${state}` })).toBeInTheDocument();
+		}
 		expect(screen.getByRole("link", { name: /other#12, open/ })).toBeInTheDocument();
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps a merge known before the first hover even when the daemon still serves Open", async () => {
-		queryClient.setQueryData(["cloud-sessions", "cloud", "org"], [{ prs: [{ url: PR, number: 12, state: "merged" }] }]);
-		getMock.mockResolvedValue({ data: { url: PR, number: 12, repo: "acme/api", title: "Checkout", state: "open", stateChangedAt: "2025-01-01T00:00:00Z" } });
-		render(<ChatMarkdown text={`[checkout](https://github.com:443/acme/api/pull/0012#discussion)`} />);
-		await userEvent.setup().hover(screen.getByRole("link", { name: "checkout" }));
-		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
-		expect(within(card).getByText("Merged")).toBeInTheDocument();
-		expect(within(card).getByText("Checkout")).toBeInTheDocument();
-		expect(queryClient.getQueryData<PullRequestPreview>(pullRequestPreviewQueryKey(PR))?.stateChangedAt).toBeFalsy();
-	});
-
-	it("isolates remote hosts and applies a local merge without refreshing the preview age", () => {
-		seed(PR, {});
-		const key = pullRequestPreviewQueryKey(PR);
-		const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
-		const local = ["workspaces"];
-		const pr = { url: PR, number: 12, state: "merged" };
-		queryClient.setQueryData(["remote-workspaces", "host", "sessions"], [{ prs: [pr] }]);
-		queryClient.setQueryData(["session-scm-summary", "host", "worker"], { prs: [pr] });
-		queryClient.setQueryData(local, [{ sessions: [{ prs: [{ ...pr, url: "https://git.example/acme/api/pull/12" }, { ...pr, number: 13 }] }] }]);
-		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("open");
-		queryClient.setQueryData(local, [{ sessions: [{ prs: [pr] }] }]);
-		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("merged");
-		expect(queryClient.getQueryState(key)?.dataUpdatedAt).toBe(updatedAt);
-	});
-
-	it.each([true, false])("keeps a merge when a preload finishes after the owner leaves the cache (warm: %s)", async (warm) => {
-		const pending = Promise.withResolvers<{ data: PullRequestPreview }>();
+	it("shows the tracked state immediately and shares one local detail read across aliases and repeat hovers", async () => {
+		const merged = { ...worker, prs: [{ ...fact, state: "merged" as const }] };
+		const pending = Promise.withResolvers<{ data: { prs: typeof summary[] } }>();
 		getMock.mockReturnValue(pending.promise);
-		const key = pullRequestPreviewQueryKey(PR);
-		const open: PullRequestPreview = {
-			url: PR, repo: "acme/api", number: 12, title: "Checkout", state: "open", additions: 1, deletions: 1, changedFiles: 1,
-		};
-		if (warm) queryClient.setQueryData(key, open, { updatedAt: 1 });
+		render(<Chat sessions={[merged]} text={`${PR} and [checkout](https://github.com:443/Acme/API/pull/0012#discussion)`} />, { wrapper: Wrapper });
+		const user = userEvent.setup();
+		const link = screen.getByRole("link", { name: "checkout" });
+		expect(getMock).not.toHaveBeenCalled();
+		await user.hover(link);
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		expect(card).toHaveTextContent("Merged");
+		expect(card).not.toHaveTextContent("Agent task");
+		pending.resolve({ data: { prs: [summary] } });
+		expect(await within(card).findByText("Share menu")).toBeInTheDocument();
+		expect(card).toHaveTextContent("Merged");
+		await user.unhover(link);
+		await user.hover(screen.getByRole("link", { name: "#12, merged" }));
+		expect(await screen.findByTestId("pr-preview-card")).toHaveTextContent("Merged");
+		expect(getMock).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/pr", { params: { path: { sessionId: "worker" } } });
+	});
+
+	it("keeps a merge confirmed in the sidebar while a session read is in flight", async () => {
+		const key = ["session-scm-summary", "local", "worker"];
+		queryClient.setQueryData(key, { prs: [summary] }, { updatedAt: 1 });
+		const pending = Promise.withResolvers<{ data: { prs: typeof summary[] } }>();
+		getMock.mockReturnValue(pending.promise);
+		render(<Chat sessions={[worker]} />, { wrapper: Wrapper });
+		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		expect(queryClient.isFetching({ queryKey: key })).toBe(1);
+		act(() => { queryClient.setQueryData(key, { prs: [{ ...summary, state: "merged" }] }); });
+		expect(await within(card).findByText("Merged")).toBeInTheDocument();
+		pending.resolve({ data: { prs: [summary] } });
+		await waitFor(() => expect(queryClient.isFetching({ queryKey: key })).toBe(0));
+		expect(queryClient.getQueryData(key)).toMatchObject({ prs: [{ state: "merged" }] });
+		expect(card).toHaveTextContent("Merged");
+	});
+
+	it("ignores another host, organization and mismatched PR number", () => {
+		seed(PR, { state: "closed" });
+		render(<Chat sessions={[{ ...worker, hostId: "host" }, { ...worker, cloud: { orgId: "other" } }, { ...worker, prs: [{ ...fact, number: 13 }] }]} />, { wrapper: Wrapper });
+		expect(screen.getByRole("link", { name: "#12, closed" })).toBeInTheDocument();
+	});
+
+	it("ignores a late standalone preload once the workspace supplies a merge", async () => {
+		const pending = Promise.withResolvers<{ data: typeof summary }>();
+		getMock.mockReturnValue(pending.promise);
 		const preload = preloadPullRequestPreview(PR);
+		const { rerender } = render(<Chat sessions={[]} />, { wrapper: Wrapper });
+		rerender(<Chat sessions={[{ ...worker, prs: [{ ...fact, state: "merged" }] }]} />);
+		pending.resolve({ data: summary });
+		await act(async () => { await preload; });
+		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
 		expect(getMock).toHaveBeenCalledTimes(1);
-		queryClient.setQueryData(["session-scm-summary", "local", "worker"], { prs: [{ ...open, state: "merged" }] });
-		queryClient.removeQueries({ queryKey: ["session-scm-summary"] });
-		pending.resolve({ data: open });
-		await preload;
-		expect(queryClient.getQueryData<PullRequestPreview>(key)?.state).toBe("merged");
 	});
 
 	it("shows the page's own preview when the daemon cannot read the PR", async () => {
