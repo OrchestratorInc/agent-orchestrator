@@ -3,16 +3,14 @@ import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Bell, Bot, Check, ChevronRight, CircleAlert, Coffee, Loader2, Smartphone } from "@/components/app-icons";
-import { useBotsExperience } from "../hooks/useBotsExperience";
-import { useStartBotCreation } from "../hooks/useBotCreation";
-import { openBotOnboarding } from "../stores/bot-onboarding-store";
+import { ArrowLeft, Bell, Check, ChevronRight, CircleAlert, Coffee, Loader2, Smartphone } from "@/components/app-icons";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
@@ -73,6 +71,7 @@ import { useSoundNotificationsStore } from "../stores/sound-notifications-store"
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
 import type { MenuEntry } from "./menu-model";
 import { useSplitPanesEnabled } from "../lib/split-panes";
@@ -80,7 +79,6 @@ import { isDialogOrMenuOpen } from "../lib/dom-selectors";
 import { LOCAL_HOST } from "../lib/hosts";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { revealSessionSearchMatch } from "../lib/session-search-reveal";
-import { isBotSession } from "../lib/bots";
 import { PALETTE_SESSION_SEARCH_LIMIT, usePaletteSessionSearch, useSessionSearchIndexStatus } from "../hooks/usePaletteSessionSearch";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useMachineSearchRows } from "../hooks/useMachineSearchRows";
@@ -99,6 +97,8 @@ import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
+	isWorkerTarget,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
@@ -171,13 +171,6 @@ function isRowNavigationKey(event: { key: string; ctrlKey: boolean }): boolean {
 
 // Memoized: it takes no props, so the shell's re-renders (several per route
 // change) skip the closed palette.
-/** Hands the palette the bot + entry; mounted only while Bots Experience is on. */
-function BotCreationEntry({ startRef }: { startRef: { current: () => Promise<void> } }) {
-	const { start } = useStartBotCreation();
-	startRef.current = start;
-	return null;
-}
-
 /**
  * Thin shell kept mounted in the app root so ⌘K / ⌘P always work with zero
  * idle subscriptions. The heavy palette (useShell, queries, command memos,
@@ -476,14 +469,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		remote: remoteSessionSearch,
 		limit: PALETTE_SESSION_SEARCH_LIMIT,
 	});
-	// A bot's sessions appear only under their bot, so search leaves them out.
-	const localBotSessionIds = useMemo(() => new Set(workspaces
-		.filter((workspace) => !workspace.hostId && workspace.kind !== "cloud")
-		.flatMap((workspace) => workspace.sessions.filter((session) => isBotSession(session)).map((session) => session.id))), [workspaces]);
-	const sessionSearchHits = useMemo(
-		() => sessionSearchRows.rows.filter((hit) => hit.hostId || !localBotSessionIds.has(hit.sessionId)),
-		[sessionSearchRows.rows, localBotSessionIds],
-	);
+	const sessionSearchHits = sessionSearchRows.rows;
 	// Machines are named as soon as their reason is known: one that is offline
 	// does not wait for a slow one to time out.
 	const sessionSearchMachinesNotSearched = useMemo(
@@ -575,11 +561,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const stayAwake = useStayAwake(isOpen && isMac);
 	const stayToggleRef = useRef(stayAwake.toggle);
 	stayToggleRef.current = stayAwake.toggle;
-	// Bots, while the Bots Experience is on: + (guided for the first bot, quick after) and the guided flow.
-	const botsExperience = useBotsExperience();
-	// Filled by BotCreationEntry, mounted only while the setting is on, so the
-	// palette asks for agent readiness only then.
-	const startBotRef = useRef<() => Promise<void>>(async () => {});
 	// The chat ↔ terminal switch the session's own view offers.
 	const switchMenus = useSessionSwitchStore((state) => state.menus);
 	const switchItemFor = useCallback((sessionId: string | undefined): CommandItemModel[] => {
@@ -646,14 +627,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				? [{ id: "global-stay-awake", group: "global" as const, title: t("awake.title"), icon: <Coffee aria-hidden="true" />, keywords: ["awake", "sleep", "caffeinate", "lid closed", "keep awake"], searchOnly: true, toggled: stayAwake.on, keepOpen: true, action: { kind: "run" as const, run: () => stayToggleRef.current() } }]
 				: []),
 			{ id: "global-connect-mobile", group: "global" as const, title: t("settings.connectMobile"), icon: <Smartphone aria-hidden="true" />, keywords: ["phone", "pair", "ios", "android", "qr code"], searchOnly: true, action: { kind: "run" as const, run: () => useUiStore.getState().openGlobalSettings("mobile", { startPairing: true }) } },
-			...(botsExperience
-				? [
-						{ id: "global-new-bot", group: "global" as const, title: t("bots.palette.new"), icon: <Bot aria-hidden="true" />, keywords: ["bot", "create", "agent"], action: { kind: "run" as const, run: () => void startBotRef.current() } },
-						{ id: "global-new-bot-guided", group: "global" as const, title: t("bots.palette.newGuided"), icon: <Bot aria-hidden="true" />, keywords: ["bot", "create", "onboarding", "guided"], action: { kind: "run" as const, run: () => openBotOnboarding() } },
-					]
-				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -668,15 +643,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		: view.mode === "menu-submenu" || view.mode === "rename-session"
 			? findSession(workspaces, view.sessionId)?.session
 			: undefined;
-	const [archiveTarget, setArchiveTarget] = useState<WorkspaceSession | null>(null);
+	const [archiveTarget, setArchiveTarget] = useState<{ session: WorkspaceSession; worker: boolean } | null>(null);
 	const [removeTarget, setRemoveTarget] = useState<WorkspaceSummary | null>(null);
 	const { mutate: terminateSession } = useTerminateSession();
 	const copyToClipboard = useCopyToClipboard();
 	const pinnedProjectIds = useSidebarOrderStore((state) => state.pinnedProjectIds);
+	const worker = isWorkerTarget(menuSession, workspaces);
 	const sessionMenuEntries = useSessionMenuEntries(menuSession, {
+		workerLabels: worker,
 		// Archive asks first, as from the sidebar; the confirm outlives the palette.
 		onArchive: menuSession && !menuSession.cloud?.shared ? () => {
-			setArchiveTarget(menuSession);
+			setArchiveTarget({ session: menuSession, worker });
 			closePalette();
 		} : undefined,
 		onRename: menuSession && !isOrchestratorSession(menuSession) ? () => {
@@ -791,7 +768,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		() => {
 			if (!chatSearchEnabled) return [];
 			const hits = [
-				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId) && !localBotSessionIds.has(hit.sessionId ?? "")),
+				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId)),
 				...(cloudReady ? cloudChatSearchQuery.data?.results ?? [] : []).filter((hit) => findCloudChatWorkspace(hit.sessionId)),
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
@@ -805,7 +782,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				};
 			});
 		},
-		[currentProjectId, chatSearchEnabled, chatSearchQuery.data, localBotSessionIds, cloudChatSearchQuery.data, cloudReady, findChatWorkspace, findCloudChatWorkspace, findLocalChatWorkspace, t],
+		[currentProjectId, chatSearchEnabled, chatSearchQuery.data, cloudChatSearchQuery.data, cloudReady, findChatWorkspace, findCloudChatWorkspace, findLocalChatWorkspace, t],
 	);
 	// Session-text rows are only shown once the query has settled, so a row the
 	// person is about to press cannot be replaced by a later response.
@@ -1327,7 +1304,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						// New task opens the new chat page (a cloud project, the New task
 						// modal), like ⌘N, after the palette closes.
 						closePalette();
-						useUiStore.getState().requestNewTask(action.projectId, params.hostId);
+						openNewTask({
+							projectId: action.projectId,
+							hostId: params.hostId,
+							isNewChatRoute: isNewChatLocation(),
+							localWorkspaces: workspaces,
+							navigate,
+						});
 						break;
 					case "open-new-project":
 						openNewProject();
@@ -1481,7 +1464,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 
 	return (
 		<>
-				{botsExperience ? <BotCreationEntry startRef={startBotRef} /> : null}
 				<CommandDialog
 					// CommandDialog supplies an overlay plus trapped focus without the
 					// body-wide scroll/pointer lock that made palette opening scale with
@@ -1673,21 +1655,23 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					</>
 			</CommandDialog>
 
-			<SessionArchiveDialog
-				open={archiveTarget !== null}
-				session={archiveTarget ?? undefined}
-				onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
-				onConfirm={({ deleteArtifacts }) => {
-					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts });
-					setArchiveTarget(null);
-				}}
-			/>
+			<WorkerLabelContext.Provider value={archiveTarget?.worker ?? false}>
+				<SessionArchiveDialog
+					open={archiveTarget !== null}
+					session={archiveTarget?.session}
+					onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
+					onConfirm={({ deleteArtifacts }) => {
+						if (archiveTarget) terminateSession({ ...archiveTarget.session, deleteArtifacts });
+						setArchiveTarget(null);
+					}}
+				/>
+			</WorkerLabelContext.Provider>
 			<ConfirmDialog
 				open={removeTarget !== null}
 				title={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 				description={removeTarget?.kind === CLOUD_PROJECT_KIND
 					? t("shell.deleteCloudProjectLead", { name: removeTarget.name })
-					: t("shell.removeProjectBody")}
+					: t(removeTarget && isProjectBotWorkspace(removeTarget) ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}
 				confirmLabel={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
 				destructive
 				onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}
@@ -1704,7 +1688,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
-					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateStandaloneAgent={() =>
+						openNewTask({
+							projectId: STANDALONE_WORKSPACE_ID,
+							isNewChatRoute: isNewChatLocation(),
+							navigate,
+						})
+					}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					existingProjectPaths={workspaces.map((workspace) => workspace.path)}
@@ -1825,7 +1815,10 @@ function PaletteRow({
 				<time
 					className="shrink-0 whitespace-nowrap text-caption tabular-nums text-passive"
 					dateTime={item.lastInteractionAt}
-					title={t("shell.lastMessageAt", { time: formatTimeCompact(item.lastInteractionAt) })}
+					title={t(
+						item.lastInteractionSource === "updated" ? "shell.updatedAt" : "shell.lastMessageAt",
+						{ time: formatTimeCompact(item.lastInteractionAt) },
+					)}
 				>
 					{formatTimeTerse(item.lastInteractionAt)}
 				</time>

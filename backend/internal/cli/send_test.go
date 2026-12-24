@@ -97,7 +97,7 @@ func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
 	}{
 		{`"delivery":"seen_active"`, "Orchestrator delivered the message to demo-1, and the agent was seen taking it up.\n"},
 		{`"delivery":"dispatched"`, "Orchestrator started a new turn in demo-1 with the message and handed it to the provider; the agent has not been seen taking it up yet.\n"},
-		{`"delivery":"queued"`, "Orchestrator queued the message for demo-1; it is delivered when the running turn ends, the session wakes, or its interface switch finishes.\n"},
+		{`"delivery":"queued"`, "Orchestrator queued the message for demo-1; delivery to the agent is not confirmed.\n"},
 		{`"delivery":"accepted"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
 		// An older daemon reports no state: only acceptance is known.
 		{`"message":"hi"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
@@ -209,6 +209,8 @@ func TestSend_PositionalUsageErrors(t *testing.T) {
 		{"message twice", []string{"send", "demo-1", "hi", "--message", "other"}, "either as an argument or with --message"},
 		{"--session and --message with a message argument", []string{"send", "--session", "demo-1", "--message", "a", "b"}, "either as an argument or with --message"},
 		{"unquoted words", []string{"send", "demo-1", "hello", "agent"}, `quote the message: ao send demo-1 "<message>"`},
+		{"two unquoted words with --session", []string{"send", "--session", "demo-1", "hello", "agent"}, `quote the message: ao send --session demo-1 "<message>"`},
+		{"three unquoted words with --session", []string{"send", "--session", "demo-1", "hello", "there", "agent"}, `quote the message: ao send --session demo-1 "<message>"`},
 		// Unquoted flag-like words are parsed as flags; the leftover words must
 		// still be refused, not sent with the flag applied and the word dropped.
 		{"unquoted --steer in the message", []string{"send", "demo-1", "please", "document", "the", "--steer", "flag"}, "quote the message"},

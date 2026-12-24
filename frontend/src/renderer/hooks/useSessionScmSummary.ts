@@ -137,6 +137,8 @@ async function runCloudScmRefresh(queryClient: QueryClient, queryKey: QueryKey):
 	await queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
 }
 
+const PULL_REQUEST_EVENT_TYPES: readonly string[] = ["scm.updated", "pull_request.created", "pull_request.claimed"];
+
 export function useSessionScmSummary(
 	sessionId?: string,
 	enabled = true,
@@ -161,15 +163,11 @@ export function useSessionScmSummary(
 		orgId: cloudOrgId,
 		sessionId,
 		enabled,
+		types: PULL_REQUEST_EVENT_TYPES,
 		onEvent: (event) => {
-			if (
-				event.type === "scm.updated" ||
-				event.type === "pull_request.created" ||
-				event.type === "pull_request.claimed"
-			) {
-				scheduleCloudScmRefresh(queryClient, queryKey);
-			}
+			if (PULL_REQUEST_EVENT_TYPES.includes(event.type)) scheduleCloudScmRefresh(queryClient, queryKey);
 		},
+		onSkip: () => scheduleCloudScmRefresh(queryClient, queryKey),
 	});
 	return useQuery({
 		queryKey,
@@ -185,6 +183,6 @@ export function useSessionScmSummary(
 			};
 		},
 		retry: 1,
-		...(hostId ? { refetchInterval: 15_000 } : {}),
+		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
 	});
 }

@@ -1,17 +1,14 @@
 import type { ForgeConfig } from "@electron-forge/shared-types";
-import { AutoUnpackNativesPlugin } from "@electron-forge/plugin-auto-unpack-natives";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
-import { rebuild } from "@electron/rebuild";
-import electronPackage from "electron/package.json";
 import appPackage from "./package.json";
 import MakerNSIS from "./makers/maker-nsis";
 import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } from "./makers/maker-dmg";
 import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
@@ -55,34 +52,12 @@ const SESSION_PROTOCOL = {
 	schemes: ["ao"],
 };
 const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
-const PACKAGED_EXTERNAL_DEPENDENCIES = [
-	"/node_modules/better-sqlite3",
-	"/node_modules/bindings",
-	"/node_modules/file-uri-to-path",
-];
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
-	if (file === "/node_modules") return false;
-	return !PACKAGED_EXTERNAL_DEPENDENCIES.some(
-		(dependency) => file === dependency || file.startsWith(`${dependency}/`),
-	);
-}
-
-async function prepareNativeDependencies(platform: NodeJS.Platform, arch: string): Promise<void> {
-	// Rebuild in the source tree, where prebuild-install and its helper packages
-	// are available. The Vite package intentionally carries only the resulting
-	// native runtime, not the install-time download toolchain.
-	await rebuild({
-		buildPath: process.cwd(),
-		electronVersion: electronPackage.version,
-		platform,
-		arch,
-		onlyModules: ["better-sqlite3"],
-		force: true,
-	});
+	return true;
 }
 
 // Packager app name. It sets the bundle filename ("<name>.app"), which the
@@ -116,6 +91,36 @@ function setPlistDisplayName(plistPath: string, name: string): void {
 	if (result.status !== 0) throw new Error(`Setting macOS display name failed: ${result.stderr}`);
 }
 
+function runHelperBuild(script: string, arch: string, label: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [path.resolve(script), "--arch", arch], { stdio: "inherit" });
+		child.on("error", reject);
+		child.on("close", (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(`${label} failed (${code ?? signal})`));
+		});
+	});
+}
+
+function macHelpersPresent(arch: string): boolean {
+	const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x86_64" : undefined;
+	if (!cpu) return false;
+	const binaries = [
+		"update-helper/ao-update-progress",
+		"wake-helper/ao-wake",
+		"dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
+	];
+	if (!binaries.every((rel) => existsSync(path.resolve(rel)))) return false;
+	for (const rel of binaries) {
+		const check = spawnSync("lipo", ["-archs", path.resolve(rel)], { encoding: "utf8" });
+		if (check.status !== 0 || !check.stdout.trim().split(/\s+/).includes(cpu)) return false;
+	}
+	const seal = spawnSync("codesign", ["--verify", "--strict", path.resolve("dictation-helper/Orchestrator.app")], {
+		stdio: "ignore",
+	});
+	return seal.status === 0;
+}
+
 export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 	return [
 		"daemon",
@@ -135,6 +140,8 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		"assets/trayAwakeIconTemplate.png",
 		"assets/trayAwakeIconTemplate@2x.png",
 		"assets/trayAwakeIcon.LICENSE",
+		// MPL-2.0 code in the presentation viewer: its notice and where its source is.
+		"assets/mtx-decompressor.LICENSE",
 		"app-update.yml",
 	];
 }
@@ -193,10 +200,6 @@ function parseReleaseRepo(value: string | undefined): { owner: string; name: str
 const config: ForgeConfig = {
 	packagerConfig: {
 		asar: true,
-		// The Vite plugin normally packages only .vite. better-sqlite3 must stay
-		// external so Electron can load its native binary, so include its minimal
-		// runtime dependency tree explicitly; AutoUnpackNativesPlugin then places
-		// the .node binary outside app.asar.
 		ignore: ignoreFromVitePackage,
 		appBundleId: "dev.agent-orchestrator.desktop",
 		name: PACKAGER_NAME,
@@ -275,17 +278,14 @@ const config: ForgeConfig = {
 		// and macOS reports the app as "damaged". owner/repo are baked from
 		// AO_RELEASE_REPO at build time.
 		prePackage: async (_forgeConfig, platform, arch) => {
-			await prepareNativeDependencies(platform as NodeJS.Platform, arch);
 			if (platform === "darwin") {
-				const helperBuild = spawnSync(process.execPath, [path.resolve("scripts/build-update-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (helperBuild.error) throw helperBuild.error;
-				if (helperBuild.status !== 0) throw new Error("macOS update helper build failed");
-                const wakeBuild = spawnSync(process.execPath, [path.resolve("scripts/build-wake-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-                if (wakeBuild.error) throw wakeBuild.error;
-                if (wakeBuild.status !== 0) throw new Error("macOS wake helper build failed");
-				const dictationBuild = spawnSync(process.execPath, [path.resolve("scripts/build-dictation-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (dictationBuild.error) throw dictationBuild.error;
-				if (dictationBuild.status !== 0) throw new Error("macOS dictation helper build failed");
+				if (process.env.AO_MAC_HELPERS_CACHED !== "1" || !macHelpersPresent(arch)) {
+					await Promise.all([
+						runHelperBuild("scripts/build-update-helper.mjs", arch, "macOS update helper build"),
+						runHelperBuild("scripts/build-wake-helper.mjs", arch, "macOS wake helper build"),
+						runHelperBuild("scripts/build-dictation-helper.mjs", arch, "macOS dictation helper build"),
+					]);
+				}
 			}
 			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
 			const yml = [
@@ -296,19 +296,6 @@ const config: ForgeConfig = {
 				"",
 			].join("\n");
 			writeFileSync("app-update.yml", yml);
-		},
-		packageAfterPrune: async (_forgeConfig, buildPath) => {
-			const nativeModule = path.join(
-				buildPath,
-				"node_modules",
-				"better-sqlite3",
-				"build",
-				"Release",
-				"better_sqlite3.node",
-			);
-			if (!existsSync(nativeModule)) {
-				throw new Error("Packaged app is missing the better-sqlite3 native runtime");
-			}
 		},
 		// Assert the native resource survived Electron Packager's copy/asar/sign
 		// pipeline. A source build succeeding is not enough: a missing extraResource
@@ -416,9 +403,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),
@@ -506,7 +493,6 @@ const config: ForgeConfig = {
 		},
 	],
 	plugins: [
-		new AutoUnpackNativesPlugin({}),
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },

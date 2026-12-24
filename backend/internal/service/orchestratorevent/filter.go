@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.
@@ -95,12 +96,14 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		names := make([]string, len(p.Routines))
 		for i, r := range p.Routines {
 			names[i] = "'" + r.Name + "'"
+			t.Routines = append(t.Routines, r.Name)
 		}
 		t.Kind, t.Why = domain.WakeTriggerRoutine, "Routine "+strings.Join(names, ", ")+" is due."
 	case domain.OrchestratorEventRoutineWorker:
 		var p domain.RoutineWorkerPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
+		t.Routines = []string{routineName(p.Name)}
 		if p.Reason == domain.RoutineWorkerTimedOut {
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
 		} else {
@@ -156,7 +159,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			out = append(out, f.userDueEvent(fu, at))
 			continue
 		}
-		if fu.Kind == domain.FollowUpEventWatch {
+		if fu.Kind == domain.FollowUpEventWatch && !fu.ForPR() {
 			reports, err := f.store.ListReportsBySession(ctx, fu.TargetSessionID)
 			if err != nil {
 				return nil, err
@@ -171,7 +174,9 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		}
 		status := domain.FollowUpFired
 		why := "Timer '" + fu.Instruction + "' fired."
-		if fu.Kind == domain.FollowUpEventWatch {
+		if fu.ForPR() {
+			why = "PR watch on " + fu.RelatedRef + " fired."
+		} else if fu.Kind == domain.FollowUpEventWatch {
 			status = domain.FollowUpTimedOut
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
@@ -264,6 +269,9 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	now := f.now().UTC()
 	routineResult := false
 	if self.TargetSessionID == "" {
+		if saved, err := f.saveUserStarted(ctx, self, earlier, now); err != nil || saved {
+			return err
+		}
 		config, err := f.projectConfig(ctx, self.ProjectID)
 		if err != nil {
 			return err
@@ -307,6 +315,23 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	}
 	f.waker.Wake()
 	return nil
+}
+
+// saveUserStarted lets a report of a worker the user started themselves ride along on the
+// orchestrator's next turn without waking it, unless a follow-up waits for it.
+func (f *Filter) saveUserStarted(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
+	session, ok, err := f.store.GetSession(ctx, self.SessionID)
+	if err != nil || !ok || !session.StartedByUser {
+		return false, err
+	}
+	if awaited, err := f.matchesWatch(ctx, self); err != nil || awaited {
+		return false, err
+	}
+	// Never due on its own: only a turn that happens anyway (a wake or the user's message) takes it along.
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserStarted, domain.ReportHeldUntil); err != nil {
+		return false, err
+	}
+	return true, f.retireSuperseded(ctx, self, earlier, now)
 }
 
 // absorbRepeat counts an exact repeat of an undelivered report on that report instead of keeping it.
@@ -402,8 +427,8 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-// fireFollowUps fires every open follow-up a report answers in one step: the watches it
-// matches and the timers it satisfies, so a matching watch never leaves a named timer open.
+// fireFollowUps fires every open follow-up a report answers in one step: only the one it names,
+// or, when it names none, every watch it matches and timer it satisfies.
 func (f *Filter) fireFollowUps(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {
@@ -611,11 +636,22 @@ func (f *Filter) followUpText(ctx context.Context, projectID domain.ProjectID, p
 	if p.WatchState != "" {
 		return f.timedOutText(ctx, projectID, p)
 	}
+	if p.PR != "" {
+		return prWatchText(p)
+	}
 	text := fmt.Sprintf("Your follow-up %s is due: %s", p.FollowUpID, p.Instruction)
 	if p.TargetSessionID != "" {
 		text += "\nIt is about worker " + f.sessionLink(ctx, projectID, p.TargetSessionID) + "."
 	}
 	return text
+}
+
+func prWatchText(p domain.FollowUpDuePayload) string {
+	link := p.PR
+	if ref, ok := domain.ParsePRWatchRef(p.PR); ok {
+		link = "[" + p.PR + "](" + ref.URL() + ")"
+	}
+	return fmt.Sprintf("Your PR watch %s on %s fired: %s Your follow-up for it: %s\n%s", p.FollowUpID, link, p.Outcome, p.Instruction, orchestratorv2.PRWatchNote)
 }
 
 func routinesText(routines []domain.RoutineDue) string {
@@ -659,7 +695,10 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 		}
 	}
 	for _, fu := range p.FollowUps {
-		if fu.WatchState != "" {
+		if fu.PR != "" {
+			summary = append(summary, fmt.Sprintf("PR watch %s fired", fu.FollowUpID))
+			details = append(details, prWatchText(fu))
+		} else if fu.WatchState != "" {
 			summary = append(summary, fmt.Sprintf("watch %s timed out", fu.FollowUpID))
 		} else {
 			summary = append(summary, fmt.Sprintf("follow-up %s came due", fu.FollowUpID))

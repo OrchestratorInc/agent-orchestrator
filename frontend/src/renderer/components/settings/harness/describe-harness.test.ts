@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
+import type { InstallJob } from "../../../hooks/useHarnessUpdates";
 import type { AgentId } from "../../../lib/agent-options";
 import { agentReadiness } from "../../../test/agent-readiness-fixtures";
 import { describeHarness } from "./describe-harness";
@@ -80,6 +81,33 @@ describe("authorized harness whose login the CLI could not confirm", () => {
 		expect(describe_("cursor", "cursor-agent status", "account_unconfirmed", "configured").loginUnconfirmed).toBe(false);
 	});
 });
+
+describe("failed npm install summary", () => {
+	it.each([
+		["network", "settings.harness.installFailure.network"],
+		["disk_full", "settings.harness.installFailure.diskFull"],
+		["permission_denied", "settings.harness.installFailure.permissionDenied"],
+	] as const)("names a recognized %s failure", (failureCause, key) => {
+		expect(failedInstall("npm", failureCause).rowError).toBe(key);
+	});
+
+	it.each([
+		["npm", "exit_nonzero"],
+		["npm", undefined],
+		["curl", "network"],
+	] as const)("keeps the job error for a %s install that failed with %s", (method, failureCause) => {
+		expect(failedInstall(method, failureCause).rowError).toBe("exit status 1");
+	});
+});
+
+function failedInstall(method: string, failureCause?: InstallJob["failureCause"]) {
+	const job = { agentId: "goose", status: "failed", method, error: "exit status 1", failureCause } as unknown as InstallJob;
+	return describeHarness({
+		agentId: "goose", job, t: ((key: string) => key) as TFunction, language: "en",
+		installed: false, pending: false, readinessPending: false, readinessFailed: false,
+		authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+	});
+}
 
 function summary(agentId: AgentId, method?: string, code?: string) {
 	return describe_(agentId, method, code).authSummary;

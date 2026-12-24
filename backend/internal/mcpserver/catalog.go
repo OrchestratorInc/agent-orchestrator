@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -78,7 +76,7 @@ func (t catalogTool) definition() *mcp.Tool {
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
-	inSession, withToken := callerSession() != "", agentToken() != ""
+	inSession, withToken := s.cfg.callerSession() != "", s.cfg.agentToken() != ""
 	for _, t := range catalog {
 		if t.session && !inSession || t.noToken && withToken {
 			continue
@@ -146,7 +144,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			return mcpToolError(errors.Errorf("%s is required", name))
 		}
 	}
-	if t.notSelf && args["sessionId"] == callerSession() {
+	if t.notSelf && args["sessionId"] == s.cfg.callerSession() {
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
 	}
 	if t.act && !t.ungated {
@@ -189,7 +187,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 }
 
 func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[string]any) bool {
-	id, caller := stringArg(args, "sessionId"), callerSession()
+	id, caller := stringArg(args, "sessionId"), s.cfg.callerSession()
 	if t.ownSubagent == nil || !t.ownSubagent(args) || id == "" || caller == "" {
 		return false
 	}
@@ -212,9 +210,9 @@ type callerSettings struct {
 }
 
 func (s *server) callerSettings(ctx context.Context) (settings callerSettings, session bool, err error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
-		if agentToken() != "" {
+		if s.cfg.agentToken() != "" {
 			return callerSettings{}, false, nil
 		}
 		return callerSettings{}, false, errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
@@ -227,9 +225,6 @@ func (s *server) callerSettings(ctx context.Context) (settings callerSettings, s
 
 // requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
 func (s *server) requireSpawn(ctx context.Context) error {
-	if os.Getenv(sessionenv.EnvBotID) != "" {
-		return s.requireFullAccess(ctx)
-	}
 	conversation, session, err := s.callerSettings(ctx)
 	if err == nil && session && conversation.Settings.PlanMode {
 		return errPlanMode
@@ -244,8 +239,12 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err != nil || !session {
 		return err
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	harness := domain.AgentHarness(conversation.Harness)
+	mode := conversation.Settings.ApprovalMode
+	// Codex's default is full access, and agy chats run ACP yolo for auto.
+	fullAccess := string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) == fullAccessMode ||
+		(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto)
+	if !fullAccess {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -259,7 +258,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 }
 
 func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	path := r.path
 	for _, name := range []string{"sessionId", "requestId", "automationId", "agent"} {
 		placeholder := "{" + name + "}"
@@ -672,8 +671,7 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
+			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),

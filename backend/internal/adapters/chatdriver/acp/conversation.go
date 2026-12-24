@@ -23,11 +23,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const (
-	eventBuffer = 4096
+	eventBuffer = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
 	approvalWait = 30 * time.Minute
@@ -43,11 +44,11 @@ var (
 
 	// ErrACPSetterUnsupported is returned by applyTurnSettings when the agent
 	// does not implement session/set_mode or session/set_config_option
-	// (JSON-RPC -32601). Start() and Resume() tolerate it because the initial
-	// model and permission mode may have been applied via launch-time flags;
-	// SendTurn propagates it so a runtime change that cannot be applied is
-	// surfaced to the user instead of silently running with the wrong mode.
-	ErrACPSetterUnsupported = errors.New("ACP agent does not support runtime session configuration")
+	// (JSON-RPC -32601), or when a launch-fixed approval or sandbox boundary
+	// requires restarting Chat. Start() and Resume() tolerate it because the
+	// initial model and permission mode may have been applied via launch-time
+	// flags; SendTurn propagates it so the client surfaces the refusal.
+	ErrACPSetterUnsupported = ports.ErrChatRuntimeSettingUnsupported
 )
 
 type preparedTurn struct {
@@ -72,10 +73,11 @@ type parkedPermission struct {
 }
 
 type parkedInput struct {
-	request ports.ChatInputRequest
-	turnID  string
-	result  chan ports.ChatInputResponse
-	ready   chan struct{}
+	request   ports.ChatInputRequest
+	turnID    string
+	result    chan ports.ChatInputResponse
+	ready     chan struct{}
+	localOnly bool
 }
 
 type toolState struct {
@@ -213,6 +215,7 @@ type conversation struct {
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
 	sessionLost       bool
+	staleAOMCP        bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
 	splitModelVariant func(string) (string, SessionOption, bool)
@@ -228,14 +231,18 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel string
-	permissionMode ports.PermissionMode
-	permissionFor  PermissionPolicy
-	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
-	// the permission mode: an Orchestrator V2 orchestrator writes only its
-	// artifacts.
+	unofferedModel  string
+	appliedMode     string
+	permissionMode  ports.PermissionMode
+	liveApprovalRev uint64
+	autoModeRefusal string
+	permissionFor   PermissionPolicy
+	// noFileEdits marks an Orchestrator V2 orchestrator: whatever the permission
+	// mode, it may not change a repo or workDir, or publish (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits       bool
 	writableDir       string
+	workDir           string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler
@@ -335,7 +342,7 @@ type conversation struct {
 	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
-	agentNotice                  func(string) bool
+	agentNotice                  func(string, map[string]any) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	nativeTasksUnsupported       atomic.Bool
 	backgroundWatching           atomic.Bool
@@ -345,6 +352,8 @@ type conversation struct {
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
+	// sessionCloseWait: see Config.SessionCloseWait.
+	sessionCloseWait time.Duration
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
 	historyUserChunkIsMessage bool
 	// historyReconciler: see Config.HistoryReconciler.
@@ -352,7 +361,12 @@ type conversation struct {
 	// plansSpanTurns: see Config.PlansSpanTurns.
 	plansSpanTurns bool
 	// toolsOutliveTurn: see Config.ToolsOutliveTurn.
-	toolsOutliveTurn bool
+	toolsOutliveTurn        bool
+	pendingQuestionFallback bool
+	pendingQuestionDelay    time.Duration
+	pendingQuestion         *pendingQuestionState
+	questionContinuation    *questionContinuation
+	elicitationActive       bool
 	// cycle is work the agent is running on its own between AO's turns; see
 	// providerCycle. providerReportsState records that the agent reports its
 	// own running and idle states, so its idle, not quiet, ends a cycle.
@@ -461,7 +475,9 @@ var _ ports.ChatProviderHibernator = (*conversation)(nil)
 var _ ports.ChatLiveReconnector = (*conversation)(nil)
 var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
 var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
+var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
+var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
 var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
@@ -601,6 +617,7 @@ func (c *conversation) start(
 	c.permissionFor = permissionFor
 	c.initialPermission = ports.NormalizePermissionMode(initialPermission)
 	c.permissionMode = c.initialPermission
+	c.appliedMode = ""
 	c.validateSettings = validateSettings
 	c.legacyModel = models != nil
 	c.modelConfigOption = slices.ContainsFunc(configOptions, func(option acpsdk.SessionConfigOption) bool {
@@ -737,6 +754,12 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	}
 	c.proc.gate.Open()
 	return nil
+}
+
+func (c *conversation) NeedsEndpointRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.staleAOMCP
 }
 
 // SendTurn prepares the long-lived ACP prompt request. AO's controller starts it
@@ -961,6 +984,11 @@ func (c *conversation) markRestored(id, value string) {
 		return
 	}
 	c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: value})
+	if id == "mode" {
+		c.mu.Lock()
+		c.appliedMode = value
+		c.mu.Unlock()
+	}
 	c.mu.Lock()
 	if c.restoredFrom == nil {
 		c.restoredFrom = make(map[string]string)
@@ -978,7 +1006,39 @@ func (c *conversation) revertRestored(id string) {
 	c.mu.Unlock()
 	if ok {
 		c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: previous})
+		if id == "mode" {
+			c.mu.Lock()
+			c.appliedMode = previous
+			c.mu.Unlock()
+		}
 	}
+}
+
+func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) error {
+	c.mu.Lock()
+	initialPermission := c.initialPermission
+	validateSettings := c.validateSettings
+	c.mu.Unlock()
+	if validateSettings == nil {
+		return nil
+	}
+	return validateSettings(initialPermission, settings)
+}
+
+func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
+	if mode == "" {
+		return
+	}
+	c.mu.Lock()
+	if revision == 0 || revision >= c.liveApprovalRev {
+		c.permissionMode = ports.NormalizePermissionMode(mode)
+		if revision > c.liveApprovalRev {
+			c.liveApprovalRev = revision
+		} else {
+			c.liveApprovalRev++
+		}
+	}
+	c.mu.Unlock()
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
@@ -987,6 +1047,8 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	modeFor := c.modeFor
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
+	currentPermission := c.permissionMode
+	approvalRev := c.liveApprovalRev
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -1063,6 +1125,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if !legacyModel {
 		options = c.expandModelVariant(options)
 	}
+	modelChanged := false
 	applyOption := func(option SessionOption) error {
 		if option.ID == "" || option.Value == "" {
 			return nil
@@ -1096,6 +1159,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			return err
 		}
 		if option.ID == "model" {
+			modelChanged = true
 			c.mu.Lock()
 			c.unofferedModel = ""
 			c.mu.Unlock()
@@ -1113,13 +1177,17 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	effectiveApproval := settings.Approval
+	if effectiveApproval == "" {
+		effectiveApproval = currentPermission
+	}
+	refusal := ""
 	if modeFor != nil {
-		if mode := modeFor(settings.Approval); mode != "" {
+		if mode := modeFor(effectiveApproval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
 			// Default. Respect that authoritative catalog instead of immediately
 			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+			if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
 				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
@@ -1127,13 +1195,38 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
-			if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-			}); err != nil {
-				if isACPMethodNotFound(err) {
-					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+			c.mu.Lock()
+			appliedMode := c.appliedMode
+			prevRefusal := c.autoModeRefusal
+			c.mu.Unlock()
+			currentMode := c.configOptionCurrent("mode")
+			if catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode) {
+				setMode := func(mode string) error {
+					_, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+						SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+					})
+					return err
 				}
-				return errors.Errorf("set ACP session mode %q: %w", mode, err)
+				err := setMode(mode)
+				// Claude lists Auto even when its settings turn it off, and refuses it only here.
+				if refusal = autoModeRefusal(err); refusal != "" {
+					mode = "default"
+					effectiveApproval = ports.PermissionModeDefault
+					err = setMode(mode)
+				}
+				if err != nil {
+					c.mu.Lock()
+					c.appliedMode = ""
+					c.mu.Unlock()
+					if isACPMethodNotFound(err) {
+						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					}
+					return errors.Errorf("set ACP session mode %q: %w", mode, err)
+				}
+				c.mu.Lock()
+				c.appliedMode = mode
+				c.mu.Unlock()
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			}
 		}
 	}
@@ -1145,8 +1238,11 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" {
+	staleApproval := (settings.ApprovalRevision != 0 && settings.ApprovalRevision < c.liveApprovalRev) ||
+		(settings.ApprovalRevision == 0 && c.liveApprovalRev != approvalRev)
+	if !staleApproval && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
+		c.autoModeRefusal = refusal
 	}
 	if reapply {
 		c.reapplySettings = false
@@ -1351,6 +1447,7 @@ func (c *conversation) finishPrompt(
 		c.mu.Unlock()
 		return
 	}
+	staleQuestion := c.cancelPendingQuestionLocked()
 	c.settlingTurn = turnID
 	interrupt := c.interrupt
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
@@ -1363,6 +1460,7 @@ func (c *conversation) finishPrompt(
 		turnModel = c.turnModel
 	}
 	c.mu.Unlock()
+	stopPendingQuestion(staleQuestion)
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
@@ -1391,6 +1489,9 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = c.markSessionLost(errors.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
+		} else if isACPStopUnconfirmed(err) {
+			state = domain.TurnStateFailed
+			turnErr = errors.Errorf("the agent did not confirm that it stopped and may still be working: %w", err)
 		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
 		} else {
@@ -1439,6 +1540,13 @@ func (c *conversation) finishPrompt(
 				CachedTokens: int64(cached), TotalTokens: int64(resp.Usage.TotalTokens),
 				TotalsKnown: true,
 			}})
+		}
+	}
+	if state == domain.TurnStateFailed && failureCode != domain.ConversationFailureProviderKeyMissing {
+		if turnErr == nil {
+			failuretelemetry.ACPStop(c.harness, "session_prompt", string(resp.StopReason))
+		} else {
+			recordACPFailure(c.harness, "session_prompt", turnErr)
 		}
 	}
 	c.mu.Lock()
@@ -1611,6 +1719,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
 	c.compactionBefore = before
+	c.appliedMode = ""
 	c.compactionSummary = ""
 	c.compactionFailure = ""
 	c.compactionSkipped = false
@@ -2166,7 +2275,9 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	}
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
 	c.interrupt = attempt
+	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
+	stopPendingQuestion(staleQuestion)
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	c.mu.Lock()
@@ -2295,6 +2406,13 @@ func (c *conversation) IdleTimeout() time.Duration {
 }
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	busy := c.closed || c.prepared != nil || c.activeTurn != "" || len(c.pending) > 0 || len(c.pendingInputs) > 0
+	id := c.sessionID
+	c.mu.Unlock()
+	if busy {
+		return false, nil
+	}
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.
 		return false, nil
@@ -2302,9 +2420,6 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.hibernationCheck == nil {
 		return !c.backgroundObserved.Active(time.Now(), staleBackgroundTask), nil
 	}
-	c.mu.Lock()
-	id := c.sessionID
-	c.mu.Unlock()
 	return c.hibernationCheck(ctx, c.conn, acpsdk.SessionId(id))
 }
 
@@ -2382,7 +2497,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		c.detaching = persistent && !terminate
 		cancel := c.turnCancel
 		sessionID := c.sessionID
+		staleQuestion := c.cancelPendingQuestionLocked()
 		c.mu.Unlock()
+		stopPendingQuestion(staleQuestion)
 		if persistent && !terminate {
 			closeErr = c.proc.stop()
 			return
@@ -2398,6 +2515,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 			wait := sessionCloseWait
 			if c.proc != nil && c.proc.quickStop.Load() {
 				wait = quickSessionCloseWait
+			}
+			if c.sessionCloseWait > 0 {
+				wait = c.sessionCloseWait
 			}
 			closeCtx, cancelClose := context.WithTimeout(context.Background(), wait)
 			if _, err := c.conn.CloseSession(closeCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err == nil && c.proc != nil {

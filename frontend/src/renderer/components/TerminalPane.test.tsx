@@ -40,6 +40,7 @@ const {
 	xtermUnmounts,
 	xtermFocusRequests,
 	visibleContentCallback,
+	xtermInitError,
 } = vi.hoisted(
 	() => ({
 		attachMock: vi.fn(() => vi.fn()),
@@ -49,6 +50,7 @@ const {
 		requestActivationFocusMock: vi.fn(),
 		sendUserInputMock: vi.fn(),
 		terminalError: { value: undefined as string | undefined },
+		xtermInitError: { value: undefined as Error | undefined },
 		terminalState: { value: "idle" },
 		replaySettled: { value: true },
 		hasAttached: { value: false },
@@ -117,6 +119,7 @@ vi.mock("./XtermTerminal", () => ({
 		isVisible?: boolean;
 		onVisibleContent?: () => void;
 		onLinkOpen?: (uri: string) => void;
+		onError?: (error: unknown) => void;
 		onReady?: (terminal: AttachableTerminal) => void;
 		supportsCursorColorScheme?: boolean;
 		saveDroppedFile?: unknown;
@@ -134,6 +137,10 @@ vi.mock("./XtermTerminal", () => ({
 			if (props.focusRequested && props.isVisible !== false) xtermFocusRequests.value += 1;
 		}, [props.focusRequested, props.isVisible]);
 		useEffect(() => {
+			if (xtermInitError.value) {
+				props.onError?.(xtermInitError.value);
+				return;
+			}
 			const disposable = { dispose: vi.fn() };
 			props.onReady?.({
 				cols: 80,
@@ -205,6 +212,7 @@ beforeEach(() => {
 	postMock.mockReset();
 	postMock.mockResolvedValue({ data: {} });
 	terminalError.value = undefined;
+	xtermInitError.value = undefined;
 	terminalState.value = "idle";
 	replaySettled.value = true;
 	hasAttached.value = false;
@@ -223,6 +231,7 @@ beforeEach(() => {
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
 	useUiStore.setState({ inspectorSessions: {} });
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 describe("cloud terminal routing", () => {
@@ -695,11 +704,24 @@ describe("TerminalPane empty states", () => {
 		}
 	});
 
+	it("shows an error message when the terminal fails to initialize", () => {
+		xtermInitError.value = new Error("WebGL is unavailable");
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			expect(screen.getByText(/Terminal failed to initialize/)).toBeInTheDocument();
+			expect(screen.queryByTestId("xterm")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+			consoleError.mockRestore();
+		}
+	});
+
 	it("shows a no-selection message when no session is selected", () => {
 		const view = renderPane();
 		try {
 			expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-			expect(screen.getByText("No session selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
+			expect(screen.getByText("No worker selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
 		} finally {
 			view.restore();
 		}
@@ -709,7 +731,7 @@ describe("TerminalPane empty states", () => {
 		const view = renderPane(worker);
 		try {
 			expect(screen.getByRole("status")).toHaveTextContent("Preparing the agent");
-			expect(screen.queryByText("No session selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
+			expect(screen.queryByText("No worker selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
 		} finally {
 			view.restore();
 		}
@@ -866,6 +888,33 @@ describe("TerminalPane replay cover", () => {
 
 			await act(async () => finishPaint?.());
 			expect(screen.queryByTestId("terminal-replay-cover")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("attaches and lifts the cover even when activation preparation rejects", async () => {
+		prepareForActivationMock.mockRejectedValue(new Error("viewport gone"));
+		replaySettled.value = false;
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			await waitFor(() => expect(attachMock).toHaveBeenCalled());
+			replaySettled.value = true;
+			view.rerender(
+				<QueryClientProvider client={view.queryClient}>
+					<TooltipProvider>
+						<TerminalPane
+							daemonReady
+							fontSize={12}
+							session={{ ...worker, terminalHandleId: "term-1" }}
+							theme="dark"
+						/>
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+			await waitFor(() =>
+				expect(screen.queryByTestId("terminal-replay-cover")).not.toBeInTheDocument(),
+			);
 		} finally {
 			view.restore();
 		}
@@ -1051,6 +1100,76 @@ describe("TerminalCacheProvider", () => {
 			view.unmount();
 			expect(document.querySelectorAll("[data-terminal-cache-key]")).toHaveLength(0);
 			expect(xtermUnmounts.value).toBe(2);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("reveals a returning retained terminal even when its preparation rejects", async () => {
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA, sessionB] });
+		try {
+			await waitFor(() => activeXterm());
+			view.show(sessionB);
+			await waitFor(() => expect(screen.getAllByTestId("xterm")).toHaveLength(2));
+
+			// Returning to a retained terminal runs the cached preparation path. A
+			// rejection there must not strand the entry in "preparing", which stays
+			// visibility:hidden and reads as a permanently black pane.
+			prepareForActivationMock.mockRejectedValue(new Error("viewport gone"));
+			view.show(sessionA);
+			await waitFor(() => {
+				const container = document.querySelector<HTMLElement>(
+					`[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`,
+				);
+				expect(container?.dataset.terminalActivationPhase).toBe("visible");
+				expect(container?.style.visibility).not.toBe("hidden");
+			});
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("replaces only the stalled terminal on a write-stall rebuild", async () => {
+		const shell = { createdAt: "2026-09-01T00:00:00Z", handleId: "shell-a", projectId: "proj-1", sessionId: sessionA.id, title: "Shell A", workingDir: "/repo" } satisfies ShellTerminal;
+		const shellTarget = { kind: "shell", handleId: shell.handleId, generation: shell.createdAt, sessionId: sessionA.id, title: shell.title } satisfies TerminalTarget;
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA], shellTerminals: [shell] });
+		const workerSelector = `[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`;
+		const shellSelector = `[data-terminal-cache-key^="shell:${sessionA.id}:shell-a|"]`;
+		try {
+			await waitFor(() => activeXterm());
+			const workerHost = document.querySelector(workerSelector);
+			view.show(sessionA, shellTarget);
+			await waitFor(() => expect(document.querySelector(shellSelector)).not.toBeNull());
+			const mounts = xtermMounts.value;
+
+			// The session's shell keeps stalling. The rebuild is keyed by the
+			// shell's own handle: the shell is replaced, the parked agent
+			// terminal of the same session is not.
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(shell.handleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 1));
+			expect(document.querySelector(workerSelector)).toBe(workerHost);
+
+			// And the other way round: a stalled agent terminal must not remount
+			// the session's healthy shell.
+			const shellHost = document.querySelector(shellSelector);
+			view.show(sessionA);
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 2));
+			expect(document.querySelector(shellSelector)).toBe(shellHost);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("gives a terminal rebuilt for a write stall a fresh Cloud mux factory", async () => {
+		const cloudSession = { ...sessionA, cloud: { orgId: "cloud-org" } } satisfies WorkspaceSession;
+		const view = renderCachedPane({ session: cloudSession, sessions: [cloudSession] });
+		try {
+			// The rebuilt pane mounts an empty xterm. A factory shared with the
+			// stalled one would resume from its replay cursor and never repaint.
+			const stalledFactory = terminalSessionOptions.at(-1)?.createMux;
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).not.toBe(stalledFactory));
 		} finally {
 			view.restore();
 		}

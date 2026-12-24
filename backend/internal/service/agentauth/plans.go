@@ -28,7 +28,7 @@ var plans = []Plan{
 	// MiniMax's TUI /login offers both China and Global accounts; the bare
 	// `mcode login` subcommand defaults to the China region.
 	terminalInputPlan("minimax-code", ActionLogin, "Log in to MiniMax Code", []string{"mcode"}, "/login\r", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start"),
-	documentationPlan("memcode", "Set up memcode", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode"),
+	plan("memcode", ActionSetup, "Set up memcode", []string{"memcode", "auth"}, "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://github.com/memcode-ai/memcode"),
 	documentationPlan("aider", "Set up Aider", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html"),
 	copilotLoginPlan(),
 	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview"),
@@ -36,14 +36,14 @@ var plans = []Plan{
 	piLoginPlan(),
 	tauLoginPlan(),
 	plan("amp", ActionLogin, "Log in to Amp", []string{"amp", "login"}, "Native browser flow", "https://ampcode.com/manual"),
-	plan("auggie", ActionLogin, "Log in to Auggie", []string{"auggie", "login"}, "Native browser flow", "https://docs.augmentcode.com/cli/overview"),
+	auggieLoginPlan(),
 	terminalInputPlan("droid", ActionLogin, "Log in to Droid", []string{"droid"}, "/login\r", "Select Open login after Droid finishes starting", "https://docs.factory.ai/droid-cli/cli-reference"),
 	plan("crush", ActionLogin, "Log in to Crush", []string{"crush", "login"}, "Native Charm Hyper login flow; GitHub Copilot remains available as a platform option", "https://github.com/charmbracelet/crush"),
 	plan("cline", ActionLogin, "Log in to Cline", []string{"cline", "auth"}, "Native authentication flow", "https://github.com/cline/cline"),
 	plan("goose", ActionSetup, "Set up Goose", []string{"goose", "configure"}, "Native provider configuration; Orchestrator forwards terminal input without persisting or logging the raw input, while Goose controls credential storage", "https://block.github.io/goose/index.html"),
 	geminiSetupPlan(),
 	terminalInputPlan("qwen", ActionSetup, "Set up Qwen", []string{"qwen"}, qwenAuthInput, "Select Open setup after Qwen finishes starting to configure a model provider", "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"),
-	plan("continue", ActionLogin, "Log in to Continue", []string{"cn", "login"}, "Native browser flow", "https://docs.continue.dev/cli/quickstart"),
+	plan("continue", ActionSetup, "Set up Continue", []string{"cn"}, "Native CLI onboarding flow", "https://docs.continue.dev/cli/quickstart"),
 	plan("devin", ActionLogin, "Log in to Devin", []string{"devin", "auth", "login"}, "Native browser flow; manual-token flow remains available from the CLI", "https://docs.devin.ai/get-started/devin-intro"),
 	plan("kiro", ActionLogin, "Log in to Kiro", []string{"kiro-cli", "login"}, "Native browser flow; device flow remains a CLI option", "https://kiro.dev/docs/getting-started/installation/"),
 	plan("kilocode", ActionLogin, "Log in to Kilo Code", []string{"kilo", "auth", "login"}, "Native browser flow", "https://kilo.ai/docs/code-with-ai/platforms/cli"),
@@ -72,6 +72,7 @@ var plans = []Plan{
 	// Open Interpreter in the provider-key catalog, which offers the keys its
 	// generated Anthropic, Gemini, OpenRouter and DeepSeek providers read.
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
+	plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity"),
 }
 
 func terminalInputPlan(agentID string, action Action, title string, command []string, terminalInput, guidance, docs string) Plan {
@@ -102,6 +103,16 @@ func kimchiLoginPlan() Plan {
 // (SendMessage) presses it. Kimi's first-run "Trust this folder?" dialog would
 // swallow that input in AO's private auth workspace, so the workspace trust
 // record is seeded first.
+func auggieLoginPlan() Plan {
+	p := plan("auggie", ActionLogin, "Log in to Auggie", []string{"auggie", "auth", "login", "--headless"}, "Native browser flow", "https://docs.augmentcode.com/cli/overview")
+	p.loginURLRules = []loginURLRule{{
+		host:          "auth.augmentcode.com",
+		pathPrefix:    "/authorize",
+		requiredQuery: []string{"response_type", "code_challenge", "client_id", "state"},
+	}}
+	return p
+}
+
 func kimiLoginPlan() Plan {
 	p := plan("kimi", ActionLogin, "Log in to Kimi", []string{"kimi"}, "Kimi opens its login picker automatically", "https://moonshotai.github.io/kimi-code/en/")
 	p.initialInput = "/login"
@@ -376,13 +387,17 @@ func logoutCommand(agentID string) []string {
 	case "amp":
 		return []string{"amp", "logout"}
 	case "auggie":
-		return []string{"auggie", "logout"}
+		return []string{"auggie", "auth", "logout"}
 	case "devin":
 		return []string{"devin", "auth", "logout"}
 	case "minimax-code":
 		return []string{"mcode", "logout"}
 	case "open-interpreter":
 		return []string{"interpreter", "logout"}
+	case "openhands":
+		return []string{"openhands", "logout"}
+	case "perplexity":
+		return []string{"perplexity", "logout"}
 	default:
 		return nil
 	}

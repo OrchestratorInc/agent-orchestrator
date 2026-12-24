@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1234,5 +1235,86 @@ func TestFreshSessionQueuedMessageCannotBeSteeredIntoTheOldContext(t *testing.T)
 	}
 	if calls := provider.steers(); len(calls) != 0 {
 		t.Fatalf("old context received reset message: %+v", calls)
+	}
+}
+
+func codexSteerHarness(t *testing.T, workspace string) (*harness, *steerRecorder) {
+	t.Helper()
+	provider := newSteerRecorder()
+	h := newHarnessInWorkspace(t, provider, keepStore, domain.HarnessCodex, workspace)
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "do the long thing", ClientMessageID: "turn-1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	return h, provider
+}
+
+func TestCodexSteerGetsAPointerForOrchestratorText(t *testing.T) {
+	workspace := t.TempDir()
+	h, provider := codexSteerHarness(t, workspace)
+	long := longText("[from worker-1] stop and rebase")
+	if _, err := h.svc.Steer(context.Background(), testSession, ports.ChatUserMessage{
+		Text: long, ClientMessageID: "steer-long", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 || len(steers[0].msg.Text) > 1024 {
+		t.Fatalf("steers = %+v, want one short pointer", steers)
+	}
+	if got := overflowFile(t, workspace, steers[0].msg.Text); got != long {
+		t.Fatalf("overflow file holds %d bytes, want %d", len(got), len(long))
+	}
+}
+
+func TestCodexSteerBatchFoldsQueuedAndSteeredOrchestratorText(t *testing.T) {
+	workspace := t.TempDir()
+	h, provider := codexSteerHarness(t, workspace)
+	ctx := context.Background()
+	queued := longText("[from worker-2] tests pass")
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: queued, ClientMessageID: "steer-q", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steer := longText("[from worker-1] stop and rebase")
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+		Text: steer, ClientMessageID: "steer-b", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 {
+		t.Fatalf("steers = %+v", steers)
+	}
+	items := parseDeliveredBatch(t, steers[0].msg.Text)
+	if len(items) != 1 || items[0].Kind != "steer" || len(items[0].Text) > 1024 {
+		t.Fatalf("items = %+v, want one steer pointer", items)
+	}
+	file := overflowFile(t, workspace, items[0].Text)
+	if !strings.Contains(file, queued) || !strings.Contains(file, steer) {
+		t.Fatalf("overflow file is missing a message (%d bytes)", len(file))
+	}
+}
+
+func TestABotReplyStaysWithTheQueuedMessageThatMentionedIt(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "@Bo look", Origin: domain.MessageOriginHuman, ClientMessageID: "mention-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RecordBotReply(ctx, testSession, queued.ID, "mention-1:final", domain.BotReply{Status: domain.BotReplyAnswered, Text: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool { return a.ProviderItemID == "bot-reply:mention-1:final" })
+	})
+	for _, a := range snapshot.Activities {
+		if a.ProviderItemID == "bot-reply:mention-1:final" && a.TurnID != queued.ID {
+			t.Fatalf("bot reply is on turn %q, want the queued turn %q", a.TurnID, queued.ID)
+		}
 	}
 }

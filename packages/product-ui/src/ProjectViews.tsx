@@ -367,7 +367,7 @@ export function ProjectSettingsSection({
 	titleHidden?: boolean;
 }) {
 	return (
-		<section className="flex w-full flex-col items-stretch gap-(--size-settings-section-inner-gap)">
+		<section aria-label={titleHidden ? title : undefined} className="flex w-full flex-col items-stretch gap-(--size-settings-section-inner-gap)">
 			{!titleHidden && (
 				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">
 					{title}

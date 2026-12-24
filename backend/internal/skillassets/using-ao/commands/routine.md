@@ -3,10 +3,14 @@
 Wake a project's Orchestrator V2 orchestrator on a schedule, such as a morning
 brief. Add, change or remove routines only when the user asks.
 
+Routines are how a V2 orchestrator schedules anything recurring. A V2
+orchestrator never uses or mentions standalone automations (`ao automation`,
+the Automations page); they are refused to it.
+
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--catch-up 2h|next] [--only-if-changed] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -56,11 +60,12 @@ characters.
 - A routine runs at every scheduled time. With `--only-if-changed` a run is
   skipped when nothing changed since the last run: no new report, no worker's latest report changed, and
   the open follow-ups are the same.
-- Runs missed while Orchestrator was off collapse into one catch-up run, not
-  one per missed time, and only inside `--catch-up`: a duration such as `2h`,
-  or `next` (the default) for any time before the next scheduled run. Past
-  the window the run is skipped and recorded as missed. Use about `1h` to `2h`
-  for a reminder tied to a time of day, and `next` for briefs and summaries.
+- A run missed because the computer was asleep or Orchestrator was off always
+  happens when Orchestrator is back, however late. Several missed times
+  collapse into one catch-up run, not one per missed time.
+- `--catch-up` (and `catchUp` in a project's config) is deprecated and ignored:
+  it is still accepted so older commands keep working, but a missed run is
+  never skipped for being too late.
 - A late run says it is late ("due at 6:30 pm, runs late because Orchestrator
   wasn't running"); pass that on to the user.
 - Like other background wakes, a routine waits 20 seconds after its time while
@@ -72,10 +77,18 @@ characters.
   a due routine waits, and comes once in the message sent on unpause.
 - Changes take effect without restarting the orchestrator.
 
+## Briefs that deliver the digest
+
+A routine added with `--delivers-digest` (`deliversDigest: true` in the
+project's config), such as a morning brief, first sends the user their waiting
+background updates, then runs. It sends nothing extra when the digest is off or
+empty. Removing such a routine and adding it again keeps the setting only when
+you pass `--delivers-digest` again.
+
 ## Example
 
 ```bash
-ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" \
+ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" --delivers-digest \
   "Summarize what each worker did overnight and what needs me"
 ao routine list my-project
 ao routine remove rt_3f9a2c1d7e

@@ -36,7 +36,7 @@ A plain send prints one line with what the daemon knew when it answered:
 |---|---|
 | `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) recorded the submission of this exact message, by its delivery id. Only a send from another Orchestrator session carries that id, so a send from your own terminal reports at most accepted. The session going active is never enough, since another turn can explain it. |
 | `Orchestrator started a new turn in mer-3 with the message and handed it to the provider; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. |
-| `Orchestrator queued the message for mer-3; it is delivered when the running turn ends, the session wakes, or its interface switch finishes.` | It waits behind a running Chat turn, a sleeping session, or an interface switch. |
+| `Orchestrator queued the message for mer-3; delivery to the agent is not confirmed.` | It is held behind a running Chat turn, a sleeping session, or an interface switch. Delivery is tried later and can still fail or be cancelled. |
 | `Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.` | It was written to the agent, or recorded, with no signal that the agent took it up. An older daemon always gives this line. |
 
 None of these lines means the agent acted on the message. With `--json`, the
@@ -73,8 +73,13 @@ ao send --session mer-3 --message "Run the tests and report the result." --wait 
 
 Exit codes are those of `ao session wait`: 0 the turn finished, 3 the session
 asks for an answer or an approval, 4 still working when the wait ended, 1 the
-agent's turn failed or the session was terminated. Read the reply with
-`ao session get mer-3 --transcript 5`.
+agent's turn failed or the session was terminated.
+
+With `--json` the result is `{sessionId, url, clientMessageId, delivery, wait,
+reply}`: `reply` is the agent's answer and `wait` is the `ao session wait`
+result. `reply` is present only when the wait exits 0; on exit 1, 3 or 4 it is
+left out. Without `--json` the reply is not printed; read it with
+`ao session history mer-3 --limit 1`.
 
 Send to a session that is idle. If it is in the middle of a turn, a plain
 message would be queued behind that turn and the wait would end with the wrong

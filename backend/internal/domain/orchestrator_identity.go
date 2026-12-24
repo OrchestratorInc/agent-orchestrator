@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -15,8 +18,8 @@ import (
 const (
 	MaxOrchestratorNameLength      = 64
 	MaxOrchestratorObjectiveBytes  = 16 << 10
+	MaxOrchestratorObjectiveRules  = 8 << 10
 	MaxOrchestratorColorLength     = 32
-	DefaultOrchestratorColor       = "blue"
 	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
 )
 
@@ -44,6 +47,16 @@ type OrchestratorIdentity struct {
 	Color string `json:"color,omitempty"`
 	// Objective is what the orchestrator works toward.
 	Objective string `json:"objective,omitempty"`
+	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	// ObjectiveRules is how the orchestrator works toward the objective: its template's rules, or ones it wrote itself.
+	// They are separate from orchestratorRules, which are the user's and win over these.
+	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// PRWatch attaches the PR watch tool. Only an orchestrator whose objective needs it has it.
+	PRWatch bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs this orchestrator may watch at once. Zero means DefaultPRWatchLimit; only
+	// the user's ask raises it, up to MaxWatchedPRs.
+	PRWatchLimit int `json:"prWatchLimit,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
 	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
@@ -94,11 +107,68 @@ func (i OrchestratorIdentity) Validate() error {
 	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
 		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
+	if i.PRWatchLimit < 0 || i.PRWatchLimit > MaxWatchedPRs {
+		return errors.Errorf("PR watch limit must be between 1 and %d", MaxWatchedPRs)
+	}
+	if len(i.ObjectiveRules) > MaxOrchestratorObjectiveRules {
+		return errors.Errorf("orchestrator objective rules must be %d KB or less", MaxOrchestratorObjectiveRules>>10)
+	}
 	return nil
+}
+
+// SetObjective changes the objective. Clear settings derived from the old objective.
+func (i *OrchestratorIdentity) SetObjective(objective string) {
+	if objective == i.Objective {
+		return
+	}
+	i.Objective = objective
+	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch, i.PRWatchLimit = "", "", false, 0
+}
+
+// PRWatchMax is how many different PRs the orchestrator may watch at once.
+func (i OrchestratorIdentity) PRWatchMax() int {
+	if i.PRWatchLimit <= 0 {
+		return DefaultPRWatchLimit
+	}
+	return min(i.PRWatchLimit, MaxWatchedPRs)
 }
 
 // ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md for a V1 orchestrator.
 // It lives under the data dir so it never dirties a repo checkout.
 func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
+}
+
+// OrchestratorNames is the name each project's orchestrator goes by, never the same for two, ignoring case.
+func OrchestratorNames(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	names := make(map[string]string, len(ordered))
+	taken := map[string]bool{}
+	chosen := func(project ProjectRecord) string {
+		if project.Config.Identity == nil {
+			return ""
+		}
+		return project.Config.Identity.Name
+	}
+	for _, project := range ordered {
+		if name := chosen(project); name != "" && !taken[strings.ToLower(name)] {
+			names[project.ID], taken[strings.ToLower(name)] = name, true
+		}
+	}
+	for _, project := range ordered {
+		if names[project.ID] != "" {
+			continue
+		}
+		base := cmp.Or(chosen(project), project.DisplayName)
+		if strings.TrimSpace(base) == "" {
+			base = project.ID
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[project.ID], taken[strings.ToLower(name)] = name, true
+	}
+	return names
 }

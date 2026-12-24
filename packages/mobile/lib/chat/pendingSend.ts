@@ -27,6 +27,8 @@ export type PendingSendRecord = {
 	excerpts?: ChatExcerpt[];
 	/** Absent on records saved by older builds, where every delivery was a send. */
 	kind?: "send" | "steer";
+	/** A steer that goes as an ordinary message once no turn is left to take it. */
+	orSend?: boolean;
 	/** A send that also switches the chat's agent (desktop's pending switch). */
 	providerSwitch?: ProviderSwitchInput;
 };
@@ -56,6 +58,7 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
+		(saved.orSend !== undefined && typeof saved.orSend !== "boolean") ||
 		(saved.typedDraft !== undefined && typeof saved.typedDraft !== "string") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || !saved.excerpts.every(isChatExcerpt))) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||

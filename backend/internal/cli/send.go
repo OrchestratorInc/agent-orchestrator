@@ -213,17 +213,19 @@ func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	if len(args) > 2 {
-		return usageError{fmt.Errorf("usage: ao send takes the session and one message, got %d arguments; "+
-			"quote the message: ao send %s \"<message>\"", len(args), args[0])}
-	}
 	message := args[len(args)-1]
 	if cmd.Flags().Changed("session") {
 		// `ao send --session <id> "<message>"`: the one argument is the message.
-		if len(args) == 2 {
-			return usageError{errors.New("usage: give the session either as an argument or with --session, not both")}
+		if len(args) > 1 {
+			return usageError{fmt.Errorf("usage: with --session, ao send takes one message, got %d arguments; "+
+				"give the session either as an argument or with --session, and quote the message: "+
+				"ao send --session %s \"<message>\"", len(args), opts.session)}
 		}
 	} else {
+		if len(args) > 2 {
+			return usageError{fmt.Errorf("usage: ao send takes the session and one message, got %d arguments; "+
+				"quote the message: ao send %s \"<message>\"", len(args), args[0])}
+		}
 		opts.session = args[0]
 		if len(args) == 1 {
 			return nil
@@ -252,7 +254,7 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	case "dispatched":
 		line = "Orchestrator started a new turn in %s with the message and handed it to the provider; the agent has not been seen taking it up yet."
 	case "queued":
-		line = "Orchestrator queued the message for %s; it is delivered when the running turn ends, the session wakes, or its interface switch finishes."
+		line = "Orchestrator queued the message for %s; delivery to the agent is not confirmed."
 	default:
 		line = "Orchestrator accepted the message for %s; delivery to the agent is not confirmed."
 	}
