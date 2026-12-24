@@ -171,17 +171,25 @@ func TestCopilotEffortIsRefusedForOrchestratorAutomations(t *testing.T) {
 // not depend on the daemon's default mode; other runs request no mode.
 func TestAutomationRunRequestsTerminalForCopilotEffort(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		harness domain.AgentHarness
-		effort  string
-		want    domain.SessionMode
+		name           string
+		harness        domain.AgentHarness
+		projectHarness domain.AgentHarness
+		effort         string
+		want           domain.SessionMode
 	}{
+		{name: "Copilot as the project default with effort", projectHarness: domain.HarnessCopilot, effort: "high", want: domain.SessionModeTUI},
+		{name: "Codex as the project default with effort", projectHarness: domain.HarnessCodex, effort: "high"},
 		{name: "Copilot with effort", harness: domain.HarnessCopilot, effort: "high", want: domain.SessionModeTUI},
 		{name: "Copilot without effort", harness: domain.HarnessCopilot},
 		{name: "Codex with effort", harness: domain.HarnessCodex, effort: "high"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRunNowFixture(t)
+			project := domain.ProjectRecord{ID: "p1", Path: "/tmp/p1", RegisteredAt: *f.now}
+			project.Config.Worker.Harness = tc.projectHarness
+			if err := f.store.UpsertProject(f.ctx, project); err != nil {
+				t.Fatal(err)
+			}
 			enabled := false
 			auto, err := f.svc.Create(f.ctx, CreateInput{
 				ProjectID: "p1", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker,

@@ -502,12 +502,12 @@ func refusedEffort(message string) error {
 	return refusal
 }
 
-// automationSessionMode is the session mode a run requests. A Copilot worker
+// automationSessionMode is the session mode a run on harness needs. A Copilot worker
 // with an effort runs in Terminal, the only mode where Copilot takes one, so
 // the saved effort does not depend on the daemon's default mode. Every other
 // run leaves the mode to the spawn's defaults.
-func automationSessionMode(definition domain.Automation) domain.SessionMode {
-	if definition.Harness == domain.HarnessCopilot && definition.Kind == domain.KindWorker && strings.TrimSpace(definition.Effort) != "" {
+func automationSessionMode(definition domain.Automation, harness domain.AgentHarness) domain.SessionMode {
+	if harness == domain.HarnessCopilot && definition.Kind == domain.KindWorker && strings.TrimSpace(definition.Effort) != "" {
 		return domain.SessionModeTUI
 	}
 	return ""

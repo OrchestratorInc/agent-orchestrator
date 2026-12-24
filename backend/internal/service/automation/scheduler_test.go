@@ -799,6 +799,14 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 			p.Config.Worker.Harness = domain.HarnessCodex
 			s.projects["scheduled"] = p
 		}},
+		{name: "Copilot effort needs a terminal", edit: func(s *schedulerMemoryStore) {
+			rec := s.sessions["session-1"]
+			rec.Harness = domain.HarnessCopilot
+			s.sessions["session-1"] = rec
+			a := s.automations["automation-1"]
+			a.Harness, a.Effort = domain.HarnessCopilot, "high"
+			s.automations["automation-1"] = a
+		}},
 		{name: "starts fresh", edit: func(s *schedulerMemoryStore) {
 			a := s.automations["automation-1"]
 			a.ContinueSession = false

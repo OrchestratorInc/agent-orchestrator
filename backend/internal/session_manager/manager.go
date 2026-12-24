@@ -2657,8 +2657,13 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		// Copilot's Terminal takes --reasoning-effort, but publishes no
 		// per-model levels to validate against: forward the level the request
 		// carries for the CLI to judge. Project/role effort may be tuned for
-		// another harness, so an omitted level keeps Copilot's own default.
+		// another harness, so an omitted level keeps Copilot's own default. A
+		// Settings default is dropped too: it must never block a launch, and
+		// nothing here can tell whether the CLI accepts it.
 		resolved.Effort = strings.TrimSpace(requested.Effort)
+		if cfg.EffortFromSettings {
+			resolved.Effort = ""
+		}
 		return resolved, nil
 	}
 	if !harnessTakesEffortInMode(cfg.Harness, cfg.RequestedMode) {

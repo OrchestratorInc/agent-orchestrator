@@ -174,7 +174,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	}
 	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
-		RequestedMode:  automationSessionMode(definition),
+		RequestedMode:  s.sessionMode(ctx, definition),
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
@@ -267,18 +267,37 @@ func (s *Service) continuable(ctx context.Context, definition domain.Automation,
 	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return false, nil
 	}
-	harness := definition.Harness
-	if harness == "" {
-		project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID))
-		if err != nil || !ok {
-			return false, err
-		}
-		harness = project.Config.Worker.Harness
-		if definition.Kind == domain.KindOrchestrator {
-			harness = project.Config.Orchestrator.Harness
-		}
+	harness, ok, err := s.runHarness(ctx, definition)
+	if err != nil || !ok || automationSessionMode(definition, harness) == domain.SessionModeTUI {
+		return false, err
 	}
 	return harness == "" || session.Harness == harness, nil
+}
+
+// runHarness is the agent a run launches: the automation's own, or else its
+// project role's. It is false when the project cannot be found.
+func (s *Service) runHarness(ctx context.Context, definition domain.Automation) (domain.AgentHarness, bool, error) {
+	if definition.Harness != "" {
+		return definition.Harness, true, nil
+	}
+	project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID))
+	if err != nil || !ok {
+		return "", false, err
+	}
+	if definition.Kind == domain.KindOrchestrator {
+		return project.Config.Orchestrator.Harness, true, nil
+	}
+	return project.Config.Worker.Harness, true, nil
+}
+
+// sessionMode is the mode a run requests. An unreadable project leaves it to
+// Spawn, which reads the project again and reports the failure.
+func (s *Service) sessionMode(ctx context.Context, definition domain.Automation) domain.SessionMode {
+	harness, _, err := s.runHarness(ctx, definition)
+	if err != nil {
+		return ""
+	}
+	return automationSessionMode(definition, harness)
 }
 
 // Reconcile repairs crash-interrupted claims, projects durable completion, and

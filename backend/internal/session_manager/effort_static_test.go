@@ -55,6 +55,13 @@ func TestResolveAgentConfigCopilotEffortDependsOnMode(t *testing.T) {
 	if resolved, err := resolve(domain.SessionModeTUI, "", false); err != nil || resolved.Effort != "" {
 		t.Fatalf("terminal inherited effort = %#v, %v, want provider default", resolved, err)
 	}
+	fromSettings, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCopilot, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Effort: "high"}, EffortFromSettings: true,
+	}, project)
+	if err != nil || fromSettings.Effort != "" {
+		t.Fatalf("terminal Settings effort = %#v, %v, want provider default", fromSettings, err)
+	}
 	if _, err := resolve(domain.SessionModeChat, "high", true); !errors.Is(err, ports.ErrUnsupportedEffort) {
 		t.Fatalf("chat explicit effort err = %v, want ErrUnsupportedEffort", err)
 	}
