@@ -30,7 +30,7 @@ func TestCursorRejectedLoginIsSignInRequired(t *testing.T) {
 		},
 		{
 			name:   "unrelated failure",
-			script: "#!/bin/sh\necho 'Error: getaddrinfo ENOTFOUND api2.cursor.sh' >&2\nexit 1\n",
+			script: "#!/bin/sh\necho 'auto - Auto (no token required)'\necho 'Error: getaddrinfo ENOTFOUND api2.cursor.sh' >&2\nexit 1\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

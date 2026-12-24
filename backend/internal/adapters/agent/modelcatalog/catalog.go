@@ -72,8 +72,8 @@ type commandSpec struct {
 	// retryEmpty reruns a listing that exits cleanly with no output once.
 	// OpenCode 2 prints nothing the first time it runs in a new folder.
 	retryEmpty bool
-	// loginFailureSignIn reports a failed run whose output asks for a login as sign-in required.
-	loginFailureSignIn bool
+	// loginRejected recognizes a failed run's output that means sign-in is required.
+	loginRejected func(output string) bool
 	// env adds to the environment of the model command.
 	env map[string]string
 	// killTree stops the command's children too when it times out, for CLIs
@@ -166,7 +166,7 @@ var commandSpecs = map[string]commandSpec{
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
 	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
 	// `status` reads only the local login, so `models` is the first call Cursor can reject.
-	"cursor":      {args: []string{"models"}, parser: parseCursorModels, loginFailureSignIn: true},
+	"cursor":      {args: []string{"models"}, parser: parseCursorModels, loginRejected: authprobe.CursorLoginRejected},
 	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"pi":          {args: []string{"--list-models"}, parser: parsePiModels},
@@ -653,7 +653,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		output, err = spec.command(runCtx, binary, workingDir, env).CombinedOutput()
 	}
 	if err != nil {
-		if spec.loginFailureSignIn && !errors.Is(err, exec.ErrWaitDelay) && runCtx.Err() == nil && authprobe.StatusFromText(string(output)) == ports.AgentAuthStatusUnauthorized {
+		if spec.loginRejected != nil && !errors.Is(err, exec.ErrWaitDelay) && runCtx.Err() == nil && spec.loginRejected(string(output)) {
 			return base, errors.Errorf("%s model discovery: %w: %s", agentID, ports.ErrAgentModelDiscoverySignInRequired, discoveryErrorDetail(output))
 		}
 		return base, modelDiscoveryError(runCtx, agentID, err, output)
