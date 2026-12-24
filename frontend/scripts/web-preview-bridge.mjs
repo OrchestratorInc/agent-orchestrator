@@ -185,20 +185,28 @@ export function buildSampleApiFixtures(now = new Date()) {
 
 	return {
 		"/api/v1/settings": {
+			accountHandoff: false,
+			archiveOnMerge: true,
+			canvas: false,
+			chatHarnesses: ["claude-code", "codex", "cursor"],
+			chatHibernationEnabled: false,
+			claudeInChrome: "follow",
+			client: "desktop",
+			cloudControlPlaneUrl: "",
+			cloudEnabled: false,
+			commitAttribution: false,
+			computerUse: false,
 			defaultSessionMode: "chat",
 			harnessDefaults: {},
-			standaloneDefault: {},
-			chatHarnesses: ["claude-code", "codex", "cursor"],
-			client: "desktop",
 			localEnabled: true,
-			cloudEnabled: false,
-			cloudControlPlaneUrl: "",
+			notificationsRevamp: false,
+			orchestratorMode: "v1",
+			orchestratorNotifications: { needsYou: true, routines: false },
+			sessionRetentionDays: 30,
+			skillSharing: false,
+			standaloneDefault: {},
 			trackerIntakeEnabled: false,
 			versionRefresh: false,
-			computerUse: false,
-			claudeInChrome: "follow",
-			commitAttribution: false,
-			archiveOnMerge: true,
 		},
 		"/api/v1/notifications": {
 			notifications: [
@@ -216,6 +224,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 				},
 			],
 			unreadCount: 1,
+			unresolvedCount: 1,
 		},
 		"/api/v1/agents/readiness": {
 			agents: [
@@ -225,8 +234,22 @@ export function buildSampleApiFixtures(now = new Date()) {
 					effectiveReadiness: "ready",
 					usageCount: 14,
 					lastUsedAt: nowIso,
-					installation: { state: "installed", version: "2.1.0", checkedAt: nowIso },
-					authentication: { state: "authorized", checkedAt: nowIso },
+					installation: {
+						state: "installed",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
+					authentication: {
+						state: "authorized",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
 				},
 				{
 					id: "codex",
@@ -234,8 +257,22 @@ export function buildSampleApiFixtures(now = new Date()) {
 					effectiveReadiness: "ready",
 					usageCount: 9,
 					lastUsedAt: nowIso,
-					installation: { state: "installed", version: "0.42.0", checkedAt: nowIso },
-					authentication: { state: "authorized", checkedAt: nowIso },
+					installation: {
+						state: "installed",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
+					authentication: {
+						state: "authorized",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
 				},
 				{
 					id: "cursor",
@@ -243,8 +280,22 @@ export function buildSampleApiFixtures(now = new Date()) {
 					effectiveReadiness: "ready",
 					usageCount: 4,
 					lastUsedAt: nowIso,
-					installation: { state: "installed", version: "1.4.0", checkedAt: nowIso },
-					authentication: { state: "authorized", checkedAt: nowIso },
+					installation: {
+						state: "installed",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
+					authentication: {
+						state: "authorized",
+						freshness: "fresh",
+						reason: "",
+						reasonCode: "",
+						attemptedAt: nowIso,
+						checkedAt: nowIso,
+					},
 				},
 			],
 		},
@@ -260,15 +311,20 @@ export function buildSampleApiFixtures(now = new Date()) {
 					mode: "chat",
 					prompt: "Review failed CI runs from the last 24 hours and summarize recurring flakes.",
 					rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
-					triggerKind: "schedule",
+					timezone: "UTC",
+					trigger: "schedule",
+					templateId: "custom",
+					useCase: "ci_triage",
 					enabled: true,
 					continueSession: false,
 					createdAt: new Date(now.getTime() - 5 * 86_400_000).toISOString(),
+					updatedAt: new Date(now.getTime() - 4 * 3_600_000).toISOString(),
 					lastRunAt: new Date(now.getTime() - 4 * 3_600_000).toISOString(),
 					nextRunAt: new Date(now.getTime() + 20 * 3_600_000).toISOString(),
 					latestRun: {
 						id: "run-101",
 						status: "completed",
+						scheduledFor: new Date(now.getTime() - 4 * 3_600_000).toISOString(),
 						startedAt: new Date(now.getTime() - 4 * 3_600_000).toISOString(),
 						finishedAt: new Date(now.getTime() - 4 * 3_600_000 + 180_000).toISOString(),
 					},
@@ -282,15 +338,20 @@ export function buildSampleApiFixtures(now = new Date()) {
 					mode: "chat",
 					prompt: "Draft release notes from pull requests merged since Monday.",
 					rrule: "FREQ=WEEKLY;BYDAY=FR;BYHOUR=16;BYMINUTE=0",
-					triggerKind: "schedule",
+					timezone: "UTC",
+					trigger: "schedule",
+					templateId: "weekly_release_notes_v1",
+					useCase: "release_notes",
 					enabled: true,
 					continueSession: false,
 					createdAt: new Date(now.getTime() - 12 * 86_400_000).toISOString(),
+					updatedAt: new Date(now.getTime() - 3 * 86_400_000).toISOString(),
 					lastRunAt: new Date(now.getTime() - 3 * 86_400_000).toISOString(),
 					nextRunAt: new Date(now.getTime() + 4 * 86_400_000).toISOString(),
 					latestRun: {
 						id: "run-102",
 						status: "completed",
+						scheduledFor: new Date(now.getTime() - 3 * 86_400_000).toISOString(),
 						startedAt: new Date(now.getTime() - 3 * 86_400_000).toISOString(),
 						finishedAt: new Date(now.getTime() - 3 * 86_400_000 + 240_000).toISOString(),
 					},
@@ -371,13 +432,9 @@ export function buildSampleApiFixtures(now = new Date()) {
 					harness: "claude-code",
 					costNanos: 3_860_000_000,
 					tokens: 1_828_000,
-					inputTokens: 240_000,
-					cacheReadTokens: 1_420_000,
-					cacheWriteTokens: 120_000,
-					outputTokens: 48_000,
 					events: 22,
 					pricedEvents: 22,
-					lastActivityAt: nowIso,
+					lastUsedAt: nowIso,
 				},
 				{
 					sessionId: "demo-working",
@@ -386,29 +443,48 @@ export function buildSampleApiFixtures(now = new Date()) {
 					harness: "codex",
 					costNanos: 1_800_000_000,
 					tokens: 1_342_000,
-					inputTokens: 310_000,
-					cacheReadTokens: 980_000,
-					cacheWriteTokens: 0,
-					outputTokens: 52_000,
 					events: 19,
 					pricedEvents: 19,
-					lastActivityAt: nowIso,
+					lastUsedAt: nowIso,
 				},
 			],
 		},
-		"/api/v1/usage/prices": { overrides: [], defaults: [] },
+		"/api/v1/usage/prices": { models: [], overrides: [] },
 		"/api/v1/usage/sessions": { sessions: [] },
-		"/api/v1/usage/sessions/memory": { sessions: [], sampledAt: nowIso },
+		"/api/v1/usage/sessions/memory": { sessions: [] },
 		"/api/v1/usage/memory/pressure": { pressureRaw: 38, pressureSource: "available_pct" },
 		"/api/v1/agents/accounts": { accounts: [] },
-		"/api/v1/agents/accounts/usage": { accounts: [] },
+		"/api/v1/agents/accounts/usage": { days: 7, usage: [] },
 		"/api/v1/sessions/background-tasks": { sessions: [] },
-		"/api/v1/awake": { enabled: false, active: false, sessions: [] },
-		"/api/v1/awake/sessions": { sessions: [] },
+		"/api/v1/awake": {
+			active: false,
+			capabilities: [],
+			lidActive: false,
+			observation: { observedAt: nowIso, thermal: "nominal" },
+			paused: false,
+			reason: "",
+			sessions: [],
+			settings: { stopBatteryPercent: 20 },
+		},
 	};
 }
 
-function sampleWorkspaceManifest(sessionId) {
+export function sampleProjectResponse(id) {
+	return {
+		status: "ok",
+		project: {
+			id,
+			name: id,
+			path: `/demo/${id}`,
+			repo: `demo/${id}`,
+			kind: "single_repo",
+			defaultBranch: "main",
+			folderMissing: false,
+		},
+	};
+}
+
+export function sampleWorkspaceManifest(sessionId) {
 	const files = [
 		{
 			path: "frontend/src/renderer/components/TerminalPane.tsx",
@@ -444,6 +520,52 @@ function sampleWorkspaceManifest(sessionId) {
 		files,
 		sections: { committed: [], staged: [], uncommitted: files, unstaged: files, untracked: [] },
 		summary: { files: files.length, additions: 68, deletions: 12 },
+	};
+}
+
+export function sampleWorkspaceFiles(sessionId) {
+	const { refreshing: _refreshing, stale: _stale, ...base } = sampleWorkspaceManifest(sessionId);
+	return { ...base, commits: [] };
+}
+
+export function sampleWorkspaceHistory(sessionId) {
+	return {
+		sessionId,
+		commits: [],
+		view: { kind: "checked_out", rangeMode: "since_base" },
+	};
+}
+
+export function sampleWorkspaceBranches(sessionId) {
+	return {
+		sessionId,
+		supported: true,
+		truncated: false,
+		defaultBranch: "main",
+		branches: [
+			{
+				name: "demo/terminal-polish",
+				kind: "local",
+				checkedOut: true,
+				isDefault: false,
+			},
+			{
+				name: "main",
+				kind: "local",
+				checkedOut: false,
+				isDefault: true,
+			},
+		],
+	};
+}
+
+export function sampleSessionBackgroundTasks(sessionId) {
+	return {
+		sessionId,
+		controllerGeneration: "preview-1",
+		tasks: [],
+		availability: "ready",
+		watching: false,
 	};
 }
 
@@ -483,30 +605,27 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false } = {}) {
 	if (!isDaemonSnapshot) {
 		const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(pathname);
 		if (projectMatch) {
-			const id = decodeURIComponent(projectMatch[1]);
-			return {
-				status: 200,
-				body: {
-					status: "ok",
-					project: { id, name: id, path: `/demo/${id}`, kind: "single_repo", defaultBranch: "main" },
-				},
-			};
+			return { status: 200, body: sampleProjectResponse(decodeURIComponent(projectMatch[1])) };
 		}
-		const manifestMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/(manifest|files)$/.exec(pathname);
+		const manifestMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/manifest$/.exec(pathname);
 		if (manifestMatch) {
 			return { status: 200, body: sampleWorkspaceManifest(decodeURIComponent(manifestMatch[1])) };
 		}
-		if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/history$/.test(pathname)) {
-			return { status: 200, body: { commits: [], view: { kind: "checked_out", mode: "since_base" } } };
+		const filesMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/files$/.exec(pathname);
+		if (filesMatch) {
+			return { status: 200, body: sampleWorkspaceFiles(decodeURIComponent(filesMatch[1])) };
 		}
-		if (/^\/api\/v1\/sessions\/[^/]+\/workspace\/branches$/.test(pathname)) {
-			return { status: 200, body: { current: "demo/terminal-polish", branches: ["main", "demo/terminal-polish"] } };
+		const historyMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/history$/.exec(pathname);
+		if (historyMatch) {
+			return { status: 200, body: sampleWorkspaceHistory(decodeURIComponent(historyMatch[1])) };
 		}
-		if (/^\/api\/v1\/sessions\/[^/]+\/background-tasks$/.test(pathname)) {
-			return { status: 200, body: { tasks: [], availability: "ready", watching: false } };
+		const branchesMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/branches$/.exec(pathname);
+		if (branchesMatch) {
+			return { status: 200, body: sampleWorkspaceBranches(decodeURIComponent(branchesMatch[1])) };
 		}
-		if (/^\/api\/v1\/projects\/[^/]+\/config$/.test(pathname)) {
-			return { status: 200, body: {} };
+		const tasksMatch = /^\/api\/v1\/sessions\/([^/]+)\/background-tasks$/.exec(pathname);
+		if (tasksMatch) {
+			return { status: 200, body: sampleSessionBackgroundTasks(decodeURIComponent(tasksMatch[1])) };
 		}
 	}
 
