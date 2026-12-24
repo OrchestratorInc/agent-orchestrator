@@ -188,7 +188,7 @@ func TestClineHookRouteReadsLargeAndRejectsUnreadableConversations(t *testing.T)
 	for key, value := range map[string]string{
 		"HOME": home, "USERPROFILE": home, "CLINE_DIR": "", "CLINE_DATA_DIR": "", "CLINE_SESSION_DATA_DIR": "",
 		"AO_SESSION_ID": "cl-5", ports.EnvWorkspaceOwnerSessionID: "", "AO_REVIEW_SESSION_ID": "", "AO_REVIEW_WORKER_SESSION_ID": "",
-		envHookOwnerSession: "cl-5", envHookOwnerNativeID: "",
+		envHookOwnerSession: "cl-5", envHookOwnerLaunch: "launch-5", envHookOwnerNativeID: "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -205,7 +205,8 @@ func TestClineHookRouteReadsLargeAndRejectsUnreadableConversations(t *testing.T)
 			if err := os.WriteFile(path, []byte(tc.saved), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if route, ok := HookRoute([]byte(`{"sessionContext":{"rootSessionId":"` + rootID + `"}}`)); ok != tc.want {
+			route, ok := HookRoute([]byte(`{"sessionContext":{"rootSessionId":"` + rootID + `"}}`))
+			if ok != tc.want || ok && (route["AO_SESSION_ID"] != "cl-5" || route["AO_RUNTIME_LAUNCH_ID"] != "launch-5") {
 				t.Fatalf("route = %v, %v; want %v", route, ok, tc.want)
 			}
 		})

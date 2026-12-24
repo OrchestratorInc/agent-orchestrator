@@ -125,18 +125,32 @@ func TestClineRestoreProbesRecoveredConversation(t *testing.T) {
 				rec.Metadata.AgentSessionID = "conv_1793289582097_j8ibi1w"
 				rec.Metadata.RuntimeLaunchID = launchID
 				st.sessions[rec.ID] = rec
-				previousHook := hook
+				hooksDir := filepath.Join(workspace, ".clinerules", "hooks")
+				if !savedHistory {
+					userHook := filepath.Join(hooksDir, "TaskCancel")
+					if err := errors.Join(os.WriteFile(userHook, []byte("#!/bin/sh\n"), 0o700), os.Chmod(userHook, 0)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				previousHooks := map[string][]byte{}
+				for _, event := range []string{"TaskStart", "TaskResume", "UserPromptSubmit", "PreToolUse", "TaskComplete", "TaskCancel"} {
+					if event == "TaskCancel" && !savedHistory {
+						continue
+					}
+					if previousHooks[event], err = os.ReadFile(filepath.Join(hooksDir, event)); err != nil {
+						t.Fatal(err)
+					}
+				}
 				rt.createErr = errors.New("runtime refused to start")
 				m.newLaunchID = func() string { return "launch-failed" }
 				if _, err = m.RestoreWithMode(ctx, rec.ID); !errors.Is(err, rt.createErr) {
 					t.Fatalf("relaunch error = %v", err)
 				}
-				hook, err = os.ReadFile(filepath.Join(workspace, ".clinerules", "hooks", "TaskStart"))
-				if err != nil || !strings.Contains(string(hook), "AO_CLINE_OWNER_LAUNCH_ID='"+launchID+"'") {
-					t.Fatalf("failed %s left the hook on an uncommitted launch (%v): %s", operation, err, hook)
-				}
-				if !bytes.Equal(hook, previousHook) {
-					t.Fatalf("failed %s changed the previous launch's hook: %s", operation, hook)
+				for event, previous := range previousHooks {
+					hook, err = os.ReadFile(filepath.Join(hooksDir, event))
+					if err != nil || !bytes.Equal(hook, previous) {
+						t.Fatalf("failed %s changed the previous launch's %s hook (%v): %s", operation, event, err, hook)
+					}
 				}
 			})
 		}

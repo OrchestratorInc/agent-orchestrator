@@ -175,7 +175,8 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 }
 
 // SaveRuntimeLaunch reads the installed scripts before a relaunch rewrites
-// them. The returned function puts them back if the relaunch fails.
+// them. The returned function puts them back if the relaunch fails. A file that
+// cannot be read is left alone, as GetAgentHooks does.
 func (p *Plugin) SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) (func(context.Context) error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -185,13 +186,9 @@ func (p *Plugin) SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookC
 	for _, spec := range clineManagedHooks {
 		path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
 		data, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			saved[path] = data
 		}
-		if err != nil {
-			return nil, errors.Errorf("cline.SaveRuntimeLaunch: read %s: %w", spec.Event, err)
-		}
-		saved[path] = data
 	}
 	return func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
@@ -201,11 +198,11 @@ func (p *Plugin) SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookC
 		var failures []error
 		for _, spec := range clineManagedHooks {
 			path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
-			if hookutil.FileExists(path) && !isManagedClineHook(path) {
+			data, known := saved[path]
+			if !known || (hookutil.FileExists(path) && !isManagedClineHook(path)) {
 				continue
 			}
-			data, existed := saved[path]
-			if existed && strings.Contains(string(data), clineHookMarker) {
+			if strings.Contains(string(data), clineHookMarker) {
 				failures = append(failures, hookutil.AtomicWriteFile(path, data, 0o700))
 			} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				failures = append(failures, err)
