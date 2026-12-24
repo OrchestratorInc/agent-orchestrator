@@ -1120,6 +1120,51 @@ func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *
 	}
 }
 
+// While a stopped turn's subagents are cleaned up the queue waits, and goes when that
+// ends. Send now in between is accepted: the message is on its way.
+func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	running, err := h.st.TurnByProviderID(ctx, h.ctrl.ConversationID(), "provider-turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
+		h.advance(time.Second)
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after the stop", ClientMessageID: "after-stop", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil || queued.State != domain.TurnStateQueued {
+			t.Fatalf("queue after Stop = %+v, %v; want queued", queued, err)
+		}
+		provider.emit(ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted,
+		})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
+
+		result, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+		if err != nil {
+			t.Fatalf("PromoteQueuedTurn: %v", err)
+		}
+		if result.SourceTurnID != queued.ID || result.ProviderTurnID != "" {
+			t.Fatalf("result = %+v, want the message accepted and not yet sent", result)
+		}
+		if got := provider.sentTexts(); len(got) != 1 {
+			t.Fatalf("provider received %v during the cleanup, want only the stopped turn", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("InterruptTurnWithCleanup: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning
+	})
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
+		t.Fatalf("provider received %v, want the message once after the cleanup", got)
+	}
+}
+
 // Starting an idle queue is an ordinary send, so an agent that cannot steer can
 // do it. Into a running turn it is still refused.
 func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {

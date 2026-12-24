@@ -418,6 +418,14 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	if next.Origin != domain.MessageOriginHuman && !next.AuthoredByUser {
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
+	// A drain would wait here and leave the message for later, so refuse it, as a
+	// send does, while the queue is still held.
+	if c.waitingForResume(ctx) {
+		return PromoteQueuedTurnResult{}, ErrControllerHandoff
+	}
+	if err := c.sendBlocked(ctx); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
 	// A drain skips a message it cannot send and starts the next one. The user chose
 	// this one, so check it while the queue is still held.
 	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
@@ -441,10 +449,10 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	}
 	switch sent.State {
 	case domain.TurnStateQueued:
-		// The drain can hand the queue to an agent switch or a refresh of the agent,
-		// which sends this message once it is done.
+		// The drain can leave the queue to an agent switch, a refresh of the agent or the
+		// cleanup of a stopped turn, which sends this message once it is done.
 		c.mu.Lock()
-		accepted := c.queuedSwitchAsked || c.endpointRefreshInFlight
+		accepted := c.queuedSwitchAsked || c.queuedSwitchDeferred || c.endpointRefreshInFlight
 		c.mu.Unlock()
 		if !accepted {
 			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
