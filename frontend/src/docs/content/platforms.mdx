@@ -49,7 +49,7 @@ Linux supports the desktop app, Chat, Orchestrator's native terminal host, and t
 
 Choose the AppImage for a portable launch, or the `.deb`/`.rpm` package that matches your distribution. Only the `.deb` and `.rpm` packages can put `ao` on your `PATH` from **Settings → General**; with the AppImage, run the bundled `ao` by its path or use the CLI installer. The AppImage registers itself as the handler for `ao-app://` and `ao://` links with a desktop entry in `~/.local/share/applications`.
 
-Closing the window leaves Orchestrator and its agents running in the system tray. Open it again from the tray icon or your app launcher. Some desktops, such as GNOME without the AppIndicator extension, show no tray icons; Orchestrator still keeps running, so open it from the launcher. To exit, use **Quit Orchestrator Completely** in the tray menu, or press Ctrl+Q in the window. A daemon the app started stops with it; one started by `ao serve` or `ao service` keeps running.
+Closing the window leaves Orchestrator and its agents running in the system tray. Open it again from the tray icon or your app launcher. Some desktops, such as GNOME without the AppIndicator extension, show no tray icons; Orchestrator still keeps running, so open it from the launcher. To exit, use **Quit Orchestrator Completely** in the tray menu, or press Alt in the window and choose it from the **File** menu. Ctrl+Q works too, except while a terminal has the keyboard. A daemon the app started stops with it; one started by `ao serve` or `ao service` keeps running.
 
 ## Windows
 
