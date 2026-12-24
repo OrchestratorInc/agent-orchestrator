@@ -540,6 +540,7 @@ let pendingSessionDeepLink: string | null = null;
 // flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
 let pendingBillingSection: string | null = null;
 let daemonProcess: ChildProcess | null = null;
+let daemonProcessKeepAlive = false;
 // Set once this instance owns the single-instance lock; a no-op before that.
 let lifecycleLog: LifecycleRecord = () => undefined;
 let daemonStoppingProcess: ChildProcess | null = null;
@@ -3246,6 +3247,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	}
 	if (keep) child.unref();
 	daemonProcess = child;
+	daemonProcessKeepAlive = keep;
 	daemonAutoRestartStandDown = false;
 
 	// Discover the port the daemon ACTUALLY bound rather than trusting AO_PORT:
@@ -3295,10 +3297,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		// survives the window closing, stopping only on an explicit `ao stop`.
 		// Reuse the `keep` captured at spawn rather than re-reading process.env
 		// here: the flag is a property of this spawn, not a value that should be
-		// able to flip between spawn and port-confirmation. (The process.on("exit")
-		// orphan-cleanup below re-reads process.env because this `keep` is scoped
-		// to the spawn function — AO_KEEP_DAEMON is set once at startup and never
-		// mutated, so both reads agree.)
+		// able to flip between spawn and port-confirmation.
 		if (!keep) {
 			establishSupervisorLink();
 		}
@@ -6242,11 +6241,11 @@ app.on("before-quit", (event) => {
 // When the link IS connected we do nothing here and rely on the OS closing the
 // fd on exit, which covers crash and SIGKILL uniformly.
 //
-// AO_KEEP_DAEMON opts out entirely: the daemon is deliberately spawned without a
-// supervisor link so it persists across app quit, so this orphan-cleanup kill
-// must be skipped — otherwise it would defeat the whole point on quit.
+// A keep-alive daemon (AO_KEEP_DAEMON, or one that replaced a daemon this app did
+// not start) is deliberately spawned without a supervisor link so it persists
+// across app quit, so this orphan-cleanup kill must be skipped.
 process.on("exit", () => {
-	if (daemonProcess && !supervisorLink?.connected && !keepDaemonAlive(process.env) && !desktopAgentShutdownAccepted) {
+	if (daemonProcess && !daemonProcessKeepAlive && !supervisorLink?.connected && !desktopAgentShutdownAccepted) {
 		killDaemon(daemonProcess);
 	}
 });
