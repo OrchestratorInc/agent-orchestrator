@@ -1804,7 +1804,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenLastCalledWith("org-1", expect.objectContaining({ reasoningEffort: "high" }), { idempotencyKey: expect.any(String) }));
 	});
 
-	it("shows a cloud project's effort and approval, and starts the task on them", async () => {
+	it("gives the new chat page a cloud project's effort and approval, and starts the task on them", async () => {
 		const queryClient = cloudFixture("claude-code", { model: "opus", effort: "max", permissions: "accept-edits" });
 		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
 			{ id: "opus", displayName: "Opus", default: true, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium" },
