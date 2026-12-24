@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
 	AGENT_ENTRY, ASSESSMENT_LEVELS, ASSESSMENT_SCOPES, SKILL_TAG, taskSections, type TaskDefinition, canPlan, reviewOutcomeLabel,
 	type AssessmentChange, type PilotTask, type PilotTree, type PlanChange, type TaskDetails,
@@ -7,7 +8,7 @@ import {
 import { aoBridge } from "../lib/bridge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
-export type PlanTarget = { edit?: PilotTask; parent?: string };
+export type PlanTarget = { edit?: PilotTask; parent?: string; split?: PilotTask; cancel?: PilotTask };
 type Props = { project: string; target: PlanTarget; tree: PilotTree; close: () => void; saved: (task: PilotTask) => void };
 
 function flatten(tasks: PilotTask[]): PilotTask[] {
@@ -34,6 +35,7 @@ export function PlanDialog(props: Props) {
 function PlanForm({ project, tree, target, details, saved, close, busy, setBusy }: Props & {
 	details?: TaskDetails; busy: boolean; setBusy: (busy: boolean) => void;
 }) {
+	const { t } = useTranslation();
 	const [current, setCurrent] = useState(details?.task);
 	const [title, setTitle] = useState(current?.title ?? "");
 	const [brief, setBrief] = useState(current?.brief ?? "");
@@ -64,6 +66,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 		(after.includes(t.id) || (!t.archived_at && t.state !== "cancelled" && (t.id + " " + t.title).toLowerCase().includes(filter.trim().toLowerCase()))))
 		.sort((a, b) => Number(after.includes(b.id)) - Number(after.includes(a.id)));
 	const moved = current && parent !== (current.parent ?? "");
+	const fixedParent = all.some(task => task.id === current?.parent && task.split);
 	const locked = !!current && ((!reviewing && !canPlan(current, tree.actor)) ||
 		(all.find(t => t.id === current.id)?.revision ?? 0) > current.revision);
 	const disabled = busy || !!retry || locked;
@@ -211,15 +214,16 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 					<option value="pc,the-closet">PC and the-closet only</option>
 				</select></label>}
 			</div>
-			<div className="plan-parent">
+			{fixedParent ? <p>{t("pilot.split.parent")} · {current?.parent}</p> : <div className="plan-parent">
 				<label>Parent group<select value={parent} onChange={e => setParent(e.target.value)}>
 					<option value="">Top level</option>
 					{groups.map(g => <option key={g.id} value={g.id}>{g.id} · {g.title}</option>)}
 				</select></label>
 				{current && moved && <button type="button" onClick={() => void submit({ kind: "move", parent: parent || null,
 					id: current.id, revision: current.revision, requestId: crypto.randomUUID() })}>Move now</button>}
-			</div>
+			</div>}
 			{!summary && <div>
+				{!!details?.inherited_dependencies?.length && <p>{t("pilot.split.inherited", { ids: details.inherited_dependencies.join(", ") })}</p>}
 				<label>Depends on ({after.length})<input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a prerequisite by ID or title" /></label>
 				<p>{current ? "Add and remove save immediately. " : ""}All prerequisites must finish before a claim.</p>
 				<div className="plan-deps">
@@ -229,7 +233,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 						return <div key={task.id}>
 							<label>{!current && <input type="checkbox" checked={selected} onChange={() => setAfter(selected ? after.filter(id => id !== task.id) : [...after, task.id])} />}
 								<span>{task.id} · {task.title}</span></label><small>{task.state}</small>
-							{current && <button type="button" aria-label={(selected ? "Remove " : "Add ") + task.id}
+							{current && task.id !== current.stacked_on && !details?.inherited_dependencies?.includes(task.id) && <button type="button" aria-label={(selected ? "Remove " : "Add ") + task.id}
 								onClick={() => void submit({ kind: selected ? "remove" : "add", prerequisite: task.id, id: current.id,
 									revision: current.revision, requestId: crypto.randomUUID() })}>{selected ? "Remove" : "Add"}</button>}
 						</div>;

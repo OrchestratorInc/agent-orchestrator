@@ -58,6 +58,27 @@ Use the plus button on a group to create a child. Use the pencil on an open task
 
 Use the search box and state filter to narrow the tree. Groups display completion counts and can be expanded to reveal their children.
 
+## Split a task
+
+1. Find an open task that has never had an owner.
+2. Select **Split** beside the task in the tree. In **Dependencies**, select the task and then **Split into subtasks**.
+3. Give each subtask one result and a check for that result.
+4. Use **Wait for subtasks** to set the order. Add a final subtask that checks the parent acceptance criteria.
+5. Select **Save split**. The tree shows the same parent ID and the progress of its subtasks.
+
+The parent keeps its title, specification and dependency links. Its subtasks also wait for its prerequisites.
+Agents claim the subtasks. The parent is done when all its subtasks are done.
+Tasks that wait for the parent keep waiting until then. Only the principal can cancel the parent.
+Cancellation keeps the subtasks in their current state. A cancelled parent continues to block its dependents.
+
+Select the parent in **Dependencies**, then select **Show subtasks** to see their links.
+You can split a subtask up to three levels, including the original task.
+The principal, the task creator and planners can split eligible tasks.
+
+Use a separate pull request for each implementation subtask. The default base is `main`.
+Select an earlier subtask under **Pull request base** to use its branch as the base.
+The later subtask waits for that earlier subtask.
+
 ## Write the task definition
 
 Use one task for one result or one question. Use a group to keep related tasks together.
