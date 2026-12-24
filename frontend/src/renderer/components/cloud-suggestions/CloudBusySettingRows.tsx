@@ -1,14 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { useSettings, useUpdateCloudOffload } from "../../hooks/useSettings";
 import { useCloudSuggestionsEnabled } from "../../lib/cloud-suggestions/hooks";
-import { isMacPlatform } from "../../lib/platform";
 import { SettingsOptionMenu, type SettingsOption } from "../settings/SettingsOptionMenu";
 import { SettingsRow } from "../settings/SettingsRow";
 
-/** The most cloud workers a person may let their orchestrators run at once; the daemon enforces the same bound. */
-const MAX_CLOUD_WORKERS = 10;
-
-const WORKER_OPTIONS: SettingsOption<string>[] = Array.from({ length: MAX_CLOUD_WORKERS }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
+const PLAN_LIMIT = "plan";
+/** The person's own limits the menu offers; the daemon takes any number from 1 to 20. */
+const OWN_LIMITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20];
 
 export type CloudBusyChoice = "off" | "suggest" | "move";
 
@@ -22,7 +20,6 @@ export type CloudBusyChoice = "off" | "suggest" | "move";
  */
 export function CloudBusySettingRows() {
 	const { t } = useTranslation();
-	const mac = isMacPlatform();
 	const [suggest, setSuggest] = useCloudSuggestionsEnabled();
 	const { settings } = useSettings();
 	const { update, saving, error } = useUpdateCloudOffload();
@@ -39,12 +36,16 @@ export function CloudBusySettingRows() {
 		if (offload && offload.enabled !== (next === "move")) update({ enabled: next === "move" }, saveSuggest);
 		else saveSuggest();
 	};
-	const label = mac ? t("cloudBusy.settings.label.mac") : t("cloudBusy.settings.label.other");
+	const ownLimit = offload?.maxCloudWorkers ?? null;
+	const limits = ownLimit === null || OWN_LIMITS.includes(ownLimit) ? OWN_LIMITS : [...OWN_LIMITS, ownLimit].sort((a, b) => a - b);
+	const limitOptions: SettingsOption<string>[] = [
+		{ value: PLAN_LIMIT, label: t("cloudOffload.settings.max.plan") },
+		...limits.map((n) => ({ value: String(n), label: String(n) })),
+	];
+	const label = t("cloudBusy.settings.label");
 	const description =
 		choice === "off"
-			? mac
-				? t("cloudBusy.settings.description.off.mac")
-				: t("cloudBusy.settings.description.off.other")
+			? t("cloudBusy.settings.description.off")
 			: choice === "suggest"
 				? t("cloudBusy.settings.description.suggest")
 				: t("cloudBusy.settings.description.move");
@@ -57,12 +58,15 @@ export function CloudBusySettingRows() {
 				<SettingsOptionMenu aria-label={label} value={choice} options={options} onChange={choose} disabled={saving} />
 			</SettingsRow>
 			{choice === "move" && offload ? (
-				<SettingsRow label={t("cloudOffload.settings.max.label")} description={t("cloudOffload.settings.max.description")}>
+				<SettingsRow
+					label={t("cloudOffload.settings.max.label")}
+					description={ownLimit === null ? t("cloudOffload.settings.max.planDescription") : t("cloudOffload.settings.max.description")}
+				>
 					<SettingsOptionMenu
 						aria-label={t("cloudOffload.settings.max.label")}
-						value={String(offload.maxCloudWorkers)}
-						options={WORKER_OPTIONS}
-						onChange={(next) => update({ maxCloudWorkers: Number(next) })}
+						value={ownLimit === null ? PLAN_LIMIT : String(ownLimit)}
+						options={limitOptions}
+						onChange={(next) => update({ maxCloudWorkers: next === PLAN_LIMIT ? null : Number(next) })}
 						disabled={saving}
 					/>
 				</SettingsRow>

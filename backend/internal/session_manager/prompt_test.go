@@ -184,14 +184,18 @@ func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testi
 		"`ao task start \"<clear worker task>\" --worker --host cloud --project <cloud-project-id> --wait`",
 		"push them to a branch first, and tell the cloud worker in its task to start from that branch",
 		"`ao session kill <session-id> --host cloud`",
-		"run the task locally instead and tell the human in one line why",
+		"run the task locally instead and tell the human in one line why, or ask first as at the end of this section",
 		"Tell the human about each offload in one line",
 		"Do not run `ao cloud suggest` for work you offload yourself.",
 		// Not allowed: today's suggestion flow when the person has not opted in.
 		"When `offload.canOffload` is false, never move sessions to the cloud yourself, and run the work on this computer:",
 		"If the `reason` is `not_enabled`, the human has not turned cloud offload on. Only when advise returns `\"recommend\": true`, also run `ao cloud suggest",
 		"Never ask again after a dismissal, and do not suggest the cloud when advise does not recommend it.",
-		"offload is on but not possible now. When you would have offloaded the task, tell the human in one line why it stays on this computer.",
+		"offload is on but not possible now: `plan_full` (the plan has no room), `user_limit` (the human's own limit is reached)",
+		"When you would have offloaded the task, tell the human in one line why it stays on this computer.",
+		// A full plan with a strained computer, or work the human wanted in the cloud, is their call.
+		"never whether it starts. Only the question at the end of this section may come first.",
+		"Ask first, once for all such tasks, when the human asked for the cloud, or when the `reason` is `plan_full` or `user_limit` and this computer is strained: wait for a free place, run here anyway, or upgrade the plan (for `user_limit`, raise the limit)?",
 		"Never change the cloud offload setting: it is the human's choice.",
 		"leaves this project's local sessions.",
 	} {
@@ -203,7 +207,7 @@ func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testi
 	v2 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, V2: true, Project: promptProject{ID: "mer", Name: "Mercury"}})
 	for _, want := range []string{
 		"run `ao cloud advise --json --workers <N>`. Read commands/cloud.md: offload only if `offload.canOffload` is true;",
-		"otherwise start here, with `ao cloud suggest` only when the guide allows it.",
+		"otherwise start here. It says when to ask first or `ao cloud suggest`.",
 		"Never ask again after a dismissal.",
 	} {
 		if !strings.Contains(v2, want) {

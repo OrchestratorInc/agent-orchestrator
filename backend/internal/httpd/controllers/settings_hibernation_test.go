@@ -434,7 +434,34 @@ func (s *cloudOffloadSettingsService) SetCloudOffload(_ context.Context, change 
 	if s.err != nil {
 		return settingssvc.Snapshot{}, s.err
 	}
-	return settingssvc.Snapshot{CloudOffload: settingssvc.CloudOffload{Enabled: *change.Enabled, MaxWorkers: 2}}, nil
+	value := settingssvc.CloudOffload{Enabled: true, MaxWorkers: 2}
+	if change.MaxWorkers != nil {
+		value.MaxWorkers = *change.MaxWorkers
+	}
+	if change.ClearMaxWorkers {
+		value.MaxWorkers = 0
+	}
+	return settingssvc.Snapshot{CloudOffload: value}, nil
+}
+
+// A null limit removes it and an absent one keeps it; the answer says null for no limit.
+func TestSettingsCloudOffloadTellsANullLimitFromAnAbsentOne(t *testing.T) {
+	for body, want := range map[string]struct {
+		clear bool
+		max   string
+	}{
+		`{"enabled":true}`:                           {false, `"maxCloudWorkers":2`},
+		`{"enabled":true,"maxCloudWorkers":5}`:       {false, `"maxCloudWorkers":5`},
+		`{"maxCloudWorkers":null}`:                   {true, `"maxCloudWorkers":null`},
+		`{"maxCloudWorkers": null, "enabled": true}`: {true, `"maxCloudWorkers":null`},
+	} {
+		svc := &cloudOffloadSettingsService{}
+		w := httptest.NewRecorder()
+		(&SettingsController{Svc: svc}).setCloudOffload(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/cloud-offload", strings.NewReader(body)))
+		if w.Code != http.StatusOK || len(svc.changes) != 1 || svc.changes[0].ClearMaxWorkers != want.clear || !strings.Contains(w.Body.String(), want.max) {
+			t.Fatalf("%s: status=%d changes=%+v body=%s", body, w.Code, svc.changes, w.Body.String())
+		}
+	}
 }
 
 // The service refuses an agent's change that turns offload on, so the route
@@ -468,7 +495,7 @@ func TestSettingsCloudOffloadMarksAgentCallersAndTheSource(t *testing.T) {
 			w := httptest.NewRecorder()
 			c.setCloudOffload(w, req)
 			var got SettingsResponse
-			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CloudOffload.Enabled || got.CloudOffload.MaxCloudWorkers != 2 {
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.CloudOffload.Enabled || got.CloudOffload.MaxCloudWorkers == nil || *got.CloudOffload.MaxCloudWorkers != 2 {
 				t.Fatalf("status=%d body=%s err=%v", w.Code, w.Body.String(), err)
 			}
 			if len(svc.changes) != 1 || svc.changes[0].FromAgent != tc.wantAgent || svc.changes[0].Source != tc.wantSource {

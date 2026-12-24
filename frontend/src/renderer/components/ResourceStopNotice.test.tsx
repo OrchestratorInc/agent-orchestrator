@@ -4,8 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchResourceStops, resourceStopsQueryOptions, stoppedForResource, type ResourceStop } from "../lib/resource-stops";
 
-const platform = vi.hoisted(() => ({ mac: true }));
-vi.mock("../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => platform.mac }));
 const capture = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 const signIn = vi.hoisted(() => vi.fn(async () => undefined));
@@ -53,7 +51,6 @@ beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
 	Object.assign(daemon, { stops: [], old: false });
-	platform.mac = true;
 	route.params = {};
 	for (const mock of [capture, signIn, navigateToSession, api.GET, api.DELETE]) mock.mockClear();
 	useUiStore.setState({ moveSessionTarget: null });
@@ -70,7 +67,7 @@ describe("in the session", () => {
 		publish();
 		show();
 		const notice = await screen.findByRole("region", { name: "Stopped agents" });
-		expect(notice).toHaveTextContent("This agent stopped because this Mac ran out of disk space.");
+		expect(notice).toHaveTextContent("This agent stopped because this computer ran out of disk space.");
 		expect(notice).toHaveTextContent("Free up space and resume, or move to the cloud to keep going.");
 		expect(screen.queryByText("otherwise")).not.toBeInTheDocument();
 		await userEvent.click(within(notice).getByRole("button", { name: "Move to cloud" }));
@@ -78,8 +75,7 @@ describe("in the session", () => {
 		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_shown", expect.objectContaining({ rule: "agent_stopped", surface: "session_banner" }));
 	});
 
-	it("says memory, and this computer, when that is what it was", async () => {
-		platform.mac = false;
+	it("says memory when that is what it was", async () => {
 		daemon.stops = [stop("w1", { cause: "out_of_memory" })];
 		publish();
 		show();
@@ -91,7 +87,7 @@ describe("in the session", () => {
 		publish();
 		show();
 		const notice = await screen.findByTestId("resource-stop-session");
-		expect(notice).toHaveTextContent("2 agents stopped because this Mac ran out of disk space.");
+		expect(notice).toHaveTextContent("2 agents stopped because this computer ran out of disk space.");
 		expect(notice).toHaveTextContent("billing: w1 and billing: w2");
 		await userEvent.click(within(notice).getByRole("button", { name: "Move to cloud" }));
 		expect(useCloudSuggestionsStore.getState().batchMove?.sessionIds).toEqual(["w1", "w2"]);
@@ -102,7 +98,7 @@ describe("in the session", () => {
 		publish();
 		show("o1");
 		const notice = await screen.findByTestId("resource-stop-session");
-		expect(notice).toHaveTextContent("1 agent stopped because this Mac ran out of disk space.");
+		expect(notice).toHaveTextContent("1 agent stopped because this computer ran out of disk space.");
 		expect(notice).toHaveTextContent("billing: w1");
 	});
 
@@ -192,7 +188,7 @@ describe("over the sidebar", () => {
 		route.params = { sessionId: "w2" };
 		renderWithApp(<ResourceStopSidebarNotice><p>otherwise</p></ResourceStopSidebarNotice>, sessions);
 		const notice = await screen.findByTestId("resource-stop-sidebar");
-		expect(notice).toHaveTextContent("1 agent stopped because this Mac ran out of disk space.");
+		expect(notice).toHaveTextContent("1 agent stopped because this computer ran out of disk space.");
 		await userEvent.click(within(notice).getByRole("button", { name: "Show" }));
 		expect(navigateToSession).toHaveBeenCalledWith("p1", "w1");
 		expect(within(notice).getByRole("button", { name: "Move to cloud" })).toBeEnabled();

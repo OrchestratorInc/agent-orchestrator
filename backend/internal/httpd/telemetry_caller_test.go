@@ -186,26 +186,26 @@ func TestCloudOffloadUnavailableRouteSendsOnlyAClosedReason(t *testing.T) {
 	post := func(body string) int {
 		return postTelemetry(t, r, "127.0.0.1:3001", "/internal/telemetry/cloud-offload-unavailable", body, map[string]string{caller.Header: "ao-1"})
 	}
-	for _, reason := range []string{"not_enabled", "at_limit", "at_limit", "signed_out", "no_plan", "cloud_unavailable"} {
+	for _, reason := range []string{"not_enabled", "plan_full", "plan_full", "user_limit", "signed_out", "no_plan", "cloud_unavailable"} {
 		if code := post(`{"reason":"` + reason + `"}`); code != http.StatusAccepted {
 			t.Fatalf("%s: status = %d, want 202", reason, code)
 		}
 	}
 	events := eventsNamed(sink.events, "ao.orchestrators.cloud_offload_unavailable")
-	if len(events) != 5 {
-		t.Fatalf("events = %d, want 5: one per reason each UTC day", len(events))
+	if len(events) != 6 {
+		t.Fatalf("events = %d, want 6: one per reason each UTC day", len(events))
 	}
 	for _, ev := range events {
 		if len(ev.Payload) != 1 || ev.Payload["reason"] == nil {
 			t.Fatalf("payload = %+v, want the reason alone", ev.Payload)
 		}
 	}
-	for _, body := range []string{`{"reason":"acme/web"}`, `{}`, `{"reason":"at_limit","sessionId":"ao-1"}`} {
+	for _, body := range []string{`{"reason":"acme/web"}`, `{}`, `{"reason":"plan_full","sessionId":"ao-1"}`} {
 		if code := post(body); code != http.StatusBadRequest {
 			t.Fatalf("%s: status = %d, want 400", body, code)
 		}
 	}
-	if code := postTelemetry(t, r, "evil.example", "/internal/telemetry/cloud-offload-unavailable", `{"reason":"at_limit"}`, nil); code != http.StatusForbidden {
+	if code := postTelemetry(t, r, "evil.example", "/internal/telemetry/cloud-offload-unavailable", `{"reason":"plan_full"}`, nil); code != http.StatusForbidden {
 		t.Fatalf("non-loopback status = %d, want 403", code)
 	}
 }

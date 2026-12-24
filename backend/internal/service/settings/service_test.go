@@ -404,8 +404,8 @@ func (s *cloudOffloadStore) SetCloudOffload(_ context.Context, enabled bool, max
 	return nil
 }
 
-// Turning offload on or raising the limit spends the person's cloud plan, so
-// only the person may do it; an agent may only turn it off or lower the limit.
+// Turning offload on, or raising or removing the limit, spends the person's cloud plan, so
+// only the person may do it; an agent may only turn it off or set a lower limit.
 func TestCloudOffloadOnlyThePersonTurnsItOnOrRaisesTheLimit(t *testing.T) {
 	ctx := context.Background()
 	on, off := true, false
@@ -421,10 +421,13 @@ func TestCloudOffloadOnlyThePersonTurnsItOnOrRaisesTheLimit(t *testing.T) {
 		{"agent raises the limit while off", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{MaxWorkers: &three, FromAgent: true}, CloudOffload{MaxWorkers: 2}, true},
 		{"agent raises the limit while on", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &three, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 2}, true},
 		{"agent turns it on and lowers the limit", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &one, FromAgent: true}, CloudOffload{MaxWorkers: 2}, true},
+		{"agent removes the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{ClearMaxWorkers: true, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 2}, true},
+		{"agent sets a limit where there was none", CloudOffload{Enabled: true}, CloudOffloadChange{MaxWorkers: &three, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 3}, false},
 		{"agent turns it off", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &off, FromAgent: true}, CloudOffload{MaxWorkers: 2}, false},
 		{"agent lowers the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{Enabled: &on, MaxWorkers: &one, FromAgent: true}, CloudOffload{Enabled: true, MaxWorkers: 1}, false},
 		{"person turns it on", CloudOffload{MaxWorkers: 2}, CloudOffloadChange{Enabled: &on}, CloudOffload{Enabled: true, MaxWorkers: 2}, false},
 		{"person raises the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{MaxWorkers: &three}, CloudOffload{Enabled: true, MaxWorkers: 3}, false},
+		{"person removes the limit", CloudOffload{Enabled: true, MaxWorkers: 2}, CloudOffloadChange{ClearMaxWorkers: true}, CloudOffload{Enabled: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &cloudOffloadStore{value: tc.from}
@@ -450,10 +453,10 @@ func TestCloudOffloadOnlyThePersonTurnsItOnOrRaisesTheLimit(t *testing.T) {
 
 func TestCloudOffloadRejectsALimitOutOfRangeAndAnEmptyChange(t *testing.T) {
 	ctx := context.Background()
-	store := &cloudOffloadStore{value: CloudOffload{MaxWorkers: DefaultCloudOffloadMaxWorkers}}
+	store := &cloudOffloadStore{}
 	svc := New(store, nil, Offering{}, nil)
-	zero, eleven := 0, MaxCloudOffloadWorkers+1
-	for _, change := range []CloudOffloadChange{{}, {MaxWorkers: &zero}, {MaxWorkers: &eleven}} {
+	zero, tooMany := 0, MaxCloudOffloadWorkers+1
+	for _, change := range []CloudOffloadChange{{}, {MaxWorkers: &zero}, {MaxWorkers: &tooMany}} {
 		var apiErr *apierr.Error
 		if _, err := svc.SetCloudOffload(ctx, change); !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid {
 			t.Fatalf("change %+v: err = %v, want a validation error", change, err)

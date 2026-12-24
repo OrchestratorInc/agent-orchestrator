@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -300,8 +301,13 @@ func newOffloadDaemon(t *testing.T, settings string) *offloadDaemon {
 	return d
 }
 
+// offloadSettings is the daemon's settings; maxWorkers 0 is no limit of the person's own.
 func offloadSettings(cloudEnabled, enabled bool, maxWorkers int) string {
-	return fmt.Sprintf(`{"cloudEnabled":%v,"cloudOffload":{"enabled":%v,"maxCloudWorkers":%d}}`, cloudEnabled, enabled, maxWorkers)
+	limit := "null"
+	if maxWorkers > 0 {
+		limit = strconv.Itoa(maxWorkers)
+	}
+	return fmt.Sprintf(`{"cloudEnabled":%v,"cloudOffload":{"enabled":%v,"maxCloudWorkers":%s}}`, cloudEnabled, enabled, limit)
 }
 
 func runOffload(t *testing.T, args ...string) (string, error) {
@@ -310,8 +316,8 @@ func runOffload(t *testing.T, args ...string) (string, error) {
 	return out, err
 }
 
-// Turning offload on or raising the limit spends the person's plan, so an
-// agent session may only turn it off or lower the limit.
+// Turning offload on, or raising or removing the limit, spends the person's plan,
+// so an agent session may only turn it off or set a lower limit.
 func TestCloudOffloadInsideAnAgentSessionMayOnlyTurnItOffOrLower(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -321,7 +327,9 @@ func TestCloudOffloadInsideAnAgentSessionMayOnlyTurnItOffOrLower(t *testing.T) {
 	}{
 		{"turn on", offloadSettings(true, false, 2), []string{"on"}, true},
 		{"raise the limit", offloadSettings(true, true, 2), []string{"on", "--max", "3"}, true},
+		{"remove the limit", offloadSettings(true, true, 2), []string{"on", "--max", "none"}, true},
 		{"turn off", offloadSettings(true, true, 2), []string{"off"}, false},
+		{"set a limit where there was none", offloadSettings(true, true, 0), []string{"on", "--max", "3"}, false},
 		{"lower the limit", offloadSettings(true, true, 2), []string{"on", "--max", "1"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -365,6 +373,28 @@ func TestCloudOffloadFromThePersonsTerminalSendsTheChange(t *testing.T) {
 	}
 }
 
+// Without --max the person's limit stays as it is; --max none sends the null that removes it.
+func TestCloudOffloadMaxNoneRemovesTheLimit(t *testing.T) {
+	for _, tc := range []struct {
+		args     []string
+		settings string
+		patch    string
+		says     string
+	}{
+		{[]string{"on"}, offloadSettings(true, true, 4), `{"enabled":true,"source":"cli"}`, "up to 4 cloud workers at once"},
+		{[]string{"on", "--max", "none"}, offloadSettings(true, true, 0), `{"enabled":true,"maxCloudWorkers":null,"source":"cli"}`, "as many cloud workers as your plan has room for"},
+	} {
+		setConfigEnv(t)
+		t.Setenv("AO_SESSION_ID", "")
+		d := newOffloadDaemon(t, tc.settings)
+		out, err := runOffload(t, append([]string{"cloud", "offload"}, tc.args...)...)
+		if err != nil || len(d.patches) != 1 || strings.TrimSpace(d.patches[0]) != tc.patch {
+			t.Fatalf("%v: err=%v patches=%v, want %s", tc.args, err, d.patches, tc.patch)
+		}
+		wantOutput(t, out, tc.says)
+	}
+}
+
 func TestCloudOffloadStatusAndMisuse(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
@@ -373,7 +403,11 @@ func TestCloudOffloadStatusAndMisuse(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"enabled": false`) || !strings.Contains(out, `"maxCloudWorkers": 2`) {
 		t.Fatalf("status: err=%v out=%s", err, out)
 	}
-	for _, args := range [][]string{{"on", "--max", "0"}, {"on", "--max", "11"}, {"sideways"}} {
+	d.settings = offloadSettings(true, false, 0)
+	if out, err := runOffload(t, "cloud", "offload", "status", "--json"); err != nil || !strings.Contains(out, `"maxCloudWorkers": null`) {
+		t.Fatalf("status without a limit: err=%v out=%s", err, out)
+	}
+	for _, args := range [][]string{{"on", "--max", "0"}, {"on", "--max", "21"}, {"on", "--max", "many"}, {"sideways"}} {
 		if _, err := runOffload(t, append([]string{"cloud", "offload"}, args...)...); ExitCode(err) != 2 {
 			t.Fatalf("%v: exit=%d err=%v, want 2", args, ExitCode(err), err)
 		}
@@ -430,6 +464,9 @@ const entitledBilling = `{"enabled":true,"billingMode":"self_serve","exempt":fal
 const unbilledBilling = `{"enabled":true,"billingMode":"off","exempt":false,"plan":"","entitled":false,"features":[],"plans":[],
 "usage":{"windowUsedMinutes":0,"windowLimitMinutes":0,"windowHours":0,"weeklyUsedMinutes":0,"weeklyLimitMinutes":0,"manualResetsAllowed":0,"manualResetsUsed":0,"activeOrchestrators":0,"activeWorkers":0,"runningOrchestrators":0,"runningWorkers":0,"allActiveWorkers":1}}`
 
+// noBilling is what a control plane without a billing store answers: no plan and no usage.
+const noBilling = `{"enabled":false,"billingMode":"off","exempt":false,"plan":"","entitled":false,"features":[],"plans":[]}`
+
 // withLiveWorkers sets a billing reply's count of every worker that has not ended, and the plan's
 // count of billed ones when the reply bills them.
 func withLiveWorkers(billing string, n int) string {
@@ -446,6 +483,7 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 		signedOut  bool
 		wantReason string
 		wantLeft   int
+		unlimited  bool
 		wantCloud  bool
 	}{
 		{name: "off", settings: offloadSettings(true, false, 2), billing: entitledBilling, wantReason: offloadNotEnabled},
@@ -454,9 +492,9 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 		{name: "control plane fails", settings: offloadSettings(true, true, 2), wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "no plan", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"free","entitled":false,"features":[],"plans":[]}`, wantReason: offloadNoPlan, wantCloud: true},
 		{name: "no usage counts to hold the limit to", settings: offloadSettings(true, true, 2), billing: `{"enabled":true,"billingMode":"self_serve","exempt":false,"plan":"pro","entitled":true,"features":[],"plans":[]}`, wantReason: offloadCloudUnavailable, wantCloud: true},
-		{name: "the person's limit", settings: offloadSettings(true, true, 2), billing: withWorkers(2), wantReason: offloadAtLimit, wantCloud: true},
+		{name: "the person's limit", settings: offloadSettings(true, true, 2), billing: withWorkers(2), wantReason: offloadUserLimit, wantCloud: true},
 		{
-			name: "the person's limit on compute no plan bills", settings: offloadSettings(true, true, 2), wantReason: offloadAtLimit, wantCloud: true,
+			name: "the person's limit on compute no plan bills", settings: offloadSettings(true, true, 2), wantReason: offloadUserLimit, wantCloud: true,
 			billing: withLiveWorkers(unbilledBilling, 2),
 		},
 		{name: "room on compute no plan bills", settings: offloadSettings(true, true, 3), billing: unbilledBilling, wantLeft: 2, wantCloud: true},
@@ -465,13 +503,35 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 			billing: strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1),
 		},
 		{
-			name: "the plan's running slots", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
+			name: "a control plane that counts only billed workers, with no limit of the person's own", settings: offloadSettings(true, true, 0), wantReason: offloadCloudUnavailable, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `,"allActiveWorkers":1`, "", 1),
+		},
+		{
+			name: "a plan whose limits are missing", settings: offloadSettings(true, true, 0), wantReason: offloadCloudUnavailable, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `"limits":`, `"unread":`, 1),
+		},
+		{name: "signed out with no limit of the person's own", settings: offloadSettings(true, true, 0), billing: entitledBilling, signedOut: true, wantReason: offloadSignedOut},
+		{
+			name: "the plan's running slots", settings: offloadSettings(true, true, 5), wantReason: offloadPlanFull, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
 		},
 		{
-			name: "the plan's weekly hours", settings: offloadSettings(true, true, 5), wantReason: offloadAtLimit, wantCloud: true,
+			name: "the plan's weekly hours", settings: offloadSettings(true, true, 5), wantReason: offloadPlanFull, wantCloud: true,
 			billing: strings.Replace(entitledBilling, `"weeklyUsedMinutes":30`, `"weeklyUsedMinutes":2400`, 1),
 		},
+		{
+			name: "a full plan with no limit of the person's own", settings: offloadSettings(true, true, 0), wantReason: offloadPlanFull, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
+		},
+		{
+			name: "both full: the plan is named", settings: offloadSettings(true, true, 1), wantReason: offloadPlanFull, wantCloud: true,
+			billing: strings.Replace(entitledBilling, `"runningWorkers":1`, `"runningWorkers":5`, 1),
+		},
+		{name: "the plan's room by default", settings: offloadSettings(true, true, 0), billing: entitledBilling, wantLeft: 4, wantCloud: true},
+		{name: "the plan's room under a higher limit", settings: offloadSettings(true, true, 20), billing: entitledBilling, wantLeft: 4, wantCloud: true},
+		{name: "no plan limits and none of the person's own", settings: offloadSettings(true, true, 0), billing: unbilledBilling, unlimited: true, wantCloud: true},
+		{name: "a control plane without billing", settings: offloadSettings(true, true, 0), billing: noBilling, unlimited: true, wantCloud: true},
+		{name: "the person's limit on a control plane without billing", settings: offloadSettings(true, true, 2), billing: noBilling, wantReason: offloadCloudUnavailable, wantCloud: true},
 		{name: "room to offload", settings: offloadSettings(true, true, 3), billing: entitledBilling, wantLeft: 2, wantCloud: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -482,8 +542,11 @@ func TestCloudAdviseOffloadBlock(t *testing.T) {
 				}
 			}
 			got, d := adviseOffload(t, f, tc.settings)
-			if got.Reason != tc.wantReason || got.CanOffload != (tc.wantReason == "") || got.WorkersLeft != tc.wantLeft {
-				t.Fatalf("offload = %+v, want reason %q and %d workers left", got, tc.wantReason, tc.wantLeft)
+			if got.Reason != tc.wantReason || got.CanOffload != (tc.wantReason == "") {
+				t.Fatalf("offload = %+v, want reason %q", got, tc.wantReason)
+			}
+			if (got.WorkersLeft == nil) != tc.unlimited || got.WorkersLeft != nil && *got.WorkersLeft != tc.wantLeft {
+				t.Fatalf("offload = %+v, want %d workers left (no limit: %v)", got, tc.wantLeft, tc.unlimited)
 			}
 			if (len(f.requests) > 0) != tc.wantCloud {
 				t.Fatalf("cloud requests = %+v, want any: %v", f.requests, tc.wantCloud)
@@ -509,7 +572,7 @@ func TestCloudAdviseOffloadCountsWithOneBillingCall(t *testing.T) {
 	}
 	got, _ := adviseOffload(t, f, offloadSettings(true, true, 4))
 	if got.RunningCloudWorkers == nil || *got.RunningCloudWorkers != 1 || got.PlanWorkersLeft == nil || *got.PlanWorkersLeft != 4 ||
-		got.Plan != "pro" || got.Entitled == nil || !*got.Entitled || got.WorkersLeft != 3 {
+		got.Plan != "pro" || got.Entitled == nil || !*got.Entitled || got.WorkersLeft == nil || *got.WorkersLeft != 3 {
 		t.Fatalf("offload = %+v", got)
 	}
 	if listed := f.find(http.MethodGet, "/orgs/org_team/sessions"); len(listed) != 0 {
@@ -589,9 +652,12 @@ func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
 		live        int
 		wantCreated bool
 		wantBilling bool
+		wantRefusal string
 	}{
-		{name: "agent at the limit", agent: true, settings: offloadSettings(true, true, 1), live: 1, wantBilling: true},
-		{name: "agent at the limit on compute no plan bills", agent: true, settings: offloadSettings(true, true, 1), billing: unbilledBilling, live: 1, wantBilling: true},
+		{name: "agent at the limit", agent: true, settings: offloadSettings(true, true, 1), live: 1, wantBilling: true, wantRefusal: offloadUserLimit},
+		{name: "agent at the limit on compute no plan bills", agent: true, settings: offloadSettings(true, true, 1), billing: unbilledBilling, live: 1, wantBilling: true, wantRefusal: offloadUserLimit},
+		{name: "agent with a full plan", agent: true, settings: offloadSettings(true, true, 0), live: 9, wantBilling: true, wantRefusal: offloadPlanFull},
+		{name: "agent with room in the plan", agent: true, settings: offloadSettings(true, true, 0), live: 3, wantCreated: true, wantBilling: true},
 		{name: "agent with room", agent: true, settings: offloadSettings(true, true, 2), live: 1, wantCreated: true, wantBilling: true},
 		{name: "agent while offload is off", agent: true, settings: offloadSettings(true, false, 1), live: 3, wantCreated: true},
 		{name: "the person at the limit", settings: offloadSettings(true, true, 1), live: 1, wantCreated: true},
@@ -615,7 +681,7 @@ func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
 			if created != tc.wantCreated {
 				t.Fatalf("created = %v, want %v (err %v, out %s)", created, tc.wantCreated, err, out)
 			}
-			if !tc.wantCreated && (ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "no cloud worker started") || !strings.Contains(err.Error(), "run this task on this computer instead")) {
+			if !tc.wantCreated && (ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "no cloud worker started") || !strings.Contains(err.Error(), "run this task on this computer instead, but ask the user first if they asked for Cloud or this computer is strained")) {
 				t.Fatalf("refusal = %v (exit %d)", err, ExitCode(err))
 			}
 			if tc.wantCreated && err != nil {
@@ -624,8 +690,8 @@ func TestCloudWorkerStartFromAnAgentIsHeldToTheOffloadLimit(t *testing.T) {
 			if billed := len(f.find(http.MethodGet, "/orgs/org_team/billing")) > 0; billed != tc.wantBilling {
 				t.Fatalf("checked billing = %v, want %v", billed, tc.wantBilling)
 			}
-			if !tc.wantCreated && !slices.Equal(d.reasons, []string{offloadAtLimit}) {
-				t.Fatalf("reported reasons = %v, want at_limit", d.reasons)
+			if !tc.wantCreated && !slices.Equal(d.reasons, []string{tc.wantRefusal}) {
+				t.Fatalf("reported reasons = %v, want %s", d.reasons, tc.wantRefusal)
 			}
 		})
 	}
@@ -667,7 +733,7 @@ func TestConcurrentAgentCloudWorkerStartsTakeOneSlot(t *testing.T) {
 		t.Fatalf("refused = %d, want %d (errors %v)", refused, starts-1, errs)
 	}
 	if len(d.reasons) != starts-1 {
-		t.Fatalf("reported reasons = %v, want one at_limit per refusal", d.reasons)
+		t.Fatalf("reported reasons = %v, want one user_limit per refusal", d.reasons)
 	}
 }
 

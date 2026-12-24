@@ -68,7 +68,7 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
-	/** Orchestrators may start cloud workers themselves, up to maxCloudWorkers. Absent on a daemon that predates it. */
+	/** Orchestrators may start cloud workers themselves, within the plan and up to maxCloudWorkers when the person set it. Absent on a daemon that predates it. */
 	cloudOffload?: CloudOffload;
 }
 

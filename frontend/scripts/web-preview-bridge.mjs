@@ -194,7 +194,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 			client: "desktop",
 			cloudControlPlaneUrl: "",
 			cloudEnabled: false,
-			cloudOffload: { enabled: false, maxCloudWorkers: 2 },
+			cloudOffload: { enabled: false, maxCloudWorkers: null },
 			commitAttribution: false,
 			computerUse: false,
 			defaultSessionMode: "chat",

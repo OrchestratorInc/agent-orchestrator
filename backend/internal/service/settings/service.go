@@ -93,16 +93,13 @@ type Snapshot struct {
 
 // CloudOffload is whether orchestrators may use Orchestrator Cloud, and their cloud worker limit.
 type CloudOffload struct {
-	Enabled    bool
+	Enabled bool
+	// MaxWorkers is the person's own limit; 0 leaves only the plan's.
 	MaxWorkers int
 }
 
-const (
-	// DefaultCloudOffloadMaxWorkers is the cloud worker limit a new install starts with.
-	DefaultCloudOffloadMaxWorkers = 2
-	// MaxCloudOffloadWorkers bounds the limit a person may choose.
-	MaxCloudOffloadWorkers = 10
-)
+// MaxCloudOffloadWorkers bounds the cloud worker limit a person may choose.
+const MaxCloudOffloadWorkers = 20
 
 // Where a cloud offload change was made, reported in telemetry.
 const (
@@ -115,7 +112,9 @@ const (
 type CloudOffloadChange struct {
 	Enabled    *bool
 	MaxWorkers *int
-	// FromAgent may only turn offload off or lower the limit.
+	// ClearMaxWorkers removes the person's limit, leaving the plan's.
+	ClearMaxWorkers bool
+	// FromAgent may only turn offload off or set a lower limit.
 	FromAgent bool
 	Source    string
 }
@@ -129,9 +128,9 @@ var (
 	// ErrCloudOffloadUnsupported reports a store that cannot save the setting.
 	ErrCloudOffloadUnsupported = errors.New("cloud offload setting is not supported by this store")
 	errCloudOffloadNeedsUser   = apierr.Forbidden("CLOUD_OFFLOAD_REQUIRES_USER",
-		"Only you can turn on Orchestrator Cloud for your orchestrators or raise their cloud worker limit: use Settings in the app, or run ao cloud offload in your own terminal. An agent may only turn it off or lower the limit.")
+		"Only you can turn on Orchestrator Cloud for your orchestrators or raise or remove their cloud worker limit: use Settings in the app, or run ao cloud offload in your own terminal. An agent may only turn it off or lower the limit.")
 	errCloudOffloadMaxInvalid = apierr.Invalid("CLOUD_OFFLOAD_MAX_INVALID",
-		fmt.Sprintf("maxCloudWorkers must be between 1 and %d", MaxCloudOffloadWorkers), nil)
+		fmt.Sprintf("maxCloudWorkers must be between 1 and %d, or null for no limit besides the plan", MaxCloudOffloadWorkers), nil)
 	errCloudOffloadEmpty = apierr.Invalid("CLOUD_OFFLOAD_INVALID", "pass enabled, maxCloudWorkers or both", nil)
 )
 
@@ -387,9 +386,9 @@ func (s *Service) SetCloudOffloadObserver(changed func(ctx context.Context, valu
 	s.cloudOffloadChanged.Store(&changed)
 }
 
-// SetCloudOffload changes the cloud offload setting; only the person may turn it on or raise the limit.
+// SetCloudOffload changes the cloud offload setting; only the person may turn it on, or raise or remove the limit.
 func (s *Service) SetCloudOffload(ctx context.Context, change CloudOffloadChange) (Snapshot, error) {
-	if change.Enabled == nil && change.MaxWorkers == nil {
+	if change.Enabled == nil && change.MaxWorkers == nil && !change.ClearMaxWorkers {
 		return Snapshot{}, errCloudOffloadEmpty
 	}
 	if change.MaxWorkers != nil && (*change.MaxWorkers < 1 || *change.MaxWorkers > MaxCloudOffloadWorkers) {
@@ -412,11 +411,15 @@ func (s *Service) SetCloudOffload(ctx context.Context, change CloudOffloadChange
 	if change.MaxWorkers != nil {
 		next.MaxWorkers = *change.MaxWorkers
 	}
+	if change.ClearMaxWorkers {
+		next.MaxWorkers = 0
+	}
 	if next == current.CloudOffload {
 		return s.Get(ctx)
 	}
 	turnsOn := next.Enabled && !current.CloudOffload.Enabled
-	raises := next.MaxWorkers > current.CloudOffload.MaxWorkers
+	limit := current.CloudOffload.MaxWorkers
+	raises := limit != 0 && (next.MaxWorkers == 0 || next.MaxWorkers > limit)
 	if change.FromAgent && (turnsOn || raises) {
 		return Snapshot{}, errCloudOffloadNeedsUser
 	}

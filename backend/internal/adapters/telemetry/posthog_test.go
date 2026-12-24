@@ -847,9 +847,9 @@ func TestCloudOffloadEventsExportOnlyTheirClosedFields(t *testing.T) {
 		t.Fatalf("cloud_offload_changed = %#v", changed)
 	}
 	unavailable := sanitizeRemotePayload("ao.orchestrators.cloud_offload_unavailable", map[string]any{
-		"reason": "at_limit", "repo": "acme/web", "session_id": "ao-1",
+		"reason": "plan_full", "repo": "acme/web", "session_id": "ao-1",
 	})
-	if len(unavailable) != 1 || unavailable["reason"] != "at_limit" {
+	if len(unavailable) != 1 || unavailable["reason"] != "plan_full" {
 		t.Fatalf("cloud_offload_unavailable = %#v, want the reason alone", unavailable)
 	}
 }

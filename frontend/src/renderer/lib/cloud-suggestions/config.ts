@@ -13,7 +13,7 @@ export interface CloudSuggestionsConfig {
 	workersMin: number;
 	/** Memory use, in percent, at which this Mac counts as strained. */
 	memoryUsedPct: number;
-	/** Free disk space, in GiB, under which this Mac counts as strained; a tenth of the disk when that is less. */
+	/** Free disk space, in GiB, under which this computer counts as strained; a tenth of the disk when that is less. */
 	diskFreeGb: number;
 	/** Running on battery counts as strain for the worker rule. */
 	onBattery: boolean;

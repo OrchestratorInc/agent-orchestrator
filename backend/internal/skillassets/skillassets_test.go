@@ -472,7 +472,9 @@ func TestEmbeddedCloudGuidanceHoldsTheOffloadRules(t *testing.T) {
 		"Only then, and only when `offload.reason` is `not_enabled`, run `ao cloud suggest`.",
 		"`workersLeft`: how many more cloud workers you may start now",
 		"run advise again before each further offload",
-		"Only the user turns it on or raises the limit",
+		"Ask the user first, once for all such tasks, in two cases: they asked for the cloud, or the `reason` is `plan_full` or `user_limit` and this computer is strained.",
+		"By default the plan alone limits the cloud workers.",
+		"Only the user turns offload on, sets a higher limit of their own",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("cloud guide is missing %q", want)

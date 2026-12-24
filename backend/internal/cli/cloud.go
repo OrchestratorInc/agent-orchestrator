@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -86,16 +87,27 @@ type cloudAdviceDTO struct {
 
 // cloudOffloadDTO says whether an orchestrator may start cloud workers itself now, and if not, why.
 type cloudOffloadDTO struct {
-	Enabled              bool   `json:"enabled"`
-	MaxCloudWorkers      int    `json:"maxCloudWorkers"`
-	RunningCloudWorkers  *int   `json:"runningCloudWorkers,omitempty"`
-	Plan                 string `json:"plan,omitempty"`
-	Entitled             *bool  `json:"entitled,omitempty"`
-	PlanWorkersLeft      *int   `json:"planWorkersLeft,omitempty"`
-	FreeCloudMinutesLeft *int   `json:"freeCloudMinutesLeft,omitempty"`
-	WorkersLeft          int    `json:"workersLeft"`
-	CanOffload           bool   `json:"canOffload"`
-	Reason               string `json:"reason,omitempty"`
+	Enabled              bool             `json:"enabled"`
+	MaxCloudWorkers      cloudWorkerLimit `json:"maxCloudWorkers"`
+	RunningCloudWorkers  *int             `json:"runningCloudWorkers,omitempty"`
+	Plan                 string           `json:"plan,omitempty"`
+	Entitled             *bool            `json:"entitled,omitempty"`
+	PlanWorkersLeft      *int             `json:"planWorkersLeft,omitempty"`
+	FreeCloudMinutesLeft *int             `json:"freeCloudMinutesLeft,omitempty"`
+	// WorkersLeft is null when neither the plan nor the person sets a limit.
+	WorkersLeft *int   `json:"workersLeft"`
+	CanOffload  bool   `json:"canOffload"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// cloudWorkerLimit is the person's own cloud worker limit; 0 is none, null in JSON.
+type cloudWorkerLimit int
+
+func (l cloudWorkerLimit) MarshalJSON() ([]byte, error) {
+	if l == 0 {
+		return []byte("null"), nil
+	}
+	return json.Marshal(int(l))
 }
 
 // Why advise refuses an offload.
@@ -103,14 +115,15 @@ const (
 	offloadNotEnabled       = "not_enabled"
 	offloadSignedOut        = "signed_out"
 	offloadNoPlan           = "no_plan"
-	offloadAtLimit          = "at_limit"
+	offloadPlanFull         = "plan_full"
+	offloadUserLimit        = "user_limit"
 	offloadCloudUnavailable = "cloud_unavailable"
 )
 
 // cloudOffloadSettingDTO mirrors controllers.CloudOffloadSettings.
 type cloudOffloadSettingDTO struct {
-	Enabled         bool `json:"enabled"`
-	MaxCloudWorkers int  `json:"maxCloudWorkers"`
+	Enabled         bool             `json:"enabled"`
+	MaxCloudWorkers cloudWorkerLimit `json:"maxCloudWorkers"`
 }
 
 // cloudOffloadSettingsDTO is the part of GET /api/v1/settings the offload commands read.
@@ -126,15 +139,15 @@ func (s cloudOffloadSettingsDTO) offload() cloudOffloadSettingDTO {
 	return *s.CloudOffload
 }
 
-// cloudOffloadChangeDTO mirrors controllers.UpdateCloudOffloadRequest.
+// cloudOffloadChangeDTO mirrors controllers.UpdateCloudOffloadRequest: an absent limit is kept, null removes it.
 type cloudOffloadChangeDTO struct {
-	Enabled         *bool  `json:"enabled,omitempty"`
-	MaxCloudWorkers *int   `json:"maxCloudWorkers,omitempty"`
-	Source          string `json:"source,omitempty"`
+	Enabled         *bool             `json:"enabled,omitempty"`
+	MaxCloudWorkers *cloudWorkerLimit `json:"maxCloudWorkers,omitempty"`
+	Source          string            `json:"source,omitempty"`
 }
 
 // cloudOffloadMaxWorkers matches the daemon's limit on maxCloudWorkers.
-const cloudOffloadMaxWorkers = 10
+const cloudOffloadMaxWorkers = 20
 
 // cloudBillingWire is the part of Orchestrator Cloud's BillingSummary advise reads.
 type cloudBillingWire struct {
@@ -174,6 +187,12 @@ type cloudBillingWire struct {
 // plansApply matches the desktop: plans and their limits apply only to self-serve billing.
 func (b cloudBillingWire) plansApply() bool {
 	return b.Enabled && !b.Exempt && (b.BillingMode == "" || b.BillingMode == "self_serve")
+}
+
+// countsWorkers reports whether the summary carries what an offload decision needs: every live
+// worker and, when plans apply, the plan's limits. An older control plane does not send them all.
+func (b cloudBillingWire) countsWorkers() bool {
+	return b.Usage != nil && b.Usage.AllActiveWorkers != nil && (b.Limits != nil || !b.plansApply())
 }
 
 // workersLeft is how many more workers the plan lets the organization start now; false when it sets no limit.
@@ -248,13 +267,14 @@ func newCloudOffloadCommand(ctx *commandContext) *cobra.Command {
 		Short: "Show or change whether your orchestrators may start Orchestrator Cloud workers themselves",
 		Long: `Show or change "Move work to the cloud", the setting for when this computer is
 busy. While it is on, an orchestrator may start workers in Orchestrator Cloud
-itself, up to --max at once and within your plan; ao cloud advise reports
-whether it may now.
+itself, as many as your plan has room for; ao cloud advise reports whether it
+may now. --max sets a lower limit of your own, and --max none removes it.
 
-Only you can turn it on or raise --max: from inside an agent session both are
-refused. Turning it off or lowering --max works from anywhere.`,
+Only you can turn it on, or raise or remove --max: from inside an agent session
+each is refused. Turning it off or lowering --max works from anywhere.`,
 		Example: `  ao cloud offload status
   ao cloud offload on --max 3
+  ao cloud offload on --max none
   ao cloud offload off`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -274,7 +294,7 @@ refused. Turning it off or lowering --max works from anywhere.`,
 
 func newCloudOffloadSetCommand(ctx *commandContext, use, short string, enabled bool) *cobra.Command {
 	var asJSON bool
-	var maxWorkers int
+	var maxWorkers string
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
@@ -282,17 +302,29 @@ func newCloudOffloadSetCommand(ctx *commandContext, use, short string, enabled b
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			change := cloudOffloadChangeDTO{Enabled: &enabled, Source: "cli"}
 			if cmd.Flags().Changed("max") {
-				if maxWorkers < 1 || maxWorkers > cloudOffloadMaxWorkers {
-					return usageError{fmt.Errorf("--max must be between 1 and %d", cloudOffloadMaxWorkers)}
+				limit, err := parseCloudWorkerLimit(maxWorkers)
+				if err != nil {
+					return err
 				}
-				change.MaxCloudWorkers = &maxWorkers
+				change.MaxCloudWorkers = &limit
 			}
 			return ctx.setCloudOffload(cmd.Context(), cmd.OutOrStdout(), change, asJSON)
 		},
 	}
 	ctx.bindJSON(cmd, &asJSON)
-	cmd.Flags().IntVar(&maxWorkers, "max", 0, fmt.Sprintf("the most cloud workers your orchestrators may run at once (1 to %d)", cloudOffloadMaxWorkers))
+	cmd.Flags().StringVar(&maxWorkers, "max", "", fmt.Sprintf("your own limit on cloud workers at once (1 to %d), or none for your plan's limit alone", cloudOffloadMaxWorkers))
 	return cmd
+}
+
+func parseCloudWorkerLimit(value string) (cloudWorkerLimit, error) {
+	if value == "none" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > cloudOffloadMaxWorkers {
+		return 0, usageError{fmt.Errorf("--max must be between 1 and %d, or none", cloudOffloadMaxWorkers)}
+	}
+	return cloudWorkerLimit(n), nil
 }
 
 func newCloudOffloadStatusCommand(ctx *commandContext) *cobra.Command {
@@ -313,9 +345,9 @@ func newCloudOffloadStatusCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-var errCloudOffloadNeedsUser = errors.New("only the user can turn on Orchestrator Cloud for orchestrators or raise the cloud worker limit, in the app's Settings or with `ao cloud offload on` in their own terminal; an agent may only turn it off or lower the limit")
+var errCloudOffloadNeedsUser = errors.New("only the user can turn on Orchestrator Cloud for orchestrators, or raise or remove the cloud worker limit, in the app's Settings or with `ao cloud offload on` in their own terminal; an agent may only turn it off or lower the limit")
 
-// setCloudOffload refuses, inside an agent session, a change that turns offload on or raises the limit.
+// setCloudOffload refuses, inside an agent session, a change that turns offload on, or raises or removes the limit.
 func (c *commandContext) setCloudOffload(ctx context.Context, w io.Writer, change cloudOffloadChangeDTO, asJSON bool) error {
 	if callerSession() != "" {
 		var settings cloudOffloadSettingsDTO
@@ -324,7 +356,8 @@ func (c *commandContext) setCloudOffload(ctx context.Context, w io.Writer, chang
 		}
 		current := settings.offload()
 		turnsOn := change.Enabled != nil && *change.Enabled && !current.Enabled
-		raises := change.MaxCloudWorkers != nil && *change.MaxCloudWorkers > current.MaxCloudWorkers
+		raises := change.MaxCloudWorkers != nil && current.MaxCloudWorkers != 0 &&
+			(*change.MaxCloudWorkers == 0 || *change.MaxCloudWorkers > current.MaxCloudWorkers)
 		if turnsOn || raises {
 			return exitError{code: exitRefused, err: errCloudOffloadNeedsUser}
 		}
@@ -344,9 +377,13 @@ func writeCloudOffloadSetting(w io.Writer, setting cloudOffloadSettingDTO, asJSO
 	if asJSON {
 		return writeJSON(w, setting)
 	}
-	msg := fmt.Sprintf("Cloud offload: on. Your orchestrators may run up to %d cloud workers at once when this computer is busy.", setting.MaxCloudWorkers)
+	workers := "as many cloud workers as your plan has room for"
+	if setting.MaxCloudWorkers > 0 {
+		workers = fmt.Sprintf("up to %d cloud workers at once", setting.MaxCloudWorkers)
+	}
+	msg := fmt.Sprintf("Cloud offload: on. Your orchestrators may run %s when this computer is busy.", workers)
 	if !setting.Enabled {
-		msg = fmt.Sprintf("Cloud offload: off. When on, your orchestrators may run up to %d cloud workers at once.", setting.MaxCloudWorkers)
+		msg = fmt.Sprintf("Cloud offload: off. When on, your orchestrators may run %s.", workers)
 	}
 	_, err := fmt.Fprintln(w, msg)
 	return err
@@ -471,7 +508,8 @@ func (c *commandContext) cloudOffloadAdvice(ctx context.Context, settings cloudO
 		reason = c.cloudOffloadRoom(ctx, &out)
 	}
 	if reason != "" {
-		out.CanOffload, out.Reason, out.WorkersLeft = false, reason, 0
+		none := 0
+		out.CanOffload, out.Reason, out.WorkersLeft = false, reason, &none
 		return out
 	}
 	out.CanOffload = true
@@ -483,11 +521,11 @@ func (c *commandContext) cloudOffloadAdvice(ctx context.Context, settings cloudO
 var cloudOffloadTimeout = 15 * time.Second
 
 // cloudOffloadRoom fills out with the account's plan and its cloud workers that have not ended,
-// and with how many more may start now within the person's limit and the plan. It returns why
-// none may, or "". One billing call: the billing summary already counts the account's cloud
-// workers, so no session history is listed. The person's limit counts every worker, billed to the
-// plan or not; the plan's room counts only billed ones. The count is the account's, which is the
-// person's in a one-person account and stricter in a team.
+// and with how many more may start now within the plan and the person's own limit, if they set
+// one. It returns why none may, or "". One billing call: the billing summary already counts the
+// account's cloud workers, so no session history is listed. The person's limit counts every
+// worker, billed to the plan or not; the plan's room counts only billed ones. The count is the
+// account's, which is the person's in a one-person account and stricter in a team.
 func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffloadDTO) string {
 	ctx, cancel := context.WithTimeout(ctx, cloudOffloadTimeout)
 	defer cancel()
@@ -510,22 +548,27 @@ func (c *commandContext) cloudOffloadRoom(ctx context.Context, out *cloudOffload
 	if !entitled {
 		return offloadNoPlan
 	}
-	// A control plane that does not count every worker cannot be held to the limit: activeWorkers
-	// leaves out workers the plan does not bill, so an account on its own compute would never
-	// reach it.
-	if billing.Usage == nil || billing.Usage.AllActiveWorkers == nil {
+	// With no plan limits and no limit of the person's own there is nothing to count.
+	unlimited := !billing.plansApply() && out.MaxCloudWorkers == 0
+	if !unlimited && !billing.countsWorkers() {
 		return offloadCloudUnavailable
 	}
-	running := *billing.Usage.AllActiveWorkers
-	out.RunningCloudWorkers = &running
-	left := out.MaxCloudWorkers - running
-	if out.PlanWorkersLeft != nil {
-		left = min(left, *out.PlanWorkersLeft)
+	if billing.Usage != nil {
+		out.RunningCloudWorkers = billing.Usage.AllActiveWorkers
 	}
-	if left <= 0 {
-		return offloadAtLimit
+	out.WorkersLeft = out.PlanWorkersLeft
+	if out.PlanWorkersLeft != nil && *out.PlanWorkersLeft == 0 {
+		return offloadPlanFull
 	}
-	out.WorkersLeft = left
+	if out.MaxCloudWorkers > 0 {
+		left := int(out.MaxCloudWorkers) - *out.RunningCloudWorkers
+		if left <= 0 {
+			return offloadUserLimit
+		}
+		if out.WorkersLeft == nil || left < *out.WorkersLeft {
+			out.WorkersLeft = &left
+		}
+	}
 	return ""
 }
 
@@ -589,18 +632,13 @@ func lockCloudOffload(ctx context.Context) (*datadirlock.Lock, error) {
 
 // cloudOffloadRefusal says why an agent's cloud worker was not started, and what to do instead.
 func cloudOffloadRefusal(reason string, out cloudOffloadDTO) string {
-	const instead = "; run this task on this computer instead"
+	const instead = "; run this task on this computer instead, but ask the user first if they asked for Cloud"
+	const orBusy = " or this computer is strained"
 	switch reason {
-	case offloadAtLimit:
-		running := 0
-		if out.RunningCloudWorkers != nil {
-			running = *out.RunningCloudWorkers
-		}
-		plan := ""
-		if out.PlanWorkersLeft != nil {
-			plan = fmt.Sprintf(", and the plan has room for %d more", max(*out.PlanWorkersLeft, 0))
-		}
-		return fmt.Sprintf("no cloud worker started: %d of the account's cloud workers are running, the person's limit is %d%s%s", running, out.MaxCloudWorkers, plan, instead)
+	case offloadPlanFull:
+		return "no cloud worker started: the plan has no room for another cloud worker now" + instead + orBusy
+	case offloadUserLimit:
+		return fmt.Sprintf("no cloud worker started: %d of the account's cloud workers are running, the person's limit is %d", *out.RunningCloudWorkers, out.MaxCloudWorkers) + instead + orBusy
 	case offloadNoPlan:
 		return "no cloud worker started: this account has no plan that includes Orchestrator Cloud" + instead
 	case offloadNotEnabled:
@@ -641,12 +679,18 @@ func writeCloudOffloadAdvice(offload *cloudOffloadDTO) string {
 	switch {
 	case offload == nil:
 		return ""
+	case offload.CanOffload && offload.WorkersLeft == nil:
+		return "Cloud offload: yes, with no limit on cloud workers"
 	case offload.CanOffload:
-		return fmt.Sprintf("Cloud offload: yes, up to %d more cloud workers now (%d of %d running)", offload.WorkersLeft, *offload.RunningCloudWorkers, offload.MaxCloudWorkers)
+		return fmt.Sprintf("Cloud offload: yes, up to %d more cloud workers now (%d running)", *offload.WorkersLeft, *offload.RunningCloudWorkers)
 	case offload.Reason == offloadNotEnabled:
 		return "Cloud offload: off (the user has not let orchestrators use Orchestrator Cloud)"
-	case offload.Reason == offloadAtLimit && offload.RunningCloudWorkers != nil:
-		return fmt.Sprintf("Cloud offload: no (at_limit, %d of %d cloud workers running)", *offload.RunningCloudWorkers, offload.MaxCloudWorkers)
+	case offload.Reason == offloadPlanFull:
+		return "Cloud offload: no (plan_full, the plan has no room for another cloud worker now)"
+	case offload.Reason == offloadUserLimit:
+		return fmt.Sprintf("Cloud offload: no (user_limit, %d cloud workers running and the user's own limit is %d)", *offload.RunningCloudWorkers, offload.MaxCloudWorkers)
+	case offload.Reason == offloadCloudUnavailable:
+		return "Cloud offload: no (cloud_unavailable, Orchestrator Cloud could not be checked)"
 	}
 	return "Cloud offload: no (" + offload.Reason + ")"
 }

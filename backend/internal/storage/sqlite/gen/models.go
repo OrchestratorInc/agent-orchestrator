@@ -204,7 +204,7 @@ type AppSetting struct {
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
 	CloudOffload                      bool
-	CloudOffloadMaxWorkers            int64
+	CloudOffloadWorkerLimit           sql.NullInt64
 }
 
 type Automation struct {

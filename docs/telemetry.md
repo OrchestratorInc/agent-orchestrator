@@ -2707,12 +2707,13 @@ as its reason are sent. A sign-in started from a suggestion carries `source`
 cloud workers itself. The daemon sends:
 
 - `ao.orchestrators.cloud_offload_changed` when a change to the setting is
-  saved: `enabled` (boolean), `max_cloud_workers` (1 to 10) and `source`, where
-  it was changed: `app`, `cli` or `other`.
+  saved: `enabled` (boolean), `max_cloud_workers` (the person's own limit, 1 to
+  20, or 0 for none besides the plan's) and `source`, where it was changed:
+  `app`, `cli` or `other`.
 - `ao.orchestrators.cloud_offload_unavailable` when `ao cloud advise` says an
   orchestrator may not offload now, with only `reason`: `not_enabled`,
-  `signed_out`, `no_plan`, `at_limit` or `cloud_unavailable`. It is sent at
-  most once per installation per UTC day for each reason.
+  `signed_out`, `no_plan`, `plan_full`, `user_limit` or `cloud_unavailable`. It
+  is sent at most once per installation per UTC day for each reason.
 
 No session, project, organization or repository is sent, and nothing about the
 plan beyond those reasons. Work an orchestrator moves to the cloud shows as

@@ -237,10 +237,10 @@ describe("DefaultCloudSandboxRow", () => {
 
 
 describe("CloudBusySettingRows", () => {
-	const settingsWith = (cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) => ({ defaultSessionMode: "chat", chatHarnesses: [], cloudOffload });
+	const settingsWith = (cloudOffload?: { enabled: boolean; maxCloudWorkers: number | null }) => ({ defaultSessionMode: "chat", chatHarnesses: [], cloudOffload });
 	let patch: ReturnType<typeof vi.fn>;
 
-	function renderBusy(cloudOffload?: { enabled: boolean; maxCloudWorkers: number }) {
+	function renderBusy(cloudOffload?: { enabled: boolean; maxCloudWorkers: number | null }) {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() } as never);
 		patch = vi.fn().mockResolvedValue({ data: settingsWith(cloudOffload), error: undefined, response: new Response() });
 		vi.spyOn(apiClient, "PATCH").mockImplementation(patch as never);
@@ -272,7 +272,7 @@ describe("CloudBusySettingRows", () => {
 	});
 
 	it("moves work to the cloud from the same choice, and asks the limit only then", async () => {
-		renderBusy({ enabled: false, maxCloudWorkers: 2 });
+		renderBusy({ enabled: false, maxCloudWorkers: null });
 		expect(screen.queryByRole("button", { name: "Cloud workers at once" })).not.toBeInTheDocument();
 		await choose("Suggest the cloud", "Move work to the cloud");
 		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { enabled: true, source: "app" } }));
@@ -303,12 +303,23 @@ describe("CloudBusySettingRows", () => {
 		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).not.toBe("false");
 	});
 
-	it("saves a new cloud worker limit", async () => {
-		renderBusy({ enabled: true, maxCloudWorkers: 2 });
+	it("goes by the plan until a limit is chosen", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: null });
 		const limit = await screen.findByRole("button", { name: "Cloud workers at once" });
-		expect(limit).toHaveTextContent("2");
+		expect(limit).toHaveTextContent("Plan limit");
+		expect(screen.getByText("Orchestrators start as many as your plan has room for.")).toBeInTheDocument();
 		await userEvent.click(limit);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Plan limit", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "15", "20"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: "4" }));
 		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { maxCloudWorkers: 4, source: "app" } }));
+	});
+
+	it("shows a limit set from the terminal, and clears it back to the plan", async () => {
+		renderBusy({ enabled: true, maxCloudWorkers: 12 });
+		const limit = await screen.findByRole("button", { name: "Cloud workers at once" });
+		expect(limit).toHaveTextContent("12");
+		await userEvent.click(limit);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Plan limit" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/cloud-offload", { body: { maxCloudWorkers: null, source: "app" } }));
 	});
 });

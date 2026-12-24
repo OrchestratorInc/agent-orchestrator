@@ -1,7 +1,6 @@
 import type { DaemonStatus } from "../../shared/daemon-status";
 import type { TFunction } from "i18next";
 import { appI18n } from "../i18n";
-import { isMacPlatform } from "./platform";
 
 export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.message.schemaNewer");
@@ -14,7 +13,7 @@ export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18
 
 export function daemonFailureTitle(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.title.schemaNewer");
-	if (status.exitReason === "disk_full") return isMacPlatform() ? t("daemon.title.diskFull.mac") : t("daemon.title.diskFull.other");
+	if (status.exitReason === "disk_full") return t("daemon.title.diskFull");
 	switch (status.code) {
 		case "not_ready":
 		case "port_unconfirmed":

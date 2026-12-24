@@ -27832,11 +27832,13 @@ components:
             default.
           type: boolean
         maxCloudWorkers:
-          description: The most cloud worker sessions the person's orchestrators may
-            run at once.
-          maximum: 10
+          description: 'The person''s own limit on cloud worker sessions at once.
+            Null, the default: no limit besides their plan''s.'
+          maximum: 20
           minimum: 1
-          type: integer
+          type:
+          - "null"
+          - integer
       required:
       - enabled
       - maxCloudWorkers
@@ -41766,9 +41768,10 @@ components:
           - "null"
           - boolean
         maxCloudWorkers:
-          description: 'The cloud worker limit. Only the person may raise it: a request
-            from an agent session may only lower it.'
-          maximum: 10
+          description: 'The person''s own cloud worker limit. Null removes it, leaving
+            the plan''s; absent keeps it. Only the person may raise or remove it:
+            a request from an agent session may only lower it.'
+          maximum: 20
           minimum: 1
           type:
           - "null"

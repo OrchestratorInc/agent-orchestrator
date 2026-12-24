@@ -57,7 +57,8 @@ type AppSettings struct {
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
 	StandaloneDefault domain.StandaloneDefault
-	// CloudOffload lets orchestrators start up to CloudOffloadMaxWorkers cloud workers themselves.
+	// CloudOffload lets orchestrators start cloud workers themselves, up to
+	// CloudOffloadMaxWorkers when that is not 0.
 	CloudOffload           bool
 	CloudOffloadMaxWorkers int
 	UpdatedAt              time.Time
@@ -99,7 +100,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ArchiveOnMerge:         row.ArchiveOnMerge,
 		StandaloneDefault:      standalone,
 		CloudOffload:           row.CloudOffload,
-		CloudOffloadMaxWorkers: int(row.CloudOffloadMaxWorkers),
+		CloudOffloadMaxWorkers: int(row.CloudOffloadWorkerLimit.Int64),
 		UpdatedAt:              row.UpdatedAt,
 	}, nil
 }
@@ -188,14 +189,14 @@ func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Ti
 	return nil
 }
 
-// SetCloudOffload persists whether orchestrators may use Orchestrator Cloud, and their cloud worker limit.
+// SetCloudOffload persists whether orchestrators may use Orchestrator Cloud, and their cloud worker limit (0 for none).
 func (s *Store) SetCloudOffload(ctx context.Context, enabled bool, maxWorkers int, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCloudOffload(ctx, gen.SetCloudOffloadParams{
-		CloudOffload:           enabled,
-		CloudOffloadMaxWorkers: int64(maxWorkers),
-		UpdatedAt:              now,
+		CloudOffload:            enabled,
+		CloudOffloadWorkerLimit: nullablePositive(int64(maxWorkers)),
+		UpdatedAt:               now,
 	}); err != nil {
 		return errors.Errorf("set cloud offload: %w", err)
 	}

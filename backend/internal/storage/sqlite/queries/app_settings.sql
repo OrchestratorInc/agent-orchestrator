@@ -56,7 +56,7 @@ UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;
 UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetCloudOffload :exec
-UPDATE app_settings SET cloud_offload = ?, cloud_offload_max_workers = ?, updated_at = ? WHERE id = 1;
+UPDATE app_settings SET cloud_offload = ?, cloud_offload_worker_limit = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetStandaloneDefault :exec
 UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;

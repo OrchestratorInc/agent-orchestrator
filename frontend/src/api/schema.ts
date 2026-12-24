@@ -9293,8 +9293,8 @@ export interface components {
         CloudOffloadSettings: {
             /** @description Orchestrators may start worker sessions in Orchestrator Cloud themselves when this computer is busy, within the person's plan. Off by default. */
             enabled: boolean;
-            /** @description The most cloud worker sessions the person's orchestrators may run at once. */
-            maxCloudWorkers: number;
+            /** @description The person's own limit on cloud worker sessions at once. Null, the default: no limit besides their plan's. */
+            maxCloudWorkers: null | number;
         };
         CloudSpawnOrigin: {
             name: string;
@@ -14758,7 +14758,7 @@ export interface components {
         UpdateCloudOffloadRequest: {
             /** @description Turn offload on or off. Only the person may turn it on: a request from an agent session is refused. */
             enabled?: null | boolean;
-            /** @description The cloud worker limit. Only the person may raise it: a request from an agent session may only lower it. */
+            /** @description The person's own cloud worker limit. Null removes it, leaving the plan's; absent keeps it. Only the person may raise or remove it: a request from an agent session may only lower it. */
             maxCloudWorkers?: null | number;
             /**
              * @description Where the change was made, reported in telemetry.

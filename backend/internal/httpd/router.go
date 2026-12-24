@@ -321,7 +321,7 @@ type cloudOffloadUnavailableRequest struct {
 }
 
 // cloudOffloadReasons are the reasons `ao cloud advise` gives for refusing an offload.
-var cloudOffloadReasons = map[string]bool{"not_enabled": true, "signed_out": true, "no_plan": true, "at_limit": true, "cloud_unavailable": true}
+var cloudOffloadReasons = map[string]bool{"not_enabled": true, "signed_out": true, "no_plan": true, "plan_full": true, "user_limit": true, "cloud_unavailable": true}
 
 type cliUsageErrorRequest struct {
 	Command     string `json:"command"`

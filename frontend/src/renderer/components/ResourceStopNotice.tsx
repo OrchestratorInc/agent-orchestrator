@@ -10,7 +10,6 @@ import { canMoveToCloud, useSuggestionActions } from "../lib/cloud-suggestions/h
 import { useCloudSuggestionsStore } from "../lib/cloud-suggestions/store";
 import type { CloudSuggestion, CloudSuggestionSurface } from "../lib/cloud-suggestions/types";
 import { useNavigateToSession } from "../lib/navigate-to-session";
-import { isMacPlatform } from "../lib/platform";
 import { dismissResourceStops, groupResourceStops, groupShownInSession, resourceStopsQueryOptions, type ResourceStopGroup } from "../lib/resource-stops";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { Button } from "./ui/button";
@@ -85,9 +84,8 @@ function useNotice(group: ResourceStopGroup, surface: CloudSuggestionSurface) {
 function useNoticeCopy(group: ResourceStopGroup, names: string[], offered: boolean, own: boolean) {
 	const { t, i18n } = useTranslation();
 	const cause = group.cause === "out_of_disk" ? "disk" : "memory";
-	const computer = isMacPlatform() ? "mac" : "other";
 	return {
-		title: own ? t(`resourceStop.title.${cause}.${computer}`) : t(`resourceStop.many.${cause}.${computer}`, { count: group.stops.length }),
+		title: own ? t(`resourceStop.title.${cause}`) : t(`resourceStop.many.${cause}`, { count: group.stops.length }),
 		names: own ? "" : new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(names),
 		next: offered ? t(`resourceStop.nextOrMove.${cause}`) : t(`resourceStop.next.${cause}`),
 	};

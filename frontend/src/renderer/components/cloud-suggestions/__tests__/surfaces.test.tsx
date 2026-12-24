@@ -270,7 +270,7 @@ describe("busy-computer choice", () => {
 	it("turns suggestions off and remembers it", async () => {
 		settingsWithoutOffload();
 		renderWithApp(<CloudBusySettingRows />);
-		const menu = screen.getByRole("button", { name: "When this Mac is busy" });
+		const menu = screen.getByRole("button", { name: "When this computer is busy" });
 		expect(menu).toHaveTextContent("Suggest the cloud");
 		await userEvent.click(menu);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Do nothing" }));

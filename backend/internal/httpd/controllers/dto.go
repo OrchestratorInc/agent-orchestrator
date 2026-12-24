@@ -5356,14 +5356,33 @@ type UpdateComputerUseRequest struct {
 // CloudOffloadSettings is "Let my orchestrators use Orchestrator Cloud when this computer is busy".
 type CloudOffloadSettings struct {
 	Enabled         bool `json:"enabled" description:"Orchestrators may start worker sessions in Orchestrator Cloud themselves when this computer is busy, within the person's plan. Off by default."`
-	MaxCloudWorkers int  `json:"maxCloudWorkers" minimum:"1" maximum:"10" description:"The most cloud worker sessions the person's orchestrators may run at once."`
+	MaxCloudWorkers *int `json:"maxCloudWorkers" minimum:"1" maximum:"20" description:"The person's own limit on cloud worker sessions at once. Null, the default: no limit besides their plan's."`
 }
 
-// UpdateCloudOffloadRequest changes the cloud offload setting; an absent field keeps its value.
+// UpdateCloudOffloadRequest changes the cloud offload setting. An absent field
+// keeps its value; a null maxCloudWorkers removes the limit.
 type UpdateCloudOffloadRequest struct {
 	Enabled         *bool  `json:"enabled,omitempty" description:"Turn offload on or off. Only the person may turn it on: a request from an agent session is refused."`
-	MaxCloudWorkers *int   `json:"maxCloudWorkers,omitempty" minimum:"1" maximum:"10" description:"The cloud worker limit. Only the person may raise it: a request from an agent session may only lower it."`
+	MaxCloudWorkers *int   `json:"maxCloudWorkers,omitempty" minimum:"1" maximum:"20" description:"The person's own cloud worker limit. Null removes it, leaving the plan's; absent keeps it. Only the person may raise or remove it: a request from an agent session may only lower it."`
 	Source          string `json:"source,omitempty" enum:"app,cli" description:"Where the change was made, reported in telemetry."`
+
+	clearMaxCloudWorkers bool
+}
+
+// UnmarshalJSON tells a null maxCloudWorkers, which removes the limit, from an absent one.
+func (r *UpdateCloudOffloadRequest) UnmarshalJSON(data []byte) error {
+	type wire UpdateCloudOffloadRequest
+	if err := json.Unmarshal(data, (*wire)(r)); err != nil {
+		return err
+	}
+	var sent struct {
+		MaxCloudWorkers json.RawMessage `json:"maxCloudWorkers"`
+	}
+	if err := json.Unmarshal(data, &sent); err != nil {
+		return err
+	}
+	r.clearMaxCloudWorkers = string(sent.MaxCloudWorkers) == "null"
+	return nil
 }
 
 // UpdateArchiveOnMergeRequest turns archive on merge on or off.

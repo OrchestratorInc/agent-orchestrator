@@ -519,10 +519,11 @@ func (c *SettingsController) setCloudOffload(w http.ResponseWriter, r *http.Requ
 		source = settingssvc.CloudOffloadSourceOther
 	}
 	snapshot, err := c.Svc.SetCloudOffload(r.Context(), settingssvc.CloudOffloadChange{
-		Enabled:    req.Enabled,
-		MaxWorkers: req.MaxCloudWorkers,
-		FromAgent:  fromAgent(r) || r.Header.Get(caller.AgentHeader) != "" || access.CallerFrom(r.Context()).Kind == access.CallerToken,
-		Source:     source,
+		Enabled:         req.Enabled,
+		MaxWorkers:      req.MaxCloudWorkers,
+		ClearMaxWorkers: req.clearMaxCloudWorkers,
+		FromAgent:       fromAgent(r) || r.Header.Get(caller.AgentHeader) != "" || access.CallerFrom(r.Context()).Kind == access.CallerToken,
+		Source:          source,
 	})
 	if errors.Is(err, settingssvc.ErrCloudOffloadUnsupported) {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/cloud-offload")
@@ -533,6 +534,14 @@ func (c *SettingsController) setCloudOffload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func cloudOffloadSettings(value settingssvc.CloudOffload) CloudOffloadSettings {
+	out := CloudOffloadSettings{Enabled: value.Enabled}
+	if value.MaxWorkers > 0 {
+		out.MaxCloudWorkers = &value.MaxWorkers
+	}
+	return out
 }
 
 func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsResponse {
@@ -568,7 +577,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CloudEnabled:         offering.CloudEnabled(),
 		AccountHandoff:       snapshot.AccountHandoff,
 		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
-		CloudOffload:         CloudOffloadSettings{Enabled: snapshot.CloudOffload.Enabled, MaxCloudWorkers: snapshot.CloudOffload.MaxWorkers},
+		CloudOffload:         cloudOffloadSettings(snapshot.CloudOffload),
 		CloudControlPlaneURL: offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
 	}
