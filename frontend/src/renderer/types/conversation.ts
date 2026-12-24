@@ -1150,6 +1150,7 @@ export interface McpServer {
 }
 
 export interface ConversationSnapshot {
+	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;

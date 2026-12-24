@@ -676,6 +676,8 @@
 	"agentSwitch.switchToTerminal": "Switch to terminal UI",
 	"agentSwitch.switched": "Switched",
 	"agentSwitch.switching": "Switching",
+	"agentSwitch.resumingResponse": "Resuming response",
+	"agentSwitch.responseResumed": "Response resumed",
 	"agentSwitch.switchedFromTo": "Switched from {{from}} to {{to}}",
 	"agentSwitch.modelsUnavailable": "Couldn't load {{agent}}'s models: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}} answers one task and exits in a terminal. Switch to it in Chat to keep working with it.",

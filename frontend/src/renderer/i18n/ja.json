@@ -630,6 +630,8 @@
 	"agentSwitch.switchToTerminal": "ターミナル UI に切り替え",
 	"agentSwitch.switched": "切り替え済み",
 	"agentSwitch.switching": "切り替え中",
+	"agentSwitch.resumingResponse": "応答を再開中",
+	"agentSwitch.responseResumed": "応答を再開しました",
 	"agentSwitch.switchedFromTo": "{{from}} から {{to}} に切り替えました",
 	"agentSwitch.modelsUnavailable": "{{agent}} のモデルを読み込めませんでした: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}} はターミナルでは1つのタスクに答えると終了します。続けて使うにはチャットで切り替えてください。",

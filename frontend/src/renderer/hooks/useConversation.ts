@@ -3524,6 +3524,9 @@ export function useConversationCommands(
 		 *  the confirmation opens because the worktree keeps changing. */
 		previewRollback: previewRollbackCommand,
 		rollbackPending: rollback.isPending,
+		switchingTurnId: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId
+			? switchAndContinue.variables.expectedTurnId
+			: undefined,
 		switchAndContinuePending: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId,
 		switchAndContinueError:
 			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error

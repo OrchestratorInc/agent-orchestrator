@@ -646,6 +646,8 @@
 	"agentSwitch.switchToTerminal": "Переключиться на интерфейс терминала",
 	"agentSwitch.switched": "Переключено",
 	"agentSwitch.switching": "Переключение",
+	"agentSwitch.resumingResponse": "Продолжаем ответ",
+	"agentSwitch.responseResumed": "Ответ продолжен",
 	"agentSwitch.switchedFromTo": "Переключено с {{from}} на {{to}}",
 	"agentSwitch.modelsUnavailable": "Не удалось загрузить модели {{agent}}: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}} выполняет одну задачу в терминале и завершает работу. Переключитесь на него в чате, чтобы продолжить работу с ним.",

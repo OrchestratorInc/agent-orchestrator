@@ -630,6 +630,8 @@
 	"agentSwitch.switchToTerminal": "Zur Terminal-Ansicht wechseln",
 	"agentSwitch.switched": "Gewechselt",
 	"agentSwitch.switching": "Wechsle",
+	"agentSwitch.resumingResponse": "Antwort wird fortgesetzt",
+	"agentSwitch.responseResumed": "Antwort fortgesetzt",
 	"agentSwitch.switchedFromTo": "Von {{from}} zu {{to}} gewechselt",
 	"agentSwitch.modelsUnavailable": "Modelle von {{agent}} konnten nicht geladen werden: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}} beantwortet im Terminal nur eine Aufgabe und beendet sich dann. Wechsle im Chat dorthin, um weiterzuarbeiten.",

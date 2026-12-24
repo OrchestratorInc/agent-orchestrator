@@ -642,6 +642,8 @@
 	"agentSwitch.switchToTerminal": "Cambiar a la vista de terminal",
 	"agentSwitch.switched": "Cambiado",
 	"agentSwitch.switching": "Cambiando",
+	"agentSwitch.resumingResponse": "Reanudando la respuesta",
+	"agentSwitch.responseResumed": "Respuesta reanudada",
 	"agentSwitch.switchedFromTo": "Cambiado de {{from}} a {{to}}",
 	"agentSwitch.modelsUnavailable": "No se pudieron cargar los modelos de {{agent}}: {{error}}",
 	"agentSwitch.terminalOneShot": "En una terminal, {{agent}} responde una sola tarea y se cierra. Cámbiate a él en el chat para seguir trabajando.",

@@ -630,6 +630,8 @@
 	"agentSwitch.switchToTerminal": "切换到终端界面",
 	"agentSwitch.switched": "已切换",
 	"agentSwitch.switching": "正在切换",
+	"agentSwitch.resumingResponse": "正在继续回复",
+	"agentSwitch.responseResumed": "已继续回复",
 	"agentSwitch.switchedFromTo": "已从 {{from}} 切换到 {{to}}",
 	"agentSwitch.modelsUnavailable": "无法加载 {{agent}} 的模型：{{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}} 在终端中只回答一个任务就会退出。请在聊天中切换到它以继续使用。",

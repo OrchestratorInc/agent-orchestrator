@@ -630,6 +630,8 @@
 	"agentSwitch.switchToTerminal": "터미널 UI로 전환",
 	"agentSwitch.switched": "전환됨",
 	"agentSwitch.switching": "전환 중",
+	"agentSwitch.resumingResponse": "응답 재개 중",
+	"agentSwitch.responseResumed": "응답 재개됨",
 	"agentSwitch.switchedFromTo": "{{from}}에서 {{to}}(으)로 전환됨",
 	"agentSwitch.modelsUnavailable": "{{agent}} 모델을 불러오지 못했습니다: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}}은(는) 터미널에서 작업 하나에만 답하고 종료됩니다. 계속 사용하려면 채팅에서 전환하세요.",

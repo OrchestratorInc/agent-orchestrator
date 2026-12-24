@@ -591,6 +591,8 @@
 	"agentSwitch.switchToTerminal": "Terminal arayüzüne geçin",
 	"agentSwitch.switched": "Geçiş yapıldı",
 	"agentSwitch.switching": "Geçiş yapılıyor",
+	"agentSwitch.resumingResponse": "Yanıta devam ediliyor",
+	"agentSwitch.responseResumed": "Yanıta devam edildi",
 	"agentSwitch.switchedFromTo": "{{from}} aracısından {{to}} aracısına geçildi",
 	"agentSwitch.modelsUnavailable": "{{agent}} modelleri yüklenemedi: {{error}}",
 	"agentSwitch.terminalOneShot": "{{agent}}, terminalde tek bir görevi yanıtlayıp kapanır. Çalışmaya devam etmek için Sohbet'te bu aracıya geçin.",

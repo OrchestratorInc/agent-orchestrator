@@ -838,8 +838,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (!renderSnapshot) return renderSnapshot;
 		const visible = withoutRemoteControlNotices(renderSnapshot.items);
 		const items = itemFilter ? itemFilter(visible) : visible;
-		return items === renderSnapshot.items ? renderSnapshot : { ...renderSnapshot, items };
-	}, [itemFilter, renderSnapshot]);
+		const switchingTurnId = commands.switchingTurnId;
+		return items === renderSnapshot.items && !switchingTurnId ? renderSnapshot : { ...renderSnapshot, items, switchingTurnId };
+	}, [commands.switchingTurnId, itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
 	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
