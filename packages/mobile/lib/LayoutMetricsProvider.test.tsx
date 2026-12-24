@@ -90,28 +90,27 @@ describe("DuoScreen", () => {
 		expect(seen.windowInsets).toBeNull();
 	});
 
-	it("keeps a folded Duo's page clear of the vertical bar, then follows what the page itself measures", async () => {
+	// The stack's native safe area takes the vertical bar off the page before it is measured.
+	it("sizes a folded Duo's page to what the stack left it, without insetting the bar twice", async () => {
 		await mount();
 		report(windowObserver(), duoFolded);
 		expect(seen.deviceType).toBe("duo-folded");
-		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 84 });
-		expect(seen.contentWidth).toBe(382);
-		// A sheet beside the bar has none of it inside.
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
 		expect(observers()).toHaveLength(2);
 		expect(pageView().findAllByType("AOLayoutMetrics" as never)).toHaveLength(0);
-		const page = observers()[0]!;
-		report(page, { ...duoFolded, safeArea: { left: 0, right: 0 } });
+		report(observers()[0]!, { ...duoFolded, width: 382, safeArea: { left: 0, right: 0 } });
 		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 0 });
-		report(page, { ...duoFolded, width: 960, height: 560, horizontalSizeClass: "regular", safeArea: { left: 8, right: 72 }, divisions: [{ x: 456, y: 0, width: 48, height: 560 }] });
-		expect(screenMargins()).toEqual({ marginLeft: 8, marginRight: 504 });
+		expect(seen.contentWidth).toBe(382);
 	});
 
 	// The draft editor is drawn over the window, outside any page's inset.
-	it("keeps a window overlay on the page's side of a crease", async () => {
+	it("keeps a page and a window overlay on the same side of a crease", async () => {
 		await mount();
 		report(windowObserver(), { ...duoBook, divisions: [{ x: 456, y: 0, width: 48, height: 560 }] });
 		expect(seen.windowInsets).toEqual({ left: 8, right: 504 });
-		expect(screenMargins()).toEqual({ marginLeft: 8, marginRight: 504 });
+		report(observers()[0]!, { ...duoBook, width: 880, safeArea: { left: 0, right: 0 }, divisions: [{ x: 448, y: 0, width: 48, height: 560 }] });
+		expect(screenMargins()).toEqual({ marginLeft: 0, marginRight: 432 });
+		expect(seen.contentWidth).toBe(448);
 	});
 
 	it("tracks the Duo unfolding", async () => {
