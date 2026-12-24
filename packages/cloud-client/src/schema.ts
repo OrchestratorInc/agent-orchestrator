@@ -19084,7 +19084,10 @@ export interface operations {
     };
     sendMessage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The message forwards text its sender did not write, such as a pull request's comment. The control plane does not take it as only the sender's own words. Not for a continuation (422). A control plane that does not know it ignores it. */
+                quotesOthers?: boolean;
+            };
             header: {
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.

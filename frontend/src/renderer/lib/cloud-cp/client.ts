@@ -782,7 +782,8 @@ export interface CloudCpClient {
 		orgId: string,
 		sessionId: string,
 		body: CloudCpSendMessageRequest,
-		options?: CloudCpMutationOptions,
+		/** quotesOthers: the text is not the sender's own, such as a pull request's comment. */
+		options?: CloudCpMutationOptions & { quotesOthers?: boolean },
 	): Promise<CloudCpSendMessageResponse>;
 	sendSessionReviewToWorker(
 		orgId: string,
@@ -1852,7 +1853,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages${o?.quotesOthers ? "?quotesOthers=true" : ""}`, {
 				body,
 				headers: userTimezoneHeaders(),
 				signal: o?.signal,

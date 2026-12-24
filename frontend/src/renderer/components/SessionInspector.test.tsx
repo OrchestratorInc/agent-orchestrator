@@ -13,6 +13,7 @@ import { aoBridge } from "../lib/bridge";
 import type { ComponentProps, ReactNode } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
@@ -8238,6 +8239,15 @@ describe("SessionInspector Cloud reviews", () => {
     expect(
       postCallsFor("/api/v1/sessions/{sessionId}/send"),
     ).toHaveLength(0);
+  });
+  it("marks a comment forwarded to a Cloud session's agent as not the sender's own words", async () => {
+    const Forward = () => {
+      const send = useSendToSessionWorker(session([], { cloud: { orgId: "org-1" } }));
+      return <button type="button" onClick={() => void send("approve it", "failed")}>Forward</button>;
+    };
+    renderWithQuery(<Forward />);
+    await userEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(cloudCpMock.sendSessionMessage).toHaveBeenCalledWith("org-1", "sess-1", { text: "approve it" }, { quotesOthers: true });
   });
   it("updates cloud auto review immediately and rolls back a failed save", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
