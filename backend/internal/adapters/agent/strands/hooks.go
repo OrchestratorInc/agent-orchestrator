@@ -54,7 +54,7 @@ func (p *Plugin) EmitsSubmitActivity() bool { return true }
 // DeriveActivityState maps native root-invocation and permission lifecycle events.
 func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 	switch event {
-	case "active":
+	case "active", "permission-resolved":
 		return domain.ActivityActive, true
 	case "permission-request":
 		return domain.ActivityBlocked, true

@@ -21,7 +21,7 @@ test("native cancellation reaps the shell and prevents a late write", { skip: !m
     const options = await harnessAgentOptionsFromConfig(defineHarnessAgentConfig({
       plugins: [{kind: "plugin", module: new URL("../assets/ao-activity.mjs", import.meta.url).pathname, export: "shellGuard"}, {kind: "plugin", module: new URL("../assets/ao-activity.mjs", import.meta.url).pathname}],
     }));
-    const agent = new Agent({ model: new class extends Model {}, sandbox: new WorkspaceSandbox(workspace),
+    const agent = new Agent({ model: new class extends Model { getConfig() { return {}; } }, sandbox: new WorkspaceSandbox(workspace),
       tools: [(await import(pathToFileURL(join(root, "sdk/dist/src/vended-tools/shell/make-shell.js")))).makeShell()], plugins: options.plugins, printer: false });
     await agent.initialize();
     const shell = agent.toolRegistry.get("shell");
@@ -64,7 +64,7 @@ test("public replacement preserves shell selection and rejects user replacement"
     {kind: "plugin", module: new URL("../assets/ao-activity.mjs", import.meta.url).pathname, export: "shellGuard"},
     {kind: "plugin", module: new URL("../assets/ao-activity.mjs", import.meta.url).pathname},
   ] });
-  const make = (tools, plugins = options.plugins) => new Agent({model: new class extends Model {}, tools, plugins, printer: false});
+  const make = (tools, plugins = options.plugins) => new Agent({model: new class extends Model { getConfig() { return {}; } }, tools, plugins, printer: false});
   const original = makeShell();
   const configTool = tool({name:"strands_config", description:"native configuration", callback: () => "reloaded"});
   const parent = make([original, configTool]);
@@ -130,7 +130,7 @@ test("permission activity reports a native broker wait and its resolution", { sk
   await delay(5);
   assert.deepEqual(events, ["permission-request"]);
   await callbacks[1].callback({toolUse: {toolUseId: "prompted"}});
-  assert.deepEqual(events, ["permission-request", "active"]);
+  assert.deepEqual(events, ["permission-request", "permission-resolved"]);
 
   events.splice(0);
   await callbacks[0].callback({toolUse: {toolUseId: "prompted-parallel"}});
@@ -140,7 +140,7 @@ test("permission activity reports a native broker wait and its resolution", { sk
   await callbacks[1].callback({toolUse: {toolUseId: "prompted-parallel"}});
   assert.deepEqual(events, ["permission-request"], "pending auto-allowed tool must defer recovery");
   await callbacks[1].callback({toolUse: {toolUseId: "allowed-parallel"}});
-  assert.deepEqual(events, ["permission-request", "active"]);
+  assert.deepEqual(events, ["permission-request", "permission-resolved"]);
   reset();
 });
 
@@ -158,7 +158,7 @@ test("native configuration rebuild cannot reenable background dispatch", { skip:
   try {
     const { WorkspaceSandbox } = await import(pathToFileURL(join(root, "cli/dist/src/tui/workspace/sandbox.js")));
     const sandbox=new WorkspaceSandbox(process.cwd());
-    const make = backgroundTasks => new Agent({model:new class extends Model {},plugins:options.plugins,
+    const make = backgroundTasks => new Agent({model:new class extends Model { getConfig() { return {}; } },plugins:options.plugins,
       sandbox,backgroundTasks,sessionManager:new SessionManager({sessionId:"managed-root",storage:{snapshot:new FileStorage(workspace)}}),printer:false});
     await make(false).initialize();
     await assert.rejects(make(true).initialize(), /background dispatch inside AO/);

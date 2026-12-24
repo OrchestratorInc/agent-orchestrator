@@ -87,7 +87,7 @@ export function bridgePermissionActivity(agent, emit) {
     blocked.delete(id);
     if (batchReported && blocked.size === 0 && pending.size === 0) {
       batchReported = false;
-      emit("active");
+      emit("permission-resolved");
     }
   }, { order: HookOrder.INTERVENTION_INPUT + 1 });
 
