@@ -34,8 +34,8 @@ These must report no error. They model the code with every bug below fixed.
 
 | Configuration                 | Distinct states | Time on 4 cores |
 | ----------------------------- | --------------- | --------------- |
-| `ReportDelivery.cfg`          | 207,143         | 40 s            |
-| `ReportDelivery_StableText.cfg` | 207,143       | 40 s            |
+| `ReportDelivery.cfg`          | 358,842         | 85 s            |
+| `ReportDelivery_StableText.cfg` | 358,842       | 85 s            |
 | `ChatTurnDispatch.cfg`        | 5,886           | seconds         |
 | `ChatTurnDispatch_Persistent.cfg` | 7,464       | seconds         |
 | `ChatTurnDispatch_Deferred.cfg` | 2,979         | seconds         |
@@ -43,16 +43,20 @@ These must report no error. They model the code with every bug below fixed.
 | `SessionTransfer.cfg`         | 1,665           | seconds         |
 
 These must report a violation. Each switches one fix off, which is how `main` behaved at
-`3de35e8ca8`; `InterfaceTransition_CancelWhileArming` switches off half of one. Every bug
-was reproduced with a Go test before it was called one. Each fix is its own pull request:
-the `ChatTurnDispatch` ones are in `main` (#12281), and `ReportDelivery_RefusedTurn` and
-`ReportDelivery_ExpiredAfterLoss` have no fix yet.
+`3de35e8ca8`, with two exceptions: `InterfaceTransition_CancelWhileArming` switches off
+half of a fix, and `ReportDelivery_JoinedBatch` shows what accepting a reworded retry
+(`ReportDelivery_RewordedRetry`) would cause if a pause still cleared the batch id. Every
+bug was reproduced with a Go test before it was called one. Each fix is its own pull
+request: the `ChatTurnDispatch` ones are in `main` (#12281), #12282 fixes
+`ReportDelivery_RewordedRetry` and `ReportDelivery_JoinedBatch` together, and
+`ReportDelivery_RefusedTurn` and `ReportDelivery_ExpiredAfterLoss` have no fix yet.
 
 | Configuration                            | Violated                      | What happens                                                                             |
 | ---------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `ReportDelivery_CancelledRequest.cfg`    | `ClaimHasOwner`               | A user's request ends while it carries reports; they stay claimed until a restart        |
 | `ReportDelivery_RewordedRetry.cfg`       | `FailedWasNotHeard`           | A retried wake has new text, so Chat refuses it and a report it already holds is failed   |
 | `ReportDelivery_RefusedTurn.cfg`         | `AcknowledgedWasHeard`        | The provider refuses a wake; the retry finds the failed turn and counts as delivered     |
+| `ReportDelivery_JoinedBatch.cfg`         | `AcknowledgedWasHeard`        | A wake arrives but its acknowledgement is lost; a pause lets a newer report join its batch, and the retry marks that one delivered too |
 | `ReportDelivery_ExpiredAfterLoss.cfg`    | `FailedWasNotHeard`           | An acknowledgement is lost; a day later Chat refuses the retry and the report is failed though it arrived |
 | `ChatTurnDispatch_CancelledRequest.cfg`  | `QueuedHasTrigger`            | The request ends before the turn is marked; the message stays queued                     |
 | `ChatTurnDispatch_CancelledBind.cfg`     | `RunningHasOwner`             | The request ends before the provider's turn id is saved; the turn stays running and the reply lands on a second one |
@@ -72,5 +76,9 @@ the `ChatTurnDispatch` ones are in `main` (#12281), and `ReportDelivery_RefusedT
   modelling time. A provider error counts as a refusal, although the provider may
   sometimes have taken the message.
 - `ReportDelivery` names a batch after its first report, so it does not check that
-  random batch ids stay unique. Holding a paused project's reports clears their batch
-  id; nothing was found that reuses one for other reports.
+  random batch ids stay unique.
+- `AcknowledgedWasHeard` covers only reports that a delivery claimed. AO also
+  acknowledges some pending reports without sending them, such as a checkpoint that a
+  newer one replaced; that filtering is not modelled, and neither are repeat counts.
+- `ReportDelivery` does not model a user cancelling a queued wake. Nothing in it checks
+  that a report is heard only once.

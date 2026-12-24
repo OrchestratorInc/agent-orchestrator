@@ -60,9 +60,13 @@ delivery key that Chat and terminals deduplicate on.
 | claimed → pending       | Daemon boot                                                                    | `Store.RequeueClaimedReports`, called from `daemon/daemon.go`            |
 | claimed → failed        | 24 hours old, or ten submissions nobody acknowledged                           | `Coordinator.fail`, `Store.RetryUnacknowledgedReportBatch`               |
 | pending → pending, held | Project paused; clears the batch id                                            | `holdLane`, `Store.HoldPendingProjectReports`                            |
+| pending → acknowledged  | Retired without a message: a newer checkpoint replaced it, a repeat was counted on another report, or no wake took a checkpoint, waiting or silent report within a day | `Store.RetireFilteredReport`, from `Filter.retireSuperseded` and `HealthLoop.sweepRideAlong`; `Store.AbsorbRepeatReport`, `Store.HoldRepeatReport` |
 | pending → abandoned     | Subagent or its parent ended                                                   | `Store.AbandonSubagentReports`, `Store.AbandonReportsFrom`               |
 
-Actors: one delivery loop, the health loop, HTTP sends, daemon boot.
+So `acknowledged` does not always mean delivered. A report retired without a message
+has a `filter:` claim token and no `delivered_turn_id`.
+
+Actors: one delivery loop, the report filter, the health loop, HTTP sends, daemon boot.
 Durability gap: accepting the message and acknowledging the claim are two commits,
 so a crash between them relies on the receiver recognising the delivery key. Chat
 recognises it even when the turn it recorded failed before the provider took it.
@@ -108,7 +112,8 @@ active row per session is allowed.
 | → cancelled             | User, only before `source_stopping`                | `CancelInterfaceTransition`                                    |
 | fence cleared           | The worker failed or was cancelled                 | `abortSourceHandoff`, `Controller.AbortHandoff`                |
 | → failed with rollback  | Target did not start; the source is resumed        | `rollbackInterfaceTransition`                                  |
-| → recovery_required     | Source or target liveness unproven, or daemon boot | `recoverInterfaceTransitions`                                  |
+| → recovery_required     | Source or target liveness unproven                 | `runInterfaceTransition`, `rollbackInterfaceTransition`        |
+| → recovery_required     | Daemon boot                                        | `recoverInterfaceTransitions`                                  |
 
 Messages sent meanwhile wait in `session_interface_transition_messages` and are
 delivered by `startTransitionMessageDispatcher`. The Chat fence is in memory and is
@@ -150,8 +155,10 @@ launch, first activity, idle and total time, cancellation, and `bootSweep`. Stop
 owed to a reviewer (`pendingStops`) are in memory and rebuilt by the boot sweep.
 
 The "review done" notice is a second machine on the same row: none, `pending`, `sent`,
-with an attempt count and backoff. `DeliverReviewDoneNotices` reads the Chat turn of
-every earlier attempt before sending again.
+with an attempt count and backoff. After five failed sends it reads as `failed`
+(`ReviewWorkerNoticeFailed`), although the row still says `pending`.
+`DeliverReviewDoneNotices` reads the Chat turn of every earlier attempt before sending
+again.
 
 ## 6. Automation runs
 

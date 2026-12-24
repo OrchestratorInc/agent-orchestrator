@@ -30,6 +30,10 @@ CONSTANTS
     RefusedTurnIsRetried,
     \* A report that is 24 hours old fails only if the orchestrator never got it.
     ExpiryChecksHeard,
+    \* Reports an unpause event does not name, such as checkpoints.
+    Unnamed,
+    \* A pause keeps the batch of a report that may already be delivered.
+    UnsureBatchIsKept,
     \* Settling a user's claim outlives the user's request.
     SettleOutlivesRequest,
     MaxCrashes,
@@ -39,6 +43,7 @@ VARIABLES
     state,    \* delivery_state of each report
     batch,    \* delivery_batch_id, named after the batch's first report
     held,     \* reports held for a pause
+    unsure,   \* reports whose claim a crash ended, so they may be delivered
     paused,
     loop,     \* the delivery loop: pc, claimed reports, delivery key
     user,     \* a user's message: pc, claimed reports, request still alive
@@ -46,7 +51,7 @@ VARIABLES
     crashes,
     pauses
 
-vars == <<state, batch, held, paused, loop, user, inbox, crashes, pauses>>
+vars == <<state, batch, held, unsure, paused, loop, user, inbox, crashes, pauses>>
 
 IdleLoop == [pc |-> "idle", reports |-> {}, key |-> <<>>]
 IdleUser == [pc |-> "idle", reports |-> {}, alive |-> TRUE]
@@ -68,6 +73,7 @@ Init ==
     /\ state = [r \in Reports |-> "none"]
     /\ batch = [r \in Reports |-> NoReport]
     /\ held = {}
+    /\ unsure = {}
     /\ paused = FALSE
     /\ loop = IdleLoop
     /\ user = IdleUser
@@ -78,7 +84,7 @@ Init ==
 Report(r) ==
     /\ state[r] = "none"
     /\ state' = [state EXCEPT ![r] = "pending"]
-    /\ UNCHANGED <<batch, held, paused, loop, user, inbox, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, loop, user, inbox, crashes, pauses>>
 
 (***************************************************************************)
 (* ClaimPendingReportBatch: take the batch of the first pending report. If *)
@@ -98,8 +104,8 @@ Settle(reports, to) ==
     state' = [r \in Reports |->
         IF r \in reports /\ state[r] = "claimed" THEN to ELSE state[r]]
 
-(* Reports held for a pause only leave on a wake that names them, so their *)
-(* delivery key also covers the unpause event.                             *)
+(* Reports held for a pause leave on the unpause wake, whose delivery key  *)
+(* also covers the reports the unpause event names.                        *)
 LoopClaim(first) ==
     /\ loop.pc = "idle"
     /\ ~paused
@@ -109,8 +115,8 @@ LoopClaim(first) ==
         /\ Claim(first, claimed)
         /\ loop' = [pc      |-> "claimed",
                     reports |-> claimed,
-                    key     |-> <<batch'[first], claimed \cap held>>]
-    /\ UNCHANGED <<held, paused, user, inbox, crashes, pauses>>
+                    key     |-> <<batch'[first], (claimed \cap held) \ Unnamed>>]
+    /\ UNCHANGED <<held, unsure, paused, user, inbox, crashes, pauses>>
 
 (* Chat records the message and the provider takes it. *)
 LoopAccepted ==
@@ -118,7 +124,7 @@ LoopAccepted ==
     /\ Sendable(loop.key)
     /\ inbox' = inbox \cup {[key |-> loop.key, reports |-> loop.reports, taken |-> TRUE]}
     /\ loop' = [loop EXCEPT !.pc = "accepted"]
-    /\ UNCHANGED <<state, batch, held, paused, user, crashes, pauses>>
+    /\ UNCHANGED <<state, batch, held, unsure, paused, user, crashes, pauses>>
 
 (* Chat records the message, the provider refuses it and the turn fails.   *)
 (* If it can be sent again it changes nothing, so it is not kept.          *)
@@ -129,14 +135,14 @@ LoopRecordedThenFailed ==
                 ELSE inbox \cup {[key |-> loop.key, reports |-> loop.reports, taken |-> FALSE]}
     /\ \E to \in AfterRefusal(loop.reports) : Settle(loop.reports, to)
     /\ loop' = IdleLoop
-    /\ UNCHANGED <<batch, held, paused, user, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, user, crashes, pauses>>
 
 (* Chat refuses before it looks at the key, for example during a handoff. *)
 LoopRefused ==
     /\ loop.pc = "claimed"
     /\ \E to \in AfterRefusal(loop.reports) : Settle(loop.reports, to)
     /\ loop' = IdleLoop
-    /\ UNCHANGED <<batch, held, paused, user, inbox, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, user, inbox, crashes, pauses>>
 
 (* An earlier attempt already recorded this key. *)
 LoopReplayed ==
@@ -144,7 +150,7 @@ LoopReplayed ==
     /\ ~Sendable(loop.key)
     /\ ~VaryingText \/ (ConflictIsReplay /\ Taken(loop.key))
     /\ loop' = [loop EXCEPT !.pc = "accepted"]
-    /\ UNCHANGED <<state, batch, held, paused, user, inbox, crashes, pauses>>
+    /\ UNCHANGED <<state, batch, held, unsure, paused, user, inbox, crashes, pauses>>
 
 (* ErrClientMessageConflict: retried with backoff, failed after 24 hours. *)
 LoopConflict ==
@@ -154,13 +160,13 @@ LoopConflict ==
     /\ ~(ConflictIsReplay /\ Taken(loop.key))
     /\ \E to \in {"pending", "failed"} : Settle(loop.reports, to)
     /\ loop' = IdleLoop
-    /\ UNCHANGED <<batch, held, paused, user, inbox, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, user, inbox, crashes, pauses>>
 
 LoopAcknowledge ==
     /\ loop.pc = "accepted"
     /\ Settle(loop.reports, "acknowledged")
     /\ loop' = IdleLoop
-    /\ UNCHANGED <<batch, held, paused, user, inbox, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, user, inbox, crashes, pauses>>
 
 (* PreparePiggyback needs the mutex, so the loop must be idle. *)
 UserPrepare(first) ==
@@ -170,14 +176,14 @@ UserPrepare(first) ==
     /\ \E claimed \in SUBSET Reports :
         /\ Claim(first, claimed)
         /\ user' = [user EXCEPT !.pc = "claimed", !.reports = claimed]
-    /\ UNCHANGED <<held, paused, loop, inbox, crashes, pauses>>
+    /\ UNCHANGED <<held, unsure, paused, loop, inbox, crashes, pauses>>
 
 (* The client disconnects or the request reaches its time limit. *)
 UserRequestEnds ==
     /\ user.pc \in {"claimed", "recorded", "refused"}
     /\ user.alive
     /\ user' = [user EXCEPT !.alive = FALSE]
-    /\ UNCHANGED <<state, batch, held, paused, loop, inbox, crashes, pauses>>
+    /\ UNCHANGED <<state, batch, held, unsure, paused, loop, inbox, crashes, pauses>>
 
 (* A user's message has its own client id, so it never meets another key. *)
 UserRecorded ==
@@ -185,12 +191,12 @@ UserRecorded ==
     /\ user.alive
     /\ inbox' = inbox \cup {[key |-> <<"user", user.reports>>, reports |-> user.reports, taken |-> TRUE]}
     /\ user' = [user EXCEPT !.pc = "recorded"]
-    /\ UNCHANGED <<state, batch, held, paused, loop, crashes, pauses>>
+    /\ UNCHANGED <<state, batch, held, unsure, paused, loop, crashes, pauses>>
 
 UserRefused ==
     /\ user.pc = "claimed"
     /\ user' = [user EXCEPT !.pc = "refused"]
-    /\ UNCHANGED <<state, batch, held, paused, loop, inbox, crashes, pauses>>
+    /\ UNCHANGED <<state, batch, held, unsure, paused, loop, inbox, crashes, pauses>>
 
 (* AcceptPiggyback or ReleasePiggyback. On a dead request the statement    *)
 (* fails, and Send returns with the claim still in the database.           *)
@@ -201,38 +207,45 @@ UserSettle ==
                 Settle(user.reports, to)
        ELSE UNCHANGED state
     /\ user' = IdleUser
-    /\ UNCHANGED <<batch, held, paused, loop, inbox, crashes, pauses>>
+    /\ UNCHANGED <<batch, held, unsure, paused, loop, inbox, crashes, pauses>>
 
-(* Pausing holds what is pending and clears its batch id. Claimed reports  *)
-(* are left alone.                                                         *)
+(* Pausing holds what is pending and clears its batch id, except where an  *)
+(* earlier attempt may have delivered the batch. Claimed reports are left  *)
+(* alone.                                                                  *)
+Unbatched ==
+    [r \in Reports |->
+        IF r \in Pending /\ ~(UnsureBatchIsKept /\ r \in unsure)
+        THEN NoReport ELSE batch[r]]
+
 Pause ==
     /\ ~paused
     /\ pauses < MaxPauses
     /\ loop.pc = "idle"
     /\ paused' = TRUE
     /\ pauses' = pauses + 1
-    /\ UNCHANGED <<state, batch, held, loop, user, inbox, crashes>>
+    /\ UNCHANGED <<state, batch, held, unsure, loop, user, inbox, crashes>>
 
 Hold ==
     /\ paused
     /\ loop.pc = "idle"
-    /\ \E r \in Pending : r \notin held \/ batch[r] # NoReport
+    /\ ~(Pending \subseteq held) \/ Unbatched # batch
     /\ held' = held \cup Pending
-    /\ batch' = [r \in Reports |-> IF r \in Pending THEN NoReport ELSE batch[r]]
-    /\ UNCHANGED <<state, paused, loop, user, inbox, crashes, pauses>>
+    /\ batch' = Unbatched
+    /\ UNCHANGED <<state, unsure, paused, loop, user, inbox, crashes, pauses>>
 
 Unpause ==
     /\ paused
     /\ paused' = FALSE
     /\ held' = held \cup Pending
-    /\ batch' = [r \in Reports |-> IF r \in Pending THEN NoReport ELSE batch[r]]
-    /\ UNCHANGED <<state, loop, user, inbox, crashes, pauses>>
+    /\ batch' = Unbatched
+    /\ UNCHANGED <<state, unsure, loop, user, inbox, crashes, pauses>>
 
 (* The daemon dies and RequeueClaimedReports runs at the next boot. *)
 Crash ==
     /\ crashes < MaxCrashes
     /\ crashes' = crashes + 1
     /\ state' = [r \in Reports |-> IF state[r] = "claimed" THEN "pending" ELSE state[r]]
+    /\ unsure' = unsure \cup {r \in Reports : state[r] = "claimed"}
     /\ loop' = IdleLoop
     /\ user' = IdleUser
     /\ UNCHANGED <<batch, held, paused, inbox, pauses>>
@@ -266,7 +279,9 @@ TypeOK ==
     /\ loop.pc \in {"idle", "claimed", "accepted"}
     /\ user.pc \in {"idle", "claimed", "recorded", "refused"}
 
-(* No report is acknowledged that the orchestrator never received. *)
+(* No claimed report is acknowledged that the orchestrator never received. *)
+(* The filter and the health sweep also acknowledge pending reports without *)
+(* delivering them (RetireFilteredReport); that is not modelled.            *)
 AcknowledgedWasHeard == \A r \in Reports : state[r] = "acknowledged" => Heard(r)
 
 (* Every claim has a live owner that will settle it. *)
