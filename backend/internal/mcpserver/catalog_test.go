@@ -1104,7 +1104,7 @@ func TestOnlyToolsThatStopOrOverwriteAreMarkedDestructive(t *testing.T) {
 func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 	control := strings.Repeat(`\u0001`, maxTurnTextChars)
 	startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"userRequest":"`+control+`","agentResponse":"`+control+`"}]}`),
+		"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"userRequest":"`+control+`","agentResponse":"`+control+`","errorMessage":"`+control+`"}]}`),
 	})
 	text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2", "limit": 1})
 	var history struct{ Turns []map[string]string }

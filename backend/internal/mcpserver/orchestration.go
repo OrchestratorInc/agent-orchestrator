@@ -84,7 +84,7 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 	full := make([]map[string]string, len(history.Turns))
 	for i, turn := range history.Turns {
 		full[i] = map[string]string{}
-		for _, key := range []string{"userRequest", "agentResponse"} {
+		for _, key := range []string{"userRequest", "agentResponse", "errorMessage"} {
 			if text, ok := turn[key].(string); ok {
 				full[i][key] = text
 			}

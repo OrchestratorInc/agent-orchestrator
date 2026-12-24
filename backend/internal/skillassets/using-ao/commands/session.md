@@ -167,9 +167,14 @@ ao session get mer-3 --transcript 1 --before 142 --cap 0
 
 ### ao session history
 
-Print a session's completed turns, newest first, in full. Use it after taking
+Print a session's finished turns, newest first, in full. Use it after taking
 over a session to read what the handoff note left out. A turn that is still
 running is not listed; `ao session get <id>` shows whether the session is working.
+
+A turn the provider ended with an error is marked `(failed)`. Its error follows
+whatever the agent had already said, or `(the provider gave no reason)` when none
+was recorded. A turn that was interrupted is marked `(stopped before finishing)`.
+With `--json`, a failed turn has `failed` and, when known, `errorMessage`.
 
 **Syntax:**
 ```
