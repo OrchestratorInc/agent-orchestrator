@@ -3065,7 +3065,7 @@ function LocalReviewsSection({
 					if (!prUrl || !current) return data;
 					const otherReviews = current.reviews.filter((review) => !data.reviews.some((next) => samePRUrl(next.prUrl, review.prUrl)));
 					const otherRuns = (current.runs ?? []).filter((run) => !data.runs.some((next) => next.id === run.id));
-					return { ...current, ...data, reviews: [...data.reviews, ...otherReviews], runs: [...data.runs, ...otherRuns] };
+					return { ...current, ...data, reviewerActivityState: undefined, reviewerHarness: undefined, reviews: [...data.reviews, ...otherReviews], runs: [...data.runs, ...otherRuns] };
 				});
 			}
 			void queryClient.invalidateQueries({ queryKey: requestReviewsKey });
@@ -4227,7 +4227,7 @@ function ReviewPanel({
 									);
 									return (
 										<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1" key={pr.url}>
-											<span className="min-w-0 truncate text-sm text-settings-label tabular-nums">{repositoryPrefix}PR #{pr.number}</span>
+											<span className="min-w-0 truncate text-sm text-foreground tabular-nums">{repositoryPrefix}{t("pr.tab.label", { number: pr.number })}</span>
 											{ineligible && !perPRLocked ? (
 												<Tooltip>
 													<TooltipTrigger asChild>
