@@ -7,6 +7,8 @@ import { getApiBaseUrl } from "../lib/api-client";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
+import { cloudHostOrg } from "../lib/hosts";
+import { buildWorkspaceBlobUrl } from "../lib/markdown-image-resolver";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -42,6 +44,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
 	const rawUrl = source.kind === "local" ? mediaUrl : source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
+		: hostId && cloudHostOrg(hostId) ? buildWorkspaceBlobUrl(sessionId, path, version, base)
 		: `${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true&v=${encodeURIComponent(version)}`;
 	// A cloud file's URL already carries its version.
 	const url = (source.kind === "local" || (source.kind === "artifact" && !source.cloud)) && rawUrl ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
