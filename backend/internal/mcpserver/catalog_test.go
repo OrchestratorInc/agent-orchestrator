@@ -1103,13 +1103,16 @@ func TestOnlyToolsThatStopOrOverwriteAreMarkedDestructive(t *testing.T) {
 
 func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 	control := strings.Repeat(`\u0001`, maxTurnTextChars)
-	startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"userRequest":"`+control+`","agentResponse":"`+control+`","errorMessage":"`+control+`"}]}`),
-	})
-	text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2", "limit": 1})
-	var history struct{ Turns []map[string]string }
-	if err := json.Unmarshal([]byte(text), &history); isError || err != nil || len(history.Turns) != 1 || len(text) > maxToolResultChars {
-		t.Fatalf("isError = %v, err = %v, turns = %d, bytes = %d", isError, err, len(history.Turns), len(text))
+	turn := `{"userRequest":"` + control + `","agentResponse":"` + control + `","errorMessage":"` + control + `"}`
+	for _, count := range []int{1, 50} {
+		startFakeDaemon(t, map[string]func() (int, string){
+			"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":50,"turns":[`+strings.Repeat(turn+",", count-1)+turn+`]}`),
+		})
+		text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2", "limit": count})
+		var history struct{ Turns []map[string]string }
+		if err := json.Unmarshal([]byte(text), &history); isError || err != nil || len(history.Turns) != count || len(text) > maxToolResultChars {
+			t.Fatalf("isError = %v, err = %v, turns = %d of %d, bytes = %d", isError, err, len(history.Turns), count, len(text))
+		}
 	}
 }
 

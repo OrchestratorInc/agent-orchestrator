@@ -104,7 +104,7 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 		if err != nil {
 			return nil, err
 		}
-		if len(encoded) <= maxToolResultChars || perText < 64 {
+		if len(encoded) <= maxToolResultChars || perText <= 1 {
 			return history, nil
 		}
 	}
