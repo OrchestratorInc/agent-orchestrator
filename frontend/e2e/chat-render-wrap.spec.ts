@@ -5,7 +5,8 @@ import { installFakeAgent } from "./support/fake-bridge";
 const sessionId = "chat-render-wrap";
 const title = "Branch comparison";
 const renderPath = `/api/v1/sessions/${sessionId}/renders/wide-table`;
-const bootstrap = readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8");
+// Comment mode (pagecomments.Core) runs ahead of the bootstrap, as renderpage embeds them.
+const bootstrap = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
 function renderPage(loadId: number) {
 	return `<!doctype html><html data-load-id="${loadId}"><head>
@@ -140,7 +141,7 @@ for (const width of [390, 1440]) {
 			jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
 			params: { theme: "light", styles: { variables: { "--background": "#123456" } } },
 		}, "*"));
-		await expect.poll(() => inline.contentFrame().locator("#ao-theme").textContent()).toContain("--background:#123456");
+		await expect.poll(() => inlineRoot.evaluate((root) => getComputedStyle(root).getPropertyValue("--background").trim())).toBe("#123456");
 		await expect.poll(() => overflow(inline)).toEqual({ root: 0, wrapper: 0 });
 		await inlineRoot.evaluate(() => window.dispatchEvent(new MessageEvent("message", {
 			source: window,

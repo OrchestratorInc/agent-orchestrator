@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../../i18n";
 import { capLabel, defaultCap, effectiveAccessText, listNames, roleLabel } from "./accessLabels";
@@ -8,7 +9,7 @@ describe("access labels", () => {
 	it("names writing by scope, as the link dialog always has", () => {
 		expect(roleLabel(t, "viewer", "session")).toBe("Can watch");
 		expect(roleLabel(t, "editor", "session")).toBe("Can write");
-		expect(roleLabel(t, "editor", "project")).toBe("Can start sessions");
+		expect(roleLabel(t, "editor", "project")).toBe("Can start workers");
 		expect(capLabel(t, "trusted")).toBe("Trusted");
 		expect(capLabel(t, undefined)).toBe("Standard");
 	});

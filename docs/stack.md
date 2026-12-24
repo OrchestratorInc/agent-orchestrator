@@ -38,8 +38,7 @@ invariants.
 | Logging            | `log/slog`                                                                                      | Implemented            | Stdlib structured logging before adding another logging dependency.                                                                 |
 | OpenAPI generation | `github.com/swaggest/openapi-go`, `github.com/swaggest/jsonschema-go`, `gopkg.in/yaml.v3`       | Implemented            | Generated OpenAPI keeps route contracts close to Go DTOs.                                                                           |
 | Testing            | stdlib `testing`                                                                                | Implemented            | Keep pure domain logic and adapter contracts easy to test.                                                                          |
-| Test assertions    | `github.com/stretchr/testify/require`                                                           | Planned if needed      | Concise assertions for higher-level adapter and integration tests; do not add unless tests benefit.                                 |
-| Packaging          | `github.com/goreleaser/goreleaser`                                                              | Planned                | Cross-platform release automation, checksums, and future Homebrew support.                                                          |
+| Packaging          | Electron Forge (`frontend/forge.config.ts`)                                                     | Implemented            | Desktop installers with the daemon bundled. See `frontend/docs/desktop-release.md`.                                                 |
 
 ## Pending decisions
 

@@ -3,7 +3,8 @@
 package conpty
 
 import (
-	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"os"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -18,7 +19,7 @@ func pidAlive(pid int) bool {
 func defaultOSProcessFinder(pid int) (processKiller, error) {
 	p, err := os.FindProcess(pid)
 	if err != nil {
-		return nil, fmt.Errorf("os.FindProcess(%d): %w", pid, err)
+		return nil, errors.Errorf("os.FindProcess(%d): %w", pid, err)
 	}
 	return p, nil
 }

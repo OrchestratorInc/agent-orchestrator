@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
+import type { InstallJob } from "../../../hooks/useHarnessUpdates";
 import type { AgentId } from "../../../lib/agent-options";
 import { agentReadiness } from "../../../test/agent-readiness-fixtures";
 import { describeHarness } from "./describe-harness";
@@ -29,6 +30,15 @@ describe("configured harness authentication summary", () => {
 		for (const code of ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"]) {
 			expect(summary(agentId, "provider_validation", code)).toBe("settings.harness.health.authUnverified");
 		}
+	});
+
+	// Mastra Code reports credentials it could not confirm with the selected
+	// provider, including a provider limit, without claiming a signed-in state.
+	it("keeps unconfirmed Mastra Code provider checks unverified", () => {
+		for (const code of ["provider_unreachable", "provider_unsupported", "provider_rate_limited", "provider_quota_exhausted"]) {
+			expect(summary("mastra-code", "provider_validation", code)).toBe("settings.harness.health.authUnverified");
+		}
+		expect(summary("mastra-code", "model_selection", "model_selection_unresolved")).toBe("settings.harness.health.authUnverified");
 	});
 });
 
@@ -71,6 +81,33 @@ describe("authorized harness whose login the CLI could not confirm", () => {
 		expect(describe_("cursor", "cursor-agent status", "account_unconfirmed", "configured").loginUnconfirmed).toBe(false);
 	});
 });
+
+describe("failed npm install summary", () => {
+	it.each([
+		["network", "settings.harness.installFailure.network"],
+		["disk_full", "settings.harness.installFailure.diskFull"],
+		["permission_denied", "settings.harness.installFailure.permissionDenied"],
+	] as const)("names a recognized %s failure", (failureCause, key) => {
+		expect(failedInstall("npm", failureCause).rowError).toBe(key);
+	});
+
+	it.each([
+		["npm", "exit_nonzero"],
+		["npm", undefined],
+		["curl", "network"],
+	] as const)("keeps the job error for a %s install that failed with %s", (method, failureCause) => {
+		expect(failedInstall(method, failureCause).rowError).toBe("exit status 1");
+	});
+});
+
+function failedInstall(method: string, failureCause?: InstallJob["failureCause"]) {
+	const job = { agentId: "goose", status: "failed", method, error: "exit status 1", failureCause } as unknown as InstallJob;
+	return describeHarness({
+		agentId: "goose", job, t: ((key: string) => key) as TFunction, language: "en",
+		installed: false, pending: false, readinessPending: false, readinessFailed: false,
+		authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+	});
+}
 
 function summary(agentId: AgentId, method?: string, code?: string) {
 	return describe_(agentId, method, code).authSummary;

@@ -1,12 +1,14 @@
+import { AoError, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IncompatibleRemoteVersionError, pairDevice, probeRemote, readAuthErrorCode, readRemoteIdentity, type PairDeviceResult, type RemoteHealth } from "./remote-request";
-import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
+import { IncompatibleRemoteVersionError, checkHostUpdate, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteUrl, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteHealth } from "./remote-request";
+import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
-import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
-import { ExpectedIpcError } from "./main-error-capture";
+import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, completeDeviceStops, forgetRevoked, pendingDeviceStops, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
+import { captureMainError, ExpectedIpcError } from "./main-error-capture";
+import { isUnreachableFetchError } from "./network-unreachable";
 
 // An isolated desktop run must not read or write the real user's credentials.
 // Without an override, keep the existing ~/.ao location.
@@ -52,14 +54,40 @@ export type RemotesIpcDeps = {
 	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<{ status: number; body: string }>;
 	/** How long reading the account's machines from AO Cloud may take. */
 	accountDirectoryTimeoutMs?: number;
+	/** Called after a lend row is saved, so the lent links follow it. */
+	onLendChange?: () => void;
+	/** Whether the link for a host with a lend row on is up. */
+	lendState?: (hostId: string) => LendState | undefined;
+	/** The local daemon's loopback address, or null while it is not ready. */
+	localDaemonBase?: () => string | null;
+	daemonFetch?: typeof fetch;
 	probe?: (entry: RemoteEntry) => Promise<RemoteHealth>;
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
 	pair?: (entry: Pick<RemoteEntry, "url" | "hostId">, secret: string, device: { name: string; platform: string }) => Promise<PairDeviceResult>;
 	authErrorCode?: (entry: RemoteEntry) => Promise<string | undefined>;
 	deviceName?: () => Promise<string>;
+	hostUpdate?: { read: (entry: RemoteEntry) => Promise<HostUpdateView | null>; start: (entry: RemoteEntry, version?: string) => Promise<HostUpdateView | null>; check: (entry: RemoteEntry) => Promise<string> };
 };
 
-class LocalIdentityUnavailableError extends ExpectedIpcError {
+export type LendKind = "browser" | "screen";
+
+export type RemotesIpc = {
+	setLend: (hostId: string, kind: LendKind, on: boolean) => Promise<void>;
+	lendMoved: (hostId: string, to: { name: string; at: string }) => Promise<void>;
+	/** The signed-in account's hosts with a lend row on or a turn-off not yet delivered; none while signed out. */
+	lendHosts: () => Promise<RemoteEntry[]>;
+	/** Forgets a host's undelivered turn-off once the host has it. */
+	lendRevoked: (hostId: string) => Promise<void>;
+	/** Whether the user turned a row on for the host since the last call, which forgets it. */
+	lendTurnedOn: (hostId: string) => boolean;
+	/** Clears the daemon's carried-over computer-use target when no one signed in has its host; call when the account changes. */
+	reconcileComputerUseTarget: () => Promise<void>;
+	/** Applies a clear missed while the daemon was down; call when it becomes ready. */
+	syncComputerUseTarget: () => Promise<void>;
+};
+
+export class LocalIdentityUnavailableError extends ExpectedIpcError {
+	override readonly code: string = "LOCAL_IDENTITY_UNAVAILABLE_ERROR";
 	constructor() { super("Local Orchestrator identity is unavailable; remote connection is offline"); }
 }
 
@@ -75,8 +103,10 @@ export function registerRemotesIpc(
 	{
 		file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
 		probe = probeRemote, identity = readRemoteIdentity, pair = pairDevice, authErrorCode = readAuthErrorCode, deviceName = computerName,
+		onLendChange = () => undefined, lendState, localDaemonBase = () => null, daemonFetch = fetch,
+		hostUpdate = { read: readHostUpdate, start: startHostUpdate, check: checkHostUpdate },
 	}: RemotesIpcDeps,
-): void {
+): RemotesIpc {
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
 		if (localHostId && hostId === localHostId) throw new ExpectedIpcError("This Orchestrator installation is already available locally; a remote connection to itself is not allowed.");
@@ -154,20 +184,147 @@ export function registerRemotesIpc(
 		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 		return id;
 	};
-	const owned = async () => {
+	const owned = async (includeRevoking = false) => {
 		const account = await accountID();
-		const entries = await readRemotes(file);
+		const entries = await readRemotes(file, includeRevoking);
 		if (!account) return entries;
 		// Legacy rows stay local-only: show them without attributing them to the
 		// signed-in account, while keeping other accounts isolated.
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
 	};
 
-	ipcMain.handle("remotes:list", () => ordered(async () => {
+	let missedWhileDown = false;
+	const reconcileComputerUseTarget = async (clearWhenAccountUnknown = true) => {
+		const base = localDaemonBase();
+		if (!base) {
+			missedWhileDown = true;
+			return;
+		}
+		try {
+			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+			const body = response.ok ? await response.json().catch(() => ({})) as { target?: { hostId?: string } } : {};
+			const hostId = body.target?.hostId;
+			if (!hostId) return;
+			let entries: RemoteEntry[] = [];
+			try {
+				entries = await owned();
+			} catch {
+				if (!clearWhenAccountUnknown) return;
+			}
+			const entry = entries.find((saved) => saved.hostId === hostId);
+			if (entry && !entry.password) return;
+			const changed = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, entry
+				? {
+					method: "PATCH", redirect: "error", signal: AbortSignal.timeout(8_000), headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ hostId, url: remoteUrl(entry, "").href.replace(/\/+$/, ""), credential: entry.password }),
+				}
+				: { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(8_000) });
+			if (!changed.ok) throw new AoError("COMPUTER_USE_TARGET_SYNC_FAILED", `changing the computer-use target failed (${changed.status})`);
+		} catch (error) {
+			console.warn("[remotes] could not change the computer-use target", error);
+		}
+	};
+	const syncComputerUseTarget = async () => {
+		const missed = missedWhileDown;
+		missedWhileDown = false;
+		await retryDeviceStops();
+		await reconcileComputerUseTarget(missed);
+	};
+	const hostsChanged = async () => {
+		onLendChange();
+		await reconcileComputerUseTarget();
+	};
+
+	const ownedHost = async (hostId: string) => {
 		await accountID();
-		const localHostId = await localIdentity();
-		const entries = await owned();
-		return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId));
+		const entry = (await owned()).find((saved) => saved.hostId === hostId);
+		if (!entry) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
+		return entry;
+	};
+	const saveLend = async (entry: RemoteEntry, lend: NonNullable<RemoteEntry["lend"]>) => {
+		await updateRemote(file, entry.url, { lend });
+		onLendChange();
+	};
+	const turnedOn = new Set<string>();
+	const setLend = async (hostId: string, kind: LendKind, on: boolean) => {
+		if (kind !== "browser" && kind !== "screen") throw new ExpectedIpcError("Unknown row.");
+		const entry = await ownedHost(hostId);
+		const { movedTo: _movedTo, pendingOff: _pendingOff, ...rows } = entry.lend ?? {};
+		if (on) {
+			rows[kind] = true;
+			turnedOn.add(hostId);
+		} else delete rows[kind];
+		await saveLend(entry, rows.browser || rows.screen ? rows : { pendingOff: true });
+	};
+	const lendRevoked = async (hostId: string) => {
+		const entry = (await owned().catch(() => [] as RemoteEntry[])).find((saved) => saved.hostId === hostId);
+		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
+		else if (!entry) await forgetRevoked(file, hostId, await accountID());
+	};
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	const retryDeviceStops = async () => {
+		clearTimeout(retry);
+		const base = localDaemonBase();
+		if (!base) return;
+		try {
+			const pending = await pendingDeviceStops(file);
+			if (!pending.length) return;
+			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+			if (!response.ok) throw new AoError("COMPUTER_USE_DEVICES_UNREADABLE", `reading the paired computers failed (${response.status})`);
+			const body = await response.json() as { devices?: Array<{ deviceId: string; hostId?: string; on: boolean }> };
+			if (!Array.isArray(body.devices)) throw new Error("Missing paired device list");
+			const completed = new Set(pending);
+			let failure: unknown;
+			for (const device of body.devices) {
+				if (!device.on || !device.hostId || !pending.includes(device.hostId)) continue;
+				try {
+					const off = await daemonFetch(`${base}/api/v1/computer-use/remote/devices/${encodeURIComponent(device.deviceId)}`, {
+						method: "PUT", redirect: "error", signal: AbortSignal.timeout(8_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: false }),
+					});
+					if (!off.ok) throw new AoError("COMPUTER_USE_DEVICE_OFF_FAILED", `turning off a paired computer's screen row failed (${off.status})`);
+				} catch (error) {
+					completed.delete(device.hostId);
+					failure = error;
+				}
+			}
+			if (completed.size) {
+				await completeDeviceStops(file, completed);
+				onLendChange();
+			}
+			if (completed.size !== pending.length) throw failure;
+		} catch (error) {
+			console.warn("[remotes] could not turn off a moved host's paired-computer rows", error);
+			retry = setTimeout(() => void ordered(retryDeviceStops), 30_000);
+			retry.unref?.();
+		}
+	};
+	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
+		const entry = await ownedHost(hostId);
+		await saveLend(entry, { movedTo: to });
+		await retryDeviceStops();
+	};
+	const lendHosts = async () => {
+		try {
+			return (await owned(true)).filter((entry) => entry.lend?.browser || entry.lend?.screen || entry.lend?.pendingOff);
+		} catch {
+			return [];
+		}
+	};
+
+	ipcMain.handle("remotes:list", (_event, includeErrorCode?: true) => ordered(async () => {
+		try {
+			await accountID();
+			const localHostId = await localIdentity();
+			const entries = await owned();
+			return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId), lendState);
+		} catch (error) {
+			// Electron only serializes the message of an IPC rejection. Send
+			// coded failures as a structured result for the renderer bridge.
+			const code = includeErrorCode === true ? sentryErrorCode(error) : undefined;
+			if (!code || !(error instanceof Error)) throw error;
+			captureMainError({ category: "ipc", reason: "handler", detail: "channel:remotes:list", error });
+			return { code, message: error.toString(), ...(error instanceof ExpectedIpcError ? { expected: true } : {}) };
+		}
 	}));
 	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => ordered(async () => {
 		const account = await accountID();
@@ -195,6 +352,7 @@ export function registerRemotesIpc(
 			await addRemote(file, entry);
 			if (previous && previous.url !== entry.url) await disconnect(previous.url);
 			await disconnect(entry.url);
+			await hostsChanged();
 		}
 		return health;
 	}));
@@ -203,6 +361,10 @@ export function registerRemotesIpc(
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
 		const editable: RemoteChanges = { label: changes.label, url: changes.url, password: changes.password };
 		const current = (await readRemotes(file)).find((entry) => entry.url === url);
+		const saved = async (health: RemoteHealth) => {
+			if (health === "online") await hostsChanged();
+			return health;
+		};
 		if (editable.password !== undefined && current) {
 			const typed: RemoteEntry = { ...current, url: editable.url ?? url, password: editable.password, fallbackPassword: undefined, sealedFallbackPassword: undefined };
 			const localHostId = await requireLocalIdentity();
@@ -222,13 +384,15 @@ export function registerRemotesIpc(
 			editable.fallbackPassword = paired.entry.fallbackPassword;
 			const health = await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 			remember(account, typed, paired, health);
-			return health;
+			return saved(health);
 		}
-		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
+		return saved(await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account)));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
-		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		return removeSavedRemote(file, url, disconnect);
+		const removed = (await owned()).find((entry) => entry.url === url);
+		if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
+		await removeSavedRemote(file, url, disconnect);
+		await hostsChanged();
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
 		const account = await accountID();
@@ -269,6 +433,7 @@ export function registerRemotesIpc(
 				current = await updateRemote(file, url, { password: paired.entry.password, fallbackPassword: paired.entry.fallbackPassword });
 			}
 		}
+		if (current !== entry) await hostsChanged();
 		return registry.connect(current);
 	}));
 	// AO Cloud calls run outside the ordered queue: a slow answer must not hold
@@ -284,7 +449,9 @@ export function registerRemotesIpc(
 				? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))])
 				: await pending;
 		} catch (error) {
-			if (error instanceof ExpectedIpcError) throw error;
+			// The Cloud proxy rejects a dropped connection as an expected error with
+			// fetch's own text; this sync says it in its own words instead.
+			if (error instanceof ExpectedIpcError && !isUnreachableFetchError(error.cause)) throw error;
 			throw new ExpectedIpcError("Orchestrator Cloud did not answer the host sync.");
 		}
 		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);
@@ -324,6 +491,7 @@ export function registerRemotesIpc(
 					await removeSavedRemote(file, entry.url, disconnect);
 				}
 			}
+			await hostsChanged();
 		});
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
@@ -359,6 +527,63 @@ export function registerRemotesIpc(
 		// take more than a minute.
 		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
 	});
+	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
+	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {
+		const entry = (await owned()).find((saved) => saved.hostId === hostId);
+		if (!entry?.hostId) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
+		if (!entry.password) throw new ExpectedIpcError(`Connect to ${entry.label} again before moving a session to it.`);
+		refuseSelf(entry.hostId, await requireLocalIdentity());
+		const base = localDaemonBase();
+		if (!base) throw new LocalIdentityUnavailableError();
+		const response = await daemonFetch(`${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/move`, {
+			method: "POST",
+			redirect: "error",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				destination: { hostId: entry.hostId, label: entry.label, url: entry.url, token: entry.password },
+				projectId: typeof input?.projectId === "string" ? input.projectId : "",
+				...(typeof input?.transferId === "string" && input.transferId ? { transferId: input.transferId } : {}),
+				...(input?.stopTurn === true ? { stopTurn: true } : {}),
+			}),
+			signal: AbortSignal.timeout(15_000),
+		});
+		return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as unknown };
+	});
+	const updatableHost = async (url: string) => {
+		const account = await accountID();
+		const entry = (await owned()).find((saved) => saved.url === url);
+		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
+		const localHostId = await requireLocalIdentity();
+		refuseSelf(entry.hostId, localHostId);
+		let actual: string | undefined;
+		try { actual = await identity(entry); }
+		catch (error) {
+			if (!(error instanceof IncompatibleRemoteVersionError)) return null;
+			actual = error.hostId;
+		}
+		if (actual !== entry.hostId) throw new ExpectedIpcError(`remote host identity changed for ${entry.url}; connection refused`);
+		await checkConnectionContext(localHostId, account);
+		return entry;
+	};
+	ipcMain.handle("remotes:hostUpdate", async (_event, url: string) => {
+		const entry = await updatableHost(url);
+		return entry ? hostUpdate.read(entry) : null;
+	});
+	ipcMain.handle("remotes:checkHostUpdate", async (_event, url: string) => {
+		const entry = await updatableHost(url);
+		if (!entry) throw new ExpectedIpcError(`host ${url} is offline`);
+		try { return await hostUpdate.check(entry); }
+		catch (error) { throw new ExpectedIpcError(error instanceof Error ? error.message : String(error)); }
+	});
+	ipcMain.handle("remotes:startHostUpdate", async (_event, url: string, version?: string) => {
+		const entry = await updatableHost(url);
+		if (!entry) throw new ExpectedIpcError(`host ${url} is offline`);
+		try { return await hostUpdate.start(entry, typeof version === "string" && version ? version : undefined); }
+		catch (error) { throw new ExpectedIpcError(error instanceof Error ? error.message : String(error)); }
+	});
+	ipcMain.handle("remotes:logHarnessSync", async (_event, line: unknown) => {
+		if (typeof line === "string") console.log(line.slice(0, 500));
+	});
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {
@@ -370,6 +595,19 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
 		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
+	});
+	// Every artifact a remote session list names, in one call with one account
+	// check: a call per artifact on every poll stalls a busy main process.
+	ipcMain.handle("remotes:previewUrls", async (_event, hostId: string, requests: unknown) => {
+		if (!Array.isArray(requests)) throw new ExpectedIpcError("preview addresses must be a list");
+		const account = await accountID();
+		refuseSelf(hostId, await localIdentity());
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		return requests.map((request: unknown) => {
+			const { sessionId, sourceUrl } = (request ?? {}) as { sessionId?: unknown; sourceUrl?: unknown };
+			if (typeof sessionId !== "string" || typeof sourceUrl !== "string") throw new ExpectedIpcError("each preview address needs a session and a source URL");
+			return registry.previewUrl(hostId, sessionId, sourceUrl);
+		});
 	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
 		const account = await accountID();
@@ -383,4 +621,18 @@ export function registerRemotesIpc(
 		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		return registry.externalUrl(hostId, url);
 	});
+	ipcMain.handle("remotes:loopbackReach", async (_event, hostId: string) => {
+		await requireAccount();
+		return registry.loopbackReach(hostId);
+	});
+
+	return {
+		setLend: (hostId, kind, on) => ordered(() => setLend(hostId, kind, on)),
+		lendMoved: (hostId, to) => ordered(() => lendMoved(hostId, to)),
+		lendHosts,
+		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
+		lendTurnedOn: (hostId) => turnedOn.delete(hostId),
+		reconcileComputerUseTarget: () => ordered(() => reconcileComputerUseTarget()),
+		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
+	};
 }

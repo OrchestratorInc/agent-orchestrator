@@ -1,15 +1,14 @@
-import { Column, Host } from "@expo/ui/jetpack-compose";
-import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { StyleSheet, Text, View } from "react-native";
 import { ACCOUNT_MANAGED_NOTE } from "./environmentView";
-import { FormPasswordField, FormTextField, FormToggle } from "./formFields";
+import { FormPasswordField, FormTextField } from "./formFields";
+import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import type { Host as PairedHost } from "./hosts";
 import { MachineSymbolPicker } from "./MachineSymbolPicker";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
 import { space, type } from "./tokens";
 import type { MachineEditor } from "./useMachineEditor";
+import { useGlassBarInset } from "./useHeaderOverlap";
 
 export type MachineEditorFormProps = { host: PairedHost; editor: MachineEditor };
 
@@ -23,11 +22,12 @@ export type MachineEditorFormProps = { host: PairedHost; editor: MachineEditor }
 export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
+	const barInset = useGlassBarInset();
 	const { draft, saving, failure } = editor;
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
-			<ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-				<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+		<View style={styles.screen}>
+			<FormKeyboardScrollView style={styles.scroll} contentContainerStyle={[styles.content, barInset > 0 ? { paddingTop: space.lg + barInset } : null]} keyboardShouldPersistTaps="handled">
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 					<FormTextField
 						label="Name"
 						value={draft.machineName}
@@ -39,7 +39,7 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 						error={editor.accountManaged ? failure?.message : undefined}
 						testID={`environment-name-${host.id}`}
 					/>
-				</Host>
+				</FormHost>
 				<View style={styles.group}>
 					<Text accessibilityRole="header" style={styles.heading}>Icon</Text>
 					<MachineSymbolPicker
@@ -54,8 +54,9 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 					{editor.accountManaged ? (
 						<Text testID={`environment-account-managed-${host.id}`} style={styles.note}>{ACCOUNT_MANAGED_NOTE}</Text>
 					) : (
-						<Host matchContents={{ vertical: true }} colorScheme={scheme}>
-							<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
+						// A Host per field, so the page scrolls the focused one clear of the keyboard.
+						<View style={styles.fields}>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormTextField
 									label="Host"
 									value={draft.config.host}
@@ -67,6 +68,8 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={failure?.field === "host" ? failure.message : undefined}
 									testID={`environment-host-${host.id}`}
 								/>
+							</FormHost>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormTextField
 									label="API port"
 									value={draft.config.httpPort}
@@ -76,6 +79,8 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={editor.portError}
 									testID={`environment-port-${host.id}`}
 								/>
+							</FormHost>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 								<FormPasswordField
 									label="Password"
 									value={draft.config.password}
@@ -85,19 +90,12 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									error={failure?.field === "password" ? failure.message : undefined}
 									testID={`environment-password-${host.id}`}
 								/>
-								<FormToggle
-									label="Use TLS"
-									value={Boolean(draft.config.secure)}
-									onValueChange={editor.setSecure}
-									disabled={saving}
-									testID={`environment-tls-${host.id}`}
-								/>
-							</Column>
-						</Host>
+							</FormHost>
+						</View>
 					)}
 				</View>
-			</ScrollView>
-		</KeyboardAvoidingView>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 
@@ -106,6 +104,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	scroll: { flex: 1 },
 	content: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xxxl },
 	group: { marginTop: space.xl, gap: space.sm },
+	fields: { gap: space.sm },
 	heading: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	note: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

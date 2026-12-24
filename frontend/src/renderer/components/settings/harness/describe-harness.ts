@@ -119,7 +119,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const installWarning = agentId === "autohand" && job?.status === "succeeded" && job.output?.includes(autohandRepair) ? autohandRepair : undefined;
 	const hasDiagnostics = Boolean(job && (jobFailed || installWarning) && (job.error || job.output || job.method || job.expectedDestination));
 	const unverifiedProvider = readinessAgent?.authentication.diagnostics?.some((step) => step.method === "provider_validation"
-		&& ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"].includes(step.code))
+		&& ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "provider_rate_limited", "provider_quota_exhausted", "probe_timeout", "probe_cancelled"].includes(step.code))
 		|| readinessAgent?.authentication.diagnostics?.some((step) => step.code === "model_selection_unresolved");
 	const renewsOnRun = authStatus === "configured" && Boolean(readinessAgent?.authentication.diagnostics?.some((step) => step.code === "token_renewal_pending"));
 	// The CLI reports a saved login it could not confirm with its provider
@@ -151,7 +151,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
 		: currentOperation === "update" ? t("settings.harness.updating")
 		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
-	const rowError = actionError ?? authState?.error ?? (jobFailed ? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const rowError = actionError ?? authState?.error ?? (jobFailed ? npmInstallFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
 	const listTone: HarnessTone = !isInstalled ? (rowError ? "error" : "off")
 		: rowError || needsLogin ? "error" : "ok";
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
@@ -178,6 +178,16 @@ export function describeHarness(input: HarnessDescribeInput) {
 }
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;
+
+function npmInstallFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
+	if (job?.method !== "npm") return undefined;
+	switch (job.failureCause) {
+		case "network": return t("settings.harness.installFailure.network");
+		case "disk_full": return t("settings.harness.installFailure.diskFull");
+		case "permission_denied": return t("settings.harness.installFailure.permissionDenied");
+		default: return undefined;
+	}
+}
 
 export type InstallStage = "downloading" | "installing" | "verifying" | "done";
 

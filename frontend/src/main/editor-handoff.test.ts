@@ -264,6 +264,16 @@ describe("editor handoff", () => {
 		expect(discoverTerminalApps).toHaveBeenCalledTimes(2);
 	});
 
+	it("warms discovery once at startup so a plain read already lists discovered apps", async () => {
+		const app = { bundleId: "org.example.shell", name: "Shell", appPath: "/Applications/Shell.app" };
+		const discoverTerminalApps = vi.fn().mockResolvedValue([app]);
+		const handoff = createEditorHandoff(deps({ discoverTerminalApps, isDirectory: () => true }));
+		await Promise.all([handoff.warmTerminals(), handoff.warmTerminals()]);
+		expect(discoverTerminalApps).toHaveBeenCalledTimes(1);
+		expect((await handoff.getState("ao-1")).targets.some((target) => target.name === "Shell")).toBe(true);
+		expect(discoverTerminalApps).toHaveBeenCalledTimes(1);
+	});
+
 	it("never blocks editor/Finder launches or readiness checks on an in-flight terminal refresh", async () => {
 		let finish!: (apps: []) => void;
 		const discoverTerminalApps = vi.fn(() => new Promise<[]>((resolve) => { finish = resolve; }));
@@ -459,6 +469,27 @@ describe("editor handoff", () => {
 			["/d", "/s", "/v:off", "/c", `"start "" "C:\\bin\\nvim.exe" ".""`],
 			workspacePath,
 		);
+	});
+
+	it("opens Command Prompt on Windows in its own console without passing the workspace path to cmd.exe", async () => {
+		const workspacePath = "C:\\work trees\\%TEMP% & fix";
+		const input = winDeps({ resolveWorkspace: vi.fn().mockResolvedValue(workspacePath), isExecutable: () => false });
+		const handoff = createEditorHandoff(input);
+
+		expect((await handoff.getState("ao-1")).targets).toContainEqual({ id: "terminal", name: "Command Prompt", kind: "terminal" });
+		await handoff.open({ sessionId: "ao-1", targetId: "terminal" });
+
+		expect(input.launch).toHaveBeenCalledWith(
+			"C:\\Windows\\System32\\cmd.exe",
+			["/d", "/s", "/v:off", "/c", `"start "" "C:\\Windows\\System32\\cmd.exe""`],
+			workspacePath,
+		);
+	});
+
+	it("falls back to cmd.exe for the Windows Command Prompt when ComSpec is unset", async () => {
+		const input = winDeps({ env: { PATH: "C:\\bin" }, isExecutable: () => false });
+		await createEditorHandoff(input).open({ sessionId: "ao-1", targetId: "terminal" });
+		expect(input.launch).toHaveBeenCalledWith("cmd.exe", ["/d", "/s", "/v:off", "/c", `"start "" "cmd.exe""`], "/worktrees/ao-1");
 	});
 
 	it("reports a missing workspace without hiding the available targets", async () => {

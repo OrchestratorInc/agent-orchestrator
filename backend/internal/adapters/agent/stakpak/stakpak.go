@@ -27,8 +27,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +36,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -202,7 +201,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		nativeID = resolved
 	}
 	if !validSessionID(nativeID) {
-		return nil, false, fmt.Errorf("%s: native session id %q is not a Stakpak session UUID", adapterID, nativeID)
+		return nil, false, errors.Errorf("%s: native session id %q is not a Stakpak session UUID", adapterID, nativeID)
 	}
 	p.rememberDataDir(cfg.DataDir)
 	previous, _, err := readLaunchRecord(cfg.DataDir, cfg.Session.ID)
@@ -309,7 +308,7 @@ func standingInstructions(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // AO-owned launch config path
 	if err != nil {
-		return "", fmt.Errorf("stakpak: read system prompt file: %w", err)
+		return "", errors.Errorf("stakpak: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }
@@ -342,11 +341,11 @@ func systemPromptFile(dataDir, sessionID, inline, file string) (string, error) {
 	}
 	dir := sessionDir(dataDir, sessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("stakpak: create session dir: %w", err)
+		return "", errors.Errorf("stakpak: create session dir: %w", err)
 	}
 	path := filepath.Join(dir, "system-prompt.md")
 	if err := os.WriteFile(path, []byte(inline), 0o600); err != nil {
-		return "", fmt.Errorf("stakpak: write system prompt: %w", err)
+		return "", errors.Errorf("stakpak: write system prompt: %w", err)
 	}
 	return path, nil
 }

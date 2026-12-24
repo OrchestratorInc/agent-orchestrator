@@ -1,15 +1,6 @@
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Copy,
-  Minus,
-  PanelLeft,
-  Square,
-  X,
-} from "@/components/app-icons";
+import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { useCanGoForward } from "./TitlebarNav";
@@ -22,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, useShortcutKeys } from "./ui/tooltip";
 
 // Windows-only: macOS keeps its system menu bar and inset traffic lights; Linux
 // keeps the existing minimal chrome. Only Windows loses the native title bar and
@@ -89,82 +80,16 @@ function TopMenu({
   );
 }
 
-function WindowControls({
-  isMaximized,
-  t,
-}: {
-  isMaximized: boolean;
-  t: TFunction;
-}) {
-  return (
-    <div
-      aria-label={t("titlebar.window")}
-      className="window-titlebar__controls"
-      role="group"
-    >
-      <Pressable
-        aria-label={t("titlebar.minimize")}
-        className="window-titlebar__control"
-        onClick={act("window.minimize")}
-        type="button"
-      >
-        <Minus aria-hidden="true" className="window-titlebar__control-icon" />
-      </Pressable>
-      <Pressable
-        aria-label={t("titlebar.maximize")}
-        className="window-titlebar__control"
-        onClick={act("window.maximize")}
-        type="button"
-      >
-        {isMaximized ? (
-          <Copy
-            aria-hidden="true"
-            className="window-titlebar__control-icon window-titlebar__control-icon--maximize"
-          />
-        ) : (
-          <Square
-            aria-hidden="true"
-            className="window-titlebar__control-icon window-titlebar__control-icon--maximize"
-          />
-        )}
-      </Pressable>
-      <Pressable
-        aria-label={t("titlebar.close")}
-        className="window-titlebar__control window-titlebar__control--close"
-        onClick={act("window.close")}
-        type="button"
-      >
-        <X aria-hidden="true" className="window-titlebar__control-icon" />
-      </Pressable>
-    </div>
-  );
-}
-
-export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
+export function WindowTitlebar({ onBack, sidebarV2 }: { onBack?: () => void; sidebarV2?: boolean }) {
   const { t } = useTranslation();
+  // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
+  const shortcutsKeys = useShortcutKeys("keyboard-shortcuts");
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
   const canGoForward = useCanGoForward();
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
-  const [isMaximized, setIsMaximized] = useState(false);
-
-  useEffect(() => {
-    if (!isWindows) return;
-    let active = true;
-    void window.ao?.window?.isMaximized().then((maximized) => {
-      if (active) setIsMaximized(maximized);
-    });
-    const unsubscribe = window.ao?.window?.onMaximized((maximized) =>
-      setIsMaximized(maximized),
-    );
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, []);
-
   // Tell main when a non-browser shell surface is used. BrowserPanel reports
   // its own interactions separately; the titlebar menu intentionally preserves
   // the previous target so its actions still apply to the underlying panel.
@@ -190,35 +115,40 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
 
   if (!isWindows) return null;
 
+  const toggle = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Pressable
+          aria-label={
+            isSidebarOpen
+              ? t("shell.collapseSidebar")
+              : t("shell.expandSidebar")
+          }
+          className="window-titlebar__toggle"
+          onClick={toggleSidebar}
+          type="button"
+        >
+          <PanelLeft
+            aria-hidden="true"
+            className="window-titlebar__toggle-icon"
+          />
+        </Pressable>
+      </TooltipTrigger>
+      <TooltipContent shortcut="toggle-sidebar" side="bottom">
+        {isSidebarOpen
+          ? t("shell.collapseSidebar")
+          : t("shell.expandSidebar")}
+      </TooltipContent>
+    </Tooltip>
+  );
+
   return (
-    <header className="window-titlebar">
-      {/* Sidebar collapse toggle — same ui-store path as the macOS TitlebarNav
-			    cluster, so it stays in sync with the SidebarProvider. The brand
-			    logo + name stay in the sidebar header instead of duplicating here. */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Pressable
-            aria-label={
-              isSidebarOpen
-                ? t("shell.collapseSidebar")
-                : t("shell.expandSidebar")
-            }
-            className="window-titlebar__toggle"
-            onClick={toggleSidebar}
-            type="button"
-          >
-            <PanelLeft
-              aria-hidden="true"
-              className="window-titlebar__toggle-icon"
-            />
-          </Pressable>
-        </TooltipTrigger>
-        <TooltipContent shortcut="toggle-sidebar" side="bottom">
-          {isSidebarOpen
-            ? t("shell.collapseSidebar")
-            : t("shell.expandSidebar")}
-        </TooltipContent>
-      </Tooltip>
+    <header className="window-titlebar" data-sidebar-titlebar={sidebarV2 ? "" : undefined}>
+      {isSidebarOpen && sidebarV2 ? (
+        <div data-sidebar-controls="plain">
+          {toggle}
+        </div>
+      ) : toggle}
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex">
@@ -257,7 +187,7 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
         </TooltipTrigger>
         <TooltipContent shortcut="history-forward" side="bottom">{t("titlebar.goForward")}</TooltipContent>
       </Tooltip>
-      <nav className="window-titlebar__menus">
+      <nav aria-label={t("titlebar.menuBar")} className="window-titlebar__menus">
         <TopMenu
           id="view"
           label={t("titlebar.view")}
@@ -301,7 +231,7 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
         >
           <DropdownMenuItem onSelect={act("help.shortcuts")}>
             {t("settings.keyboardShortcuts")}
-            <DropdownMenuShortcut>Ctrl+/</DropdownMenuShortcut>
+            {shortcutsKeys ? <DropdownMenuShortcut>{shortcutsKeys.join("+")}</DropdownMenuShortcut> : null}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={act("help.about")}>
@@ -309,8 +239,6 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
           </DropdownMenuItem>
         </TopMenu>
       </nav>
-      <div className="window-titlebar__spacer" />
-      <WindowControls isMaximized={isMaximized} t={t} />
     </header>
   );
 }

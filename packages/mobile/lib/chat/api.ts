@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest } from "../api";
+import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
@@ -44,6 +44,12 @@ export type SessionInterfaceTransition = {
 	/** Set when the transition moves the session to another subscription account. */
 	sourceAccountId?: string;
 	targetAccountId?: string;
+	/** Set (by Cloud) when the transition switches the session's agent; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	phase:
 		| "requested"
 		| "preflighting"
@@ -89,7 +95,7 @@ export async function startSessionInterfaceTransition(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/interface-transition`, {
 		method: "POST",
 		body: JSON.stringify({ targetMode, policy }),
-	});
+	}, SESSION_SWITCH_TIMEOUT_MS);
 	const body = (await res.json()) as { transition: SessionInterfaceTransition };
 	return body.transition;
 }
@@ -181,12 +187,17 @@ export async function sendConversationMessage(
 		method: "POST",
 		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	}, input.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(input.attachments));
 	return (await res.json()) as SendMessageResult;
 }
 
-/** Which agent the next message switches to, and on which model. */
-export type ProviderSwitchInput = { targetHarness: string; model?: string };
+/**
+ * Which agent the next message switches to, and on which model. `resumeTurnId`
+ * names the usage-limited turn a Resume hands over: the daemon puts that request
+ * in the switch's handoff note, which leaves a failed turn out otherwise.
+ */
+// `ultracode` stays on the phone: whether the switch asked for Ultracode, for a retry's completion.
+export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean; permissionMode?: ApprovalMode; resumeTurnId?: string; ultracode?: boolean };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request
@@ -206,17 +217,20 @@ export async function switchProviderAndSend(
 		body: JSON.stringify({
 			targetHarness: providerSwitch.targetHarness,
 			...(providerSwitch.model ? { model: providerSwitch.model } : {}),
+			...(providerSwitch.fastMode ? { fastMode: true } : {}),
+			...(providerSwitch.permissionMode ? { permissionMode: providerSwitch.permissionMode } : {}),
+			...(providerSwitch.resumeTurnId ? { resumeTurnId: providerSwitch.resumeTurnId } : {}),
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
-	}, message.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(message.attachments));
 	const data = (await res.json()) as { message?: SendMessageResult };
 	return data.message ?? { duplicate: true };
 }
 
 /** Starts the agent's first-run chat check early, so a switch's send does not wait on it. */
 export async function prewarmChatAgent(cfg: ServerConfig, agent: string): Promise<void> {
-	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" });
+	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" }, undefined, { priority: "background" });
 }
 
 export async function sendReviewerConversationMessage(
@@ -241,12 +255,41 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 	if (result.outcome !== "sent") throw new Error("Could not confirm this message was delivered. Check history, then discard and reattach the files before sending again.");
 }
 
+/**
+ * What the machine holds under a send's id: "received" (as a message or a
+ * steer), "missing" when it never arrived, so sending it again cannot deliver
+ * it twice, and "unknown" when the machine cannot say (an older one answers
+ * every miss as uncertain). Never sends anything.
+ */
+export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
+	try {
+		await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+			method: "POST",
+			body: JSON.stringify({ clientMessageId, recoverOnly: true }),
+		});
+		return "received";
+	} catch (cause) {
+		if (!(cause instanceof ApiError)) throw cause;
+		if (cause.code === "CHAT_MESSAGE_NOT_RECEIVED") return "missing";
+		if (cause.code === "CHAT_STEER_UNCERTAIN") return "unknown";
+		throw cause;
+	}
+}
+
 export async function steerConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string) {
 	const res = await apiRequest(cfg, conversationPath(sessionId, "/steer"), {
 		method: "POST",
 		body: JSON.stringify({ text, clientMessageId }),
 	});
 	return res.json();
+}
+
+/** Steers the running turn, or sends an ordinary message when it has ended: the daemon decides under one lock. */
+export async function steerOrSendConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+		method: "POST",
+		body: JSON.stringify({ text, clientMessageId }),
+	});
 }
 
 export async function interruptConversation(cfg: ServerConfig, sessionId: string): Promise<void> {
@@ -263,6 +306,19 @@ export async function cancelQueuedConversationTurn(cfg: ServerConfig, sessionId:
 
 export async function promoteQueuedConversationTurn(cfg: ServerConfig, sessionId: string, turnId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/steer`), { method: "POST" });
+}
+
+/** Sends a failed turn's prompt again, as a new turn. */
+export async function retryConversationTurn(cfg: ServerConfig, sessionId: string, turnId: string): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/retry`), { method: "POST" });
+}
+
+/** Asks the daemon to send a usage-limited prompt again at the reset, or stops it. */
+export async function setConversationTurnAutoResume(cfg: ServerConfig, sessionId: string, turnId: string, enabled: boolean): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/auto-resume`), {
+		method: "PATCH",
+		body: JSON.stringify({ enabled }),
+	});
 }
 
 export async function compactConversation(cfg: ServerConfig, sessionId: string): Promise<void> {
@@ -385,6 +441,80 @@ export async function reloadMcpServers(cfg: ServerConfig, sessionId: string): Pr
 	await apiRequest(cfg, conversationPath(sessionId, "/mcp/reload"), { method: "POST" });
 }
 
+export type ConnectorProposal = {
+	id: string;
+	sessionId: string;
+	key: string;
+	name: string;
+	transport: "http" | "stdio";
+	url?: string;
+	command?: string;
+	args: string[];
+	envKeys: string[];
+	headerKeys: string[];
+	auth: "oauth" | "header" | "none";
+	projectId?: string;
+	reason?: string;
+	state: "pending" | "approved" | "declined" | "expired";
+	connectorKey?: string;
+	createdAt: string;
+};
+
+export type ConnectorSummary = {
+	id: string;
+	key: string;
+	name: string;
+	transport: "http" | "stdio";
+	auth: "oauth" | "header" | "none";
+	signedIn: boolean;
+	status: string;
+};
+
+export async function listConnectorProposals(cfg: ServerConfig, sessionId: string, init?: Pick<RequestInit, "signal">): Promise<ConnectorProposal[]> {
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/connectors/proposals`, init, undefined, { priority: "background" });
+	const body = (await res.json()) as { proposals?: ConnectorProposal[] };
+	return body.proposals ?? [];
+}
+
+export async function approveConnectorProposal(cfg: ServerConfig, proposalId: string, body: { projectId: string; values: Record<string, string> }): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/proposals/${encodeURIComponent(proposalId)}/approve`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function declineConnectorProposal(cfg: ServerConfig, proposalId: string): Promise<void> {
+	await apiRequest(cfg, `${API}/connectors/proposals/${encodeURIComponent(proposalId)}/decline`, { method: "POST" });
+}
+
+export async function getConnector(cfg: ServerConfig, connectorId: string): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}`, undefined, undefined, { priority: "background" });
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function startConnectorSignIn(cfg: ServerConfig, connectorId: string): Promise<{ authorizationUrl?: string; connector: ConnectorSummary }> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}/connect`, { method: "POST" });
+	return (await res.json()) as { authorizationUrl?: string; connector: ConnectorSummary };
+}
+
+export async function finishConnectorSignIn(cfg: ServerConfig, connectorId: string, callbackUrl: string): Promise<ConnectorSummary> {
+	const res = await apiRequest(cfg, `${API}/connectors/${encodeURIComponent(connectorId)}/connect/finish`, {
+		method: "POST",
+		body: JSON.stringify({ callbackUrl }),
+	});
+	return ((await res.json()) as { connector: ConnectorSummary }).connector;
+}
+
+export async function exitSessionAgent(cfg: ServerConfig, sessionId: string): Promise<void> {
+	try {
+		await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/exit-agent`, { method: "POST" });
+	} catch (error) {
+		if (error instanceof ApiError && error.code === "AGENT_EXITED") return;
+		throw error;
+	}
+}
+
 export async function stageConversationAttachments(
 	cfg: ServerConfig,
 	sessionId: string,
@@ -393,9 +523,23 @@ export async function stageConversationAttachments(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
 		method: "POST",
 		body: JSON.stringify({ attachments }),
-	}, ATTACHMENT_REQUEST_TIMEOUT_MS);
+	}, ...uploadOptions(attachments));
 	const body = (await res.json()) as { paths?: string[] };
 	return body.paths ?? [];
+}
+
+/** Where the daemon places a path: in the worktree, among the session's artifacts, or outside both. */
+export type WorkspacePathResolution = { kind: "workspace" | "artifact" | "outside"; path?: string };
+
+/**
+ * Place a path an agent wrote, absolute or `~/`, relative to the session. The
+ * daemon follows symlinks, so a link that leaves the worktree is "outside".
+ */
+export async function resolveWorkspacePath(cfg: ServerConfig, sessionId: string, path: string): Promise<WorkspacePathResolution> {
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/resolve?${new URLSearchParams({ path })}`);
+	const body = (await res.json()) as { kind?: string; path?: string };
+	const kind = body.kind === "workspace" || body.kind === "artifact" ? body.kind : "outside";
+	return { kind, path: body.path?.trim() || undefined };
 }
 
 export async function getWorkspacePaths(cfg: ServerConfig, sessionId: string): Promise<{ paths: string[]; truncated: boolean }> {
@@ -465,6 +609,9 @@ const STREAM_YIELD_EVERY = 256;
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Asks the daemon to gzip the event stream. The native HTTP stack decodes it; older daemons ignore it. */
+const EVENT_STREAM_COMPRESSION_HEADER = "X-AO-Event-Stream-Compression";
+
 export async function streamGlobalConversationEvents(
 	cfg: ServerConfig,
 	after: number,
@@ -474,7 +621,7 @@ export async function streamGlobalConversationEvents(
 	options?: ConversationStreamOptions,
 ): Promise<number> {
 	const res = await expoFetch(`${httpBase(cfg)}${API}/events?after=${Math.max(0, after)}`, {
-		headers: { ...authHeaders(cfg), Accept: "text/event-stream" },
+		headers: { ...authHeaders(cfg), Accept: "text/event-stream", [EVENT_STREAM_COMPRESSION_HEADER]: "1" },
 		signal,
 	});
 	if (!res.ok) throw await streamError(res);
@@ -534,6 +681,17 @@ export async function streamGlobalConversationEvents(
 	return cursor;
 }
 
+/**
+ * A message with images uploads them inside its request, for minutes on a slow
+ * link. It is counted with the long requests rather than holding a slot reads
+ * need, but goes out at once, never waiting for a Setup to end ("upload"). It
+ * gets no liveness check: on a slow uplink the images fill the link and the
+ * small identity checks answer late, which would fail a message still going up.
+ */
+function uploadOptions(attachments: readonly unknown[] | undefined): [number | undefined, RequestLaneOptions | undefined] {
+	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload" }] : [undefined, undefined];
+}
+
 function conversationPath(sessionId: string, suffix = ""): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/conversation${suffix}`;
 }
@@ -543,8 +701,11 @@ function reviewConversationPath(reviewId: string, suffix = ""): string {
 }
 
 function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
-	const messages = (wire.messages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wire.activities ?? []).map((activity): ConversationActivity => {
+	// The wire's rows become `items`; carried along as well, every page held each
+	// row twice, and every read compared and saved both copies.
+	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
+	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
+	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,
@@ -556,7 +717,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		};
 	});
 	return {
-		...wire,
+		...page,
 		controller: { state: wire.controller },
 		oldestSequence: wire.oldestSequence ?? wire.latestSequence + 1,
 		hasMoreBefore: Boolean(wire.hasMoreBefore),
@@ -564,6 +725,13 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			model: wire.settings?.model || undefined,
 			reasoningEffort: wire.settings?.reasoningEffort || undefined,
 			approvalMode: (wire.settings?.approvalMode as ApprovalMode | undefined) || undefined,
+			// Fast mode, where the model has one: dropped here, it always read Off,
+			// and the bolt fell back to Off once its save went unconfirmed.
+			fastMode: wire.settings?.fastMode === true || undefined,
+			// Not shown on the phone, but carried into every save: the daemon
+			// replaces the whole set, and leaving these out cleared them.
+			planMode: wire.settings?.planMode === true || undefined,
+			autoCompactWindow: wire.settings?.autoCompactWindow || undefined,
 		},
 		turns: (wire.turns ?? []).map(toTurn),
 		items: [...messages, ...activities].sort((a, b) => a.sequence - b.sequence),
@@ -579,7 +747,8 @@ function readDecisions(detail: ActivityDetail): DecisionOption[] | undefined {
 	if (!Array.isArray(detail.decisions)) return undefined;
 	const decisions = detail.decisions.flatMap((option): DecisionOption[] => {
 		if (!option || typeof option !== "object" || typeof option.id !== "string" || !option.id) return [];
-		return [{ id: option.id, label: typeof option.label === "string" && option.label ? option.label : option.id }];
+		const label = typeof option.label === "string" && option.label ? option.label : option.id;
+		return [typeof option.kind === "string" && option.kind ? { id: option.id, label, kind: option.kind } : { id: option.id, label }];
 	});
 	return decisions.length > 0 ? decisions : undefined;
 }

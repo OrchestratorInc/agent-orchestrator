@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -106,7 +107,7 @@ func verifyCursorLogin(ctx context.Context, binary string) (bool, domain.AgentAu
 	probeCtx, cancel := context.WithTimeout(ctx, cursorLoginVerifyTimeout)
 	defer cancel()
 	started := time.Now()
-	out, runErr := cursorModelsRunner(probeCtx, binary, withoutEnv(agentlaunch.ProcessEnvForLaunchBinary(probeCtx, binary), cursorLoginCredentialEnv))
+	out, runErr := cursorModelsRunner(probeCtx, binary, withoutEnv(agentlaunch.ProcessEnvForLaunchBinary(probeCtx, binary), cursorLoginCredentialEnv, runtime.GOOS == "windows"))
 	status := ports.AgentAuthStatusUnknown
 	if probeCtx.Err() == nil && authprobe.StatusFromText(string(out)) == ports.AgentAuthStatusUnauthorized {
 		status = ports.AgentAuthStatusUnauthorized
@@ -119,15 +120,13 @@ func verifyCursorLogin(ctx context.Context, binary string) (bool, domain.AgentAu
 }
 
 // withoutEnv returns env minus the named variables.
-func withoutEnv(env []string, names []string) []string {
-	kept := make([]string, 0, len(env))
-	for _, entry := range env {
+func withoutEnv(env, names []string, ignoreCase bool) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		if !slices.Contains(names, name) {
-			kept = append(kept, entry)
-		}
-	}
-	return kept
+		return slices.ContainsFunc(names, func(drop string) bool {
+			return name == drop || (ignoreCase && strings.EqualFold(name, drop))
+		})
+	})
 }
 
 // cursorConfigPath is where the Cursor CLI records its login; tests point it

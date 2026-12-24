@@ -3,17 +3,17 @@ package hermes
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PrepareNativeTerminalResume materializes the terminal's resume identity for a
-// native conversation that a Chat (ACP) session created. The terminal restores
-// through `hermes chat --continue <title>`, keyed by the AO-recorded native
-// title that only terminal launches write — so a conversation that has lived
+// native conversation that a Chat (ACP) session created. GetRestoreCommand finds
+// the conversation through the AO-recorded native title that only terminal
+// launches write, then resumes its exact ID — so a conversation that has lived
 // only in Chat has no resume identity yet. Reading the conversation's own row
 // from Hermes' state.db by its exact id, verifying it belongs to this session's
 // workspace and resolves back unambiguously by title, then persisting that
@@ -48,7 +48,7 @@ func (p *Plugin) PrepareNativeTerminalResume(ctx context.Context, dataDir, aoSes
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("hermes: native state database unavailable: %w", err)
+		return false, errors.Errorf("hermes: native state database unavailable: %w", err)
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -57,14 +57,14 @@ func (p *Plugin) PrepareNativeTerminalResume(ctx context.Context, dataDir, aoSes
 	if workspacePath != "" && filepath.Clean(cwd) != filepath.Clean(workspacePath) {
 		return false, nil
 	}
-	// The restore resolves the conversation by title, taking the oldest row.
+	// The restore finds its native ID by this title, taking the oldest row.
 	// If that is not this exact conversation, the title is ambiguous and
 	// resuming it could land in a stranger's transcript: start fresh instead.
 	var byTitle string
 	if err := db.QueryRowContext(ctx,
 		"SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title,
 	).Scan(&byTitle); err != nil {
-		return false, fmt.Errorf("hermes: native state database unavailable: %w", err)
+		return false, errors.Errorf("hermes: native state database unavailable: %w", err)
 	}
 	if byTitle != id {
 		return false, nil
