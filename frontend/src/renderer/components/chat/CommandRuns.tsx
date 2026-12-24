@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Play, SquareTerminal, X } from "@/components/app-icons";
+import { Check, LoaderCircle, Play, SquareTerminal, X } from "@/components/app-icons";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { CloudCpError } from "../../lib/cloud-cp";
@@ -10,7 +10,6 @@ import { describeCloudError } from "../../lib/cloud-error-copy";
 import { cn } from "../../lib/utils";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 
 type CommandRunControls = {
@@ -240,7 +239,7 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	return (
 		<div className={cn(CHAT_BOX_CLASS, "mt-0 mb-2.5")} data-testid="command-run" data-excerpt-exclude="" data-chat-find-exclude="">
 			<ChatBoxHeader
-				icon={active ? <Spinner className="size-icon-sm" /> : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+				icon={active ? <LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin motion-reduce:animate-none" /> : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={(
 					<span className={cn("flex min-w-0 items-center gap-1", failed && "text-destructive", !active && !failed && run.state === "exited" && "text-success")} role="status">
 						{failed ? <X aria-hidden="true" className="size-icon-xs shrink-0" /> : run.state === "exited" ? <Check aria-hidden="true" className="size-icon-xs shrink-0" /> : null}

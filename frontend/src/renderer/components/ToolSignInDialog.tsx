@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink } from "@/components/app-icons";
+import { ExternalLink, LoaderCircle } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpSecretScope, CloudCpToolSignIn } from "../lib/cloud-cp/types";
@@ -15,13 +15,10 @@ import {
 	DialogDescription,
 	DialogTitle,
 	settingsDialogBodyClass,
-	settingsDialogContentClass,
 	settingsDialogFooterClass,
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { Label } from "./ui/label";
-import { Spinner } from "./ui/spinner";
 
 const TOOLS = {
 	aws: { name: "AWS", page: undefined },
@@ -100,7 +97,7 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+			<DialogContent showCloseButton={false} size="settings">
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle>{fixedTool ? t("toolSignIn.titleFor", { tool: name }) : t("toolSignIn.title")}</DialogTitle>
 					<DialogDescription>{t(tool === "aws" ? "toolSignIn.awsDescription" : "toolSignIn.tokenDescription", { tool: name })}</DialogDescription>
@@ -225,7 +222,7 @@ function PendingSignIn({ orgId, started, onConnected, onRestart }: {
 						</Button>
 					</div>
 					<p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-						<Spinner className="size-icon-sm" />
+						<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin motion-reduce:animate-none" />
 						{t("toolSignIn.waiting")}
 					</p>
 					{error ? (
@@ -244,7 +241,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 	const id = useId();
 	return (
 		<div className="grid gap-1.5">
-			<Label className="text-xs font-normal text-muted-foreground" htmlFor={id}>{label}</Label>
+			<label className="text-xs leading-none text-muted-foreground" htmlFor={id}>{label}</label>
 			{children(id)}
 			{hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
 		</div>
