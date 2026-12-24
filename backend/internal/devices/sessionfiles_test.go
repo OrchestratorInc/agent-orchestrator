@@ -203,6 +203,40 @@ func TestDeleteSessionFilesKeepsCodeAndUntrackedWork(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionFilesKeepsARepositoryInsidePackages(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	lab := filesLab(t)
+	holdsWork = realHoldsWork
+	runGit(t, lab.worktree, "init", "-q")
+	mkfile(t, filepath.Join(lab.worktree, ".gitignore"), "node_modules/\nPods/\nbuild/\n.cxx/\n")
+	clone := lab.app("node_modules", "@me", "my-lib")
+	mkfile(t, filepath.Join(clone, "index.js"), "mine")
+	runGit(t, clone, "init", "-q")
+	submodule := lab.app("ios", "Pods", "Fork", ".git")
+	mkfile(t, submodule, "gitdir: ../elsewhere")
+	mkfile(t, lab.app("ios", "build", "SourcePackages", "checkouts", "swift-lib", ".git", "HEAD"), "ref")
+	svc := lab.service()
+	measured(t, svc)
+	for _, size := range svc.sizes.byTree {
+		for _, dir := range size.dirs {
+			if strings.HasSuffix(dir, filepath.Join("mobile", "node_modules")) {
+				t.Errorf("counted a repository as packages: %v", size.dirs)
+			}
+		}
+	}
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(clone, "index.js")) || !exists(submodule) {
+		t.Error("deleted a repository inside the packages")
+	}
+	if exists(filepath.Join(lab.worktree, "node_modules")) || exists(lab.app("ios", "build")) {
+		t.Error("kept packages or a build that hold no one's work")
+	}
+}
+
 func TestDeleteSessionFilesSkipsSymlinkedPackages(t *testing.T) {
 	lab := filesLab(t)
 	shared := filepath.Join(filepath.Dir(lab.dataDir), "main", "node_modules")
@@ -244,6 +278,28 @@ func TestDeleteSessionFilesStopsWhenTheRenameFails(t *testing.T) {
 	}
 	if !exists(lab.app("node_modules", "lib", "android", "build", "x")) {
 		t.Fatal("deleted in place")
+	}
+}
+
+func TestDeleteSessionFilesWithWorktreesOnAnotherVolume(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	prev := renameDir
+	renameDir = func(from, to string) error {
+		if strictlyInside(svc.sweptDir(), to) {
+			return &os.LinkError{Op: "rename", Err: errCrossDevice}
+		}
+		return prev(from, to)
+	}
+	t.Cleanup(func() { renameDir = prev })
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(lab.app("node_modules")) || exists(lab.app("ios", "build")) {
+		t.Error("left packages or builds")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(lab.dataDir, "worktrees")); len(entries) != 1 {
+		t.Errorf("left the folder it moved them to: %v", entries)
 	}
 }
 
