@@ -668,6 +668,9 @@ func (r *Runtime) BoundedProcessRoots(ctx context.Context, handle ports.RuntimeH
 	}
 	out, err := r.runForSession(ctx, id, listLivePanePIDsArgs(id)...)
 	if err != nil {
+		if strings.HasPrefix(id, "review-") && (serverNotRunningOutput(string(out)) || serverSocketAbsentOutput(string(out))) {
+			return nil, errors.Errorf("tmux runtime: list live pane pids %s: %w", id, ports.ErrRuntimeUnavailable)
+		}
 		if sessionMissingOutput(string(out)) || serverNotRunningOutput(string(out)) || serverSocketAbsentOutput(string(out)) {
 			return nil, nil
 		}
@@ -777,9 +780,6 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 // reviewer work.
 func (r *Runtime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
 	alive, err := r.IsAlive(ctx, handle)
-	if errors.Is(err, ports.ErrRuntimeUnavailable) {
-		return false, nil
-	}
 	if err != nil || !alive {
 		return false, err
 	}
@@ -856,9 +856,6 @@ func (r *Runtime) IsExactSupervisedProcessAlive(ctx context.Context, handle port
 	// definitively missing tmux session is reported as not alive instead of the
 	// lower-level pane PID lookup surfacing it as an unexpected error.
 	alive, err := r.IsAlive(ctx, handle)
-	if errors.Is(err, ports.ErrRuntimeUnavailable) {
-		return false, nil
-	}
 	if err != nil || !alive {
 		return false, err
 	}
@@ -874,9 +871,6 @@ func (r *Runtime) IsExactSupervisedProcessAlive(ctx context.Context, handle port
 // by an older AO version, which must retain the legacy child-liveness probe.
 func (r *Runtime) HasSupervisedProcessRecord(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
 	alive, err := r.IsAlive(ctx, handle)
-	if errors.Is(err, ports.ErrRuntimeUnavailable) {
-		return false, nil
-	}
 	if err != nil || !alive {
 		return false, err
 	}

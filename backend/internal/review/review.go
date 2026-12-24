@@ -1988,6 +1988,11 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 	if err := e.waitForChatRecovery(ctx); err != nil {
 		return CancelResult{}, err
 	}
+	unlock, locked := e.tryLockWorker(workerID)
+	if !locked {
+		return CancelResult{}, errors.Errorf("%w: reviewer launch or recovery is in progress", ErrConflict)
+	}
+	defer unlock()
 	worker, ok, err := e.sessions.GetSession(ctx, workerID)
 	if err != nil {
 		return CancelResult{}, err
@@ -2040,7 +2045,7 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 	for _, review := range reviewers {
 		if err := e.launcher.Cancel(ctx, review.ReviewerHandleID, review.Harness); err != nil {
 			alive, aliveErr := e.launcher.Alive(ctx, review.ReviewerHandleID, review.ReviewerLaunchID)
-			if aliveErr != nil || alive {
+			if alive || (aliveErr != nil && !errors.Is(aliveErr, ports.ErrRuntimeUnavailable)) {
 				return CancelResult{}, err
 			}
 		}

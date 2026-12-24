@@ -1565,6 +1565,28 @@ func TestCancelMarksRunsCancelledWhenReviewerHandleIsGone(t *testing.T) {
 	}
 }
 
+func TestCancelWithUnavailableRuntimeKeepsStopPending(t *testing.T) {
+	store := &fakeStore{
+		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, ReviewerHandleID: "review-mer-1", ReviewerLaunchID: "launch-1"},
+		runs: []domain.ReviewRun{{
+			ID: "run-1", ReviewID: "rev-1", SessionID: "mer-1",
+			PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunRunning,
+		}},
+	}
+	launcher := &fakeLauncher{cancelErr: errors.New("missing socket"), aliveErr: ports.ErrRuntimeUnavailable}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	unlock := eng.lockWorker("mer-1")
+	_, err := eng.Cancel(t.Context(), "mer-1")
+	unlock()
+	if !errors.Is(err, ErrConflict) || launcher.cancelled {
+		t.Fatalf("cancel during replacement = %v, interrupted=%t", err, launcher.cancelled)
+	}
+	res, err := eng.Cancel(t.Context(), "mer-1")
+	if err != nil || len(res.CancelledRuns) != 1 || store.runs[0].Status != domain.ReviewRunCancelling {
+		t.Fatalf("cancel = %+v, err=%v, run=%+v", res, err, store.runs[0])
+	}
+}
+
 func TestCancelKeepsRunsRunningWhenReviewerCancelFailsAndHandleIsAlive(t *testing.T) {
 	store := &fakeStore{
 		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerCodex, ReviewerHandleID: "review-mer-1"},
