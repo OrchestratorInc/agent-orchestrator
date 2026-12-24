@@ -102,7 +102,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -136,6 +136,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	orchestratorExtra?: ReactNode;
 	/** Orchestrator V2: the orchestrator's repositories, shown on General under its name. */
 	repositories?: ReactNode;
+	/** Orchestrator V2: its objective and how it works toward it, shown on General under its name. */
+	objective?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
 }) {
@@ -283,6 +285,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				<ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
 					{nameRow}
 				</ProjectSettingsSection>
+				{objective}
 				{repositories}
 				{intakeSection}
 				<ProjectSettingsSection title={t("settings.orchestrator.chat")} grouped>

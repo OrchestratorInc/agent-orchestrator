@@ -2323,9 +2323,17 @@ export async function setOrchestratorAgent(cfg: ServerConfig, projectId: string,
 	});
 }
 
-/** Changes any of an orchestrator's name, look and objective. */
-export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
-	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+/** Changes any of an orchestrator's name, look, objective, its template and rules. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; objectiveTemplate?: string; objectiveRules?: string; setUp?: boolean }): Promise<void> {
+	const path = `${API}/projects/${encodeURIComponent(projectId)}/identity`;
+	try {
+		await req(cfg, path, { method: "PATCH", body: JSON.stringify(body) });
+	} catch (cause) {
+		// A daemon from before objectiveTemplate refuses the field; the objective still saves without it.
+		if (body.objectiveTemplate === undefined || !(cause instanceof ApiError) || cause.code !== "INVALID_JSON") throw cause;
+		const { objectiveTemplate: _template, ...rest } = body;
+		await req(cfg, path, { method: "PATCH", body: JSON.stringify(rest) });
+	}
 }
 
 const MAX_REPO_NAME_ATTEMPTS = 50;

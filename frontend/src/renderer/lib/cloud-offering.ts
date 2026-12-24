@@ -74,6 +74,8 @@ export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
  * rules and PR watch settings. Only then may a client send them: an older control plane rejects them.
  */
 export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
+/** Offering feature of a control plane whose setOrchestratorIdentity takes objectiveTemplate; an older one rejects it. */
+export const ORCHESTRATOR_OBJECTIVE_TEMPLATE_FEATURE = "orchestrator.objective-template";
 /**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments

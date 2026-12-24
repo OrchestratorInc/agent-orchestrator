@@ -253,6 +253,18 @@ func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 		t.Fatalf("an identity edit is a V2 use; orchestrator id = %+v, %v", edited.Project.Identity, err)
 	}
 	orchestratorID := edited.Project.Identity.OrchestratorID
+	templated, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep my PR review queue clear."), ObjectiveTemplate: ptr("pr-reviewer")})
+	wantRules, _ := domain.OrchestratorObjectiveTemplateRules("pr-reviewer")
+	if err != nil || templated.Identity.ObjectiveTemplate != "pr-reviewer" || templated.Identity.ObjectiveRules != wantRules || templated.Identity.PRWatch != domain.OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") {
+		t.Fatalf("identity after picking a template = %+v, %v; want the template's rules", templated.Identity, err)
+	}
+	cleared, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr(""), ObjectiveTemplate: ptr("pr-reviewer")})
+	if err != nil || cleared.Identity.Objective != "" || cleared.Identity.ObjectiveTemplate != "" || cleared.Identity.ObjectiveRules != "" || cleared.Identity.PRWatch {
+		t.Fatalf("identity after clearing the objective = %+v, %v; want nothing from the template", cleared.Identity, err)
+	}
+	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green.")}); err != nil {
+		t.Fatal(err)
+	}
 	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Color: ptr("Green")})
 	wantCode(t, err, "INVALID_ORCHESTRATOR_IDENTITY")
 	_, err = f.mgr.SetIdentity(ctx, "web2", project.SetIdentityInput{Name: ptr("OPS")})

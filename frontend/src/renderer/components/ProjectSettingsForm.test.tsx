@@ -444,6 +444,38 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
+	it("in Orchestrator V2 shows the objective and its rules, gives it a template and clears it", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet", setUp: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first" },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true, objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer", objectiveRules: "- Review rules" } } }, error: undefined });
+
+		renderSettings("shop", undefined, undefined, true);
+
+		expect(await screen.findByText("Keep CI green.")).toBeInTheDocument();
+		expect(screen.getByText("- Fix red builds first")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await chooseOption(screen.getByRole("button", { name: "Template" }), "PR Reviewer");
+		expect(screen.getByText("Saving gives it the PR Reviewer template's rules.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", {
+			params: { path: { id: "shop" } },
+			body: { objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer" },
+		}));
+		expect(await screen.findByText("From the PR Reviewer template")).toBeInTheDocument();
+		expect(screen.getByText("- Review rules")).toBeInTheDocument();
+		expect(putMock).not.toHaveBeenCalled();
+
+		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true } } }, error: undefined });
+		await userEvent.click(screen.getByRole("button", { name: "Clear objective" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
+		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "" } }));
+		expect(await screen.findByRole("button", { name: "Set objective" })).toBeInTheDocument();
+	});
+
 	it("in Orchestrator V2 turns on background updates, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",

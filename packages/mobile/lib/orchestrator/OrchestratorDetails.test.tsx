@@ -71,6 +71,27 @@ describe("OrchestratorDetails", () => {
 		expect(texts(tree)).toContain("Offline");
 	});
 
+	it("edits the objective's rules, gives it a template and clears it", async () => {
+		api.setOrchestratorIdentity.mockResolvedValue(undefined);
+		const tree = await render(<OrchestratorDetails {...props({ presentation: { ...presentation, objectiveRules: "- Ship daily" } })} />);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship daily");
+		act(() => tree.root.findByProps({ testID: "details-objective-rules" }).props.onChangeText("- Ship hourly"));
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objectiveRules: "- Ship hourly" });
+
+		act(() => tree.root.findByProps({ testID: "details-template-pr-reviewer" }).props.onPress());
+		expect(texts(tree)).toContain("Saving gives it the PR Reviewer template's rules.");
+		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer" });
+		expect(texts(tree)).toContain("From the PR Reviewer template");
+
+		await act(async () => tree.root.findByProps({ title: "Clear objective" }).props.onPress());
+		const clear = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Clear objective");
+		await act(async () => clear.onPress());
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "" });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("");
+	});
+
 	it("renames on submit, and keeps the name when the field is cleared", async () => {
 		api.setOrchestratorIdentity.mockResolvedValue(undefined);
 		const tree = await render(<OrchestratorDetails {...props()} />);
