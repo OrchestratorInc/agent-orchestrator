@@ -105,6 +105,9 @@ func importOrganization(env map[string]string) (string, error) {
 		}
 		root = filepath.Join(home, ".config")
 	}
+	if strings.Contains(root, "..") {
+		return "", errors.New("devin: native account selection path is unsupported")
+	}
 	f, err := os.Open(filepath.Join(root, "devin", "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -348,6 +351,9 @@ func privateImportDB(root string) (*sql.DB, error) {
 }
 
 func readPrivateImportFile(root, name string) ([]byte, error) {
+	if strings.Contains(root, "..") {
+		return nil, ports.ErrNativeHistoryUnavailable
+	}
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, ports.ErrNativeHistoryUnavailable
@@ -389,7 +395,7 @@ func readImportProof(root string) (importProof, error) {
 }
 
 func validatePrivateImport(ctx context.Context, root, id, cwd string) error {
-	if !preparedImportNamespace(root) || !importNativeID.MatchString(id) {
+	if strings.Contains(root, "..") || !preparedImportNamespace(root) || !importNativeID.MatchString(id) {
 		return ports.ErrNativeHistoryUnavailable
 	}
 	info, err := os.Lstat(root)
