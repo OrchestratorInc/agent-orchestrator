@@ -116,7 +116,8 @@ export function useDecideRepositoryRequest(request: CloudCpRepositoryRequest, or
 				(rows) => rows?.map((row) => row.id === repositoryRequest.id ? repositoryRequest : row),
 			);
 		},
-		onSettled: () => {
+		onSettled: async () => {
+			await queryClient.cancelQueries({ queryKey: listsKey });
 			void queryClient.invalidateQueries({ queryKey: listsKey });
 			return refetch({ cancelRefetch: false });
 		},

@@ -135,10 +135,13 @@ describe("SessionRepositoryRequests", () => {
 			decided("1", "declined");
 			throw new CloudCpError("already declined", { status: 409, code: "repository_request_decided" });
 		}, "acme/api was declined"],
-	])("shows %s while the live stream is down", async (_name, approve, outcome) => {
+	])("shows %s while the live stream is down and an older read is unanswered", async (_name, approve, outcome) => {
 		mocks.approve.mockImplementation(approve);
 		const view = render(chat("v1"));
 		await card("acme/api");
+		mocks.list.mockImplementationOnce(() => new Promise(() => undefined));
+		view.rerender(chat("v2"));
+		await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
 		view.rerender(chat());
 		await userEvent.click(screen.getByRole("button", { name: "Approve" }));
 		expect(await screen.findByText(outcome)).toBeInTheDocument();
