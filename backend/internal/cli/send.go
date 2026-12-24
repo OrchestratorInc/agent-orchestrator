@@ -122,6 +122,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if opts.recoverOnly {
 		return usageError{errors.New("usage: --wait cannot be combined with --recover-only")}
 	}
+	if c.host != "" && c.daemonResolvesHosts() {
+		return usageError{errors.New("--host doesn't take --wait")}
+	}
 	if err := opts.usage(); err != nil {
 		return err
 	}

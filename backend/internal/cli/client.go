@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -352,7 +353,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	send := c.sendToDaemon
 	if c.local != nil {
 		send = c.local.send
-	} else if c.onCloud() {
+	} else if c.onCloud() && !c.daemonResolvesHosts() {
 		send = c.sendToCloud
 	} else if c.host != "" {
 		send = c.sendToHost
@@ -465,10 +466,27 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 
 var errNotDelivered = errors.New("nothing was sent")
 
+func (c *commandContext) daemonResolvesHosts() bool {
+	cfg, err := config.Load()
+	if err != nil {
+		return false
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	return err == nil && info != nil && info.ResolvesHosts
+}
+
 // sendToHost calls --host's daemon at the address and token the account lists
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
 func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	if c.daemonResolvesHosts() {
+		headers = maps.Clone(headers)
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[caller.HostHeader] = c.host
+		return c.sendToDaemon(ctx, method, path, payload, headers, timeout)
+	}
 	host, err := c.pinHost(ctx, false)
 	if err != nil {
 		return nil, err
