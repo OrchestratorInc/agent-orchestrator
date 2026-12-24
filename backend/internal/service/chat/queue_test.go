@@ -9,7 +9,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func TestQueuedEditAttachmentChanges(t *testing.T) {
@@ -136,6 +135,11 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	if _, err := h.svc.Send(ctx, testSession, changedMessage); !errors.Is(err, domain.ErrClientMessageConflict) {
 		t.Fatalf("changed original send after queue edit = %v, want conflict", err)
 	}
+	mentioningMessage := originalMessage
+	mentioningMessage.MentionedProjectIDs = []domain.ProjectID{"web"}
+	if _, err := h.svc.Send(ctx, testSession, mentioningMessage); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("retry that adds a mentioned orchestrator = %v, want conflict", err)
+	}
 	// The renderer retries the identical request with its original revision.
 	if err := h.svc.EditQueuedTurn(ctx, testSession, turn.ID, edit); err != nil {
 		t.Fatalf("retry: %v", err)
@@ -160,7 +164,7 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			changed := edit
 			change.mutate(&changed)
-			if err := h.svc.EditQueuedTurn(ctx, testSession, turn.ID, changed); !errors.Is(err, store.ErrQueuedEditDeliveryConflict) {
+			if err := h.svc.EditQueuedTurn(ctx, testSession, turn.ID, changed); !errors.Is(err, domain.ErrQueuedEditDeliveryConflict) {
 				t.Fatalf("changed request with reused key = %v, want conflict", err)
 			}
 		})

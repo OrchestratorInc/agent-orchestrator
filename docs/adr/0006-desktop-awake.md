@@ -1,6 +1,9 @@
 # ADR 0006: desktop Stay Awake ownership
 
-Status: implementation; physical acceptance pending.
+Status: partly superseded. Only indefinite AO-wide requests (the sidebar toggle),
+the Connect Mobile keep-awake and closed-lid switches, and the battery and heat
+stops remain. The settings page, timed and bound requests, rules, Low Power Mode,
+effects, browser and network actions, and agent reconnection were removed.
 
 ## Intent and controls
 
@@ -172,8 +175,8 @@ A detectable manual off suppresses reapplication for those leases. Unknown/High
 Power profiles are refused. Unacknowledged writes and previous-boot claims
 require explicit recovery; failed restores preserve the journal. Writing the
 same value as AO is not distinguishable as a separate user change. The permission
-fragment persists independently of awake sessions; removal and revocation recovery
-are documented in [the physical test handoff](../stay-awake-physical-tests.md).
+fragment persists independently of awake sessions; its manual removal is
+documented in the uninstall FAQ.
 
 Display-brightness and keyboard-backlight controls use runtime-gated private
 APIs only on macOS 26–27; older supported macOS versions retain core wake/lid
@@ -200,8 +203,8 @@ manufactures a new prompt. Provider adapters without a reconnect-only contract
 fail explicitly. Uncertain attempts are not automatically replayed. Terminal
 agents and independently managed CLI conversations are not restarted.
 
-The remaining advanced Settings controls are deferred to a future PR; see
-[the follow-up scope](../awake-follow-up-controls.md).
+The remaining advanced Settings controls were deferred and later removed; see
+the status above.
 
 Automated tests and compilation do not establish physical MacBook behavior.
 The ADR 0005 matrix remains a release gate: AC/battery and charger transitions,

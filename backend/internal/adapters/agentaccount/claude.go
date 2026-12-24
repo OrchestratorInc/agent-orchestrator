@@ -231,8 +231,26 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	limits, err := c.readLimits(ctx, bin, home, leanUsageArgs...)
+	if errors.Is(err, errClaudeNoUsageAnswer) && ctx.Err() == nil {
+		return c.readLimits(ctx, bin, home)
+	}
+	return limits, err
+}
+
+// The CLI exits on leanUsageArgs when managed-mcp.json is installed, or when it is too old to know one.
+var leanUsageArgs = []string{
+	"--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`,
+	"--no-session-persistence", "--tools", "",
+}
+
+var errClaudeNoUsageAnswer = errors.New("claude ended without answering get_usage")
+
+func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...string) (domain.AgentAccountLimits, error) {
 	request := `{"type":"control_request","request_id":"ao-usage","request":{"subtype":"get_usage","skip_behaviors":true}}` + "\n"
-	cmd := c.command(ctx, bin, home, "--output-format", "stream-json", "--verbose", "--input-format", "stream-json")
+	args := append([]string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json"}, extra...)
+	cmd := c.command(ctx, bin, home, args...)
+	cmd.Env = append(cmd.Env, "ENABLE_CLAUDEAI_MCP_SERVERS=false", "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
@@ -250,9 +268,8 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
 	}()
-	if _, err := stdin.Write([]byte(request)); err != nil {
-		return domain.AgentAccountLimits{}, err
-	}
+	// A CLI that already exited ends stdout too, which is reported below.
+	_, _ = stdin.Write([]byte(request))
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	for scanner.Scan() {
@@ -280,7 +297,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	if err := ctx.Err(); err != nil {
 		return domain.AgentAccountLimits{}, err
 	}
-	return domain.AgentAccountLimits{}, errors.New("claude ended without answering get_usage")
+	return domain.AgentAccountLimits{}, errClaudeNoUsageAnswer
 }
 
 type claudeUsageWindow struct {

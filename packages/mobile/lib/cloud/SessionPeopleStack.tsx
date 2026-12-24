@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { useState } from "react";
-import { Alert, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../ThemeProvider";
 import { orderSessionPeople, personInitials, personName, personStateLabel, SESSION_PEOPLE_SHOWN, sessionPeopleLabel, type SessionPerson } from "./sessionPeople";
 
@@ -79,7 +80,7 @@ function PersonFace({ person, size }: { person: SessionPerson; size: number }) {
 	return (
 		<View style={[shape, styles.face]}>
 			<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>{personInitials(person.name)}</Text>
-			{person.avatarUrl && !broken ? <Image source={{ uri: person.avatarUrl }} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} /> : null}
+			{person.avatarUrl && !broken ? <Image source={{ uri: person.avatarUrl }} contentFit="cover" cachePolicy="memory" recyclingKey={person.avatarUrl} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} /> : null}
 		</View>
 	);
 }

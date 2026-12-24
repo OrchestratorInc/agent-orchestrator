@@ -1,0 +1,335 @@
+import { useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { components } from "../../api/schema";
+import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
+import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
+import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
+import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
+import { sameRepository } from "../lib/cloud-project-repos";
+import { clientForSessionHost } from "../lib/host-clients";
+import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
+import { useCloudCp } from "./useCloudCp";
+import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
+import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+
+export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
+export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
+
+/** An orchestrator's objective may be up to 16 KB, a limit shared with Cloud. */
+export const ORCHESTRATOR_OBJECTIVE_MAX_LENGTH = 16 * 1024;
+export type EnsureChatResult = components["schemas"]["EnsureChatOrchestratorResult"];
+
+/**
+ * Where a project's orchestrator lives: this machine's daemon or a
+ * self-hosted host's (hostId), or Orchestrator Cloud (cloudOrgId). The
+ * orchestrator screens are the same for all three; only these hooks know the
+ * difference.
+ */
+export type OrchestratorTarget = { hostId?: string; cloudOrgId?: string };
+
+/** A stable key for the target, for query keys. */
+export function orchestratorTargetKey(target: OrchestratorTarget): string {
+	return target.cloudOrgId ? `cloud:${target.cloudOrgId}` : target.hostId ?? "local";
+}
+
+export const projectReposQueryKey = (projectId: string, target: OrchestratorTarget = {}) => ["project-repos", orchestratorTargetKey(target), projectId] as const;
+
+/**
+ * A cloud repository as the daemon lists a project's repos: its GitHub URL
+ * stands where a local repo's folder does, so the screens' repo lists, which
+ * key repos by path, take cloud and local repos alike.
+ */
+export function cloudProjectRepo(repo: CloudCpProjectRepository): ProjectRepo {
+	return { name: repo.name, relativePath: repo.name, repo: repo.url, sourcePath: repo.url, origin: "added" };
+}
+
+/** A cloud ensure-chat answer in the daemon's shape; the screens read its state, reason and session id. */
+export function cloudEnsureChatResult(result: CloudCpEnsureChatResult): EnsureChatResult {
+	return {
+		state: result.state,
+		...(result.reason ? { reason: result.reason } : {}),
+		...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+		...(result.session ? { session: { id: result.session.id } as EnsureChatResult["session"] } : {}),
+	};
+}
+
+/** The queries a change to a project's orchestrator makes stale, on its target. */
+function invalidateProject(queryClient: ReturnType<typeof useQueryClient>, projectId: string, target: OrchestratorTarget) {
+	return Promise.all([
+		target.cloudOrgId
+			? queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey })
+			: queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) }),
+		queryClient.invalidateQueries({ queryKey: projectReposQueryKey(projectId, target) }),
+	]);
+}
+
+/** A project's repos as V2 lists them. */
+export function useProjectRepos(projectId: string, target: OrchestratorTarget = {}, enabled = true) {
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	return useQuery({
+		queryKey: projectReposQueryKey(projectId, target),
+		queryFn: async (): Promise<ProjectRepo[]> => {
+			if (target.cloudOrgId) {
+				const { repositories } = await client.listProjectRepositories(target.cloudOrgId, projectId);
+				return repositories.map(cloudProjectRepo);
+			}
+			const { data, error } = await clientForSessionHost(target.hostId).GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			return data.repos ?? [];
+		},
+		enabled: enabled && Boolean(projectId),
+	});
+}
+
+function useProjectWrite<TInput>(target: OrchestratorTarget, projectId: string, write: (input: TInput) => Promise<unknown>) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: write,
+		onSuccess: () => invalidateProject(queryClient, projectId, target),
+	});
+}
+
+/** Edits the orchestrator's identity: any of name, color, objective and set-up state. */
+export function useSetOrchestratorIdentity(projectId: string, target: OrchestratorTarget = {}) {
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	return useProjectWrite(target, projectId, async (body: components["schemas"]["SetOrchestratorIdentityInput"]) => {
+		if (target.cloudOrgId) return client.setOrchestratorIdentity(target.cloudOrgId, projectId, body);
+		const { data, error } = await clientForSessionHost(target.hostId).PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body });
+		if (error) throw error;
+		return data;
+	});
+}
+
+/**
+ * Adds a repo: a folder from anywhere on that host's disk, or, for a cloud
+ * project, a repository the organization's GitHub App grants (its id).
+ */
+export function useAddProjectRepo(projectId: string, target: OrchestratorTarget = {}) {
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	return useProjectWrite(target, projectId, async (pathOrRepositoryId: string) => {
+		if (target.cloudOrgId) return client.addProjectRepository(target.cloudOrgId, projectId, pathOrRepositoryId);
+		const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path: pathOrRepositoryId } });
+		if (error) throw error;
+		return data;
+	});
+}
+
+/** Removes a repo; live sessions keep their checkout. */
+export function useRemoveProjectRepo(projectId: string, target: OrchestratorTarget = {}) {
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	return useProjectWrite(target, projectId, async (name: string) => {
+		if (target.cloudOrgId) return client.removeProjectRepository(target.cloudOrgId, projectId, name);
+		const { data, error } = await clientForSessionHost(target.hostId).DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name } } });
+		if (error) throw error;
+		return data;
+	});
+}
+
+const ENSURE_CHAT_POLL_MS = 2_000;
+const ENSURE_CHAT_RETRIES = 6;
+const ENSURE_CHAT_RETRY_MAX_MS = 16_000;
+
+function ensureChatFailureIsTransient(error: unknown): boolean {
+	if (!(error instanceof CloudCpError) || error instanceof CloudCpAuthError) return false;
+	return error.status === 0 || error.status === 404 || error.status === 408 || error.status === 409 || error.status === 425 || error.status === 429 || error.status >= 500;
+}
+
+function ensureChatRetryDelay(attempt: number, error: unknown): number {
+	const backoff = Math.min(1_000 * 2 ** attempt, ENSURE_CHAT_RETRY_MAX_MS);
+	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
+}
+
+/**
+ * Brings the project's orchestrator to Chat and keeps asking while a switch
+ * runs or the orchestrator is busy. The daemon (or the control plane) does
+ * the work; asking again joins a switch already under way. A cloud project
+ * that names no orchestrator agent starts one on the agent cloud
+ * orchestrators prefer.
+ */
+export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
+	const queryClient = useQueryClient();
+	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	const switchProject = useSwitchOpenedCloudProjectToV2();
+	// Once per opening: this query asks again every few seconds while it waits.
+	const switched = useRef("");
+	return useQuery({
+		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
+		queryFn: async (): Promise<EnsureChatResult> => {
+			if (target.cloudOrgId) {
+				// Its creator opening it in V2 is the switch for everyone in it, made
+				// before its orchestrator starts. A failed switch says so and leaves
+				// the chat to open in the project's own mode.
+				const opened = `${target.cloudOrgId}/${projectId}`;
+				if (switchToV2 && switched.current !== opened) {
+					switched.current = opened;
+					await switchProject(target.cloudOrgId, projectId);
+				}
+				// Only a fallback: the control plane starts the agent the project names
+				// (config.orchestrator) when it names one.
+				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
+				const harness = selectCloudOrchestratorHarness(connections);
+				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
+					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
+				});
+				const result = cloudEnsureChatResult(answer);
+				if (result.state === "ready") {
+					const sessionId = result.session?.id;
+					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
+						.some(([, sessions]) => sessions?.some((session) => session.id === sessionId));
+					const projects = queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+					if (sessionId && !listed) await Promise.allSettled([projects, queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey })]);
+				}
+				return result;
+			}
+			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			if (data.state === "ready") void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+			return data;
+		},
+		enabled: enabled && Boolean(projectId),
+		retry: (failures, error) => Boolean(target.cloudOrgId) && failures < ENSURE_CHAT_RETRIES && ensureChatFailureIsTransient(error),
+		retryDelay: ensureChatRetryDelay,
+		refetchOnWindowFocus: false,
+		refetchInterval: (query) => {
+			const state = query.state.data?.state;
+			return state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
+		},
+	});
+}
+
+/**
+ * A new orchestrator's name, look token and, when one was picked or written, its objective. A picked ready objective
+ * keeps its setup even when the user adds to its text.
+ */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+
+/**
+ * Creates a project for a new orchestrator: an Orchestrator-owned root with no
+ * repos yet, and its identity already set up in the chosen look. Resolves to the
+ * project's id. hostId makes it on that self-hosted machine.
+ */
+export function useCreateOrchestratorProject(hostId?: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+			const template = objectiveTemplate ? { objectiveTemplate } : {};
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
+				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
+			});
+			if (error) throw error;
+			return data.project.id;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+	});
+}
+
+/**
+ * Creates a cloud orchestrator in the organization: a project with no repo
+ * yet, the caller's own, in the chosen look and name. Resolves to the
+ * project's id.
+ */
+export function useCreateCloudOrchestrator(orgId: string | undefined) {
+	const queryClient = useQueryClient();
+	const { client } = useCloudCp(Boolean(orgId));
+	return useMutation({
+		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
+			let template = {};
+			if (objective && objectiveTemplate) {
+				// An older control plane refuses the field. The cached offering, or a read already in flight, may be stale, so read it now.
+				const me = await client.me();
+				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
+			}
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
+			return project.id;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
+	});
+}
+
+/**
+ * Adds the repos picked in the New orchestrator pop-up to the orchestrator it
+ * just made: folders by path on the machine it runs on (this computer, or
+ * hostId), or, in Cloud, repositories the
+ * organization's GitHub App grants, by URL.
+ */
+export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostId?: string) {
+	const queryClient = useQueryClient();
+	const { client } = useCloudCp(Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	// What earlier tries added, folders by path with their repo name and repositories by URL. A retry takes out the
+	// ones no longer picked, and never a repo something else added to the project meanwhile.
+	const addedFolders = useRef(new Map<string, string>());
+	const addedRepositories = useRef(new Set<string>());
+	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
+		// Every repo is tried, so one that fails leaves the others in; a retry adds only the rest.
+		const failures: RepoAddFailure[] = [];
+		if (!cloud) {
+			const daemon = clientForSessionHost(hostId);
+			const dropped = [...addedFolders.current].filter(([path]) => !paths.includes(path));
+			if (dropped.length) {
+				const { data, error } = await daemon.GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
+				if (error) throw error;
+				for (const [path, name] of dropped) {
+					if (data.repos?.some((repo) => repo.name === name)) {
+						const { error: removeError } = await daemon.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name } } });
+						if (removeError) throw removeError;
+					}
+					addedFolders.current.delete(path);
+				}
+			}
+			for (const path of paths) {
+				try {
+					const { added, name } = await addProjectFolder(projectId, path, hostId);
+					if (added && name) addedFolders.current.set(path, name);
+				} catch (error) {
+					failures.push({ repo: path, error });
+				}
+			}
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+			throwRepoFailures(failures, paths.length);
+			return;
+		}
+		if (!paths.length && !addedRepositories.current.size) return;
+		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
+		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
+		const grants = (await granted.refetch()).data ?? [];
+		let { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		for (const repo of attached) {
+			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
+			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
+			({ repositories: attached } = await client.removeProjectRepository(cloudOrgId, projectId, repo.name));
+			addedRepositories.current.delete(mine);
+		}
+		const missing: { url: string; id: string }[] = [];
+		for (const url of paths) {
+			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+			if (!grant) {
+				failures.push({ repo: url, error: new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`) });
+				continue;
+			}
+			const id = grant.githubRepositoryId;
+			if (attached.some((repo) => repo.githubRepositoryId === id) || missing.some((repo) => repo.id === id)) continue;
+			missing.push({ url, id });
+		}
+		const add = async ({ url, id }: { url: string; id: string }) => {
+			try {
+				await client.addProjectRepository(cloudOrgId, projectId, id);
+				addedRepositories.current.add(url);
+				return true;
+			} catch (error) {
+				failures.push({ repo: url, error });
+				return false;
+			}
+		};
+		// The first repository to join a project with none becomes its main one, so until then they go one at a time.
+		let hasMain = attached.length > 0;
+		while (!hasMain && missing.length) hasMain = await add(missing.shift()!);
+		await Promise.all(missing.map(add));
+		failures.sort((a, b) => paths.indexOf(a.repo) - paths.indexOf(b.repo));
+		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		throwRepoFailures(failures, paths.length);
+	};
+}
