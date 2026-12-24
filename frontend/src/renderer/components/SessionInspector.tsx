@@ -3060,7 +3060,14 @@ function LocalReviewsSection({
 			return { reviewsKey };
 		},
 		onSuccess: ({ data, reused, rerun, prUrl, ownerKey, reviewsKey: requestReviewsKey, workspaceKey: requestWorkspaceKey }) => {
-			if (data) queryClient.setQueryData(requestReviewsKey, data);
+			if (data) {
+				queryClient.setQueryData<components["schemas"]["ListReviewsResponse"] | typeof data>(requestReviewsKey, (current) => {
+					if (!prUrl || !current) return data;
+					const otherReviews = current.reviews.filter((review) => !data.reviews.some((next) => samePRUrl(next.prUrl, review.prUrl)));
+					const otherRuns = (current.runs ?? []).filter((run) => !data.runs.some((next) => next.id === run.id));
+					return { ...current, ...data, reviews: [...data.reviews, ...otherReviews], runs: [...data.runs, ...otherRuns] };
+				});
+			}
 			void queryClient.invalidateQueries({ queryKey: requestReviewsKey });
 			void queryClient.invalidateQueries({ queryKey: requestWorkspaceKey });
 			if (ownerKey !== reviewerOwnerKey) return;

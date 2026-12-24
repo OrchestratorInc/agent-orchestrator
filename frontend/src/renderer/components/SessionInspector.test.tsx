@@ -7448,6 +7448,20 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0][1].body).toEqual({ prUrl: "https://example.com/pr/4" });
   });
 
+  it("keeps the other PRs reviewable after a targeted review when the refetch fails", async () => {
+    mockCommonGets([], "", [reviewState(3, "needs_review"), reviewState(4, "needs_review")]);
+    renderWithQuery(<SessionInspector session={session([pr(3, "open"), pr(4, "open")])} />);
+    await openReviewsSection();
+    const row = await screen.findByRole("button", { name: "Review PR #4" });
+
+    getMock.mockResolvedValue({ error: { message: "offline" } });
+    postMock.mockResolvedValue({ response: { status: 201 }, data: { reviews: [{ ...reviewState(4, "up_to_date"), latestRun: { ...approvedReview, prUrl: "https://example.com/pr/4" } }], runs: [], reviewerHandleId: "" } });
+    await userEvent.click(row);
+
+    expect(await screen.findByRole("button", { name: "Re-run PR #4" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Review PR #3" })).toBeEnabled();
+  });
+
   it("confirms a same-commit re-review of one PR and sends only that PR", async () => {
     mockCommonGets([approvedReview], "reviewer-pane", [reviewState(3, "up_to_date"), reviewState(4, "needs_review")]);
     postMock.mockResolvedValue({ response: { status: 201 }, data: { reviews: [], runs: [], reviewerHandleId: "reviewer-pane" } });
