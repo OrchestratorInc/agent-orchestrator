@@ -334,8 +334,12 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 			scroller.setAttribute("data-fade-start-offset", "");
 		}
 	};
+	const onTransitionEnd = (event: TransitionEvent) => {
+		if (event.propertyName === "transform") update();
+	};
 	update();
 	scroller.addEventListener("scroll", update, { passive: true });
+	list.addEventListener("transitionend", onTransitionEnd);
 	const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
 	resizeObserver?.observe(scroller);
 	resizeObserver?.observe(list);
@@ -344,6 +348,7 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 	mutationObserver?.observe(root, { attributes: true, attributeFilter: ["data-window-translucent"] });
 	return () => {
 		scroller.removeEventListener("scroll", update);
+		list.removeEventListener("transitionend", onTransitionEnd);
 		resizeObserver?.disconnect();
 		mutationObserver?.disconnect();
 		for (const workers of clipped.keys()) workers.style.removeProperty("clip-path");
