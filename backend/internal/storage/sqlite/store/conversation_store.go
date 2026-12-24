@@ -4201,14 +4201,15 @@ func (s *Store) FailPendingApprovals(ctx context.Context, conversationID string,
 // FailPendingInputs closes structured input requests after the provider call
 // waiting for them has gone away. Keeping this separate from approvals preserves
 // the activity-kind boundary even though both use the same pending/resolved state
-// machine.
-func (s *Store) FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error {
+// machine. Requests whose id starts with a non-empty keptPrefix stay open.
+func (s *Store) FailPendingInputs(ctx context.Context, conversationID, keptPrefix string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	if err := q.FailPendingConversationInputs(ctx,
 		gen.FailPendingConversationInputsParams{
 			UpdatedAt:      now,
 			ConversationID: conversationID,
+			KeptPrefix:     keptPrefix,
 		}); err != nil {
 		return errors.Errorf("fail pending inputs for %s: %w", conversationID, err)
 	}

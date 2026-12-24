@@ -710,18 +710,23 @@ func (s *Service) settleOrphanedWork(ctx context.Context, session domain.Session
 	if err := s.store.SettleOrphanedTurns(ctx, session, resumedConversationID, now); err != nil {
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
-	s.failOrphanedRequests(ctx, session, conversationID, now)
+	keptPrefix := ""
+	if sameProviderBranch {
+		keptPrefix = askRequestPrefix
+	}
+	s.failOrphanedRequests(ctx, session, conversationID, keptPrefix, now)
 }
 
 // failOrphanedRequests closes the approvals and questions a previous controller
-// left pending. Best-effort, like settleOrphanedWork.
-func (s *Service) failOrphanedRequests(ctx context.Context, session domain.SessionID, conversationID string, now time.Time) {
+// left pending, except requests whose id starts with keptPrefix. Best-effort,
+// like settleOrphanedWork.
+func (s *Service) failOrphanedRequests(ctx context.Context, session domain.SessionID, conversationID, keptPrefix string, now time.Time) {
 	// An approval left pending can never be answered: the provider call it was
 	// blocking died with the process that was holding it.
 	if err := s.store.FailPendingApprovals(ctx, conversationID, now); err != nil {
 		s.log.Error("chat start: close pending approvals", "session", session, "error", err)
 	}
-	if err := s.store.FailPendingInputs(ctx, conversationID, now); err != nil {
+	if err := s.store.FailPendingInputs(ctx, conversationID, keptPrefix, now); err != nil {
 		s.log.Error("chat start: close pending input requests", "session", session, "error", err)
 	}
 }
@@ -1515,7 +1520,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// The queued messages go on to the new agent, but the approvals and
 		// questions the old one left cannot be answered there. A forced switch
 		// reports them as failed, so they must not stay open.
-		s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, s.now())
+		s.failOrphanedRequests(ctx, cfg.SessionID, conversation.ID, "", s.now())
 	}
 	// A live reconnect restores neither settled-turn notices nor open compactions.
 	s.settleStrandedActivities(ctx, cfg.SessionID, conversation.ID)
@@ -1552,6 +1557,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, errors.Errorf("settle uncertain queued batch: %w", err)
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
+		controller.restoreAskQuestions(liveRows.Activities)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1582,6 +1588,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			// Independent context: retain only the current Terminal hook proof.
 			existing = ConversationRows{}
 		} else {
+			controller.restoreAskQuestions(existing.Activities)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1659,7 +1666,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 					if err := s.store.FailPendingApprovals(commitCtx, conversation.ID, s.now()); err != nil {
 						return err
 					}
-					if err := s.store.FailPendingInputs(commitCtx, conversation.ID, s.now()); err != nil {
+					if err := s.store.FailPendingInputs(commitCtx, conversation.ID, "", s.now()); err != nil {
 						return err
 					}
 				}
@@ -1782,6 +1789,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	s.startConfigs[owner] = cloneStartConfig(cfg)
 	controller.start()
 	s.mu.Unlock()
+	if !controller.busy() && controller.settleAskQuestionsAtTurnEnd() {
+		controller.reportActivity(ctx, domain.ActivityWaitingInput, "chat.input.requested", s.now())
+	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		// A live reconnect can bring back tasks that kept running.
 		s.publishBackgroundTasksChanged(cfg.SessionID)

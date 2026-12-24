@@ -8037,3 +8037,60 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 		return resolved == 2
 	})
 }
+
+func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
+	agentStopped := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
+	agentRunning := &liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}
+	for name, restarted := range map[string]ports.ChatConversation{"agent kept running": agentRunning, "agent stopped too": agentStopped} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			ctx := context.Background()
+			signals := &recordingActivity{}
+			var ids atomic.Int32
+			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: signals, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("ask-restart-%d", ids.Add(1)) },
+				})
+				t.Cleanup(func() { svc.StopAll(ctx) })
+				controller, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
+				})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				return svc, controller
+			}
+			provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+			first, controller := start(provider, "")
+			open, err := controller.AskQuestions(ctx, []askuser.Question{{Question: "Which first?"}, {Question: "Which next?"}}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first.StopAll(ctx)
+			session, _, err := st.GetSession(ctx, testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.Metadata.ProviderConversationID = provider.ProviderConversationID()
+			if err := st.UpdateSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			asked := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested")
+
+			_, controller = start(restarted, provider.ProviderConversationID())
+			if got := countActivitySignals(signals.snapshot(), domain.ActivityWaitingInput, "chat.input.requested"); got != asked+1 {
+				t.Fatalf("the restart reported the open question %d times, want once", got-asked)
+			}
+			answer := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Tests", "question_1": "Docs"}}
+			var asMessage *ports.ChatInputAnswerMessage
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); !errors.As(err, &asMessage) || asMessage.Text != "Which first? Tests\nWhich next? Docs" {
+				t.Fatalf("answer after the restart = %v, want it returned as the next message", err)
+			}
+			if err := controller.ResolveInput(ctx, open.RequestID, answer); errors.As(err, &asMessage) {
+				t.Fatal("the answer went out twice")
+			}
+		})
+	}
+}
