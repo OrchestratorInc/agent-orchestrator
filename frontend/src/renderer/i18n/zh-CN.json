@@ -7430,6 +7430,8 @@
 	"projectBots.switchMarker.back": "已切换回 Orchestrator",
 	"projectBots.chat.waiting": "正在等待编排器完成后再切换到聊天…",
 	"projectBots.chat.failed": "编排器无法切换到聊天。",
+	"projectBots.chat.limitReached": "无法开始：已达到你的套餐上限。",
+	"projectBots.chat.limitComposer": "已达到你的套餐上限。请释放一个会话或升级后再发送。",
 	"projectBots.chat.retry": "重试",
 	"projectBots.chat.settingUp": "正在设置 {{name}}",
 	"projectBots.objective.title": "目标",

@@ -7448,6 +7448,8 @@
 	"projectBots.switchMarker.back": "Zurück zu Orchestrator gewechselt",
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.failed": "Der Orchestrator konnte nicht auf Chat umgestellt werden.",
+	"projectBots.chat.limitReached": "Ich kann nicht starten: Das Limit deines Tarifs ist erreicht.",
+	"projectBots.chat.limitComposer": "Das Limit deines Tarifs ist erreicht. Gib eine Sitzung frei oder führe ein Upgrade durch und sende dann.",
 	"projectBots.chat.retry": "Erneut versuchen",
 	"projectBots.chat.settingUp": "{{name}} wird eingerichtet",
 	"projectBots.objective.title": "Ziel",

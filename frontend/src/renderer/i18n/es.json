@@ -7709,6 +7709,8 @@
 	"projectBots.switchMarker.back": "Cambiado de nuevo a Orchestrator",
 	"projectBots.chat.waiting": "Esperando a que el orquestador termine antes de cambiarlo a Chat…",
 	"projectBots.chat.failed": "El orquestador no pudo cambiar a Chat.",
+	"projectBots.chat.limitReached": "No puedo empezar: se alcanzó el límite de tu plan.",
+	"projectBots.chat.limitComposer": "Se alcanzó el límite de tu plan. Libera una sesión o mejora el plan y luego envía.",
 	"projectBots.chat.retry": "Reintentar",
 	"projectBots.chat.settingUp": "Configurando {{name}}",
 	"projectBots.objective.title": "Objetivo",

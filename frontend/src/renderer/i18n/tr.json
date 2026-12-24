@@ -7428,6 +7428,8 @@
 	"projectBots.switchMarker.back": "Orchestrator öğesine geri dönüldü",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
+	"projectBots.chat.limitReached": "Başlayamıyorum: planınızın sınırına ulaşıldı.",
+	"projectBots.chat.limitComposer": "Planınızın sınırına ulaşıldı. Bir oturumu boşaltın veya yükseltin, sonra gönderin.",
 	"projectBots.chat.retry": "Yeniden dene",
 	"projectBots.chat.settingUp": "{{name}} hazırlanıyor",
 	"projectBots.objective.title": "Hedef",

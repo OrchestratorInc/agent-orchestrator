@@ -25,6 +25,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationIte
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
+import { SendsDirectly } from "./chatBubble";
 import { recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
@@ -4495,6 +4496,23 @@ describe("CloudSessionChatSurface", () => {
 		expect(band).toHaveTextContent("Cloud agents are paused until");
 		expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
 		expect(screen.queryByText(/Some sessions didn't start/)).toBeNull();
+	});
+
+	it("takes no message for a bot the plan holds paused, so none is queued or steered", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const paused = { orgId: "org-1", desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true } as WorkspaceSession["cloud"];
+		const view = (bot: boolean, cloud: WorkspaceSession["cloud"]) => (
+			<QueryClientProvider client={queryClient}>
+				<SendsDirectly.Provider value={bot}><CloudSessionChatSurface session={{ ...session, cloud }} /></SendsDirectly.Provider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(view(true, paused));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBe("Your plan's limit is reached. Free up a session or upgrade, then send."));
+		rerender(view(false, paused));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
+		rerender(view(true, { orgId: "org-1" } as WorkspaceSession["cloud"]));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].sendBlockedReason).toBeUndefined());
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {

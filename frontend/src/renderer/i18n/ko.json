@@ -7448,6 +7448,8 @@
 	"projectBots.switchMarker.back": "Orchestrator로 다시 전환됨",
 	"projectBots.chat.waiting": "오케스트레이터가 작업을 마칠 때까지 기다린 후 채팅으로 전환합니다…",
 	"projectBots.chat.failed": "오케스트레이터를 채팅으로 전환하지 못했습니다.",
+	"projectBots.chat.limitReached": "시작할 수 없어요: 요금제 한도에 도달했어요.",
+	"projectBots.chat.limitComposer": "요금제 한도에 도달했어요. 세션을 비우거나 업그레이드한 뒤 보내세요.",
 	"projectBots.chat.retry": "다시 시도",
 	"projectBots.chat.settingUp": "{{name}} 설정 중",
 	"projectBots.objective.title": "목표",

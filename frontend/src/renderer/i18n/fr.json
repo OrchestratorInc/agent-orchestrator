@@ -7709,6 +7709,8 @@
 	"projectBots.switchMarker.back": "Retour à Orchestrator",
 	"projectBots.chat.waiting": "En attente de la fin de l'orchestrateur avant de le passer en Chat…",
 	"projectBots.chat.failed": "L'orchestrateur n'a pas pu passer en Chat.",
+	"projectBots.chat.limitReached": "Je ne peux pas démarrer : la limite de votre forfait est atteinte.",
+	"projectBots.chat.limitComposer": "La limite de votre forfait est atteinte. Libérez une session ou passez à un forfait supérieur, puis envoyez.",
 	"projectBots.chat.retry": "Réessayer",
 	"projectBots.chat.settingUp": "Configuration de {{name}}",
 	"projectBots.objective.title": "Objectif",

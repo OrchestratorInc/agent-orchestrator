@@ -7549,6 +7549,8 @@
 	"projectBots.switchMarker.back": "Switched back to Orchestrator",
 	"projectBots.chat.waiting": "Waiting for the orchestrator to finish before switching it to Chat…",
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",
+	"projectBots.chat.limitReached": "I can't start: your plan's limit is reached.",
+	"projectBots.chat.limitComposer": "Your plan's limit is reached. Free up a session or upgrade, then send.",
 	"projectBots.chat.ownerStarts": "The orchestrator isn't running. It starts when the project's owner opens it.",
 	"projectBots.chat.retry": "Retry",
 	"projectBots.chat.settingUp": "Setting up {{name}}",

@@ -7962,6 +7962,8 @@
 	"projectBots.switchMarker.back": "Переключено обратно на Orchestrator",
 	"projectBots.chat.waiting": "Ожидание завершения работы оркестратора перед переключением в чат…",
 	"projectBots.chat.failed": "Не удалось переключить оркестратор в чат.",
+	"projectBots.chat.limitReached": "Не могу начать: достигнут лимит вашего тарифа.",
+	"projectBots.chat.limitComposer": "Достигнут лимит вашего тарифа. Освободите сессию или повысьте тариф, затем отправьте.",
 	"projectBots.chat.retry": "Повторить",
 	"projectBots.chat.settingUp": "Настраиваем {{name}}",
 	"projectBots.objective.title": "Цель",

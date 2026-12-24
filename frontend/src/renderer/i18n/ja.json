@@ -7448,6 +7448,8 @@
 	"projectBots.switchMarker.back": "Orchestrator に戻しました",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
+	"projectBots.chat.limitReached": "開始できません：プランの上限に達しました。",
+	"projectBots.chat.limitComposer": "プランの上限に達しました。セッションを空けるかアップグレードしてから送信してください。",
 	"projectBots.chat.retry": "再試行",
 	"projectBots.chat.settingUp": "{{name}}をセットアップしています",
 	"projectBots.objective.title": "目標",
