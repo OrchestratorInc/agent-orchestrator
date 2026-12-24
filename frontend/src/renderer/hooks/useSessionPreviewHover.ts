@@ -197,6 +197,7 @@ let listening = false;
 let awaitingPointerMove = false;
 let scrollPreviewing = false;
 let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+let gestureScroller: Element | undefined;
 
 const PREVIEW_ROW = "[data-session-preview-row]";
 const PREVIEW_CARD = "[data-session-preview-card]";
@@ -256,10 +257,12 @@ function listenForScroll() {
 			const holdsCard = Boolean(activePreviewRow && scroller.contains(activePreviewRow));
 			const holdsPointer = Boolean(lastPointerTarget && scroller.contains(lastPointerTarget));
 			if (!holdsCard && !holdsPointer) return;
-			if (!scrollSettleTimer) scrollPreviewing = holdsCard && !dragSuppressed;
+			if (!scrollSettleTimer || scroller !== gestureScroller) scrollPreviewing = holdsCard && !dragSuppressed;
+			gestureScroller = scroller;
 			clearTimeout(scrollSettleTimer);
 			scrollSettleTimer = setTimeout(() => {
 				scrollSettleTimer = undefined;
+				gestureScroller = undefined;
 				scrollPreviewing = false;
 			}, SCROLL_SETTLE_MS);
 			if (holdsPointer) awaitingPointerMove = true;
@@ -283,6 +286,7 @@ export function resetSessionPreviewWarmth() {
 	dragSuppressed = false;
 	clearTimeout(scrollSettleTimer);
 	scrollSettleTimer = undefined;
+	gestureScroller = undefined;
 	scrollPreviewing = false;
 	awaitingPointerMove = false;
 	endAim();
@@ -494,7 +498,8 @@ export function useSessionPreviewHover(suppressed: boolean) {
 					pointerOverOtherNavRow = isOtherNavRow(event.relatedTarget, activePreviewRow);
 					syncPreviewLit();
 				}
-				if (awaitingPointerMove) return;
+				// A scroll's hover update names the row now under the pointer; leaving the window names nothing.
+				if (awaitingPointerMove && event.relatedTarget) return;
 				if (event.pointerType !== "touch" && beginAim({ x: event.clientX, y: event.clientY })) return;
 				leave();
 			},

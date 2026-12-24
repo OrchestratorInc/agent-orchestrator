@@ -212,6 +212,11 @@ describe("useSessionPreviewHover safe triangle", () => {
 		pointAt(rowA);
 		fireEvent.scroll(list);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
+
+		// Leaving the window straight after the scroll still closes it.
+		fireEvent.pointerLeave(rowA, { clientX: -1, clientY: 40 });
+		wait(400);
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
 	});
 
 	it("opens nothing from cold while a list scrolls under a still pointer", () => {
