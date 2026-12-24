@@ -8928,16 +8928,14 @@ const TimelineItem = memo(function TimelineItem({
 			);
 			if (!isOpeningBrief(item, openingBrief) || editing) return human;
 			return (
-				<div className="min-w-0" data-chat-focus-id={item.id}>
-					<OpeningBrief
-						message={item}
-						queued={queued}
-						open={disclosureOpen}
-						onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
-					>
-						{human}
-					</OpeningBrief>
-				</div>
+				<OpeningBrief
+					message={item}
+					queued={queued}
+					open={disclosureOpen}
+					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
+				>
+					{human}
+				</OpeningBrief>
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only.

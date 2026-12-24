@@ -859,11 +859,15 @@ export function OpeningBrief({ message, queued, open, onOpenChange, children }: 
 			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
 		</div>
 	);
-	return orchestrator && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} createdAt={message.createdAt} fallback={row}>
-			{summary()}
-		</OrchestratorSender>
-	) : row;
+	return (
+		<div className="min-w-0" data-chat-focus-id={message.id}>
+			{orchestrator && workspace.identity && href ? (
+				<OrchestratorSender workspace={workspace} href={href} createdAt={message.createdAt} fallback={row}>
+					{summary()}
+				</OrchestratorSender>
+			) : row}
+		</div>
+	);
 }
 
 /**
