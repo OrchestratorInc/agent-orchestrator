@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -169,6 +170,14 @@ describe("cloud agent proxy", () => {
 		proxy = createCloudAgentProxy(() => dataDir);
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		expect(seen.map((request) => request.url)).toEqual([route("stats")]);
+		expect(new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).pathname).toBe("/v/cdp");
+	});
+
+	it("says a person who may only view the session is refused, not that its browser is down", async () => {
+		const { baseUrl } = await startCp(() => 403, "{}");
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("forbidden");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 	});
 
 	it("tries again after its server failed to start", async () => {
@@ -235,7 +244,7 @@ describe("cloud agent proxy", () => {
 		proxy = createCloudAgentProxy(() => dataDir);
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
 		const count = seen.length;
-		for (const target of ["/devtools/browser/0123456789ABCDEF0123456789ABCDEF", "/devtools/page/0123456789ABCDEF0123456789ABCDEF", "/devtools/page", "/devtools/", "/json/version", "/json/list"]) {
+		for (const target of ["/devtools/browser/0123456789ABCDEF0123456789ABCDEF", "/devtools/page/0123456789ABCDEF0123456789ABCDEF", "/devtools/page", "/devtools/", "/devtools/other", "/devtools/other/route", "/json/version", "/json/list"]) {
 			expect((await send(agent, "GET", target)).status, target).toBe(404);
 		}
 		const page = "/devtools/page/0123456789ABCDEF0123456789ABCDEF";
@@ -249,6 +258,7 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(count);
 		expect((await send(agent, "GET", "/devtools/inspector.html?wss=x")).status).toBe(200);
 		expect(seen.at(-1)?.url).toContain("/agent-browser/devtools/inspector.html?wss=x");
+		expect((await send(agent, "GET", "/devtools/core/i18n/locales/en-US.json")).status).toBe(200);
 	});
 
 	it("answers 502 when the control plane is unreachable", async () => {

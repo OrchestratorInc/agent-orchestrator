@@ -11,15 +11,11 @@ import (
 	"strings"
 )
 
-// EnvBotID names the bot a bot session belongs to. Only bot sessions have it.
-const EnvBotID = "AO_BOT_ID"
-
 // SessionVars are exported by Orchestrator, or by the calling coding agent, into the shell
 // of an agent session, a reviewer, a side chat, or a session terminal tab.
 var SessionVars = []string{
 	"AO_SESSION_ID",
 	"AO_PROJECT_ID",
-	EnvBotID,
 	"AO_ISSUE_ID",
 	"AO_RUNTIME_LAUNCH_ID",
 	"AO_SUPERVISED_PROCESS",

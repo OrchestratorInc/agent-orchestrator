@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -19,7 +20,9 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
+// The full-screen editor opens over the window, outside what these tests draw.
+vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -33,14 +36,17 @@ vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: (fac
 vi.mock("../voice/MicKey", () => ({ MicKey: "MicKey" }));
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({}) }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: vi.fn() }));
-vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("../ImageViewer", () => ({ ImageViewer: "ImageViewer" }));
 vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handler) => { paste.handler = handler; return () => {}; } }));
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
 import type { ComponentProps } from "react";
@@ -83,4 +89,13 @@ it("prefers the queue placeholder over the start-up one", async () => {
 	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} startingAgentName="Claude Code" />); });
 	expect(field().props.placeholder).toBe("Claude Code is starting…");
+});
+
+// An orchestrator's own placeholder is for a ready agent: while it gets ready,
+// the field says the message waits, and the orchestrator wording returns after.
+it("prefers the queue placeholder over an orchestrator's idle one", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} starting queuePlaceholder="Queued until Claude Code is ready" idlePlaceholder="Describe a task, or several at once" />); });
+	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} idlePlaceholder="Describe a task, or several at once" />); });
+	expect(field().props.placeholder).toBe("Describe a task, or several at once");
 });

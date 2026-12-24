@@ -4,7 +4,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
-import { ApiError, getSessionPR, killSessionReviewer, mergeSessionPR, requestSessionRereview, resolveSessionReviewComment, switchSessionReviewer, triggerSessionReview } from "./api";
+import { ApiError, changePRState, dequeuePR, getSessionPR, killSessionReviewer, mergeSessionPR, requestSessionRereview, resolveSessionReviewComment, switchSessionReviewer, triggerSessionReview } from "./api";
 import type { ServerConfig } from "./config";
 
 const cfg: ServerConfig = { host: "ao.test", httpPort: "3011", muxPort: "3011", secure: false, password: "secret12" };
@@ -40,12 +40,48 @@ describe("mobile review action API", () => {
 		expect(requests()).toEqual([[
 			"http://ao.test:3011/api/v1/prs/12/merge",
 			"POST",
-			JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/12", expectedHeadSha: sha }),
+			JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/12", expectedHeadSha: sha, method: "squash", allowNoChecks: true }),
 		]]);
 	});
 
+	it("posts the merge method and allowNoChecks", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
+		const result = await mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12", headSha: "abc" }, { method: "rebase" });
+		expect(requests()[0]?.[2]).toBe(JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/12", expectedHeadSha: "abc", method: "rebase", allowNoChecks: true }));
+		expect(result).toEqual({ queued: false });
+	});
+
+	it("reports a queued merge", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true, queue: { state: "queued", position: 3 } }));
+		await expect(mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12", headSha: "abc" })).resolves.toEqual({ queued: true });
+	});
+
+	it("posts a state change", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
+		await changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "ready");
+		expect(requests()).toEqual([["http://ao.test:3011/api/v1/prs/7/state", "POST", JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/7", action: "ready" })]]);
+	});
+
+	it("returns the state the daemon left the PR in", async () => {
+		// Reopening a closed draft leaves it a draft, not open.
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true, prNumber: 7, state: "draft", stateChangedAt: "2026-12-17T00:00:00Z" }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "reopen")).resolves.toBe("draft");
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true, state: "merged" }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "close")).resolves.toBeUndefined();
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
+		await expect(changePRState(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" }, "close")).resolves.toBeUndefined();
+	});
+
+	it("posts a dequeue", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
+		await dequeuePR(cfg, { number: 7, url: "https://github.com/acme/repo/pull/7" });
+		expect(requests()).toEqual([["http://ao.test:3011/api/v1/prs/7/dequeue", "POST", JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/7" })]]);
+	});
+
 	it("refuses to merge without a head commit to fence to", async () => {
-		await expect(mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" })).rejects.toThrow("no head commit");
+		const refused = mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" });
+		await expect(refused).rejects.toThrow("no head commit");
+		await expect(refused).rejects.toMatchObject({ code: "PR_HEAD_UNKNOWN" });
 		expect(fetch).not.toHaveBeenCalled();
 	});
 

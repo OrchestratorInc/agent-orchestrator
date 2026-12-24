@@ -8,10 +8,13 @@ import { agentDevToolsUrls, createAgentDevTools } from "./agent-devtools-window"
 const PAGE = "0123456789ABCDEF0123456789ABCDEF";
 const VIEWER = "https://ao-preview-abc.localhost:4567/v/cdp?embed=1";
 
+type Navigate = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => void;
+
 function fakeWindow() {
 	let closed: (() => void) | undefined;
 	const window = {
 		destroyed: false,
+		navigate: (() => undefined) as Navigate,
 		loaded: [] as string[],
 		isDestroyed: () => window.destroyed,
 		close: vi.fn(() => {
@@ -23,7 +26,7 @@ function fakeWindow() {
 		webContents: {
 			loadURL: vi.fn(async (url: string) => void window.loaded.push(url)),
 			setWindowOpenHandler: vi.fn(),
-			on: vi.fn(),
+			on: (_event: string, listener: Navigate) => void (window.navigate = listener),
 		},
 	};
 	return window;
@@ -76,15 +79,35 @@ describe("agent DevTools window", () => {
 		expect(devtools.close(VIEWER, other)).toBe(false);
 	});
 
+	it("keeps the window and its frames on the DevTools front end", () => {
+		const { devtools, windows } = setup();
+		devtools.open(VIEWER, PAGE);
+		const window = windows[0]!;
+		const refused = (url: string, isMainFrame: boolean) => {
+			const preventDefault = vi.fn();
+			window.navigate({ url, isMainFrame, preventDefault });
+			return preventDefault.mock.calls.length > 0;
+		};
+		expect(refused(window.loaded[0]!, true)).toBe(false);
+		expect(refused(VIEWER, true)).toBe(true);
+		expect(refused("https://evil.example/", true)).toBe(true);
+		expect(refused("https://ao-preview-abc.localhost:4567/devtools/frame.html", false)).toBe(false);
+		expect(refused("https://evil.example/", false)).toBe(true);
+	});
+
 	it("tells its listeners when a window closes, however it closed", () => {
 		const { devtools, windows } = setup();
 		const closed = vi.fn();
-		devtools.onClosed(closed);
+		const stop = devtools.onClosed(closed);
 		devtools.open(VIEWER, PAGE);
 		devtools.open(VIEWER, "FEDCBA9876543210FEDCBA9876543210");
 		windows[0]?.close();
 		expect(closed).toHaveBeenCalledTimes(1);
 		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
+		devtools.closeAll();
+		expect(closed).toHaveBeenCalledTimes(2);
+		stop();
+		devtools.open(VIEWER, PAGE);
 		devtools.closeAll();
 		expect(closed).toHaveBeenCalledTimes(2);
 	});

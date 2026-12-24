@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { LayoutDashboard, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
+import { useSettings } from "../hooks/useSettings";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -37,6 +38,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
+import { FreeCloudChip } from "./FreeCloud";
 
 // The action cluster a session's tab strip hosts: the orchestrator / board /
 // new-task launchers. The page frame itself is SessionTabsTopbar (PageTopbar.tsx);
@@ -74,6 +76,7 @@ export function SessionTopbarActions({
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
+	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
@@ -123,9 +126,11 @@ export function SessionTopbarActions({
 			data-testid="workspace-topbar-actions"
 		>
 			{session ? <SessionOwnerTag session={session} /> : null}
+			{/* While the org runs on the free hour, the minutes it has left. */}
+			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions ? (
+			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
@@ -140,7 +145,7 @@ export function SessionTopbarActions({
 								}}
 								variant="quiet"
 							>
-								<OrchestratorReplyIcon className="size-icon-md" reply={orchestratorReply} surface="topbar" />
+								<OrchestratorReplyIcon className="size-icon-sm" reply={orchestratorReply} surface="topbar" />
 								<span data-compact-label>{t("shell.orchestrator")}</span>
 							</Button>
 						</span>
@@ -209,7 +214,7 @@ export function SessionTopbarActions({
 								style={noDragStyle}
 								variant="quiet"
 							>
-								<LayoutDashboard className="size-icon-md" aria-hidden="true" />
+								<LayoutDashboard className="size-icon-sm" aria-hidden="true" />
 								<span data-compact-label>{t("shell.board")}</span>
 							</Button>
 						</TooltipTrigger>
@@ -229,7 +234,7 @@ export function SessionTopbarActions({
 									}}
 									variant="primary"
 								>
-									<Plus className="size-icon-md" aria-hidden="true" />
+									<Plus className="size-icon-sm" aria-hidden="true" />
 									<span data-compact-label>{t("newTask.task")}</span>
 								</Button>
 							</span>

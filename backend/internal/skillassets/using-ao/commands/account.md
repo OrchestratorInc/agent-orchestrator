@@ -7,7 +7,7 @@ The commands act on the daemon of the machine they run on. On a remote host,
 they list and change that host's accounts.
 
 Adding, signing in, signing out, and removing accounts stay in the desktop app
-(Settings > Harness > Account): signing in needs a person in a browser.
+(Settings > Agents > Account): signing in needs a person in a browser.
 
 ## Syntax
 

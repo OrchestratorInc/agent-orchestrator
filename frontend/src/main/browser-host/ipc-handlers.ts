@@ -84,6 +84,7 @@ export type BrowserIpcContext = {
   focusLocation: (session: BrowserSessionEntry) => void;
   activateTab: (session: BrowserSessionEntry, tabId: string) => void;
   closeUserTab: (session: BrowserSessionEntry, tabId: string) => Promise<BrowserTabsState>;
+  detachAgentTabs: (session: BrowserSessionEntry) => BrowserTabsState;
   setLastUsedViewId: (viewId: string) => void;
   forgetBrowserShortcutTarget: (viewId: string) => void;
   withBrowserOperation: <T>(
@@ -95,6 +96,7 @@ export type BrowserIpcContext = {
     operation: BrowserDevToolsInput["operation"],
     placement?: BrowserDevToolsPlacement,
   ) => Promise<unknown>;
+  openPersonAgentPage: (session: BrowserSessionEntry, url: string) => Promise<BrowserEntry>;
   openAgentTab: (
     session: BrowserSessionEntry,
     url: string,
@@ -162,10 +164,12 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     focusLocation,
     activateTab,
     closeUserTab,
+    detachAgentTabs,
     forgetBrowserShortcutTarget,
     withBrowserOperation,
     devtoolsAction,
     openAgentTab,
+    openPersonAgentPage,
     navigateEntry,
     openUserTab,
     setAnnotationMode,
@@ -204,7 +208,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
-    return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
+    const nav = session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
+    return { ...nav, instanceId: session.instanceId };
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
     if (!input || !isRendererOwned(event, input.viewId)) return;
@@ -472,6 +477,16 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // A renderer can still show a tab removed by another close or by its page.
     return closeUserTab(session, input.tabId);
   });
+  handle("browser:detachAgentTabs", (event, viewId: string) => {
+    const session = entries.get(viewId);
+    if (!session || !isRendererOwned(event, viewId))
+      return emptyTabsState(viewId);
+    if (session.profileSwitching) {
+      session.pendingAgentTabDetach = true;
+      return listTabs(session);
+    }
+    return detachAgentTabs(session);
+  });
   handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
     const session = entries.get(input.viewId);
     if (!session || !isRendererOwned(event, input.viewId))
@@ -484,6 +499,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // out-of-date renderer from flipping a state that reads as sound.
     if (entry.agentTab === undefined) entry.view.webContents.setAudioMuted(input.muted);
     return listTabs(session);
+  });
+  on("browser:newTabsInCloud", (event, input: { viewId: string; enabled: boolean }) => {
+    const session = isRendererOwned(event, input.viewId) ? entries.get(input.viewId) : undefined;
+    if (session) session.newTabsInCloud = input.enabled === true;
   });
   on("browser:panelUsed", (event, viewId: string) => {
     if (isRendererOwned(event, viewId) && entries.has(viewId))
@@ -535,6 +554,12 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+      if (input.show) {
+        const entry = await openPersonAgentPage(session, url);
+        const { address } = input;
+        if (address) await withBrowserOperation(session, () => navigateEntry(entry, address));
+        return listTabs(session);
+      }
       if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
       for (const tab of agentTabs) {
         const moved = new URL(url);

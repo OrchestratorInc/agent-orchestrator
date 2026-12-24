@@ -32,7 +32,7 @@ import { createScanGate } from "../lib/scanGate";
 import { mayAwaitLocalNetwork, raceAwaitingLocalNetwork } from "../lib/localNetworkWait";
 import { loadLocalNetworkConfirmed, setLocalNetworkConfirmed } from "../lib/localNetworkStore";
 import { connectRoute, machineNameSheetRoute } from "../lib/sheetResult";
-import { useApp } from "../lib/store";
+import { useAppSelector } from "../lib/store";
 import { Button, EmptyState, NumberedStep } from "../lib/ui";
 import { Spinner } from "../lib/Spinner";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
@@ -49,7 +49,7 @@ export default function PairScreen() {
 	const insets = useSafeAreaInsets();
 	const { from, repairHostId } = useLocalSearchParams<{ from?: string; repairHostId?: string }>();
 	const fromOnboarding = from === "onboarding";
-	const { reloadConfig } = useApp();
+	const reloadConfig = useAppSelector((state) => state.reloadConfig);
 	const [permission, requestPermission] = useCameraPermissions();
 	const [failure, setFailure] = useState<ConnectionErrorCopy | null>(null);
 	const [busy, setBusy] = useState(false);

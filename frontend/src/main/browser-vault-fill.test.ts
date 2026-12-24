@@ -1,8 +1,8 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { SECRET_MASK } from "./browser-vault";
+import { SECRET_MASK, seal } from "./browser-vault";
 import { createCredentialFiller, type CdpLike, type FillTarget } from "./browser-vault-fill";
 import { VaultStore, type VaultKeyProtector } from "./browser-vault-store";
 
@@ -12,7 +12,7 @@ const protector: VaultKeyProtector = {
   decrypt: (d) => Buffer.from(d),
 };
 const PASSWORD = "Tr0ub4dor&3-secret";
-const ORIGIN = "http://localhost:4173";
+const ORIGIN = "https://demo.example.test";
 
 type FakeField = { tag: string; type: string; role?: "username" | "password" | "totp"; visible?: boolean };
 type FakeFrame = {
@@ -160,8 +160,8 @@ describe("credential filler", () => {
   });
 
   it.each([
-    ["a lookalike top origin", [{ id: "top", url: "http://localhost.evil.test/login", focused: { tag: "INPUT", type: "password" } }]],
-    ["https instead of http", [{ id: "top", url: "https://localhost:4173/login", focused: { tag: "INPUT", type: "password" } }]],
+    ["a lookalike top origin", [{ id: "top", url: "https://demo.example.test.evil.test/login", focused: { tag: "INPUT", type: "password" } }]],
+    ["http instead of https", [{ id: "top", url: "http://demo.example.test/login", focused: { tag: "INPUT", type: "password" } }]],
     [
       "a foreign iframe holding focus",
       [
@@ -230,17 +230,17 @@ describe("credential filler", () => {
   });
 
   it.each([
-    ["http://accounts.example.test", true],
-    ["http://10.0.0.5:8080", true],
-    ["http://localhost:4173", false],
-    ["http://127.0.0.1:9000", false],
-    ["http://[::1]:3000", false],
-    ["https://accounts.example.test", false],
-  ])("on %s, refuses plain-HTTP secrets: %s", async (origin, refused) => {
+    ["http://accounts.example.test", /HTTPS/],
+    ["http://10.0.0.5:8080", /HTTPS/],
+    ["http://localhost:4173", /loopback/i],
+    ["https://localhost:4173", /loopback/i],
+    ["http://127.0.0.1:9000", /loopback/i],
+    ["http://[::1]:3000", /loopback/i],
+    ["https://accounts.example.test", null],
+  ] as const)("on %s, enforces HTTPS and non-loopback transport", async (origin, expectedError) => {
     const saved = store.save({ origins: [origin], username: "u", password: "pw-transport-1", allowedProjects: [] });
-    if (refused) {
-      // Refused when saved, so it can never reach a page.
-      await expect(saved).rejects.toThrow(/HTTPS/);
+    if (expectedError) {
+      await expect(saved).rejects.toThrow(expectedError);
       return;
     }
     const id = (await saved).id;
@@ -248,6 +248,43 @@ describe("credential filler", () => {
     const t = { ...target([{ id: "top", url: `${origin}/login`, focused: { tag: "INPUT", type: "password" } }]), approvedOrigin: origin };
     await filler.fillSecret(t, { itemId: id, field: "password" });
     expect(t.inserted).toEqual(["pw-transport-1"]);
+  });
+
+  it("refuses filling a pre-existing persisted loopback credential", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "ao-vault-legacy-"));
+    const key = Buffer.alloc(32, 9);
+    await writeFile(path.join(dir, "key.bin"), protector.encrypt(key));
+    await writeFile(
+      path.join(dir, "items.sealed"),
+      seal(key, {
+        items: [
+          {
+            id: "legacy-local",
+            label: "Local",
+            origins: ["http://localhost:4173"],
+            username: "alice",
+            password: PASSWORD,
+            allowedProjects: ["proj"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    const legacyStore = new VaultStore({ dir, protector });
+    const filler = createCredentialFiller({ store: legacyStore });
+    const t = {
+      ...target([{ id: "top", url: "http://localhost:4173/login", focused: { tag: "INPUT", type: "password" }, fields: [{ tag: "INPUT", type: "password", role: "password" }] }]),
+      approvedOrigin: "http://localhost:4173",
+    };
+    await expect(filler.describe(t, { action: "login" })).resolves.toEqual({
+      origin: "http://localhost:4173",
+      pageUrl: "http://localhost:4173/login",
+      pageTitle: "",
+    });
+    await expect(filler.fillSecret(t, { itemId: "legacy-local", field: "password" })).rejects.toThrow(/loopback/i);
+    await expect(filler.login(t, { itemId: "legacy-local" })).rejects.toThrow(/loopback/i);
+    expect(t.inserted).toEqual([]);
   });
 
   it("refuses when the verified field is no longer focused when typing starts", async () => {
@@ -415,9 +452,9 @@ describe("credential filler", () => {
   });
 
   it("refuses when the page is not on the approved origin", async () => {
-    const other = (await store.save({ origins: ["http://localhost:5000"], username: "a", password: "x-pass-1234", allowedProjects: [] })).id;
+    const other = (await store.save({ origins: ["https://other.example.test"], username: "a", password: "x-pass-1234", allowedProjects: [] })).id;
     const filler = createCredentialFiller({ store });
-    const t = target([{ id: "top", url: "http://localhost:5000/", focused: { tag: "INPUT", type: "password" } }]);
+    const t = target([{ id: "top", url: "https://other.example.test/", focused: { tag: "INPUT", type: "password" } }]);
     await expect(filler.fillSecret(t, { itemId: other, field: "password" })).rejects.toThrow(/approved/i);
     expect(t.inserted).toEqual([]);
   });
@@ -456,13 +493,13 @@ describe("credential filler", () => {
 
   it("login <origin> refuses a page that redirected elsewhere", async () => {
     const filler = createCredentialFiller({ store });
-    const redirected = { ...target([{ id: "top", url: "https://sso.evil.test/login" }]), requestedOrigin: "http://localhost:4173" };
+    const redirected = { ...target([{ id: "top", url: "https://sso.evil.test/login" }]), requestedOrigin: ORIGIN };
     await expect(filler.describe(redirected, { action: "login" })).rejects.toThrow(/redirected/);
     await expect(filler.login({ ...redirected, approvedOrigin: ORIGIN }, {})).rejects.toThrow();
-    const same = { ...target([{ id: "top", url: `${ORIGIN}/login`, fields: [{ tag: "INPUT", type: "email", role: "username" }, { tag: "INPUT", type: "password", role: "password" }] }]), requestedOrigin: "http://localhost:4173/login" };
+    const same = { ...target([{ id: "top", url: `${ORIGIN}/login`, fields: [{ tag: "INPUT", type: "email", role: "username" }, { tag: "INPUT", type: "password", role: "password" }] }]), requestedOrigin: `${ORIGIN}/login` };
     await expect(filler.describe(same, { action: "login" })).resolves.toMatchObject({ origin: ORIGIN });
-    const wrongScheme = { ...target([{ id: "top", url: `${ORIGIN}/login` }]), requestedOrigin: "localhost:4173" };
-    await expect(filler.describe(wrongScheme, { action: "login" })).rejects.toThrow(/not https:\/\/localhost:4173/);
+    const wrongScheme = { ...target([{ id: "top", url: `${ORIGIN}/login` }]), requestedOrigin: "http://demo.example.test" };
+    await expect(filler.describe(wrongScheme, { action: "login" })).rejects.toThrow(/not http:\/\/demo\.example\.test/);
   });
 
   it("login fills username then password on the matching page", async () => {

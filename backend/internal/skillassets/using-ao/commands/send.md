@@ -39,8 +39,13 @@ ao send --session mer-3 --message "Run the tests and report the result." --wait 
 
 Exit codes are those of `ao session wait`: 0 the turn finished, 3 the session
 asks for an answer or an approval, 4 still working when the wait ended, 1 the
-session was terminated. Read the reply with
-`ao session get mer-3 --transcript 5`.
+agent's turn failed or the session was terminated.
+
+With `--json` the result is `{sessionId, url, clientMessageId, delivery, wait,
+reply}`: `reply` is the agent's answer and `wait` is the `ao session wait`
+result. `reply` is present only when the wait exits 0; on exit 1, 3 or 4 it is
+left out. Without `--json` the reply is not printed; read it with
+`ao session history mer-3 --limit 1`.
 
 Send to a session that is idle. If it is in the middle of a turn, a plain
 message would be queued behind that turn and the wait would end with the wrong

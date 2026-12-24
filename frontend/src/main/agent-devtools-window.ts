@@ -1,8 +1,6 @@
 import type { BrowserWindowConstructorOptions, Session } from "electron";
+import { DEVTOOLS_PAGE_TAIL } from "./agent-viewer";
 import { trustPreviewCertificate } from "./preview-certificate";
-
-/** One page's DevTools socket on an agent viewer's origin (Chromium's target ids). */
-export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
 
 // DevTools for a cloud agent tab's remote page, in a window of its own: the
 // tab shows the agent browser's stream, so the panel's own DevTools would
@@ -12,6 +10,8 @@ export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
 // origin. Electron's built-in front end cannot: its content security policy
 // only lets it open ws://127.0.0.1 sockets.
 
+type DevToolsNavigation = { url: string; isMainFrame: boolean; preventDefault(): void };
+
 type WindowLike = {
 	isDestroyed(): boolean;
 	close(): void;
@@ -20,7 +20,7 @@ type WindowLike = {
 	webContents: {
 		loadURL(url: string): Promise<void>;
 		setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
-		on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown;
+		on(event: "will-frame-navigate" | "will-redirect", listener: (event: DevToolsNavigation) => void): unknown;
 	};
 };
 
@@ -43,8 +43,8 @@ export type AgentDevTools = {
 	/** Whether a tab with this viewer gets the page's DevTools window (never the viewer's own). */
 	handles: (viewerUrl: string) => boolean;
 	closeAll: () => void;
-	/** Calls listener when one of its windows closes, however it closed. */
-	onClosed: (listener: () => void) => void;
+	/** Calls listener when one of its windows closes, however it closed. Returns how to stop. */
+	onClosed: (listener: () => void) => () => void;
 };
 
 /** The socket address (host:port/path) and front-end URLs for one page, or null. */
@@ -67,7 +67,7 @@ export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): 
 
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
-	const closedListeners: (() => void)[] = [];
+	const closedListeners = new Set<() => void>();
 
 	const live = (key: string): WindowLike | undefined => {
 		const window = windows.get(key);
@@ -106,9 +106,12 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		});
 		// It stays on its front end: links it shows open nowhere.
 		window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-		window.webContents.on("will-navigate", (event, url) => {
-			if (url !== urls.frontEnd) event.preventDefault();
-		});
+		const frontEndFiles = new URL(".", urls.frontEnd).href;
+		const stay = (event: DevToolsNavigation) => {
+			if (event.isMainFrame ? event.url !== urls.frontEnd : !event.url.startsWith(frontEndFiles)) event.preventDefault();
+		};
+		window.webContents.on("will-frame-navigate", stay);
+		window.webContents.on("will-redirect", stay);
 		void window.webContents.loadURL(urls.frontEnd).catch(() => undefined);
 		return true;
 	};
@@ -130,7 +133,10 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			const urls = agentDevToolsUrls(viewerUrl, page);
 			return !!urls && !!live(urls.key);
 		},
-		onClosed: (listener) => void closedListeners.push(listener),
+		onClosed: (listener) => {
+			closedListeners.add(listener);
+			return () => void closedListeners.delete(listener);
+		},
 		handles: (viewerUrl) => deps.isCloudAgentViewer(viewerUrl),
 		closeAll: () => {
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();

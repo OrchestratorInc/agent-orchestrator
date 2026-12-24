@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +17,7 @@ import (
 
 	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -128,7 +128,7 @@ func (a *Agy) readUsage(ctx context.Context, home string) ports.AgentAccountProb
 	}
 	if !agyagent.SupportsPrintUsage(version) {
 		return ports.AgentAccountProbe{
-			IdentityErr: fmt.Errorf("agy %s cannot report usage limits non-interactively (requires 1.1.11 or newer)", version),
+			IdentityErr: errors.Errorf("agy %s cannot report usage limits non-interactively (requires 1.1.11 or newer)", version),
 		}
 	}
 
@@ -172,24 +172,24 @@ func (a *Agy) readUsage(ctx context.Context, home string) ports.AgentAccountProb
 		// agy also reports an expired token it could not renew offline as
 		// unauthenticated; that login is still there, so the check failed.
 		if cause := agyTokenRefreshNetworkError(logPath, stderrText); cause != "" {
-			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy could not reach Google to renew its sign-in: %s", cause)}
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy could not reach Google to renew its sign-in: %s", cause)}
 		}
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: false}}
 	}
 	if runErr != nil {
 		if errDetail != "" {
-			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %s", errDetail)}
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %s", errDetail)}
 		}
-		return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %w", runErr)}
+		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %w", runErr)}
 	}
 	if !parsed {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("read agy /usage: invalid JSON response")}
 	}
 	if !strings.EqualFold(resp.Status, "SUCCESS") {
 		if errDetail != "" {
-			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %s", errDetail)}
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %s", errDetail)}
 		}
-		return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage returned status %q", resp.Status)}
+		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage returned status %q", resp.Status)}
 	}
 	if resp.Command == nil || (!strings.EqualFold(resp.Command.Name, "usage") && !strings.EqualFold(resp.Command.Name, "quota")) {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("agy did not return structured usage limits")}
@@ -530,9 +530,10 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: now}
 	multiGroup := len(d.Groups) > 1
 	for _, group := range d.Groups {
+		scope := agyGroupPrefix(group.Name)
 		prefix := ""
 		if multiGroup {
-			prefix = agyGroupPrefix(group.Name)
+			prefix = scope
 		}
 		groupWindows := make([]domain.AgentAccountLimitWindow, 0, len(group.Buckets))
 		for _, bucket := range group.Buckets {
@@ -578,7 +579,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				Label:           label,
 				UsedPercent:     used,
 				DurationMinutes: durationMinutes,
-				Scope:           prefix,
+				Scope:           scope,
 			}
 			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
 				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
@@ -605,6 +606,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		})
 		out.Windows = append(out.Windows, groupWindows...)
 	}
+	out.AutoResumeResetsAt = out.AutoResumeResetFor(domain.AgentAccountProviderAgy, "", now)
 	return out
 }
 

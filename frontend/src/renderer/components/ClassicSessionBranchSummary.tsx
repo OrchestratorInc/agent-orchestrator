@@ -12,9 +12,9 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	GitPullRequestDraft,
-	Loader2,
 	Pencil,
 } from "@/components/app-icons";
+import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
@@ -86,15 +86,22 @@ export function ClassicSessionBranchSummary({
 	const startPending = useSessionGitActionStore((state) => state.start);
 	const updatePending = useSessionGitActionStore((state) => state.update);
 	const clearPending = useSessionGitActionStore((state) => state.clear);
-	// Cloud sessions have no local workspace facts; orchestrators coordinate
-	// workers rather than shipping a branch of their own. An imported chat has
-	// no branch until it is opened.
-	const showGit = !session.cloud && session.kind !== "orchestrator" && !session.needsResume;
+	// Orchestrators coordinate workers rather than shipping a branch of their
+	// own. An imported chat has no branch until it is opened. A Cloud worker's
+	// work comes from its worker's review summary, not this computer.
+	const showGit = session.kind !== "orchestrator" && !session.needsResume;
+	const localGit = showGit && !session.cloud;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: showGit && sessionWorkspaceReady(session) });
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: localGit && sessionWorkspaceReady(session) });
+	const cloudFacts = useCloudBranchFacts(session, showGit && Boolean(session.cloud));
 
 	const sections = manifest.data?.sections;
-	const facts: GitFacts = {
+	const facts: GitFacts = cloudFacts ? {
+		loaded: cloudFacts.loaded,
+		uncommitted: cloudFacts.uncommitted,
+		committed: cloudFacts.committed,
+		base: displayBaseRef(cloudFacts.baseRef),
+	} : {
 		loaded: manifest.data !== undefined,
 		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
 		committed: sections?.committed ?? [],
@@ -102,7 +109,8 @@ export function ClassicSessionBranchSummary({
 		// head_fallback compares against HEAD because the base is unknown.
 		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
 	};
-	const plan = gitActionPlan(facts, openPRNumber, merged);
+	// A Cloud branch has no push facts to plan a git step from; its rows only report the work.
+	const plan = cloudFacts ? null : gitActionPlan(facts, openPRNumber, merged);
 
 	const send = useMutation({
 		mutationFn: async (kind: SessionGitActionKind) => {
@@ -156,9 +164,8 @@ export function ClassicSessionBranchSummary({
 	let action: ReactNode = null;
 	if (pending) {
 		action = (
-			<Button aria-busy="true" className="w-full" disabled size="sm" type="button" variant="secondary">
-				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-				{pendingLabel(pending.kind, t)}
+			<Button loading loadingLabel={pendingLabel(pending.kind, t)} className="w-full" size="sm" type="button" variant="secondary">
+				{plan ? primaryLabel(plan.primary, facts, openPRNumber, t) : pendingLabel(pending.kind, t)}
 			</Button>
 		);
 	} else if (plan) {
@@ -212,7 +219,7 @@ export function ClassicSessionBranchSummary({
 function BranchLine({ base, branch, naming }: { base?: string; branch?: string; naming: boolean }) {
 	return (
 		<div className="flex min-w-0 items-center gap-1.5 pb-3 font-mono last:pb-0 text-xs text-muted-foreground">
-			<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />
+			<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
 			{naming ? <BranchNamingLabel /> : <span className="min-w-0 truncate" title={branch}>
 				{branch}
 			</span>}

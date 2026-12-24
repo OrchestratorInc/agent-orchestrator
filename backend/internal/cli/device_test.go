@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 type deviceCapture struct {
 	method, path, body, capability string
+	// requests logs every device call as "METHOD path?query body".
+	requests []string
 }
 
 func deviceServer(t *testing.T, status int, respBody string) (*httptest.Server, *deviceCapture) {
@@ -26,6 +29,7 @@ func deviceServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 		}
 		capture.method, capture.path, capture.body = r.Method, r.URL.Path, string(raw)
 		capture.capability = r.Header.Get(browserCapabilityHeader)
+		capture.requests = append(capture.requests, strings.TrimSpace(r.Method+" "+r.URL.RequestURI()+" "+string(raw)))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, respBody)
@@ -149,6 +153,21 @@ func TestDeviceStatus_ListsPlatformsAndLeases(t *testing.T) {
 	}
 }
 
+// adb without the emulator tools: status says phones still open, and how.
+func TestDeviceStatusSaysWhenOnlyPhonesCanBeUsed(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready",
+"platforms":[{"platform":"android","available":false,"reason":"Missing avdmanager.","phones":true}],"devices":[],"leases":[]}`)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "android  connected phones only (open one with --device <serial>): Missing avdmanager."; !strings.Contains(out, want) {
+		t.Fatalf("output missing %q:\n%s", want, out)
+	}
+}
+
 // A sleeping device reads as asleep, and a stopped emulator (listed by its AVD
 // name, leased under its old serial) still names its session.
 func TestDeviceStatus_ShowsSleepingAndStoppedLeasedDevices(t *testing.T) {
@@ -185,6 +204,24 @@ func TestDeviceClose_SaysWhenThereIsNothingToRelease(t *testing.T) {
 		t.Fatalf("request = %s %s, want only the lease read", capture.method, capture.path)
 	}
 	if strings.TrimSpace(out) != "This session has no device." {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestDeviceClose_NamesThePlatformItHasNoDeviceOf(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"lease":null}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "close", "--platform", "android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(capture.requests, []string{"GET /api/v1/sessions/aa-47/device?platform=android"}) {
+		t.Fatalf("requests = %q, want only the android lease read", capture.requests)
+	}
+	if strings.TrimSpace(out) != "This session has no Android device." {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -238,5 +275,173 @@ func TestDeviceStatusSaysWhenDeveloperModeIsOff(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) {
 			t.Errorf("status %+v printed %q, want it to mention %q", tc.status, out.String(), tc.want)
 		}
+	}
+}
+
+// A phone that cannot be used says why instead of reading as switched off.
+func TestDeviceStatusSaysWhyAPhoneCannotBeUsed(t *testing.T) {
+	var status deviceStatusDTO
+	raw := `{"available":true,"enabled":true,"state":"ready","platforms":[],"leases":[],"devices":[
+{"id":"69101XEA33V537","name":"Google Pixel 10a","platform":"android","booted":false,"physical":true,"problem":"unauthorized"},
+{"id":"Pixel_9","name":"Pixel_9","platform":"android","booted":false}]}`
+	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := writeDeviceStatus(&out, status, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Google Pixel 10a  [unauthorized]") || !strings.Contains(out.String(), "Pixel_9  [off]") {
+		t.Fatalf("status output:\n%s", out.String())
+	}
+}
+
+// --platform picks which of the session's devices a command means: the read
+// and the release both name it.
+func TestDeviceClose_NamesThePlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "close", "--platform", "android"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /api/v1/sessions/aa-47/device?platform=android",
+		`POST /api/v1/sessions/aa-47/device/close {"platform":"android","shutdown":false}`,
+	}
+	if !slices.Equal(capture.requests, want) {
+		t.Fatalf("requests = %q, want %q", capture.requests, want)
+	}
+}
+
+func TestDeviceInstall_NamesThePlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "launch", "com.example", "--platform", "ios"); err != nil {
+		t.Fatal(err)
+	}
+	if capture.body != `{"appId":"com.example","platform":"ios"}` {
+		t.Fatalf("launch body = %s", capture.body)
+	}
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "install", "App.app", "--platform", "windows")
+	var usage usageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("install with an unknown platform = %v, want a usage error", err)
+	}
+}
+
+// With two devices, status-style reads print both of the session's devices.
+func TestDeviceDTOReadsBothLeases(t *testing.T) {
+	var held sessionDeviceDTO
+	raw := `{"lease":{"sessionId":"aa-47","device":{"id":"emulator-5554","name":"pixel","platform":"android"},"agentDevice":{"command":"/a","args":[]}},
+"leases":[{"sessionId":"aa-47","device":{"id":"UDID-1","name":"iPhone","platform":"ios"},"agentDevice":{"command":"/i","args":[]}},
+{"sessionId":"aa-47","device":{"id":"emulator-5554","name":"pixel","platform":"android"},"agentDevice":{"command":"/a","args":[]}}]}`
+	if err := json.Unmarshal([]byte(raw), &held); err != nil {
+		t.Fatal(err)
+	}
+	if len(held.Leases) != 2 || held.Lease == nil || held.Lease.Device.Platform != "android" {
+		t.Fatalf("decoded %+v", held)
+	}
+}
+
+// A connected phone is the user's own: the agent is told so, and what to
+// leave alone on it.
+func TestWriteDeviceLease_SaysAPhoneIsTheUsers(t *testing.T) {
+	lease := &deviceLeaseDTO{SessionID: "aa-47", Provider: "local", Reason: "Runs on this machine",
+		Device: deviceSummaryDTO{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: "android", Booted: true, Physical: true}}
+	var phone strings.Builder
+	if err := writeDeviceLease(&phone, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(phone.String(), "the user's own phone") || !strings.Contains(phone.String(), "ANDROID_SERIAL=69101XEA33V537") {
+		t.Fatalf("phone lease output:\n%s", phone.String())
+	}
+	lease.Device = deviceSummaryDTO{ID: "emulator-5554", Name: "Pixel_9", Platform: "android", Booted: true}
+	var emulator strings.Builder
+	if err := writeDeviceLease(&emulator, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(emulator.String(), "own phone") {
+		t.Fatalf("emulator lease called a phone:\n%s", emulator.String())
+	}
+}
+
+// A daemon from before it could make devices ignores own and model, and would
+// open any free device.
+func TestDeviceOpen_OwnNeedsADaemonThatMakesDevices(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready","platforms":[{"platform":"ios","available":true},{"platform":"android","available":false,"reason":"no SDK"}]}`)
+	writeRunFileFor(t, cfg, srv)
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--own"}, "Update Orchestrator"},
+		{[]string{"--model", "iPhone Duo"}, "Update Orchestrator"},
+		{[]string{"--own", "--platform", "ios"}, "Update Orchestrator"},
+		// It would answer with a connected phone the session holds.
+		{[]string{"--own", "--platform", "android"}, "android: no SDK"},
+	} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, tt.args...)...); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%v = %v, want %q", tt.args, err, tt.want)
+		}
+	}
+	if slices.ContainsFunc(capture.requests, func(r string) bool { return strings.HasPrefix(r, "POST") }) {
+		t.Fatalf("requests = %q", capture.requests)
+	}
+}
+
+func TestDeviceOpen_ModelIsCheckedOnItsOwnPlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"platforms":[{"platform":"ios","available":true,"canCreate":true},{"platform":"android","available":false,"phones":true,"reason":"no emulator"}]}`)
+	writeRunFileFor(t, cfg, srv)
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "open", "--model", "Pixel 9"); err == nil || !strings.Contains(err.Error(), "android: no emulator") {
+		t.Fatalf("err = %v", err)
+	}
+	if slices.ContainsFunc(capture.requests, func(r string) bool { return strings.HasPrefix(r, "POST") }) {
+		t.Fatalf("requests = %q", capture.requests)
+	}
+}
+
+func TestDeviceOpen_OwnOutsideASessionIsAUsageError(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	setConfigEnv(t)
+	var usage usageError
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return false }}, "device", "open", "--own"); !errors.As(err, &usage) {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+}
+
+func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"platforms":[{"platform":"ios","available":true,"canCreate":true}],`+strings.TrimPrefix(leaseJSON, "{"))
+	writeRunFileFor(t, cfg, srv)
+	for want, args := range map[string][]string{
+		`{"own":true}`:           {"--own"},
+		`{"model":"iPhone Duo"}`: {"--model", "iPhone Duo"},
+	} {
+		if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, args...)...); err != nil {
+			t.Fatalf("%v: %v\nstderr=%s", args, err, errOut)
+		}
+		if capture.body != want {
+			t.Errorf("%v sent %s, want %s", args, capture.body, want)
+		}
+	}
+	sent := len(capture.requests)
+	for _, args := range [][]string{{"--own"}, {"--model", "iPhone Duo"}} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open", "--device", "A"}, args...)...); err == nil {
+			t.Errorf("--device with %v was accepted", args)
+		}
+	}
+	if len(capture.requests) != sent {
+		t.Error("a refused command reached the daemon")
 	}
 }

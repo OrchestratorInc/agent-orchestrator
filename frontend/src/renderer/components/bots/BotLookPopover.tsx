@@ -39,11 +39,12 @@ export function BotLookPopover({ name, look, onChange, size = "lg", mascotClassN
 							size="none"
 							disabled={disabled}
 							aria-label={label}
-							className={cn("relative rounded-xl p-1.5 focus-visible:ring-2 focus-visible:ring-ring/60", className)}
+							// The ghost hover pill is a ::before layer: hide it, so hovering shows the tooltip and nothing behind the character.
+							className={cn("relative rounded-xl p-1.5 before:hidden hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring/60", className)}
 						>
 							<BotMascot color={look} size={size} className={mascotClassName} />
 							<span aria-hidden="true" className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full bg-secondary text-foreground ring-2 ring-background">
-								<Pencil className="size-3" />
+								<Pencil className="size-icon-xs" />
 							</span>
 						</Button>
 					</PopoverTrigger>

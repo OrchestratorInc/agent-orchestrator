@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -70,6 +71,7 @@ type Status struct {
 	Daemon          DaemonState  `json:"daemon" enum:"running,stopped,unknown" description:"Whether Cua Driver's background service answers."`
 	Permissions     *Permissions `json:"permissions,omitempty" description:"macOS only."`
 	ImageDirectory  string       `json:"imageDirectory" description:"Where screenshots from computer-use calls are saved."`
+	RunsOn          string       `json:"runsOn,omitempty" description:"The other computer this computer's computer-use steps run on, when one serves it."`
 }
 
 // CallRequest runs one driver tool.
@@ -81,7 +83,7 @@ type CallRequest struct {
 	// session the call runs in; empty uses a shared folder and session.
 	SessionID string `json:"sessionId,omitempty" description:"AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another."`
 	// Target is where the calling session was told computer use runs.
-	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check."`
+	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID it runs on. When it no longer matches, the call is refused. Empty skips the check."`
 }
 
 // LocalTarget is CallRequest.Target for computer use on this computer.
@@ -114,6 +116,7 @@ const (
 	grantTimeout = 10 * time.Minute
 	// daemonStartWait is how long Start waits for the service to answer.
 	daemonStartWait = 8 * time.Second
+	probeCacheTTL   = 5 * time.Minute
 )
 
 var (
@@ -156,12 +159,39 @@ type Driver interface {
 	StartDaemon(ctx context.Context, binary string) error
 }
 
+type statusProbe struct {
+	done   chan struct{}
+	gen    uint64
+	status Status
+	err    error
+	joined int
+}
+
+type binaryStamp struct {
+	path    string
+	modTime time.Time
+	size    int64
+}
+
+type cachedVersion struct {
+	stamp     binaryStamp
+	version   string
+	checkedAt time.Time
+}
+
+type cachedUpdate struct {
+	stamp     binaryStamp
+	check     updateCheck
+	checkedAt time.Time
+}
+
 // Service runs Cua Driver for the settings page and the computer-use tools.
 type Service struct {
 	driver   Driver
 	images   imageStore
 	timeline timelineLog
 	goos     string
+	now      func() time.Time
 
 	background context.Context
 	stop       context.CancelFunc
@@ -169,9 +199,13 @@ type Service struct {
 
 	mu sync.Mutex
 	// daemonStart is the start of the background service in progress, if any.
-	daemonStart *daemonStart
-	granting    bool
-	grantError  string
+	daemonStart    *daemonStart
+	statusInFlight *statusProbe
+	probeCacheGen  uint64
+	versionCache   *cachedVersion
+	updateCache    *cachedUpdate
+	granting       bool
+	grantError     string
 	// sessionless are tools the driver refused a `session` argument for.
 	sessionless map[string]bool
 	snapshots   snapshotWindows
@@ -185,6 +219,8 @@ type Service struct {
 	// remoteClients holds the client for the current target (remote.go),
 	// guarded by mu; remoteTLS overrides its TLS settings in tests.
 	remoteClients map[string]*http.Client
+	lender        Lender
+	hostID        string
 	remoteTLS     *tls.Config
 	// activity is which other computers' agents used this one recently, by
 	// caller ID; guarded by mu.
@@ -192,7 +228,7 @@ type Service struct {
 	// remoteCalls cancels the calls from other computers running now, by a
 	// sequence number; guarded by mu, as is remoteSweptAt, when other
 	// computers' screenshot folders were last swept.
-	remoteCalls   map[uint64]context.CancelCauseFunc
+	remoteCalls   map[uint64]trackedCall
 	remoteCallSeq uint64
 	remoteSweptAt time.Time
 	// remoteRunning counts the calls from other computers running now, which
@@ -222,6 +258,7 @@ func New(driver Driver, dataDir string) *Service {
 		driver:      driver,
 		images:      newImageStore(dataDir),
 		goos:        runtime.GOOS,
+		now:         time.Now,
 		background:  background,
 		stop:        stop,
 		sessionless: map[string]bool{},
@@ -260,12 +297,97 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 }
 
+// SummaryStatus reports platform and remote routing state from memory without
+// invoking cua-driver subprocesses.
+func (s *Service) SummaryStatus(_ context.Context) Status {
+	return Status{
+		Platform:       s.goos,
+		Daemon:         DaemonUnknown,
+		ImageDirectory: s.images.root,
+		RunsOn:         s.runsOn(),
+	}
+}
+
+// InvalidateProbeCache drops cached driver probes and detaches any in-flight
+// status probe so subsequent reads run fresh.
+func (s *Service) InvalidateProbeCache() {
+	s.mu.Lock()
+	s.probeCacheGen++
+	s.versionCache = nil
+	s.updateCache = nil
+	s.statusInFlight = nil
+	s.mu.Unlock()
+}
+
+func (s *Service) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func stampBinary(binary string) binaryStamp {
+	stamp := binaryStamp{path: binary}
+	if info, err := os.Stat(binary); err == nil {
+		stamp.modTime = info.ModTime()
+		stamp.size = info.Size()
+	}
+	return stamp
+}
+
 // Status reports install, service, update, and permission state. A driver
 // that is missing is a normal answer, not an error.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	status := Status{Platform: s.goos, Daemon: DaemonUnknown, ImageDirectory: s.images.root}
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	s.mu.Lock()
+	if err := s.background.Err(); err != nil {
+		s.mu.Unlock()
+		return Status{}, err
+	}
+	probe := s.statusInFlight
+	if probe == nil {
+		probe = &statusProbe{done: make(chan struct{}), gen: s.probeCacheGen}
+		s.statusInFlight = probe
+		s.workers.Add(1)
+		go s.runStatusProbe(probe)
+	}
+	probe.joined++
+	s.mu.Unlock()
+	select {
+	case <-probe.done:
+		status := probe.status
+		status.RunsOn = s.runsOn()
+		return status, probe.err
+	case <-ctx.Done():
+		return Status{}, ctx.Err()
+	}
+}
+
+func (s *Service) runStatusProbe(probe *statusProbe) {
+	defer s.workers.Done()
+	status, err := s.probeStatus(s.background, probe.gen)
+	s.mu.Lock()
+	if s.statusInFlight == probe {
+		s.statusInFlight = nil
+	}
+	probe.status = status
+	probe.err = err
+	s.mu.Unlock()
+	close(probe.done)
+}
+
+func (s *Service) probeStatus(ctx context.Context, gen uint64) (Status, error) {
+	status := s.SummaryStatus(ctx)
 	binary, err := s.driver.Locate(ctx)
 	if errors.Is(err, ports.ErrComputerUseDriverNotFound) {
+		s.mu.Lock()
+		if s.probeCacheGen == gen {
+			s.versionCache = nil
+			s.updateCache = nil
+		}
+		s.mu.Unlock()
 		return status, nil
 	}
 	if err != nil {
@@ -273,6 +395,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	status.Installed = true
 	status.BinaryPath = binary
+	stamp := stampBinary(binary)
 
 	// The update check may reach GitHub; run it beside the local probes.
 	var wg sync.WaitGroup
@@ -280,9 +403,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		update = s.checkUpdate(ctx, binary)
+		update = s.checkUpdate(ctx, binary, stamp, gen)
 	}()
-	status.Version = s.version(ctx, binary)
+	status.Version = s.versionWithStamp(ctx, binary, stamp, gen)
 	status.Daemon = s.daemonState(ctx, binary)
 	if s.goos == "darwin" {
 		status.Permissions = s.permissions(ctx, binary, status.Daemon)
@@ -304,6 +427,10 @@ func (s *Service) StartDaemon(ctx context.Context) (Status, error) {
 	if err := s.ensureDaemon(ctx, binary); err != nil {
 		return Status{}, err
 	}
+	s.mu.Lock()
+	s.probeCacheGen++
+	s.statusInFlight = nil
+	s.mu.Unlock()
 	return s.Status(ctx)
 }
 
@@ -329,6 +456,8 @@ func (s *Service) GrantPermissions(ctx context.Context) (Status, error) {
 		s.workers.Add(1)
 		go s.grant(binary)
 	}
+	s.probeCacheGen++
+	s.statusInFlight = nil
 	s.mu.Unlock()
 	return s.Status(ctx)
 }
@@ -346,6 +475,8 @@ func (s *Service) grant(binary string) {
 	if err != nil && s.background.Err() == nil {
 		s.grantError = commandFailure(err, stdout, stderr)
 	}
+	s.probeCacheGen++
+	s.statusInFlight = nil
 }
 
 // Doctor returns the driver's own environment report.
@@ -365,13 +496,16 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 }
 
 // Call runs one driver tool and returns its output with images saved to
-// files. With "Run computer use on" set to another computer, the call runs
+// files. With computer use running on another computer, the call runs
 // there instead (remote.go). A stopped service is started once and the call
 // retried.
 func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, error) {
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, invalidTool(tool)
+	}
+	if mac, on := s.lentScreen(); on {
+		return s.callLent(ctx, mac, request)
 	}
 	to, err := s.forwarding(request.SessionID)
 	if err != nil {
@@ -439,7 +573,7 @@ func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, rem
 	if !s.computerUseEnabled(ctx) {
 		return CallResult{}, nil, errDisabled
 	}
-	if !offeredTool(tool) {
+	if !OfferedTool(tool) {
 		return CallResult{}, nil, toolNotOffered(tool)
 	}
 	if err := checkActions(tool, request.Arguments); err != nil {
@@ -773,13 +907,37 @@ func (s *Service) startDaemon(ctx context.Context, binary string) error {
 }
 
 func (s *Service) version(ctx context.Context, binary string) string {
+	s.mu.Lock()
+	gen := s.probeCacheGen
+	s.mu.Unlock()
+	return s.versionWithStamp(ctx, binary, stampBinary(binary), gen)
+}
+
+func (s *Service) versionWithStamp(ctx context.Context, binary string, stamp binaryStamp, gen uint64) string {
+	now := s.currentTime()
+	s.mu.Lock()
+	if s.versionCache != nil && s.versionCache.stamp == stamp && now.Sub(s.versionCache.checkedAt) < probeCacheTTL {
+		v := s.versionCache.version
+		s.mu.Unlock()
+		return v
+	}
+	s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	stdout, _, err := s.driver.Run(ctx, binary, "--version")
 	if err != nil {
 		return ""
 	}
-	return parseVersion(string(stdout))
+	v := parseVersion(string(stdout))
+	if v != "" {
+		s.mu.Lock()
+		if s.probeCacheGen == gen {
+			s.versionCache = &cachedVersion{stamp: stamp, version: v, checkedAt: s.currentTime()}
+		}
+		s.mu.Unlock()
+	}
+	return v
 }
 
 func (s *Service) daemonState(ctx context.Context, binary string) DaemonState {
@@ -833,7 +991,16 @@ type updateCheck struct {
 // checkUpdate asks the driver about its update channel. The driver caches
 // the answer, so this is cheap after the first call; any failure just leaves
 // the update unknown.
-func (s *Service) checkUpdate(ctx context.Context, binary string) updateCheck {
+func (s *Service) checkUpdate(ctx context.Context, binary string, stamp binaryStamp, gen uint64) updateCheck {
+	now := s.currentTime()
+	s.mu.Lock()
+	if s.updateCache != nil && s.updateCache.stamp == stamp && now.Sub(s.updateCache.checkedAt) < probeCacheTTL {
+		check := s.updateCache.check
+		s.mu.Unlock()
+		return check
+	}
+	s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	stdout, _, err := s.driver.Run(ctx, binary, "check-update", "--json")
@@ -841,6 +1008,11 @@ func (s *Service) checkUpdate(ctx context.Context, binary string) updateCheck {
 	if err != nil || json.Unmarshal(stdout, &check) != nil {
 		return updateCheck{}
 	}
+	s.mu.Lock()
+	if s.probeCacheGen == gen {
+		s.updateCache = &cachedUpdate{stamp: stamp, check: check, checkedAt: s.currentTime()}
+	}
+	s.mu.Unlock()
 	return check
 }
 

@@ -2,7 +2,6 @@ package agy
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -43,7 +43,7 @@ func CLIVersion(ctx context.Context, path string) (string, error) {
 	defer cancel()
 	out, err := aoprocess.CommandContext(probeCtx, path, "--version").Output()
 	if err != nil {
-		return "", fmt.Errorf("agy --version: %w", err)
+		return "", errors.Errorf("agy --version: %w", err)
 	}
 	version := strings.TrimSpace(string(out))
 	cliVersions.Store(key, version)

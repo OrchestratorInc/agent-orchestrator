@@ -95,6 +95,18 @@ describe("ProjectCard", () => {
 		expect(onOrchestrator).toHaveBeenCalledTimes(2);
 	});
 
+	// A shared project with no orchestrator running has no button: its "Shared
+	// by" line, pushed to the end, ran into the screen's edge.
+	it("keeps a row with no button off the screen's edge", () => {
+		let renderer!: ReactTestRenderer;
+		act(() => {
+			renderer = create(<ProjectCard row={projectRow()} shared={{ lines: ["Shared by Ben Ito"] }} busy={false} onOpenProject={() => {}} onOrchestrator={() => {}} />);
+		});
+		const style = (renderer.root.findByProps({ testID: "trailing-row-body" }).props.style as object[]).filter(Boolean);
+		expect(Object.assign({}, ...style)).toMatchObject({ paddingRight: expect.any(Number) });
+		expect(renderer.root.findAllByProps({ accessibilityLabel: "Start orchestrator, AO Mobile" })).toHaveLength(0);
+	});
+
 	it("shows the routed machine rather than the default machine in a project header", async () => {
 		const projectCard = await import("./project-card") as typeof import("./project-card") & {
 			ProjectMachineIndicator?: (props: {

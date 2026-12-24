@@ -217,6 +217,13 @@ func writeSteerError(w http.ResponseWriter, r *http.Request, err error) {
 			"CHAT_UNSUPPORTED_STEER_CONTENT",
 			"this agent cannot steer every attachment in that message", nil)
 
+	case errors.Is(err, chatsvc.ErrMessageNotReceived):
+		// Definite, unlike CHAT_STEER_UNCERTAIN: the machine never received this
+		// message, so a client may send it again under the same handle.
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_MESSAGE_NOT_RECEIVED",
+			"this message never reached the machine; it is safe to send again", nil)
+
 	case errors.Is(err, chatsvc.ErrSteerDeliveryUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_STEER_UNCERTAIN",

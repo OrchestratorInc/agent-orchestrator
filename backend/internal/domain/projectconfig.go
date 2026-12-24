@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ProjectConfig is the typed per-project configuration — the SQLite twin of the
@@ -51,6 +52,14 @@ type ProjectConfig struct {
 	// OrchestratorRulesFile is a repo-relative Markdown/text file whose contents
 	// are appended to OrchestratorRules for orchestrator sessions.
 	OrchestratorRulesFile string `json:"orchestratorRulesFile,omitempty"`
+	// ReviewerRules are standing instructions for native reviewers; reviewers never fall back to AgentRules.
+	ReviewerRules string `json:"reviewerRules,omitempty"`
+	// ReviewerRulesFile is a repo-relative file appended to ReviewerRules, read from the default branch.
+	ReviewerRulesFile string `json:"reviewerRulesFile,omitempty"`
+
+	// Bot is the project's identity in Orchestrator V2. Only the bot endpoint
+	// writes it; config and settings writes keep the stored value.
+	Identity *OrchestratorIdentity `json:"identity,omitempty"`
 
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
@@ -117,6 +126,59 @@ type ProjectConfig struct {
 	// (Settings, Advanced) is on; then every part is on unless disabled here.
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
+
+	// DoneReports says whether a done report wakes a V2 orchestrator; empty means wake.
+	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
+	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
+	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
+
+	// Paused holds every wake of a V2 orchestrator except the user's own messages.
+	Paused bool `json:"paused,omitempty"`
+
+	// Routines wake a V2 orchestrator on a schedule.
+	Routines []OrchestratorRoutine `json:"routines,omitempty"`
+
+	// Digest and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
+	Digest    DigestConfig    `json:"digest,omitzero"`
+	Retention RetentionConfig `json:"retention,omitzero"`
+}
+
+// SilentWorkersMode is what Orchestrator V2 does when a worker's turn ends mid-task without a report.
+type SilentWorkersMode string
+
+const (
+	// SilentWorkersLog adds a line to the orchestrator's next turn.
+	SilentWorkersLog SilentWorkersMode = "log"
+	// SilentWorkersWake wakes the orchestrator.
+	SilentWorkersWake SilentWorkersMode = "wake"
+	// SilentWorkersOff skips the check.
+	SilentWorkersOff SilentWorkersMode = "off"
+)
+
+// WithDefault resolves an empty mode to SilentWorkersLog.
+func (m SilentWorkersMode) WithDefault() SilentWorkersMode {
+	if m == "" {
+		return SilentWorkersLog
+	}
+	return m
+}
+
+// DoneReportsMode is what a done report does in Orchestrator V2.
+type DoneReportsMode string
+
+const (
+	// DoneReportsLog waits for the next turn unless watched or no worker is running.
+	DoneReportsLog DoneReportsMode = "log"
+	// DoneReportsWake wakes on done reports after the gather window, like blocked reports.
+	DoneReportsWake DoneReportsMode = "wake"
+)
+
+// WithDefault resolves an empty mode to DoneReportsWake: in V2 done and blocked both wake.
+func (m DoneReportsMode) WithDefault() DoneReportsMode {
+	if m == "" {
+		return DoneReportsWake
+	}
+	return m
 }
 
 // AttributionConfig is the per-project opt-out for Orchestrator attribution.
@@ -215,6 +277,8 @@ const (
 	// DefaultBranchName is the branch AO selects when it creates a repository.
 	// Automatic resolution never uses it as a guess for existing repositories.
 	DefaultBranchName = "main"
+	// MaxProjectRulesBytes caps reviewer rules, matching the Settings UI limit.
+	MaxProjectRulesBytes = 16 * 1024
 )
 
 // DefaultProjectConfig returns the config a project has when it sets nothing:
@@ -265,34 +329,39 @@ func (c ProjectConfig) Validate() error {
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
 	}
+	if c.Identity != nil {
+		if err := c.Identity.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err
 	}
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {
 		if !validEnvName(key) || strings.ContainsRune(value, '\x00') {
-			return fmt.Errorf("env %q: invalid variable name or value", key)
+			return errors.Errorf("env %q: invalid variable name or value", key)
 		}
 		folded := strings.ToUpper(key)
 		if strings.HasPrefix(folded, "AO_") {
-			return fmt.Errorf("env %q: AO_ prefix is reserved", key)
+			return errors.Errorf("env %q: AO_ prefix is reserved", key)
 		}
 		if seenEnv[folded] {
-			return fmt.Errorf("env %q: duplicate variable name", key)
+			return errors.Errorf("env %q: duplicate variable name", key)
 		}
 		seenEnv[folded] = true
 	}
 	for role, ro := range map[string]RoleOverride{"worker": c.Worker, "orchestrator": c.Orchestrator} {
 		if ro.Harness != "" && !ro.Harness.IsKnown() {
-			return fmt.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
+			return errors.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
 		}
 		if err := ro.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("%s.%w", role, err)
+			return errors.Errorf("%s.%w", role, err)
 		}
 	}
 	for _, s := range c.Symlinks {
 		if err := validateRepoRelative(s); err != nil {
-			return fmt.Errorf("symlink %q: %w", s, err)
+			return errors.Errorf("symlink %q: %w", s, err)
 		}
 	}
 	if err := validateScriptSteps("postCreate", c.PostCreate); err != nil {
@@ -302,23 +371,38 @@ func (c ProjectConfig) Validate() error {
 		return err
 	}
 	if err := validateRepoRelative(c.AgentRulesFile); err != nil {
-		return fmt.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
+		return errors.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
 	}
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
-		return fmt.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+	}
+	if len(c.ReviewerRules) > MaxProjectRulesBytes {
+		return errors.Errorf("reviewerRules exceeds %d bytes", MaxProjectRulesBytes)
+	}
+	if err := validateRepoRelative(c.ReviewerRulesFile); err != nil {
+		return errors.Errorf("reviewerRulesFile %q: %w", c.ReviewerRulesFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
-			return fmt.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
+			return errors.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
 		}
 		if err := rv.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("reviewers[%d].agentConfig: %w", i, err)
+			return errors.Errorf("reviewers[%d].agentConfig: %w", i, err)
 		}
 	}
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
 	}
-	return nil
+	if m := c.DoneReports; m != "" && m != DoneReportsLog && m != DoneReportsWake {
+		return errors.Errorf("doneReports: must be %q or %q, not %q", DoneReportsLog, DoneReportsWake, m)
+	}
+	if m := c.SilentWorkers; m != "" && m != SilentWorkersLog && m != SilentWorkersWake && m != SilentWorkersOff {
+		return errors.Errorf("silentWorkers: must be %q, %q or %q, not %q", SilentWorkersLog, SilentWorkersWake, SilentWorkersOff, m)
+	}
+	if err := c.validateWakeOutcomes(); err != nil {
+		return err
+	}
+	return ValidateRoutines(c.Routines)
 }
 
 func validEnvName(name string) bool {
@@ -339,7 +423,7 @@ func validateNoWhitespaceField(name, value string) error {
 		return nil
 	}
 	if strings.TrimSpace(value) != value {
-		return fmt.Errorf("%s: must not have leading or trailing whitespace", name)
+		return errors.Errorf("%s: must not have leading or trailing whitespace", name)
 	}
 	return nil
 }
@@ -350,7 +434,7 @@ func validateNameComponent(name, value string) error {
 		return nil
 	}
 	if strings.ContainsAny(trimmed, `/\`) || trimmed == "." || trimmed == ".." {
-		return fmt.Errorf("%s: must not contain path separators or traversal components", name)
+		return errors.Errorf("%s: must not contain path separators or traversal components", name)
 	}
 	return nil
 }
@@ -365,15 +449,15 @@ func validateRepoRelative(p string) error {
 		return nil
 	}
 	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	clean := filepath.Clean(trimmed)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
 		if seg == ".." {
-			return fmt.Errorf("path must be repo-relative and must not escape the project root")
+			return errors.Errorf("path must be repo-relative and must not escape the project root")
 		}
 	}
 	return nil
