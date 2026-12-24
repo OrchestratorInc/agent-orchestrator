@@ -174,7 +174,7 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize", "overnight")
+		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "--timezone", "Europe/London", "Summarize", "overnight")
 	if err != nil {
 		t.Fatalf("orchestrator routine add failed: %v\nstderr=%s", err, errOut)
 	}
@@ -182,8 +182,12 @@ func TestOrchestratorRoutineEditsTheProjectConfig(t *testing.T) {
 		t.Fatalf("requests = %q, want %q", capture.requests, want)
 	}
 	routines := putConfig(t, capture).Routines
-	if len(routines) != 1 || routines[0].Name != "Morning brief" || routines[0].Instruction != "Summarize overnight" {
+	if len(routines) != 1 || routines[0].Name != "Morning brief" || routines[0].Instruction != "Summarize overnight" || routines[0].Timezone != "Europe/London" {
 		t.Fatalf("PUT routines = %+v", routines)
+	}
+	var table strings.Builder
+	if err := writeRoutineTable(&table, "project", []routineListEntry{{ProjectID: "demo", routineConfig: routineConfig{ID: routines[0].ID, Schedule: routines[0].Schedule, Timezone: routines[0].Timezone}}}); err != nil || !strings.Contains(table.String(), "(Europe/London)") {
+		t.Fatalf("routine list = %q, %v; want the routine's time zone", table.String(), err)
 	}
 	if !strings.Contains(out, "to orchestrator demo") {
 		t.Fatalf("output = %q, want orchestrator wording", out)

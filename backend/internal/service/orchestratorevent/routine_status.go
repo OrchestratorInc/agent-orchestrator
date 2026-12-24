@@ -63,7 +63,7 @@ func (s *RoutineStatuses) List(ctx context.Context, projectID domain.ProjectID) 
 	for _, r := range project.Config.Routines {
 		status := RoutineStatus{Routine: r, ScheduleText: domain.DescribeCron(r.Schedule), Run: byID[r.ID]}
 		if schedule, err := r.Cron(); err == nil && !r.Paused {
-			status.NextRunAt = schedule.Next(now).UTC()
+			status.NextRunAt = schedule.Next(now.In(r.Location(s.loc))).UTC()
 		}
 		out = append(out, status)
 	}
