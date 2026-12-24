@@ -1163,7 +1163,10 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && !inputsChanged && cached.RefreshState != "queued" && !catalogLastSuccess(cached.Catalog).IsZero() {
 		omitted := omittedModelIDs(discovered.Models, cached.Catalog.Models)
 		pending, held := unconfirmedOmissions(cached.Catalog)
-		if len(omitted) > 0 && (!retryDue || !containsAll(pending, omitted)) {
+		if retryDue {
+			cached.Catalog.Models, omitted = dropConfirmedOmissions(cached.Catalog.Models, pending, omitted)
+		}
+		if len(omitted) > 0 {
 			discoverErr = errShortListingUnconfirmed
 			if !held {
 				// Earlier discovery failures must not use up the confirming retry.
@@ -1334,13 +1337,21 @@ func omittedModelIDs(listed, previous []ports.AgentModelInfo) []string {
 	return omitted
 }
 
-func containsAll(all, wanted []string) bool {
-	for _, value := range wanted {
-		if !slices.Contains(all, value) {
-			return false
+// dropConfirmedOmissions removes the models both listings omitted and returns the IDs only the latest one did.
+func dropConfirmedOmissions(models []ports.AgentModelInfo, pending, omitted []string) ([]ports.AgentModelInfo, []string) {
+	var kept []ports.AgentModelInfo
+	var unconfirmed []string
+	for _, model := range models {
+		missing := slices.Contains(omitted, model.ID)
+		if missing && slices.Contains(pending, model.ID) {
+			continue
+		}
+		kept = append(kept, model)
+		if missing {
+			unconfirmed = append(unconfirmed, model.ID)
 		}
 	}
-	return true
+	return kept, unconfirmed
 }
 
 // keepCatalogUntilSignIn handles discovery skipped because the agent is

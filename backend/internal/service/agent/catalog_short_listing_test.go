@@ -315,3 +315,22 @@ func TestAgyInterruptedRefreshDoesNotConfirmShortListing(t *testing.T) {
 		t.Fatalf("catalog = %v retryAt=%v, want the last good catalog kept with a retry", modelIDs(got), got.RetryAt)
 	}
 }
+
+func TestAgyOverlappingOmissionsAreConfirmedPerModel(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(
+		scriptedListing{ids: []string{"gemini-pro"}},
+		scriptedListing{ids: []string{"gemini-flash"}},
+		scriptedListing{ids: []string{"gemini-pro", "gemini-flash"}},
+	)
+	refreshModels(t, svc, "agy")
+	clock.advance(modelCatalogRetryDelays[0])
+	got := refreshModels(t, svc, "agy")
+	if !slices.Equal(modelIDs(got), []string{"gemini-pro", "gemini-flash"}) || !got.Stale || got.RetryAt == nil {
+		t.Fatalf("catalog = %v stale=%v retryAt=%v, want only the model omitted twice removed and a retry", modelIDs(got), got.Stale, got.RetryAt)
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	if got := refreshModels(t, svc, "agy"); !slices.Equal(modelIDs(got), []string{"gemini-pro", "gemini-flash"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the recovered model kept, fresh", modelIDs(got), got.Stale)
+	}
+}
