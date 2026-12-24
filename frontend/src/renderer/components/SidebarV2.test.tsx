@@ -409,7 +409,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -553,13 +553,24 @@ describe("Sessions and orchestrators", () => {
 		expect(sessionIds(true)).toContain(worker.id);
 
 		expect(flatTitles()).toEqual(["Open baby"]);
+		const standalone = screen.getByRole("button", { name: "Standalone sessions" });
+		await user.click(standalone);
+		expect(standalone).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("button", { name: "Open baby" })).toBeNull();
+		expect(sessionIds(false)).toEqual([]);
+		expect(sessionIds(true)).toContain("adhoc-1");
 		const toggle = screen.getByRole("button", { name: /Workers · Nova/ });
 		await user.click(toggle);
 		expect(sessionIds(false)).toContain(worker.id);
+		expect(sessionIds(false)).not.toContain("adhoc-1");
+		await user.click(standalone);
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
 		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);
-		expect(within(section).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+		const workerRow = within(section).getByRole("button", { name: "Open fix login" });
+		expect(workerRow.querySelector("[data-session-detail]")).toHaveTextContent("Nova");
+		act(() => useSidebarViewStore.getState().setOrchestratorDensity("compact"));
+		expect(workerRow.querySelector("[data-session-detail]")).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
@@ -838,7 +849,7 @@ describe("Sessions and orchestrators", () => {
 		expect(names()[1]).toContain("Nova");
 	});
 
-	it("keeps orchestrator rows detailed and saves the order chosen from the Orchestrators ⋯ menu", async () => {
+	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0"] });
@@ -850,8 +861,10 @@ describe("Sessions and orchestrators", () => {
 
 		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
 		expect(await screen.findByRole("menuitemradio", { name: "Name" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Compact" })).toBeNull();
-		expect(screen.queryByRole("menuitemradio", { name: "Detailed" })).toBeNull();
+		expect(screen.getByRole("menuitemradio", { name: "Detailed" })).toHaveAttribute("aria-checked", "true");
+		await user.click(screen.getByRole("menuitemradio", { name: "Compact" }));
+		expect(document.querySelector("[data-orchestrator-detail]")).toBeNull();
+		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
 		// It opens beside the sidebar, so the rows it changes stay in view.
 		expect(document.querySelector("[data-orchestrators-menu]")).toHaveAttribute("data-side", "right");
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));

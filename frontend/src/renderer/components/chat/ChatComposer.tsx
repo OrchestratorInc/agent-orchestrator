@@ -563,6 +563,7 @@ export const ChatComposer = memo(function ChatComposer({
 	unsentContextLabel,
 	onUnsentChange,
 	queuedDock,
+	onFloatingStackResize,
 	onCompact,
 	compacting,
 	compactUnavailable,
@@ -787,6 +788,8 @@ export const ChatComposer = memo(function ChatComposer({
 	onUnsentChange?: () => void;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
+	/** Told, before paint, when the boxes floating over the transcript change height. */
+	onFloatingStackResize?: () => void;
 	/** Run AO's built-in `/compact` command instead of sending it to the agent. */
 	onCompact?: () => void | Promise<unknown>;
 	/** The provider is already compacting this conversation. */
@@ -1091,6 +1094,7 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	// draftMentions: the draft's chips, in order, put back with its text when browsing returns to it.
 	const historyBrowse = useRef<{ entries: string[]; index: number; draft: string; draftMentions: ComposerMention[]; shown: string } | null>(null);
+	const sendAwaitsDictation = useRef(false);
 	const plainPasteShortcut = useRef(false);
 	const pendingTextPastes = useRef(new Set<Promise<boolean>>());
 	const pendingDesktopAnnotations = useRef(new Set<Promise<boolean>>());
@@ -3096,8 +3100,10 @@ export const ChatComposer = memo(function ChatComposer({
 			typeof document !== "undefined" &&
 			document.activeElement?.getAttribute("aria-label") === "Message the agent";
 		setSubmitting(true);
+		sendAwaitsDictation.current = Boolean(dictationCompletion);
 		const pending = dictationCompletion
 			? dictationCompletion.then((completed) => {
+					sendAwaitsDictation.current = false;
 					if (!completed) return undefined;
 					countSend();
 					return performSubmit(forceSteer);
@@ -3107,6 +3113,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const release = () => {
 			if (submitInFlight.current !== pending) return;
 			submitInFlight.current = null;
+			sendAwaitsDictation.current = false;
 			const held = heldDuringSubmit.current;
 			heldDuringSubmit.current = null;
 			// A message entered during a send that did not go through stays in the box:
@@ -3878,6 +3885,41 @@ export const ChatComposer = memo(function ChatComposer({
 		persistComposerText(draft);
 	}
 
+	function dropStripFiles(entries: Pick<(typeof stripAttachments)[number], "file" | "path">[]) {
+		const ids = new Set(entries.map(({ file }) => file.id));
+		const retainedIds = new Set(visibleRetainedAttachments.flatMap((attachment) => ids.has(attachment.id) ? [attachment.id] : []));
+		if (retainedIds.size > 0) {
+			const next = retainedAttachments.filter((attachment) => !retainedIds.has(attachment.id));
+			setRetainedAttachments(next);
+			onQueuedRetainedAttachmentsChange?.(next);
+		}
+		const removed: (string | undefined)[] = [];
+		for (const { file, path } of entries) {
+			if (!retainedIds.has(file.id)) {
+				fileAttachments.remove(file.id);
+				removed.push(path);
+			}
+			artifactAttachmentRows.delete(file.id);
+		}
+		if (removed.length === 0) return;
+		const savedScope = draftScope ?? queuedDraftScope;
+		const saved = savedScope ? loadChatSessionDraft(savedScope) : undefined;
+		if (saved && !saved.ok) return;
+		const stillSaved = saved ? draftStagedPaths(saved.draft, { composer: true }) : new Set<string>();
+		releaseStagedPaths(removed.filter((path) => !path || !stillSaved.has(path)));
+	}
+
+	const dropImagesWithoutChips = useLatestCallback((paths: string[]) => {
+		if (disabled || composerMutation.pending || acceptedMutationWaiting || durableDelivery || historyBrowse.current || queuedEditRecovery) return;
+		if (!sendAwaitsDictation.current && (submitInFlight.current || submitting)) return;
+		const retained = sendAwaitsDictation.current ? [] : visibleRetainedAttachments;
+		const gone = [...retained, ...fileAttachments.getAttachments()].flatMap((file) => {
+			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
+			return path !== undefined && paths.includes(path) ? [{ file, path }] : [];
+		});
+		if (gone.length > 0) dropStripFiles(gone);
+	});
+
 	// Images get an inline chip only beside prose that can refer to them.
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
@@ -4134,6 +4176,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [suggestMenuOpen]);
 
 	const floatingStackRef = useRef<HTMLDivElement>(null);
+	const onFloatingStackResizeRef = useRef(onFloatingStackResize);
+	onFloatingStackResizeRef.current = onFloatingStackResize;
 	useLayoutEffect(() => {
 		const stack = floatingStackRef.current;
 		if (!stack) return;
@@ -4146,6 +4190,7 @@ export const ChatComposer = memo(function ChatComposer({
 			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
+			onFloatingStackResizeRef.current?.();
 		};
 		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();
@@ -4379,15 +4424,7 @@ export const ChatComposer = memo(function ChatComposer({
 											editor.current?.removeImage(path);
 											removeImageFromSavedDraft(path);
 										}
-										if (visibleRetainedAttachments.some((attachment) => attachment.id === file.id)) {
-											const next = retainedAttachments.filter((attachment) => attachment.id !== file.id);
-											setRetainedAttachments(next);
-											onQueuedRetainedAttachmentsChange?.(next);
-										} else {
-											fileAttachments.remove(file.id);
-											releaseStagedPaths([path]);
-										}
-										artifactAttachmentRows.delete(file.id);
+										dropStripFiles([{ file, path }]);
 										editor.current?.focus();
 									};
 									const artifact = artifactAttachmentRows.get(file.id);
@@ -4515,6 +4552,7 @@ export const ChatComposer = memo(function ChatComposer({
 					dictating={dictating}
 					finishing={dictation.phase === "finishing"}
 					images={composerImages}
+					onImagesRemoved={dropImagesWithoutChips}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
 					readOnly={typingLocked}

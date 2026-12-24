@@ -644,9 +644,11 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 				return c.release(ctx, batch, acquireErr)
 			}
 			if acquired {
-				interrupted = true
-				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-					return c.release(ctx, batch, interruptErr)
+				if !interrupted {
+					if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
+						return c.release(ctx, batch, interruptErr)
+					}
+					interrupted = true
 				}
 			} else if nextInterrupt.IsZero() || next.Before(nextInterrupt) {
 				nextInterrupt = next
