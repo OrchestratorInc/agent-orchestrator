@@ -112,7 +112,7 @@ func projectInstructions(workspace string) (string, error) {
 	if err != nil {
 		return "", errors.Errorf("openjarvis: read project AGENTS.md: %w", err)
 	}
-	return "Project instructions from AGENTS.md:\n" + string(b) + "\n\n", nil
+	return "## Repository instructions from AGENTS.md\n\n" + string(b) + "\n\n", nil
 }
 
 func sessionDir(dataDir, sessionID string) string {
@@ -284,6 +284,9 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	project, err := projectInstructions(cfg.WorkspacePath)
 	if err != nil {
 		return err
+	}
+	if project != "" && instructions != "" {
+		instructions = "## Orchestrator instructions and project rules (apply together with AGENTS.md)\n\n" + instructions
 	}
 	instructions = project + instructions
 	sp, _ := config["system_prompt"].(map[string]any)

@@ -127,6 +127,9 @@ func TestOverlayPreservesSecurityPersonaAndPrefix(t *testing.T) {
 	}
 	env := map[string]string{"OPENJARVIS_HOME": home}
 	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte("Repository convention"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := New().GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{DataDir: t.TempDir(), SessionID: "ao-1", Env: env, WorkspacePath: workspace, SystemPrompt: "AO standing"}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +142,7 @@ func TestOverlayPreservesSecurityPersonaAndPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefix := config["system_prompt"].(map[string]any)["prefix"].(string)
-	if !strings.HasPrefix(prefix, "Native prefix\n\nAO standing\n\n") || !strings.Contains(prefix, `env_passthrough=["AO_SESSION_ID","AO_RUN_FILE","AO_PROJECT_ID","AO_DATA_DIR","AO_RUNTIME_LAUNCH_ID"]`) {
+	if !strings.HasPrefix(prefix, "Native prefix\n\n## Repository instructions from AGENTS.md\n\nRepository convention\n\n## Orchestrator instructions and project rules (apply together with AGENTS.md)\n\nAO standing\n\n") || !strings.Contains(prefix, `env_passthrough=["AO_SESSION_ID","AO_RUN_FILE","AO_PROJECT_ID","AO_DATA_DIR","AO_RUNTIME_LAUNCH_ID"]`) {
 		t.Fatal("lost additive prefix")
 	}
 	if !strings.Contains(prefix, workspace) {
