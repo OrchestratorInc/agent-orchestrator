@@ -45,7 +45,7 @@ const SECRET_FILE = "cloud-agent-browser.key";
 const ID = /^[\w-]{1,128}$/;
 // The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
 // tab: the front end's files and that page's socket (never the browser's).
-const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w-]*\/)*\w[\w.-]*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
+const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w.-]*\/)*\w[\w.-]*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
 // DevTools sends large messages (heap snapshots, traces). The control plane
 // takes up to 64 MiB from the window; past 512 MiB no JavaScript string holds one.
 const DEVTOOLS_MAX_CLIENT_MESSAGE = 64 * 1024 * 1024;

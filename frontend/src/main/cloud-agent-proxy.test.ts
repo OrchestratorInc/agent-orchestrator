@@ -259,6 +259,7 @@ describe("cloud agent proxy", () => {
 		expect((await send(agent, "GET", "/devtools/inspector.html?wss=x")).status).toBe(200);
 		expect(seen.at(-1)?.url).toContain("/agent-browser/devtools/inspector.html?wss=x");
 		expect((await send(agent, "GET", "/devtools/core/i18n/locales/en-US.json")).status).toBe(200);
+		expect((await send(agent, "GET", "/devtools/third_party/codemirror.next/codemirror.next.js")).status).toBe(200);
 	});
 
 	it("answers 502 when the control plane is unreachable", async () => {
