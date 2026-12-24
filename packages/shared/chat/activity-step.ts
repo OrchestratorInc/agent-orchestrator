@@ -1402,8 +1402,8 @@ export function isOrchestratorPlumbing(activity: StepActivity): boolean {
 }
 
 function isPlumbingCommand(command: string): boolean {
-	// Nearly every command names no guide and asks for no help, so most are never parsed.
-	if (!/using-ao|help|-h/.test(command)) return false;
+	// Nearly every command names no guide and asks for no help, even unquoted, so most are never parsed.
+	if (!/using-ao|help|-h/.test(command.replace(/["'\\\r\n]/g, ""))) return false;
 	// Every stage counts, piped ones too: `cat SKILL.md | cat > copy.md` writes a file.
 	let stages = 0;
 	for (const line of logicalLines(command)) {
