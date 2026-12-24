@@ -2,8 +2,8 @@ import { getProjects, setOrchestratorAgent, setOrchestratorIdentity, type NewOrc
 import type { ServerConfig } from "../config";
 
 export type Made = { name: string; look: string; objective: string };
-/** A Create whose answer never came: the machine may have made it all the same. `agent` is what it is known to run. */
-export type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string; agent?: NewOrchestratorInput["agent"] };
+/** A Create whose answer never came: the machine may have made it all the same. `agent` is what it is known to run, unless a later change of it went unanswered. */
+export type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string; agent?: NewOrchestratorInput["agent"]; agentUnconfirmed?: boolean };
 
 /** The orchestrator a lost Create made; undefined when it made none. */
 async function findCreated(config: ServerConfig, lost: LostCreate): Promise<string | undefined> {
@@ -24,10 +24,10 @@ export async function recoverLostCreate(config: ServerConfig, lost: LostCreate, 
 		keep(found);
 		await setOrchestratorIdentity(config, projectId, { name: wanted.name, color: wanted.look, objective: wanted.objective });
 	}
-	if (JSON.stringify(lost.agent) !== JSON.stringify(agent)) {
-		keep(found);
+	if (lost.agentUnconfirmed || JSON.stringify(lost.agent) !== JSON.stringify(agent)) {
+		keep({ ...found, agentUnconfirmed: true });
 		await setOrchestratorAgent(config, projectId, agent);
-		keep({ ...found, agent });
+		keep({ ...found, agent, agentUnconfirmed: false });
 	}
 	return projectId;
 }
