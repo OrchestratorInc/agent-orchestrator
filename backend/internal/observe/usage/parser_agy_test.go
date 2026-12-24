@@ -170,14 +170,15 @@ func TestIngestorReadsAgyRowWithSeparatelyBilledRetry(t *testing.T) {
 
 func TestAgyCatalogModelStripsEffortSuffixes(t *testing.T) {
 	for raw, want := range map[string]string{
-		"gemini-3.8-flash-high":   "gemini-3.8-flash",
-		"gemini-3.5-flash-low":    "gemini-3.5-flash",
-		"gemini-4-hydrogen-xhigh": "gemini-4-hydrogen",
-		"gemini-4-neon-xhigh":     "gemini-4-neon",
-		"Gemini-4-Carbon-Medium":  "gemini-4-carbon",
-		"claude-opus-5-5-high":    "claude-opus-5-5",
-		"gemini-3.1-pro-high":     "gemini-3.1-pro-preview",
-		"gemini-4-hydrogen":       "gemini-4-hydrogen",
+		"claude-opus-4-6-thinking": "claude-opus-4-6",
+		"gemini-3.8-flash-high":    "gemini-3.8-flash",
+		"gemini-3.5-flash-low":     "gemini-3.5-flash",
+		"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen",
+		"gemini-4-neon-xhigh":      "gemini-4-neon",
+		"Gemini-4-Carbon-Medium":   "gemini-4-carbon",
+		"claude-opus-5-5-high":     "claude-opus-5-5",
+		"gemini-3.1-pro-high":      "gemini-3.1-pro-preview",
+		"gemini-4-hydrogen":        "gemini-4-hydrogen",
 	} {
 		if got := agyCatalogModel(raw); got != want {
 			t.Errorf("agyCatalogModel(%q) = %q, want %q", raw, got, want)

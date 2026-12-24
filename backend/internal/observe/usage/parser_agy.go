@@ -36,7 +36,6 @@ const (
 )
 
 var agyKnownModels = map[uint64]string{
-	326:  "gemini-3.8-flash",
 	1020: "gemini-3.5-flash-low",
 	1071: "gemini-3.6-flash-high",
 	1072: "gemini-3.6-flash-medium",
@@ -61,14 +60,19 @@ var agyKnownModels = map[uint64]string{
 	1525: "gemini-4-hydrogen-high",
 	1526: "gemini-4-hydrogen-medium",
 	1527: "gemini-4-hydrogen-low",
+	1528: "gemini-4-hydrogen-xhigh",
 	1532: "gemini-4-neon-high",
 	1533: "gemini-4-neon-medium",
 	1534: "gemini-4-neon-low",
 	1535: "gemini-4-neon-xhigh",
+	1556: "gemini-helium-high",
+	1557: "gemini-helium-medium",
+	1558: "gemini-helium-low",
 }
 
 var agyCatalogAliases = map[string]string{
-	"gemini-3.1-pro": "gemini-3.1-pro-preview",
+	"gemini-3.1-pro":           "gemini-3.1-pro-preview",
+	"claude-opus-4-6-thinking": "claude-opus-4-6",
 }
 
 var agyThinkingSuffixes = []string{"-extra-low", "-minimal", "-low", "-medium", "-xhigh", "-high"}
