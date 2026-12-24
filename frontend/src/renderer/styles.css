@@ -4590,7 +4590,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 /* Error notices floating over scrolled chat keep an opaque canvas backing. */
-.chat-composer-floating-stack [data-composer-notice]:not([data-shared-composer-notice]) {
+.chat-composer-floating-stack [data-composer-notice]:not([data-shared-composer-notice], [data-neutral-composer-notice]) {
 	background: color-mix(in srgb, var(--destructive) 10%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 

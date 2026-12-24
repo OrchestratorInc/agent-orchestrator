@@ -62,7 +62,7 @@ function ToolSignInRequestRow({ orgId, projectId, sessionId, request, onAnswered
 	};
 
 	return (
-		<div data-composer-notice data-testid="tool-sign-in-request" className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2 text-xs" role="status">
+		<div data-composer-notice data-neutral-composer-notice data-testid="tool-sign-in-request" className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2 text-xs" role="status">
 			<KeyRound aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />
 			<div className="min-w-0 flex-1">
 				<p className="font-medium text-foreground">{t("toolSignIn.requested", { tool: toolLabel(request.tool) })}</p>
