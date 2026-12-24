@@ -84,7 +84,7 @@ function main(argv) {
     console.log('verify: nothing changed since origin/main.');
     return 0;
   }
-  const alwaysVitest = readFileSync(join(root, 'frontend/scripts/ci-vitest-always-run.txt'), 'utf8').split('\n').filter(Boolean);
+  const alwaysVitest = readFileSync(join(root, 'frontend/scripts/ci-vitest-always-run.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
   const missing = alwaysVitest.filter(path => !existsSync(join(root, 'frontend', path)));
   if (missing.length > 0) {
     console.error(`In frontend/scripts/ci-vitest-always-run.txt but not on disk: ${missing.join(', ')}`);
