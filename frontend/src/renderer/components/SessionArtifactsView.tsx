@@ -367,7 +367,7 @@ const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 /** Editors that take Escape themselves. */
 const FULLSCREEN_ESCAPE_OWNERS = "[data-artifact-comment-ui] :is(form, textarea), [data-artifact-note-box], .cm-search, .cm-tooltip-autocomplete";
 const ARROW_KEY_OWNERS = "input, textarea, select, video, audio, iframe, webview, [contenteditable], .cm-editor, [data-artifact-comment-ui], [data-artifact-note-box], [data-radix-popper-content-wrapper], [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog'], [role='slider'], [role='tablist'], [role='radiogroup'], [role='grid'], [role='tree']";
-const FULLSCREEN_PORTAL_TARGETS ="[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
+const FULLSCREEN_PORTAL_TARGETS = "[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
 
 function ArtifactViewerFrame({
 	children,
