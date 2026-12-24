@@ -93,21 +93,26 @@ func TestUpdateAdvisoryFallsBackToOfficialReleaseForUnownedBinary(t *testing.T) 
 		packageLookup.Store(true)
 		return "9.9.9", nil
 	}
+	latest := "2.1.291"
 	s.officialVersion = func(_ context.Context, target Target) (string, error) {
 		if target != TargetClaudeCode {
 			t.Fatalf("official lookup for %s", target)
 		}
-		return "2.1.291", nil
+		return latest, nil
 	}
 	advisory, err := s.UpdateAdvisory(context.Background(), TargetClaudeCode, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if advisory.Status != UpdateStatusBehindLatest || advisory.Source != officialReleaseSource || advisory.CurrentVersion != "2.1.200" || advisory.LatestVersion != "2.1.291" || advisory.ChatMinimumVersion == "" {
+	if advisory.Status != UpdateStatusBehindLatest || advisory.Source != officialReleaseSource || advisory.CurrentVersion != "2.1.200" || advisory.LatestVersion != "2.1.291" || advisory.ChatMinimumVersion != "" {
 		t.Fatalf("advisory = %+v", advisory)
 	}
 	if packageLookup.Load() {
 		t.Fatal("package registry was queried for a binary no package manager owns")
+	}
+	latest = "9.9.9"
+	if advisory, err = s.UpdateAdvisory(context.Background(), TargetClaudeCode, true); err != nil || advisory.ChatMinimumVersion == "" {
+		t.Fatalf("advisory with a release that runs Chat = %+v, %v", advisory, err)
 	}
 }
 
