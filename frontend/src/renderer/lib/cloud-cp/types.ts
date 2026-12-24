@@ -626,7 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -641,6 +641,7 @@ export type CloudCpUpdateSecretRequest = UpdateSecretInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
+export type CloudCpBrowserSignins = BrowserSignins;
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
 /** A scheduled prompt a project's worker runs in AO Cloud (`automation_handlers.go`). */
@@ -951,6 +952,12 @@ export interface CloudCpCreateSessionRequest {
 	 * offering.features lists session.transcriptImport.
 	 */
 	transcriptImportId?: string;
+	repositories?: { url: string; commit: string }[];
+}
+
+export interface CloudCpSessionStartResponse {
+	state: "starting" | "placed" | "failed";
+	error?: { code: string; message: string };
 }
 
 export interface CloudCpSessionRepo {
@@ -2347,7 +2354,8 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 export interface CloudCpMovePreviewResponse {
 	branch: string;
 	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
-	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean; repository?: string }[];
+	repositories?: { repoKey: string; url: string; directory: string; main?: boolean; changed?: boolean }[];
 	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
 	transcript?: { bytes: number; subagents?: number };
 }
@@ -2374,6 +2382,7 @@ export interface CloudCpMoveExportResponse {
 		issueId?: string;
 		/** URLs of the session's open pull requests. */
 		pullRequests?: string[];
+		repositories?: { repoKey: string; url: string; directory: string; main?: boolean; tip?: string; wip?: boolean }[];
 	};
 	handoffNote: string;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */

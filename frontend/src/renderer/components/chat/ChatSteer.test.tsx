@@ -1155,6 +1155,7 @@ describe("ChatWorkspace steering", () => {
 		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
 		render(
 			<ChatWorkspace
+				openingStartedAt={at(0)}
 				snapshot={{
 					...chatFixture,
 					latestSequence: 15,
@@ -1175,7 +1176,11 @@ describe("ChatWorkspace steering", () => {
 		const report = screen.getByText("Four packages passed.");
 		const steer = screen.getByText("what are you stuck on?");
 		expect(report.compareDocumentPosition(steer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(steer.compareDocumentPosition(screen.getByText("Rebasing onto main.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const answer = screen.getByText("Rebasing onto main.");
+		expect(steer.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const live = document.querySelectorAll("[data-turn-live-row]");
+		expect(live).toHaveLength(1);
+		expect(answer.compareDocumentPosition(live[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	describe("turns that run beside the active one", () => {

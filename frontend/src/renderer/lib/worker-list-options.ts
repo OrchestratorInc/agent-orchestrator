@@ -98,20 +98,13 @@ export function useWorkerListOptions(): WorkerListOptions {
 }
 
 /** How a bot panel's Sessions list reads. One flat list, newest first unless the user picks another order. */
-export type SessionListOptions = Pick<WorkerListOptions, "density" | "sort">;
+export type SessionListOptions = Pick<WorkerListOptions, "sort">;
 
 const sessions = createStore<SessionListOptions>(
 	"ao.botPanel.sessions",
-	(saved) => ({
-		density: saved?.density === "compact" ? "compact" : "comfortable",
-		sort: saved?.sort === "urgency" || saved?.sort === "name" ? saved.sort : "recent",
-	}),
-	{ density: "comfortable", sort: "recent" },
+	(saved) => ({ sort: saved?.sort === "urgency" || saved?.sort === "name" ? saved.sort : "recent" }),
+	{ sort: "recent" },
 );
-
-export function setSessionListDensity(density: WorkerListDensity): void {
-	sessions.write({ ...sessions.snapshot(), density });
-}
 
 export function setSessionListSort(sort: WorkerSort): void {
 	sessions.write({ ...sessions.snapshot(), sort });

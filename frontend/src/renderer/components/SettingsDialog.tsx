@@ -10,11 +10,12 @@ import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSettings } from "../hooks/useSettings";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE } from "../lib/cloud-offering";
+import { CODER_PROVIDER, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useSectionHistory } from "../hooks/useSectionHistory";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -26,7 +27,7 @@ import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } fr
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
+import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SecretsSection } from "./settings/SecretsSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
@@ -49,6 +50,7 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
+import { noteSettingsNavigation } from "../lib/app-links";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
@@ -175,6 +177,8 @@ function useSettingsLayer(
 	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
 		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
 		: orchestratorMode === "v2");
+	const orchestratorWorkspace = asOrchestrator && isCloudProjectSettings && isCloudWorkspaceProject(cloudSettingsProject);
+	const orgOwnsCoder = useOrgCoderConfig(orchestratorWorkspace && offering.hasCoder, cloudOrgId).data != null;
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -210,8 +214,14 @@ function useSettingsLayer(
 	// instructions added to its agents' prompts live on the control plane.
 	if (isCloudProjectSettings) {
 		// A workspace's repositories are all its own, side by side in its folder.
-		const workspace = isCloudWorkspaceProject(cloudProjectRecord.data ?? cloudProject);
-		projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
+		const workspace = isCloudWorkspaceProject(cloudSettingsProject);
+		// An orchestrator's General page already lists, adds and removes them. The page
+		// stays while it shows the working folder, which is edited nowhere else.
+		const workingFolder = cloudSettingsProject !== undefined &&
+			((orgOwnsCoder && projectSandboxProvider(cloudSettingsProject.config, offering) === CODER_PROVIDER) ||
+				normalizeWorkingDirectory(projectConfigText(cloudSettingsProject.config, "workingDirectory")) !== "");
+		// Not offered until the project has loaded, so it never shows and then goes.
+		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
 	} else if (canShowInstructions) {
@@ -231,7 +241,7 @@ function useSettingsLayer(
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded));
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
@@ -359,14 +369,19 @@ function useSettingsLayer(
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
+		const run = () => {
+			if (id !== activeProjectSection) noteSettingsNavigation();
+			navigate();
+		};
 		if (projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
-			setPendingProjectSection({ navigate });
+			setPendingProjectSection({ navigate: run });
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
-			navigate();
+			run();
 		}
 	};
 	const selectGlobalSection = (id: GlobalSettingsSection) => {
+		if (id !== activeSection) noteSettingsNavigation();
 		globalHistory.visit(id);
 		setFocusAgentId(undefined);
 	};
@@ -394,13 +409,13 @@ function useSettingsLayer(
 		back: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.previous !== undefined) selectProjectSection(projectHistory.previous, projectHistory.back);
-			else if (!isProjectSettings && globalHistory.previous !== undefined) { globalHistory.back(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.previous !== undefined) { noteSettingsNavigation(); globalHistory.back(); setFocusAgentId(undefined); }
 			else closeSettingsDialog();
 		},
 		forward: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.next !== undefined) selectProjectSection(projectHistory.next, projectHistory.forward);
-			else if (!isProjectSettings) { globalHistory.forward(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
 	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
@@ -425,6 +440,7 @@ function useSettingsLayer(
 		showSaveStatus,
 		projectSaveState,
 		activeProjectSection,
+		activeSection: isProjectSettings ? activeProjectSection : activeSection,
 		remoteHostId,
 		close: () => closeSettingsDialog(),
 		closeForHome: (goHome: () => void) => {
@@ -716,7 +732,11 @@ export function SettingsPane() {
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
+					<div
+						className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6"
+						data-settings-section={entry.activeSection}
+						data-telemetry-surface={entry.telemetrySurface}
+					>
 						{entry.body()}
 					</div>
 				</div>
@@ -853,12 +873,17 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
 					</aside>
 					<div className="flex min-w-0 flex-1 flex-col">
-						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-[calc(var(--size-modal-padding)+var(--settings-row-inset))] pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
 							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 						</DialogHeader>
-						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
+						<div
+							aria-busy={!layer.isBodyReady}
+							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
+							data-project-settings=""
+							data-settings-section={layer.activeSection}
+						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>

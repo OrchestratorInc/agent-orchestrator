@@ -73,7 +73,7 @@ var (
 )
 
 // orchestratorSafeFlags look like they carry a command, but the orchestrator cannot run one with them. A new match
-// belongs here only if that holds; otherwise refuse the flag in orchestratorshell.
+// belongs here only if that holds; otherwise block the flag in localshell's Policy.
 var orchestratorSafeFlags = []string{
 	// Setup hooks: the daemon refuses them from a V2 agent (ORCHESTRATOR_ACCESS_USER_ONLY).
 	"orchestrator set-config --post-create", "orchestrator set-config --pre-remove",
@@ -94,7 +94,7 @@ func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
 				return
 			}
 			name := strings.Join(path, " ") + " --" + flag.Name
-			if ok, _ := localshell.Orchestrator.Allowed("ao "+name+" x", ""); ok {
+			if (localshell.Policy{}).Command("ao "+name+" x", "") == "" {
 				allowed = append(allowed, name)
 			}
 		})

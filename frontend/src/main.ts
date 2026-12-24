@@ -127,6 +127,7 @@ import { createUserBrowser } from "./main/user-browser";
 import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
+import { showSpellingSuggestions } from "./main/spelling-menu";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
@@ -1103,7 +1104,7 @@ function showWindow(window: BaseWindow): void {
 
 function focusMainWindow(): void {
 	if (!mainWindow) {
-		createWindow();
+		void createWindow();
 		return;
 	}
 	if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1488,6 +1489,7 @@ async function createWindowInternal(): Promise<void> {
 		if (++shellDocuments > 1) shellLaunchStarts.delete(shellWebContents.id);
 	});
 	relayScrollPhases(shellWebContents);
+	showSpellingSuggestions(shellWebContents);
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
@@ -3792,13 +3794,9 @@ async function captureSideChatState(): Promise<void> {
 	if (generation !== daemonAttachmentGeneration || !sideLaunchRecovery.matches(attachment)) throw new Error("Side chat daemon attachment changed. Retry after reconnecting.");
 }
 
-ipcMain.handle("sideChats:capture", async (event, ...legacyCloseArguments: unknown[]) => {
+ipcMain.handle("sideChats:capture", async (event) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat capture request.");
-	if (legacyCloseArguments.length) throw new Error("Side chat close protocol changed. Reload the desktop app.");
 	return captureSideChatState();
-});
-ipcMain.handle("sideChats:confirmClose", () => {
-	throw new Error("Side chat close protocol changed. Reload the desktop app.");
 });
 ipcMain.handle("sideChats:requestClose", (event, input: SideCloseRequest) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted side chat close request.");
@@ -4410,7 +4408,7 @@ ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> =>
 		return null;
 	}
 });
-// Live sessions per display status, for the ao.app.active heartbeat. Counts only.
+// Live session counts and Orchestrator mode for the ao.app.active heartbeat.
 ipcMain.handle("telemetry:getSessionStates", async (): Promise<Record<string, unknown> | null> => {
 	// The heartbeat fires at launch, often before the daemon answers: wait a
 	// little for it rather than send no counts.
@@ -4961,6 +4959,9 @@ let firstRunLaunch = (() => {
 ipcMain.on("appState:firstRunLaunch", (event) => {
 	event.returnValue = firstRunLaunch;
 });
+ipcMain.on("appState:sideBySide", (event) => {
+	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);
+});
 ipcMain.handle("appState:getFirstRunProjectPrompt", async (): Promise<"pending" | "seen"> => {
 	const runFile = runFilePath();
 	return runFile ? readFirstRunProjectPrompt(path.dirname(runFile)) : "seen";
@@ -5455,8 +5456,8 @@ registerCloudSigninsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
-	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
+	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
@@ -5769,7 +5770,7 @@ async function writeAppStateOnLaunch(): Promise<void> {
 	});
 }
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
 	applyUserAgentFallback(app);
 	launchTiming.mark("appReady");
 	// Memory and CPU for ao.usage.ui_performance. getAppMetrics is cheap; the

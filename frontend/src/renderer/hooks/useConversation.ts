@@ -96,6 +96,8 @@ export interface ConversationSendInput {
 	clientMessageId?: string;
 	/** The user's one-click "continue" after stopping a turn. */
 	continuation?: boolean;
+	/** Other orchestrators picked with @; the daemon sends them the message too. */
+	botMentions?: components["schemas"]["ConversationBotMentionRequest"][];
 	/** Switches the agent first; the new agent answers this message as its first turn. */
 	providerSwitch?: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey" | "message">;
 	/** What the transcript's "Switched" line shows while the switch runs. Never sent. */
@@ -3271,17 +3273,22 @@ export function useConversationCommands(
 		}
 		recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 		const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-		if (!terminated && !whenReady) return send.mutateAsync(variables);
-		// An archived chat is restored by sending to it. The message shows at once,
-		// as any send's does, and goes out only after the restore succeeded, so it
-		// lands after it. A failed restore sent nothing: the composer gets the draft
-		// back with the reason, and the session stays archived.
+		const agentStopped = !terminated && !whenReady && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		if (!terminated && !whenReady && !agentStopped) return send.mutateAsync(variables);
+		// An archived chat is restored by sending to it, and a stopped agent resumed. The
+		// message shows at once, as any send's does, and goes out only after the restore
+		// or resume succeeded, so it lands after it. A failed one sent nothing: the
+		// composer gets the draft back with the reason, and the session stays as it was.
 		const echo = {
 			...sendLocalEcho(clientMessageId, normalizedInput),
 			providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
 		};
 		addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
-		return (whenReady ?? resume.mutateAsync()).then(
+		const ready = whenReady ?? resume.mutateAsync().then(() => undefined, (error: unknown) => {
+			if (agentStopped && apiErrorCode(error) === "AGENT_NOT_EXITED") return;
+			throw error;
+		});
+		return ready.then(
 			() => send.mutateAsync(variables),
 			(error: unknown) => {
 				releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);

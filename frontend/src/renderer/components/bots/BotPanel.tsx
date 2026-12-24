@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { NO_WORKER_FILTERS, workerRepositories, type WorkerFilters } from "../../lib/worker-groups";
-import { setSessionListDensity, setSessionListSort, useSessionListOptions } from "../../lib/worker-list-options";
-import { WorkerFilterMenu, WorkerViewMenu } from "../WorkerListControls";
+import { setSessionListSort, useSessionListOptions } from "../../lib/worker-list-options";
+import { WorkerFilterChips, WorkerFilterMenu, WorkerViewMenu } from "../WorkerListControls";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -14,16 +14,19 @@ import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
-import { BotSessionList } from "./BotSessionList";
+import { BotSessionList, matchingBotSessions } from "./BotSessionList";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 import { type BotView, useBotOps } from "./bot-ops";
 
-function Section({ id, title, action, hideTitle, children }: { id?: string; title: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
+function Section({ id, title, detail, action, hideTitle, children }: { id?: string; title: string; detail?: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
 	return (
 		<section id={id} className="flex flex-col gap-2" aria-label={title}>
 			{hideTitle ? null : (
 				<div className="flex min-h-7 items-center justify-between gap-2">
-					<h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+					<h3 className="flex shrink-0 items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
+						{title}
+						{detail ? <span className="font-normal tabular-nums">{detail}</span> : null}
+					</h3>
 					{action}
 				</div>
 			)}
@@ -94,7 +97,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 	// A repo that fails to join says so where it was added, so the list shows only a failed removal.
 	const [removeError, setRemoveError] = useState<unknown>();
 	const addTrigger = (
-		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
+		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-10 gap-3 px-(--settings-row-inset) focus-visible:ring-inset" : "min-h-10 gap-2.5 px-3")}>
 			<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
 			{t("bots.repos.add")}
 		</Button>
@@ -103,7 +106,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 		<Section id="bot-panel-repos" title={t("bots.repos.title")} hideTitle={hideTitle}>
 			<ul className={grouped ? "settings-grouped-rows flex flex-col" : cn(CARD, "divide-y divide-border")}>
 				{shown.map((repo) => (
-					<li key={repo.id} className={cn("group flex min-w-0 items-center px-3", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
+					<li key={repo.id} className={cn("group flex min-w-0 items-center", grouped ? "min-h-10 gap-3 px-(--settings-row-inset)" : "min-h-10 gap-2.5 px-3")}>
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
 						<Button
@@ -126,7 +129,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 				{capped && bot.repos.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 				<li>
 					{ops.repoKind === "github" ? (
-						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
+						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" menuClassName="w-(--radix-dropdown-menu-trigger-width)" />
 					) : (
 						<BotRepoAdder
 							disabled={ops.savingRepos || adding.settingUp}
@@ -134,6 +137,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 							onAdd={adding.add}
 							onAddFolders={adding.addFolders}
 							trigger={addTrigger}
+							menuClassName="w-(--radix-dropdown-menu-trigger-width)"
 						/>
 					)}
 				</li>
@@ -234,6 +238,8 @@ export function BotPanel({ bot, className, open = true }: {
 	}, [open]);
 	const listOptions = useSessionListOptions();
 	const repositories = useMemo(() => workerRepositories((sessions.data ?? []).map((session) => ({ prs: session.prs ?? [] }))), [sessions.data]);
+	const filtered = filters.repositories.length > 0 || filters.hasPullRequest;
+	const shown = useMemo(() => (filtered ? matchingBotSessions(sessions.data ?? [], filters).length : 0), [filtered, sessions.data, filters]);
 	return (
 		<div className={cn("flex flex-col gap-6 p-4 pb-6", className)} data-bot-panel="">
 			<div className="flex flex-col items-center gap-1 text-center">
@@ -253,11 +259,13 @@ export function BotPanel({ bot, className, open = true }: {
 				<Section
 					id="bot-panel-sessions"
 					title={t("bots.sessions.title")}
+					detail={filtered && sessions.data?.length ? t("inspector.workersShown", { shown, total: sessions.data.length }) : undefined}
 					action={
 						sessions.data?.length ? (
-							<div className="flex items-center gap-1">
-								<WorkerFilterMenu filters={filters} onFilters={setFilters} repositories={repositories} />
-								<WorkerViewMenu density={listOptions.density} onDensity={setSessionListDensity} onSort={setSessionListSort} sort={listOptions.sort} sortLabel={t("bots.sessions.sortLabel")} />
+							<div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+								<WorkerFilterChips filters={filters} onFilters={setFilters} />
+								{filtered && repositories.length === 0 ? null : <WorkerFilterMenu filters={filters} onFilters={setFilters} repositories={repositories} />}
+								<WorkerViewMenu onSort={setSessionListSort} sort={listOptions.sort} sortLabel={t("bots.sessions.sortLabel")} />
 							</div>
 						) : undefined
 					}

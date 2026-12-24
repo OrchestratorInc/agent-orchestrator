@@ -120,6 +120,8 @@ export function resolveWindowsShellProbe(
 		case "custom":
 			if (preference.path?.trim()) candidates.push(preference.path.trim());
 			break;
+		case "wsl":
+			break;
 	}
 	for (const candidate of candidates) {
 		const shellPath = lookup(candidate);

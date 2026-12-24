@@ -76,6 +76,8 @@ export type ConversationTurn = {
 	plan?: ConversationPlan;
 	/** Set when the provider refused the turn for a usage limit. */
 	usageLimit?: ConversationUsageLimit;
+	/** Why a failed turn failed, when the daemon names it (`auth_required`). */
+	failureCode?: string;
 	/** The failed turn this one sends again. */
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
@@ -136,6 +138,10 @@ export type ConversationMessage = {
 	editAvailable?: boolean;
 	/** The idempotency key the sender gave a human message. */
 	clientMessageId?: string;
+	/** The user's own words AO delivered as automation (a Browser-panel note, say): still the user's message. */
+	authoredByUser?: boolean;
+	/** The user's one-click "continue" after stopping a turn. */
+	continuation?: boolean;
 	createdAt: string;
 };
 
@@ -438,8 +444,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
-}
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
 }

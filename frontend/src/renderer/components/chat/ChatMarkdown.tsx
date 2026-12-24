@@ -69,7 +69,7 @@ import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/rema
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -218,6 +218,8 @@ const InertImages = createContext(false);
 /** Web links fetch their site icon on render and their preview on hover or focus. */
 const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+export const TurnArtifactPaths = createContext<{ sessionId: string; paths: Set<string> } | undefined>(undefined);
+
 /**
  * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
  * reports itself here, so the reply can show that artifact as a card under its bubbles.
@@ -952,8 +954,8 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
-	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
 	}
@@ -962,55 +964,6 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
-
-const ORIGIN_PREVIEW_ELEMENTS = ["a", "br", "code", "del", "em", "img", "strong"];
-const ORIGIN_PREVIEW_COMPONENTS: Components = {
-	a: ({ href, children }) => href && isAoLink(href)
-		? <MarkdownLink href={href}>{children}</MarkdownLink>
-		: <>{children}</>,
-	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
-};
-
-/**
- * A collapsed cross-boundary report preview. Inline formatting and canonical
- * session links remain useful, while block UI, external links, and remote image
- * fetches stay inert until the reader expands the report.
- */
-export const OriginPreviewMarkdown = memo(function OriginPreviewMarkdown({ text }: { text: string }) {
-	return (
-		<div className="chat-md whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-			<Markdown
-				allowedElements={ORIGIN_PREVIEW_ELEMENTS}
-				unwrapDisallowed
-				remarkPlugins={PLUGINS}
-				components={ORIGIN_PREVIEW_COMPONENTS}
-				urlTransform={chatUrlTransform}
-			>
-				{text}
-			</Markdown>
-		</div>
-	);
-});
-
-/** Linkify canonical session URLs without interpreting any surrounding text as Markdown. */
-export const SessionLinkedText = memo(function SessionLinkedText({ text }: { text: string }) {
-	const links = findSessionLinks(text);
-	if (links.length === 0) return text;
-	const content: ReactNode[] = [];
-	let cursor = 0;
-	for (const link of links) {
-		if (link.start > cursor) content.push(text.slice(cursor, link.start));
-		content.push(
-			<MarkdownLink key={`${link.start}:${link.text}`} href={link.text}>
-				{link.text}
-			</MarkdownLink>,
-		);
-		cursor = link.end;
-	}
-	if (cursor < text.length) content.push(text.slice(cursor));
-	return <>{content}</>;
-});
 
 /**
  * A mermaid fence, with host-local links blocked on remote hosts.
@@ -1459,11 +1412,13 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
-	if (cards.length === 0) return null;
+	const turn = useContext(TurnArtifactPaths);
+	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
+	if (previews.length === 0) return null;
 	return (
 		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
 		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
-			{cards.map(({ href, session, artifact }) => {
+			{previews.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
 				return (
 					<li key={href} className="w-40 min-w-0">
