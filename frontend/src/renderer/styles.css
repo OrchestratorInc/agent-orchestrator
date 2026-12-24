@@ -2775,6 +2775,30 @@ textarea,
 	--tree-tail: calc(var(--spacing) * 7);
 }
 
+/* An expanded session row keeps its arm on its 32px title line. Its
+   data-session-expanded holds how many 18px lines it added, so a last row's
+   spine stops at its elbow instead of running past it. */
+.sidebar-tree-item[data-session-expanded]::before {
+	bottom: auto;
+	height: calc(var(--spacing) * 8);
+}
+
+.sidebar-tree:not([data-tree-more]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-session-expanded]:last-child::after {
+	top: calc(var(--spacing) * 4 - var(--tree-elbow));
+}
+
+.sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="1"])::before {
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 4.5);
+}
+
+.sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="2"])::before {
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 9);
+}
+
+.sidebar-tree:not([data-tree-more]):has([data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child[data-session-expanded="3"])::before {
+	bottom: calc(var(--tree-tail) + var(--tree-elbow) + var(--spacing) * 13.5);
+}
+
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
    an open tool-call group, related-call subgroups, a subagent's steps and the
    background updates list. Rows there open in place, so the rail cannot be

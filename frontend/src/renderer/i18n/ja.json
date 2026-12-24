@@ -2679,6 +2679,8 @@
 	"shell.sortName": "名前",
 	"shell.sortManual": "手動",
 	"shell.noMessagesYet": "まだメッセージはありません",
+	"shell.showSessionDetails": "詳細を表示",
+	"shell.hideSessionDetails": "詳細を隠す",
 	"shell.orchestratorNotStarted": "未開始",
 	"shell.runsInCloud": "クラウドで実行",
 	"shell.runsOnHost": "{{host}} で実行",

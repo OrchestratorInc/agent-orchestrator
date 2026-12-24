@@ -3292,6 +3292,8 @@
 	"shell.sortName": "Name",
 	"shell.sortManual": "Manual",
 	"shell.noMessagesYet": "No messages yet",
+	"shell.showSessionDetails": "Show details",
+	"shell.hideSessionDetails": "Hide details",
 	"shell.orchestratorNotStarted": "Not started",
 	"shell.runsInCloud": "Runs in the cloud",
 	"shell.runsOnHost": "Runs on {{host}}",

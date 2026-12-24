@@ -3246,6 +3246,8 @@
 	"shell.sortName": "Название",
 	"shell.sortManual": "Вручную",
 	"shell.noMessagesYet": "Сообщений пока нет",
+	"shell.showSessionDetails": "Показать подробности",
+	"shell.hideSessionDetails": "Скрыть подробности",
 	"shell.orchestratorNotStarted": "Не запущен",
 	"shell.runsInCloud": "Работает в облаке",
 	"shell.runsOnHost": "Работает на {{host}}",

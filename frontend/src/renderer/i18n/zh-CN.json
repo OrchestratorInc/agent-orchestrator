@@ -2661,6 +2661,8 @@
 	"shell.sortName": "名称",
 	"shell.sortManual": "手动",
 	"shell.noMessagesYet": "暂无消息",
+	"shell.showSessionDetails": "显示详情",
+	"shell.hideSessionDetails": "隐藏详情",
 	"shell.orchestratorNotStarted": "未启动",
 	"shell.runsInCloud": "在云端运行",
 	"shell.runsOnHost": "在 {{host}} 上运行",

@@ -5,6 +5,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -19,7 +20,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, GitBranch, GitPullRequest, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -101,7 +102,9 @@ import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAct
 import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
-import { sessionPRLine } from "../lib/session-pr-line";
+import { branchTopic } from "@aoagents/product-ui";
+import { sessionBranchPresentation } from "../lib/session-branch";
+import { sessionPRLine, type SessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { SidebarToastSlot } from "./SidebarToastSlot";
@@ -2566,21 +2569,20 @@ const ListSessionRow = memo(function ListSessionRow({
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: {
+function SessionRowDetail({ session, project, cloud, hostLabel, expanded = false }: {
 	session: WorkspaceSession;
+	expanded?: boolean;
 	project?: SessionRowProject;
 	cloud: boolean;
 	/** Listed under its group label, which already says where it belongs. */
 	hostLabel?: string;
 }) {
 	const { t } = useTranslation();
-	const prLine = sessionPRLine(session.prs ?? []);
-	let label: string;
-	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
-	else if (prLine) {
-		const line = t(prLine.key, { number: prLine.number });
-		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
+	// An expanded row lists the PR and branch under it, so this line keeps to the project.
+	const prLine = expanded ? undefined : sessionPRLine(session.prs ?? []);
+	const label = prLine
+		? prLineLabel(t, prLine)
+		: project?.name ?? (expanded ? undefined : session.branch ?? session.latestMessage) ?? t("remote.standalone");
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project?.botColor ? (
@@ -2607,6 +2609,62 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: {
 			</span>
 		</span>
 	);
+}
+
+function prLineLabel(t: TFunction, prLine: SessionPRLine): string {
+	if (prLine.key === "shell.prLine.allMerged") return t(prLine.key, { total: prLine.total });
+	const line = t(prLine.key, { number: prLine.number });
+	return prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
+}
+
+/** The lead PR's glyph takes the hover card's lifecycle colours. */
+function prLineTone(key: SessionPRLine["key"]): string {
+	switch (key) {
+		case "shell.prLine.merged":
+		case "shell.prLine.allMerged":
+			return "text-status-merged";
+		case "shell.prLine.closed":
+			return "text-error";
+		case "shell.prLine.draft":
+			return "text-passive";
+		default:
+			return "text-success";
+	}
+}
+
+/**
+ * An expanded row's lines under its title: the latest message, then the lead
+ * PR with its CI or review state, then the branch, each where it exists.
+ */
+function SessionRowExpansion({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const message = session.latestMessage?.trim();
+	const prLine = sessionPRLine(session.prs ?? []);
+	const branch = sessionBranchPresentation(session).branch;
+	return (
+		<span className="flex min-w-0 flex-col gap-0.5 text-caption text-muted-foreground" data-session-expansion="">
+			<span className="h-4 min-w-0 truncate" data-session-expansion-message="" title={message || undefined}>
+				{message || t("shell.noMessagesYet")}
+			</span>
+			{prLine ? (
+				<span className="flex h-4 min-w-0 items-center gap-1.5" data-session-expansion-pr="">
+					<GitPullRequest aria-hidden="true" className={cn("size-icon-xs shrink-0", prLineTone(prLine.key))} />
+					<span className="min-w-0 truncate">{prLineLabel(t, prLine)}</span>
+				</span>
+			) : null}
+			{branch ? (
+				<span className="flex h-4 min-w-0 items-center gap-1.5" data-session-expansion-branch="">
+					<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />
+					<span className="min-w-0 truncate" title={branch}>{branchTopic(branch)}</span>
+				</span>
+			) : null}
+		</span>
+	);
+}
+
+/** How many lines {@link SessionRowExpansion} draws, for the tree rail's last elbow. */
+function sessionRowExpansionLines(session: WorkspaceSession): number {
+	return 1 + (sessionPRLine(session.prs ?? []) ? 1 : 0) + (sessionBranchPresentation(session).branch ? 1 : 0);
 }
 
 /** A detailed row's activity, in words, where the time otherwise sits. */
@@ -2749,9 +2807,14 @@ const SessionRow = memo(function SessionRow({
 	);
 	const rename = useSessionRename(session, refreshWorkspaces);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
-	// No preview while renaming, dragging, or with the context menu open.
+	const expansionKey = sessionUiKey(session.id, session.hostId);
+	const expanded = useSidebarViewStore((state) => state.expandedSessionKeys.includes(expansionKey));
+	const setSessionExpanded = useSidebarViewStore((state) => state.setSessionExpanded);
+	const toggleExpanded = useCallback(() => setSessionExpanded(expansionKey, !expanded), [expanded, expansionKey, setSessionExpanded]);
+	// No preview while renaming, dragging, or with the context menu open. An
+	// expanded row already shows what the card would.
 	const preview = useSessionPreviewHover(
-		Boolean(reorder?.isDragging || listIsDragging || rename.isEditing || contextMenuOpen),
+		Boolean(reorder?.isDragging || listIsDragging || rename.isEditing || contextMenuOpen || expanded),
 	);
 	const setSortableNode = reorder?.setNodeRef;
 	const setPreviewRow = preview.rowRef;
@@ -2833,6 +2896,16 @@ const SessionRow = memo(function SessionRow({
 		setActionsMenuOpen(false);
 		rename.begin();
 	}, [rename.begin, renamable]);
+	// The hover strip: the disclosure, then pin and archive (Compact) or archive
+	// and the menu (Detailed). A shared row has only the disclosure, and the menu when Detailed.
+	const hoverActionsPadding = session.cloud?.shared
+		? detailed ? "pr-sidebar-project-actions" : "pr-sidebar-project-actions-single"
+		: "pr-sidebar-project-actions-pinned";
+	const hoverActionsPaddingClass = {
+		"pr-sidebar-project-actions": "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
+		"pr-sidebar-project-actions-single": "group-hover/session-row:pr-sidebar-project-actions-single focus-visible-in-session-row:pr-sidebar-project-actions-single",
+		"pr-sidebar-project-actions-pinned": "group-hover/session-row:pr-sidebar-project-actions-pinned focus-visible-in-session-row:pr-sidebar-project-actions-pinned",
+	}[hoverActionsPadding];
 	const titleLine = (
 		<>
 			<span
@@ -2936,6 +3009,7 @@ const SessionRow = memo(function SessionRow({
 				<SidebarMenuSubItem
 					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
+					data-session-expanded={expanded ? sessionRowExpansionLines(session) : undefined}
 					ref={rowNodeRef}
 					style={reorder ? sortableRowStyle(reorder) : undefined}
 					{...preview.triggerProps}
@@ -2944,8 +3018,9 @@ const SessionRow = memo(function SessionRow({
 				    the same frame. Only an active drag displaces rows (dnd-kit). */}
 				<div
 					className={cn(
-						"group/session-row group/nav-row relative flex w-full items-center rounded-lg",
-						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+						"group/session-row group/nav-row relative flex w-full rounded-lg",
+						expanded ? "items-start" : "items-center",
+						detailed ? cn(!expanded && "h-12", DETAILED_ROW_REACH_CLASS) : !expanded && "h-8",
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
@@ -2974,7 +3049,7 @@ const SessionRow = memo(function SessionRow({
 						<Pressable
 							aria-current={active ? "page" : undefined}
 							data-testid={session.hostId ? "remote-session-row" : undefined}
-							aria-keyshortcuts="F2"
+							aria-keyshortcuts="F2 ArrowRight ArrowLeft"
 							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, session.cloudOrigin ? t("session.cloudOrigin.badge") : undefined, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
@@ -2982,7 +3057,7 @@ const SessionRow = memo(function SessionRow({
 								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// Detailed rows stack the title over a second line, centred: the
 								// second line's box fits its smaller type, so both lines get even room.
-								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
+								expanded ? (detailed ? "flex-col gap-0 pb-1.5" : "items-start pb-1.5") : detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
 								SESSION_BUTTON_REACH_CLASS,
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
@@ -2990,13 +3065,9 @@ const SessionRow = memo(function SessionRow({
 								// highlight's edge, about as far as the row's buttons sit from the other.
 								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-1",
 								detailed ? "pr-2" : (session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
-								// Hovered, the title box narrows to end before the archive and
-								// pin/unpin buttons, so they never sit on the text. A shared row
-								// shows neither and keeps its padding.
-								!detailed &&
-									!reorder?.isDragging &&
-									!session.cloud?.shared &&
-									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
+								// Hovered, the title box narrows to end before the row's buttons
+								// (disclosure, pin, archive), so they never sit on the text.
+								!detailed && !reorder?.isDragging && hoverActionsPaddingClass,
 								reorder?.isDragging && "!cursor-grabbing",
 							)}
 							{...(reorder?.listeners ?? {})}
@@ -3029,6 +3100,11 @@ const SessionRow = memo(function SessionRow({
 							}}
 							onKeyDown={(event) => {
 								reorder?.listeners?.onKeyDown?.(event);
+								if ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded)) {
+									event.preventDefault();
+									toggleExpanded();
+									return;
+								}
 								if (event.key !== "F2") return;
 								event.preventDefault();
 								beginRename();
@@ -3046,22 +3122,39 @@ const SessionRow = memo(function SessionRow({
 								// (or the activity in words), over the project with the agent's
 								// logo at its right end. Hovered, archive and the menu take the
 								// time's place, so the title ends before them.
-								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<>
+								<span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", expanded && "h-12 flex-none justify-center")}>
 									<span
 										className={cn(
 											"flex h-5 min-w-0 items-center gap-1.5",
 											// The row menu keeps the buttons up after the pointer has left
 											// the row for it, so the title keeps their room until it closes.
 											// Otherwise a pinned row's pin sits over this end of the line.
-											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
-											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
+											actionsMenuOpen ? hoverActionsPadding : session.isPinned && !indicator && "pr-6",
+											!reorder?.isDragging && hoverActionsPaddingClass,
 										)}
 									>
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} expanded={expanded} hostLabel={hostLabel} project={project} session={session} />
 								</span>
+								{expanded ? <span className="-mt-0.5 flex min-w-0"><SessionRowExpansion session={session} /></span> : null}
+								</>
+							) : expanded ? (
+								<>
+									<span className="flex h-8 shrink-0 items-center">
+										<SessionStatusDot indicator={indicator} session={session} />
+									</span>
+									<span className="flex min-w-0 flex-1 flex-col">
+										<span className="flex h-8 min-w-0 items-center gap-1.5">
+											{titleLine}
+										</span>
+										<span className="-mt-1 flex min-w-0">
+											<SessionRowExpansion session={session} />
+										</span>
+									</span>
+								</>
 							) : (
 								<>
 									<SessionStatusDot indicator={indicator} session={session} />
@@ -3078,6 +3171,8 @@ const SessionRow = memo(function SessionRow({
 					<SessionActions
 						active={active}
 						archiveOpen={archiveOpen}
+						expanded={expanded}
+						onToggleExpanded={toggleExpanded}
 						isDragging={Boolean(reorder?.isDragging)}
 						menuOpen={actionsMenuOpen}
 						onArchiveOpenChange={setArchiveOpen}
@@ -3154,9 +3249,14 @@ const SessionActions = memo(function SessionActions({
 	onMenuOpenChange: setMenuOpen,
 	onKilled,
 	onRename,
+	expanded,
+	onToggleExpanded,
 }: {
 	session: WorkspaceSession;
 	onRename?: () => void;
+	/** The row shows its latest message, PR and branch under the title. */
+	expanded: boolean;
+	onToggleExpanded: () => void;
 	/** The row menu is open. The row owns it: its buttons stay up while the pointer is in the menu, so the title keeps their room. */
 	menuOpen: boolean;
 	onMenuOpenChange: (open: boolean) => void;
@@ -3207,7 +3307,7 @@ const SessionActions = memo(function SessionActions({
 	return (
 		<div
 			// Detailed rows keep the time and the hover buttons on the title line.
-			className={cn("pointer-events-none absolute right-0 z-chrome", detailed ? "top-1 h-control-sm" : "inset-y-0")}
+			className={cn("pointer-events-none absolute right-0 z-chrome", detailed ? "top-1 h-control-sm" : expanded ? "top-0 h-8" : "inset-y-0")}
 			data-session-actions=""
 			onPointerDown={stopOwnPointerDown}
 		>
@@ -3221,6 +3321,23 @@ const SessionActions = memo(function SessionActions({
 				)}
 				data-session-action-buttons=""
 			>
+				<Button
+					size="icon-xs"
+					variant="quiet"
+					data-telemetry-id="sidebar.session_expand"
+					aria-expanded={expanded}
+					aria-label={t(expanded ? "shell.hideSessionDetails" : "shell.showSessionDetails")}
+					className={SESSION_ACTION_CLASS}
+					data-session-expand=""
+					onClick={(event) => {
+						event.stopPropagation();
+						onToggleExpanded();
+					}}
+					type="button"
+				>
+					{/* It turns with the row, which opens and closes at once: no transition. */}
+					<ChevronDown aria-hidden="true" className={cn(!expanded && "-rotate-90")} />
+				</Button>
 				{pinned || detailed ? null : pinButton}
 				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
 				{session.cloud?.shared ? null : (

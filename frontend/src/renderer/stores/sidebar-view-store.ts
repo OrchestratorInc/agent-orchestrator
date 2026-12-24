@@ -16,6 +16,9 @@ export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrato
 export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
+export const SIDEBAR_EXPANDED_SESSIONS_STORAGE_KEY = "ao.sidebar.expanded-sessions";
+/** Newest first; older entries (mostly archived sessions) fall off. */
+const EXPANDED_SESSIONS_LIMIT = 200;
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
@@ -104,6 +107,9 @@ type SidebarViewState = {
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setDensity: (density: SidebarDensity) => void;
+	/** Session rows opened to show their latest message, PR and branch, by `sessionUiKey`. */
+	expandedSessionKeys: string[];
+	setSessionExpanded: (key: string, expanded: boolean) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
@@ -177,6 +183,14 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setDensity: (density) => {
 		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
 		set({ density });
+	},
+	expandedSessionKeys: readStringSet(SIDEBAR_EXPANDED_SESSIONS_STORAGE_KEY),
+	setSessionExpanded: (key, expanded) => {
+		const current = get().expandedSessionKeys;
+		if (current.includes(key) === expanded) return;
+		const next = expanded ? [key, ...current].slice(0, EXPANDED_SESSIONS_LIMIT) : current.filter((id) => id !== key);
+		write(SIDEBAR_EXPANDED_SESSIONS_STORAGE_KEY, next);
+		set({ expandedSessionKeys: next });
 	},
 	touchOrchestrator: (projectId, at = Date.now(), options) => {
 		const state = get();

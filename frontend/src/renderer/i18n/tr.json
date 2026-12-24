@@ -3201,6 +3201,8 @@
 	"shell.sortName": "Ad",
 	"shell.sortManual": "Manuel",
 	"shell.noMessagesYet": "Henüz mesaj yok",
+	"shell.showSessionDetails": "Ayrıntıları gösterin",
+	"shell.hideSessionDetails": "Ayrıntıları gizleyin",
 	"shell.orchestratorNotStarted": "Başlatılmadı",
 	"shell.runsInCloud": "Bulutta çalışır",
 	"shell.runsOnHost": "{{host}} üzerinde çalışır",
