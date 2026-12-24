@@ -42,7 +42,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 		Long:  long,
 	}
 
-	var addJSON, onlyIfChanged bool
+	var addJSON, onlyIfChanged, deliversDigest bool
 	var name, schedule, runAs, catchUp string
 	add := &cobra.Command{
 		Use:     "add <" + noun + "> <instruction>",
@@ -54,7 +54,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 			r := routineConfig{
 				Name: strings.TrimSpace(name), Schedule: strings.TrimSpace(schedule),
 				Instruction: strings.TrimSpace(strings.Join(args[1:], " ")),
-				RunAs:       strings.TrimSpace(runAs),
+				RunAs:       strings.TrimSpace(runAs), DeliversDigest: deliversDigest,
 			}
 			if r.RunAs != string(domain.RoutineRunAsWorker) && r.RunAs != string(domain.RoutineRunAsOrchestrator) {
 				return usageError{fmt.Errorf("usage: --run-as must be %s or %s", domain.RoutineRunAsWorker, domain.RoutineRunAsOrchestrator)}
@@ -89,6 +89,7 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 	// --catch-up is deprecated and ignored, but still accepted so older scripts and agents keep working.
 	add.Flags().StringVar(&catchUp, "catch-up", "", "Deprecated and ignored: a run missed while Orchestrator was off always runs once when it is back, marked late")
 	add.Flags().BoolVar(&onlyIfChanged, "only-if-changed", false, "Skip a run when nothing in the project changed since the last one (by default every run happens)")
+	add.Flags().BoolVar(&deliversDigest, "delivers-digest", false, "For a brief: first show the user their waiting background updates, then run")
 	ctx.bindJSON(add, &addJSON)
 
 	var listJSON bool

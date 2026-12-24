@@ -56,7 +56,6 @@ export interface AgentSwitchNudge {
 }
 
 export type Nudge = NearLimitNudge | UpgradeNudge | TryCloudNudge | AgentSwitchNudge;
-export type NudgeKind = Nudge["kind"];
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */
 export function currentPlan(summary: CloudCpBillingSummary): string {
@@ -141,6 +140,29 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 		...(pick.resetsAt ? { resetsAt: pick.resetsAt } : {}),
 		plan: currentPlan(summary),
 		key: `${pick.scope}:${pick.level}:${resetKey(pick.resetsAt)}`,
+	};
+}
+
+/**
+ * The limit-reached nudge for a Cloud session the control plane paused for
+ * the plan's usage window or week (lib/cloud-plan-pause): the same nudge as a
+ * full window, from what the session says rather than the usage read, so it
+ * shows for every paused session whether or not near-limit warnings are on.
+ */
+export function planPausedNudge(
+	pause: { scope: NearLimitScope; resetsAt?: string },
+	summary: CloudCpBillingSummary | undefined,
+): NearLimitNudge {
+	return {
+		kind: "near_limit",
+		level: "full",
+		scope: pause.scope,
+		percent: 100,
+		leftMinutes: 0,
+		windowHours: summary?.usage?.windowHours || summary?.limits?.windowHours || 0,
+		...(pause.resetsAt ? { resetsAt: pause.resetsAt } : {}),
+		plan: summary ? currentPlan(summary) : "other",
+		key: `${pause.scope}:paused:${resetKey(pause.resetsAt)}`,
 	};
 }
 

@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
-const { tokenMock, credentialMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn() }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock }));
+const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 
 import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
 
@@ -15,6 +15,37 @@ beforeEach(() => {
 	tokenMock.mockResolvedValue("token-1");
 	credentialMock.mockReset();
 	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
+	deletedMock.mockReset().mockResolvedValue(true);
+});
+
+// An account deleted on another device is signed out here once the control
+// plane says so; any other refusal leaves the sign-in alone.
+describe("cloud control-plane requests for a deleted account", () => {
+	it("signs out the account whose token the control plane refused as deleted", async () => {
+		const answers = [
+			new Response(JSON.stringify({ code: "unauthorized", message: "expired" }), { status: 401 }),
+			new Response("not json", { status: 401 }),
+			new Response(JSON.stringify({ code: "account_deleted", message: "This account is deleted." }), { status: 401 }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift() as Response);
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const read = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/profile", method: "GET" };
+		expect((await proxy.request(read)).status).toBe(401);
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).not.toHaveBeenCalled();
+		expect((await proxy.request(read)).status).toBe(401);
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
+
+	it("signs it out from a refused profile change on the binary channel too, and still answers the caller", async () => {
+		const refusal = JSON.stringify({ code: "account_deleted", message: "This account is deleted." });
+		const fetchImpl = vi.fn(async () => new Response(refusal, { status: 401 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.requestBinary({ ...base, path: "/api/cloud/v1/me/profile", method: "PATCH", account: "user-1", body: new Uint8Array([123, 125]) });
+		expect(response.status).toBe(401);
+		expect(JSON.parse(new TextDecoder().decode(response.body))).toMatchObject({ code: "account_deleted" });
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
 });
 
 it("streams only a completed move export and cancels the fetch when its window closes the stream", async () => {
@@ -23,7 +54,7 @@ it("streams only a completed move export and cancels the fetch when its window c
 		signal = init?.signal;
 		return new Response(new ReadableStream({ start(controller) { signal?.addEventListener("abort", () => controller.close()); } }));
 	}).mockResolvedValueOnce(new Response("{}", { status: 202, headers: { "retry-after": "5" } }));
-	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl: async () => new Response("{}") });
 	const sender = { id: 1, once: vi.fn(), send: vi.fn(), isDestroyed: () => false };
 	const path = "/api/cloud/v1/orgs/o/sessions/s/move/export";
 	expect(await proxy.request({ ...base, path }, { sender })).toMatchObject({ status: 202, headers: { "retry-after": "5" }, body: "{}" });
@@ -356,5 +387,45 @@ describe("network failures keep the proxy frame that made the request", () => {
 		const own = new TypeError("fetch failed");
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => { throw own; }) as typeof fetch });
 		expect(await proxy.request(init).catch((error: unknown) => error)).toBe(own);
+	});
+});
+
+describe("requests on the connection that may send one twice", () => {
+	const transports = () => {
+		const fetchImpl = vi.fn(async () => new Response("{}"));
+		const repeatableFetchImpl = vi.fn(async () => new Response("{}"));
+		return { fetchImpl, repeatableFetchImpl, proxy: createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl }) };
+	};
+	const org = "/api/cloud/v1/orgs/o";
+	const keyed = { "idempotency-key": "send-1" };
+
+	it.each([
+		{ ...base, method: "GET" },
+		{ ...base, path: `${org}/sessions/s/messages`, headers: keyed },
+	])("carries $method $path", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(repeatableFetchImpl).toHaveBeenCalledOnce();
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	// "Run now" needs a key, but a second request with it starts a second run.
+	it.each([
+		{ ...base, path: `${org}/sessions/s/messages` },
+		{ ...base, path: `${org}/automations/a/runs`, headers: keyed },
+	])("never carries $path with headers $headers", async (init) => {
+		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
+		await proxy.request(init);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect(repeatableFetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("reports its time limit passing mid-answer as unreachable, not as an app fault", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const stalled = { status: 200, headers: new Headers(), text: async () => { throw new DOMException("The operation was aborted", "AbortError"); } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, repeatableFetchImpl: (async () => stalled) as typeof fetch });
+		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
+		expect(error).toBeInstanceOf(ExpectedIpcError);
+		expect((error as Error).message).toBe("fetch failed");
 	});
 });

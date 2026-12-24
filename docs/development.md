@@ -6,10 +6,10 @@ How to set up, build, run, and test Agent Orchestrator locally.
 
 | Tool       | Minimum version | Notes                                                                  |
 | ---------- | --------------- | ---------------------------------------------------------------------- |
-| Go         | 1.27.4          | `go version` to check; install via [go.dev](https://go.dev/dl/)        |
-| Node.js    | 24         | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
+| Go         | 1.27.5          | `go version` to check; install via [go.dev](https://go.dev/dl/)        |
+| Node.js    | 24              | `node --version`; install via [nodejs.org](https://nodejs.org/)        |
 | npm        | 10              | Ships with Node.js                                                     |
-| Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see `../flake.nix` |
+| Nix (opt.) | -               | `nix develop` drops you into a shell with all deps; see [flake.nix](../flake.nix) |
 
 Additional runtime dependencies for the daemon:
 
@@ -35,14 +35,21 @@ agent-orchestrator/
       ports/            # Port interfaces (contracts)
       storage/          # SQLite migrations, queries, generated code
   frontend/             # Electron + React desktop app
-    src/                # Renderer, main, preload
+    src/                # Renderer, main, preload, public manual (src/docs)
     e2e/                # Playwright end-to-end tests
   packages/
     mobile/             # React Native (Expo) mobile companion app
-    ao/                 # Legacy npm CLI package (frozen)
+    product-ui/         # Presentation components, compiled by the desktop app
+    shared/             # TypeScript shared by desktop and mobile
+    cloud-client/       # Typed client for contracts/cloud
+    ao*/                # Legacy npm CLI packages (frozen)
+  scripts/              # Installers and CI helpers
   docs/                 # Architecture, ADRs, CLI docs, status
   CONTRIBUTING.md       # Contribution guide
 ```
+
+[AGENTS.md](../AGENTS.md) has the full repo map and the checks to run for each kind
+of change.
 
 ## Getting the code
 
@@ -160,31 +167,59 @@ npm run api
 ```bash
 cd frontend
 npm ci                 # or: npm run dev:warm
+npm --prefix ../packages/product-ui ci   # needed by typecheck and tests
 ```
 
-`npm run dev:warm` makes a fresh checkout launchable quickly. When another
-checkout already ran `npm ci` against the same `package-lock.json`, it clones
-that install (copy-on-write) instead of downloading again, then runs the
-`predev` build steps. Its caches live under `~/.ao/warm` and
-`~/.ao/build-cache`. See `AGENTS.md` for its flags.
+`npm run dev:warm` makes a fresh checkout launchable quickly:
+
+- **Install.** When another checkout already ran `npm ci` with the same
+  `package-lock.json`, Node, npm and platform, it clones that install
+  copy-on-write. Otherwise it runs `npm ci` and keeps a clone in `~/.ao/warm`
+  (`AO_WARM_DIR`). Windows always runs `npm ci`. It writes only git-ignored
+  paths and keeps an existing `node_modules` that still matches the lockfile.
+- **Build steps.** It then runs `predev` (`frontend/scripts/dev-prepare.mjs`),
+  which skips each step whose inputs are unchanged and clones outputs that
+  another checkout built from `~/.ao/build-cache/outputs`
+  (`AO_BUILD_CACHE_DIR`). `AO_DEV_BUILD_CACHE=0` turns the cache off.
+- **Flags.** `--dry-run`, `--worktree <path>`, `--skip-prepare`, `--replace`
+  (swap an existing `node_modules`), and `--reuse-daemon <ao binary>`, for when
+  you know the backend is unchanged.
+
+To warm every new AO session, add this step in the project's Settings → Scripts →
+Setup. The `echo` matters, because a failing step blocks the session start:
+
+```bash
+cd frontend && (npm run dev:warm || echo "dev:warm failed; run npm ci in frontend/")
+```
+
+Never symlink another checkout's `node_modules`: React then resolves from two
+paths, and the window stays black with `Invalid hook call` errors. For a blank
+window, start with `ELECTRON_ENABLE_LOGGING=1` to see renderer errors in the
+terminal.
 
 ### Run in development mode
 
 ```bash
 cd frontend
-npm run dev            # Electron dev mode
-npm run dev:web        # Web-only (no Electron, for quick UI iteration)
+npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png   # Headless screenshot (default for UI captures)
+npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
+npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark + sample bridge)
+npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
+npm run dev            # Full Electron dev app + daemon (only when Electron/native/daemon behavior is needed)
 ```
 
-`dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
+`web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.
+
+Bare `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
 `AO_DEV_API_TARGET` forwards them to one, for example
 `AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. This does not let
 the browser renderer use that daemon: its same-origin requests carry
 `Sec-Fetch-Site`, and the daemon refuses them with `403 ORIGIN_FORBIDDEN`. Only
 tools that call the dev server's `/api` without browser headers (scripts,
 Node `fetch`) get through, and they reach that daemon's data, so use a dev or
-isolated daemon. To run the renderer against a real daemon, launch the
-desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
+isolated daemon. To test Electron main/preload/IPC, native window chrome,
+`WebContentsView` browser composition, live PTY/tmux terminals, or mutating
+daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
 
 ### Build
 
@@ -279,7 +314,7 @@ go run ./cmd/ao --help
 
 | Symptom                              | Likely cause                               | Fix                                                                                                                                                                                                                                                                               |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `go: go.mod requires go >= 1.27`     | Wrong Go version                           | `go version`; install Go 1.27.4+ from [go.dev](https://go.dev/dl/)                                                                                                                                                                                                                                    |
+| `go: go.mod requires go >= 1.27`     | Wrong Go version                           | `go version`; install Go 1.27.5+ from [go.dev](https://go.dev/dl/)                                                                                                                                                                                                                                    |
 | `sqlc generate` produces errors      | Query SQL syntax or schema migration issue | Check `backend/internal/storage/sqlite/queries/` for SQL syntax, placeholder counts, and referenced columns/tables; if you changed the schema, add a new migration in `backend/internal/storage/sqlite/migrations/` instead of editing an existing one, then rerun `npm run sqlc` |
 | `openapi.yaml` is stale              | Changed DTOs without regenerating          | Run `npm run api` from repo root                                                                                                                                                                                                                                                  |
 | `golangci-lint` failures             | Linter version mismatch                    | Install v2.14.0 or use `npm run lint` from root                                                                                                                                                                                                                                   |
@@ -316,7 +351,7 @@ If CI fails on the schema.ts drift step of `codegen-drift`, the OpenAPI-generate
 npm run api
 ```
 
-If regeneration introduces unexpected diffs beyond your changes, check that your local tool versions match CI (Go 1.27.4+, Node 24, npm 10+).
+If regeneration introduces unexpected diffs beyond your changes, check that your local tool versions match CI (Go 1.27.5+, Node 24, npm 10+).
 
 ## OpenAPI spec and generated types
 

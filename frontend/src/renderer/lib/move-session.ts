@@ -5,6 +5,7 @@ import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
+import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
 import { base64ToBytes } from "./terminal-mux";
 
@@ -12,6 +13,8 @@ type DaemonClient = ReturnType<typeof clientForSessionHost>;
 
 /** The session-move feature AO Cloud advertises once createSession takes a branch and a session can move out. */
 export const CLOUD_BRANCH_FEATURE = "session.branch";
+
+export const CLOUD_REPOSITORIES_FEATURE = "session.repositories";
 
 /** The AO Cloud project a session moves to; an empty projectId has the move create one. */
 export interface MoveTarget {
@@ -22,12 +25,27 @@ export interface MoveTarget {
 	chat?: boolean;
 }
 
-export type MoveStep = "project" | "clone" | "stop" | "export" | "import" | "complete";
+/** The feature AO Cloud advertises once createSession takes the session's artifact files. */
+export const CLOUD_ARTIFACTS_FEATURE = "session.artifactImport";
 
-/** The session's artifact files, which no move carries. */
+export type MoveStep = "project" | "clone" | "stop" | "export" | "artifacts" | "import" | "complete";
+
+/** The dialog's steps once step runs: the preview may have missed files made just before the agent stopped. */
+export function stepsReaching(steps: MoveStep[], step: MoveStep): MoveStep[] {
+	return step !== "artifacts" || steps.includes(step) ? steps : steps.flatMap((item) => (item === "import" ? [step, item] : [item]));
+}
+
+/** A number of artifact files, such as the ones a move left behind. */
 export interface MoveArtifacts {
 	files: number;
 	bytes: number;
+	/** The files, when they are known by name. */
+	paths?: string[];
+}
+
+/** Files that did not copy, as a count for the person. */
+export function leftArtifacts(left: readonly { path: string; size: number }[]): MoveArtifacts {
+	return { files: left.length, bytes: left.reduce((sum, file) => sum + file.size, 0), paths: left.map((file) => file.path) };
 }
 
 /** Something the move left behind. */
@@ -37,6 +55,7 @@ export type MoveWarning =
 			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
 			reason: string;
 	  }
+	/** With no files, they could not be counted. */
 	| ({ kind: "artifacts" } & MoveArtifacts);
 
 export interface MoveResult {
@@ -56,6 +75,12 @@ export interface MovePushed {
 	tip: string;
 	/** The tip is the commit of the session's uncommitted files. */
 	wip: boolean;
+	several?: boolean;
+}
+
+function movePushed(m: { branch: string; tip: string; wip: boolean; repositories?: readonly { wip?: boolean }[] | null }): MovePushed {
+	const { branch, tip, wip, repositories } = m;
+	return repositories?.length ? { branch, tip, wip: repositories.some((repo) => repo.wip), several: true } : { branch, tip, wip };
 }
 
 /**
@@ -147,7 +172,7 @@ export interface MoveCloudRequest {
 	key?: string;
 	pushed?: MovePushed;
 	createUnsettled?: boolean;
-	/** The artifact files as the export counted them, for an attempt that does not export again. */
+	/** The artifact files current does not carry, for an attempt that does not export again. */
 	artifacts?: MoveArtifacts;
 	/**
 	 * Whether the agent here was running when this move first stopped it. A
@@ -156,6 +181,8 @@ export interface MoveCloudRequest {
 	 * finds the agent stopped by the first.
 	 */
 	agentWasRunning?: boolean;
+	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
+	artifactImportId?: string;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -196,6 +223,7 @@ export type MoveNewProject = (
 	 * or transferred. Only repositoryKey when unset.
 	 */
 	repositoryKeys?: readonly string[];
+	workspaceKeys?: readonly string[];
 };
 
 /** AO Cloud's answer when the organization already has a live project for the repository. */
@@ -203,8 +231,10 @@ export const PROJECT_REPOSITORY_EXISTS = "project_repository_exists";
 
 export interface MoveDeps {
 	source: DaemonClient;
-	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects">;
+	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects" | "getSessionStart" | "deleteSession">;
 	onStep?: (step: MoveStep) => void;
+	wait?: (ms: number) => Promise<void>;
+	now?: () => number;
 	/** Called with the Cloud project the move created, so Try again moves into it. */
 	onProjectCreated?: (projectId: string) => void;
 	/**
@@ -224,7 +254,7 @@ export interface MoveDeps {
 	 * keep it past a quit: a relaunch then finishes this move under the same
 	 * key instead of starting a second Cloud session.
 	 */
-	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifacts?: MoveArtifacts }) => void;
+	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifacts?: MoveArtifacts; agentWasRunning?: boolean }) => void;
 	/**
 	 * Uploads the agent's conversation, gzipped, under importId for the Cloud
 	 * session to resume. Unset when Cloud cannot resume it, which leaves the
@@ -233,8 +263,14 @@ export interface MoveDeps {
 	uploadTranscript?: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => Promise<void>;
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
+	/**
+	 * Uploads the session's artifact files under importId, answers with the id
+	 * createSession names them by (absent when none arrived) and the files that
+	 * stay here. Unset when Cloud cannot take them, which leaves them all here.
+	 */
+	uploadArtifacts?: (importId: string) => Promise<{ importId?: string; left: { path: string; size: number }[] }>;
 	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
-	sourceErrorText?: (code: string | undefined, message: string) => string;
+	sourceErrorText?: (code: string | undefined, message: string, details?: Record<string, unknown>) => string;
 	/** The message when the source's Orchestrator does not answer; this computer's by default. */
 	noAnswerText?: string;
 }
@@ -254,6 +290,7 @@ export async function moveSession(
 		moveId?: string;
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
+		repositories?: boolean;
 	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
@@ -283,11 +320,14 @@ export async function moveSession(
 			// The organization has a project for the repository already, one this
 			// computer did not list: the session moves into it.
 			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
-				? await findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey]).catch(() => undefined)
+				? await (create.workspaceKeys
+					? findCloudWorkspace(deps.cloud, target.orgId, create.workspaceKeys)
+					: findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey])).catch(() => undefined)
 				: undefined;
 			if (!existing) {
 				const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
-				throw new MoveError(apiErrorMessage(reason, "Could not connect the repository to Orchestrator Cloud"), "project", errorCode(error), true);
+				const role = create.workspaceKeys && error instanceof CloudCpError && error.status === 403 ? " A Cloud project with several repositories needs an organization owner or admin." : "";
+				throw new MoveError(apiErrorMessage(reason, "Could not connect the repository to Orchestrator Cloud") + role, "project", errorCode(error), true);
 			}
 			projectId = existing;
 		}
@@ -304,7 +344,7 @@ export async function moveSession(
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
 		const message = apiErrorMessage(error, fallback);
 		// Only the export's refusal comes from the source daemon; Cloud's are left as they are.
-		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message) : message;
+		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message, apiErrorDetails(error)) : message;
 		if (state.createUnsettled) {
 			throw new MoveError(
 				`${refusal} An earlier attempt may already have started the session in the cloud. ${settle}`,
@@ -349,7 +389,7 @@ export async function moveSession(
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
-		deps.onCreate?.({ request, key, pushed, artifacts });
+		deps.onCreate?.({ request, key, pushed, artifacts, agentWasRunning: state.agentWasRunning });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
 				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
@@ -366,6 +406,9 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
+				state.artifacts = undefined;
+				// Expired or already used: the files upload again under another id.
+				if (errorCode(failure) === "artifact_import_not_found") state.artifactImportId = crypto.randomUUID();
 				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
@@ -378,6 +421,27 @@ export async function moveSession(
 				pushed,
 				"settle",
 			);
+		}
+
+		if (request.repositories) {
+			// Until every repository is in place, Cloud may still fail to fetch one.
+			state.createUnsettled = true;
+			const failed = await waitForPlacedRepositories(deps, target.orgId, cloudSessionId, settle, pushed);
+			if (failed) {
+				try {
+					await deps.cloud.deleteSession(target.orgId, cloudSessionId);
+				} catch (error) {
+					if (!(error instanceof CloudCpError && error.status === 404)) {
+						throw new MoveError(`${failed.message} Orchestrator Cloud did not delete that session yet. ${settle}`, "import", failed.code, false, pushed, "settle");
+					}
+				}
+				state.createUnsettled = false;
+				state.current = undefined;
+				state.key = crypto.randomUUID();
+				state.artifacts = undefined;
+				state.artifactImportId = crypto.randomUUID();
+				return rollback("import", failed, "Orchestrator Cloud could not put every repository in place", pushed);
+			}
 		}
 
 		if (state.imagesOmitted && request.transcriptImportId) warnings.push({ kind: "images", reason: "too_large" });
@@ -393,7 +457,9 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
-		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
+		// Files that could be neither counted nor copied are said without a number.
+		const stayed = artifacts?.files ? artifacts : artifacts || !deps.uploadArtifacts ? undefined : { files: 0, bytes: 0 };
+		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : warnings;
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
@@ -425,16 +491,40 @@ export async function moveSession(
 		() =>
 			deps.source.POST("/api/v1/sessions/{sessionId}/move/export", {
 				...path,
-				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}) },
+				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}), ...(deps.uploadArtifacts ? { artifactsCopied: true } : {}), ...(input.repositories ? { repositories: true } : {}) },
 			}),
 		"export",
 		noAnswer,
 	);
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
-	deps.onStep?.("import");
 	const m = exported.data.manifest;
-	artifacts = state.artifacts = exported.data.artifacts ?? artifacts;
+	if (input.repositories && !(m.repositories && m.repositories.length > 1 && m.repositories.every((repo) => repo.tip))) {
+		return rollback("export", undefined, "This computer's Orchestrator did not say where every repository is, so nothing moved.");
+	}
+	// The preview's zero may be old by now: the agent ran until the stop.
+	artifacts = exported.data.artifacts ?? (artifacts?.files ? artifacts : undefined);
+	// Not a reason to stop the move: what does not arrive stays here and is named.
+	let artifactImportId: string | undefined;
+	if (!state.current) {
+		// Without a count there may still be files, so the upload looks for itself.
+		if (deps.uploadArtifacts && artifacts?.files !== 0) {
+			deps.onStep?.("artifacts");
+			// The move's own id, which the export recorded: a reload mid-upload goes on with the same import.
+			state.artifactImportId ??= moveId;
+			try {
+				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
+				artifactImportId = uploaded.importId;
+				// Cloud may have refused that id: Try again goes on with the one that took the files.
+				if (uploaded.importId) state.artifactImportId = uploaded.importId;
+				artifacts = leftArtifacts(uploaded.left);
+			} catch {
+				// Nothing is known to have arrived, so all of them stay.
+			}
+		}
+		state.artifacts = artifacts;
+	}
+	deps.onStep?.("import");
 	const sameAgent = target.harness === cloudHarness(m.harness);
 	const effort = sameAgent ? cloudReasoningEffort(m.effort) : undefined;
 	// The approval mode is a session setting like review and CI: it moves with the session.
@@ -466,10 +556,42 @@ export async function moveSession(
 		...(effort ? { reasoningEffort: effort } : {}),
 		...(approvalMode ? { approvalMode } : {}),
 		...(transcriptImportId ? { transcriptImportId } : {}),
+		...(artifactImportId ? { artifactImportId } : {}),
+		...(m.repositories?.length ? { repositories: m.repositories.map((repo) => ({ url: repo.url, commit: repo.tip ?? "" })) } : {}),
 	};
 	state.current = request;
-	state.pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	state.pushed = movePushed(m);
 	return startInCloud(request, state.pushed);
+}
+
+export const MOVE_START_BUDGET_MS = 10 * 60_000;
+
+async function waitForPlacedRepositories(
+	deps: Pick<MoveDeps, "cloud" | "wait" | "now">,
+	orgId: string,
+	cloudSessionId: string,
+	settle: string,
+	pushed?: MovePushed,
+): Promise<{ code: string; message: string } | undefined> {
+	const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const now = deps.now ?? Date.now;
+	const started = now();
+	for (;;) {
+		try {
+			const left = MOVE_START_BUDGET_MS - (now() - started);
+			const start = await deps.cloud.getSessionStart(orgId, cloudSessionId, { signal: AbortSignal.timeout(Math.max(1, Math.min(30_000, left))) });
+			if (start.state === "placed") return undefined;
+			if (start.state === "failed") return start.error ?? { code: "MOVE_START_FAILED", message: "Orchestrator Cloud could not put every repository in place." };
+		} catch (error) {
+			if (cloudRefused(error)) {
+				throw new MoveError(`${apiErrorMessage(error)} ${settle}`, "import", errorCode(error), false, pushed, "settle");
+			}
+		}
+		if (now() - started >= MOVE_START_BUDGET_MS) {
+			throw new MoveError(`Orchestrator Cloud is still putting the repositories in place. ${settle}`, "import", undefined, false, pushed, "settle");
+		}
+		await wait(3_000);
+	}
 }
 
 /** Orchestrator Cloud runs OpenCode 2 as "opencode"; this machine runs it as "opencode-v2". */
@@ -606,13 +728,18 @@ export interface MoveHereDeps {
 	 * importUnsettled on every later attempt of this move.
 	 */
 	onImportUnsettled?: () => void;
+	/** Downloads the session's artifact files for the import here to place, and answers with the ones that did not arrive. */
+	downloadArtifacts?: (files: MoveCloudArtifactFile[]) => Promise<{ files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] }>;
 }
+
+type MoveCloudArtifactFile = NonNullable<CloudCpMoveExportResponse["artifacts"]>["files"][number];
 
 /** The repository to clone when no project here has it, and the folder to clone it into. */
 export interface MoveHereClone {
 	remoteUrl: string;
 	destinationParent: string;
 	repoKey: string;
+	workspace?: { name: string; remoteUrls: string[] };
 }
 
 /** The Cloud session's settings the session keeps here; Cloud's export does not carry them. */
@@ -628,6 +755,12 @@ export interface MoveHereResult {
 	deleteError?: string;
 	/** The Cloud session is kept: it holds the only full copy of a conversation that did not all move here. */
 	keptInCloud?: true;
+	/** Artifact files that did not arrive here; the Cloud session, which has them, is kept. */
+	artifactsLeft?: MoveArtifacts;
+	/** Cloud could not confirm its artifact files were up to date, so the Cloud session is kept. */
+	artifactsUnconfirmed?: true;
+	/** Cloud did not say which artifact files the session has, so none were copied and the Cloud session is kept. */
+	artifactsUnlisted?: true;
 	/** The Cloud session is kept because it was restarted or used after the move's export. */
 	copyInUse?: true;
 	/** The export's id, which deletes the Cloud session only as the copy this move left. */
@@ -652,6 +785,8 @@ export async function moveSessionHere(
 		settings: MoveHereSettings;
 		/** Cloud's preview listed a conversation: the move must bring it, or keep the Cloud session. */
 		expectTranscript?: boolean;
+		/** Cloud keeps artifact files, so an export that lists none at all may leave some behind. */
+		cloudKeepsArtifacts: boolean;
 		/** An export Cloud is still running for this move (a 202): Try again waits on it. */
 		exportMoveId?: string;
 		/** The session's branch, as Cloud's preview named it, for what a failed export may have pushed. */
@@ -663,6 +798,7 @@ export async function moveSessionHere(
 		 * session) or this computer refuses it outright.
 		 */
 		importUnsettled?: boolean;
+		repositories?: boolean;
 	},
 	deps: MoveHereDeps,
 ): Promise<MoveHereResult> {
@@ -699,9 +835,10 @@ export async function moveSessionHere(
 	const now = deps.now ?? Date.now;
 	const started = now();
 	let exportMoveId = input.exportMoveId;
+	const several = input.repositories ? { repositories: true } : {};
 	let exported: CloudCpMoveExportResponse;
 	try {
-		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId ? { moveId: exportMoveId } : undefined);
+		let answer = await deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId || input.repositories ? { ...(exportMoveId ? { moveId: exportMoveId } : {}), ...several } : undefined);
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;
 			deps.onExportMove?.(exportMoveId);
@@ -713,7 +850,9 @@ export async function moveSessionHere(
 			}
 			deps.onExportRunning?.(now() - started);
 			await wait(exportPollDelay(answer.retryAfterMs));
-			answer = await deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId);
+			answer = await (input.repositories
+				? deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId, several)
+				: deps.cloud.getSessionMoveExport(orgId, cloudSessionId, exportMoveId));
 		}
 		exported = answer;
 	} catch (error) {
@@ -781,9 +920,17 @@ export async function moveSessionHere(
 	// abandoned it runs a new export, as the agent may have run again by then.
 	deps.onExportMove?.(undefined);
 
+	const artifactFiles = exported.artifacts?.files ?? [];
+	let downloaded: { files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] } = { files: [], left: artifactFiles };
+	if (artifactFiles.length > 0 && deps.downloadArtifacts) {
+		deps.onStep?.("artifacts");
+		// A file that does not arrive is still in Cloud, which then keeps the session.
+		downloaded = await deps.downloadArtifacts(artifactFiles).catch(() => downloaded);
+	}
+
 	deps.onStep?.("import");
 	const { interface: cloudInterface, ...m } = exported.manifest;
-	const pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
+	const pushed = movePushed(m);
 	// The session starts here in the interface it had in Cloud; this computer
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
@@ -803,6 +950,7 @@ export async function moveSessionHere(
 			manifest: { ...m, ...input.settings, ...(mode ? { mode } : {}) },
 			handoffNote: exported.handoffNote,
 			...(exported.transcript ? { transcript: exported.transcript } : {}),
+			...(downloaded.files.length > 0 ? { artifacts: downloaded.files } : {}),
 		},
 	});
 	// No answer may still mean the session started here, and Try again returns
@@ -842,17 +990,26 @@ export async function moveSessionHere(
 		);
 	}
 
-	const moved = {
+	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
+	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
+	const artifactsUnconfirmed = exported.artifacts?.complete === false;
+	const artifactsUnlisted = input.cloudKeepsArtifacts && !exported.artifacts;
+	const moved: MoveHereResult = {
 		projectId,
 		sessionId: imported.data.session.id,
 		conversation: exported.transcript ? "transcript" : "note",
 		warnings: imported.data.warnings ?? [],
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
-	} as const;
+		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
+		...(artifactsUnconfirmed ? { artifactsUnconfirmed } : {}),
+		...(artifactsUnlisted ? { artifactsUnlisted } : {}),
+	};
 	// The Cloud session holds the only full copy of a conversation that did not
 	// all move here, or that Cloud's preview listed and its export left out.
 	const conversationMissing = Boolean((input.expectTranscript || exported.transcriptOmitted) && !exported.transcript);
 	if (imported.data.conversationIncomplete || conversationMissing) return { ...moved, keptInCloud: true };
+	// The caller says why: these files are, or may be, only in Cloud.
+	if (artifactsLeft.files > 0 || artifactsUnconfirmed || artifactsUnlisted) return moved;
 
 	deps.onStep?.("complete");
 	let deleteError: string | undefined;
@@ -897,6 +1054,32 @@ export async function findCloudProject(
 	return undefined;
 }
 
+export function hasExactlyRepositories(project: Parameters<typeof projectRepositoryUrls>[0], keys: readonly string[]): boolean {
+	const own = new Set(projectRepositoryUrls(project).map(repoKey));
+	return own.size === new Set(keys).size && keys.every((key) => own.has(key));
+}
+
+export function matchCloudWorkspace<P extends Parameters<typeof projectRepositoryUrls>[0]>(projects: readonly P[], keys: readonly string[]): P | undefined {
+	const same = projects.filter((project) => hasExactlyRepositories(project, keys));
+	return same.find((project) => isCloudWorkspaceProject(project)) ?? same[0];
+}
+
+async function findCloudWorkspace(cloud: Pick<CloudCpClient, "listProjects">, orgId: string, keys: readonly string[]): Promise<string | undefined> {
+	return matchCloudWorkspace(await listCloudProjects(cloud, orgId), keys)?.id;
+}
+
+async function listCloudProjects(cloud: Pick<CloudCpClient, "listProjects">, orgId: string) {
+	const projects = [];
+	let cursor: string | undefined;
+	for (let page = 0; page < MAX_PROJECT_PAGES; page++) {
+		const answer = await cloud.listProjects(orgId, { limit: 100, cursor, standaloneAgents: "exclude" });
+		projects.push(...answer.items);
+		if (!answer.page.hasMore || !answer.page.nextCursor || answer.page.nextCursor === cursor) break;
+		cursor = answer.page.nextCursor;
+	}
+	return projects;
+}
+
 /**
  * Clones the repository into destinationParent and adds it as a project. A
  * checkout of the same repository already at that path is added instead.
@@ -905,6 +1088,12 @@ async function cloneForMove(daemon: DaemonClient, clone: MoveHereClone): Promise
 	const fail = (error: unknown, fallback: string): never => {
 		throw new MoveError(apiErrorMessage(error, fallback), "clone", apiErrorCode(error), true);
 	};
+	if (clone.workspace) {
+		const { data, error } = await daemon.POST("/api/v1/projects/clone", {
+			body: { remoteUrl: clone.remoteUrl, workspaceRemoteUrls: clone.workspace.remoteUrls, name: clone.workspace.name, destinationParent: clone.destinationParent },
+		});
+		return data ? data.project.id : fail(error, "Could not clone the repositories");
+	}
 	const cloned = await daemon.POST("/api/v1/projects/clone", { body: { remoteUrl: clone.remoteUrl, destinationParent: clone.destinationParent } });
 	if (cloned.data) return cloned.data.project.id;
 	const existing = apiErrorCode(cloned.error) === "CLONE_DESTINATION_EXISTS" ? apiErrorDetails(cloned.error)?.path : undefined;

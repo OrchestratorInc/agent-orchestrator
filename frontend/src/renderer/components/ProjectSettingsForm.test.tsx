@@ -473,8 +473,8 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("shop", undefined, "general", true);
 
 		await screen.findByRole("button", { name: "Edit Name" });
-		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Session prefix", "Pull requests", "Sessions start in"]) {
+		expect(screen.getByRole("region", { name: "Orchestrator" })).toBeInTheDocument();
+		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Worker prefix", "Pull requests", "Workers start in"]) {
 			expect(screen.queryByText(gone)).not.toBeInTheDocument();
 		}
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
@@ -1318,7 +1318,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await beginEdit("Default branch")).toHaveValue("develop");
 		await userEvent.keyboard("{Escape}");
-		expect(await beginEdit("Session prefix")).toHaveValue("po");
+		expect(await beginEdit("Worker prefix")).toHaveValue("po");
 	});
 
 	it("shows orchestrator as the session prefix new sessions get when none is set", async () => {
@@ -1337,7 +1337,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("proj-1", undefined, "general");
 
-		const input = await beginEdit("Session prefix");
+		const input = await beginEdit("Worker prefix");
 		expect(input).toHaveValue("");
 		expect(input).toHaveAttribute("placeholder", "orchestrator");
 	});
@@ -1388,7 +1388,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("proj-1", undefined, "general");
 
-		const startIn = await screen.findByRole("button", { name: "Sessions start in" });
+		const startIn = await screen.findByRole("button", { name: "Workers start in" });
 		expect(startIn).toHaveTextContent("Default profile");
 		await chooseOption(startIn, "Temporary browser");
 		expect(startIn).toHaveTextContent("Temporary browser");
@@ -1415,7 +1415,7 @@ describe("ProjectSettingsForm", () => {
 		const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
 		try {
 			renderSettings("proj-1", undefined, "general");
-			await chooseOption(await screen.findByRole("button", { name: "Sessions start in" }), "Temporary browser");
+			await chooseOption(await screen.findByRole("button", { name: "Workers start in" }), "Temporary browser");
 
 			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
 			expect(putMock.mock.calls[0]?.[0]).toBe("/api/v1/projects/{id}");
@@ -2530,7 +2530,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await screen.findByText("Project details")).toBeInTheDocument();
 		expect(screen.queryByLabelText("Default branch")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Session prefix")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Worker prefix")).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Auto-review pull requests")).not.toBeInTheDocument();
 		expect(screen.queryByText("Reviewers")).not.toBeInTheDocument();
 		expect(screen.queryByText("Tracker intake")).not.toBeInTheDocument();
@@ -2693,7 +2693,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "general");
 		expect(await screen.findByText("Pull requests")).toBeInTheDocument();
 
-		const prefix = await beginEdit("Session prefix");
+		const prefix = await beginEdit("Worker prefix");
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "gated");
 		submitSettings();

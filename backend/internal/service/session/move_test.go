@@ -656,7 +656,7 @@ func TestImportMoveReplayNeedsTheRecordedPlacement(t *testing.T) {
 
 type failingMoveNoter struct{}
 
-func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, int) (string, error) {
+func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {
 	return "", errors.New("note failed")
 }
 
@@ -738,7 +738,7 @@ func TestExportMoveRefusesTheDefaultBranch(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2", MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_DEFAULT_BRANCH", err)
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
@@ -794,7 +794,7 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-	if preview, err := svc.PreviewMove(context.Background(), "mer-2", MoveTranscriptLimits{}); err != nil || preview.DefaultBranch != "main" {
+	if preview, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); err != nil || preview.DefaultBranch != "main" {
 		t.Fatalf("PreviewMove = %+v, %v; want default branch main", preview, err)
 	}
 	out, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"})
@@ -851,7 +851,7 @@ func TestPreviewMoveRefusesCredentialsOriginRejects(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2", MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_ORIGIN_AUTH", err)
 	}
 	if got := st.sessions["mer-2"]; got.MoveStarted != "" || got.Activity.State != domain.ActivityActive {

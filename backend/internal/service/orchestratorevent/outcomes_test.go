@@ -453,6 +453,70 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	}
 }
 
+func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
+	replied := func(r *outcomeRig, turnID, reply string, byUser ...bool) {
+		r.t.Helper()
+		orchestrator, _, err := r.store.GetSession(r.ctx, r.orchestratorID())
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.o.TurnReplied(r.ctx, orchestrator, turnID, reply, len(byUser) > 0 && byUser[0])
+	}
+	for _, on := range []bool{true, false} {
+		r := newOutcomeRig(t)
+		r.setDigest(on)
+		replied(r, "turn-review", "**[digest]** #12688 passed review.")
+		got := r.pendingDigestTexts()
+		if on && (len(got) != 1 || got[0] != "#12688 passed review.") {
+			t.Fatalf("digest on: pending %v, want the line without its marker, stored before any tick", got)
+		}
+		if !on && len(got) != 0 {
+			t.Fatalf("digest off: pending %v, want it dropped", got)
+		}
+		if len(r.shown) != 0 || len(r.alerts) != 0 {
+			t.Fatalf("digest on=%v: chat %+v alerts %+v, want neither", on, r.shown, r.alerts)
+		}
+	}
+
+	r := newOutcomeRig(t)
+	replied(r, "turn-bare", "[digest]")
+	replied(r, "turn-plain", "#12688 passed review.")
+	replied(r, "turn-question", "[digest] Both pass. Merge #12688 now?")
+	replied(r, "turn-ask", "\u00a0> **[Digest]** Nothing new since the merge.", true)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
+		t.Fatalf("pending %v, want only the marked statement, nothing from a bare marker or an unmarked reply", got)
+	}
+	if len(r.notes) != 1 || r.notes[0].Text != "Both pass. Merge #12688 now?" || r.notes[0].TurnID != "turn-question" {
+		t.Fatalf("notes = %+v, want the question told on its turn", r.notes)
+	}
+
+	// While the user is writing, a question on a turn they did not lead is held like a wake's tell; on their own turn
+	// it is told at once.
+	r = newOutcomeRig(t)
+	r.userWrites()
+	replied(r, "turn-review-q", "[digest] Merge #12688 now?")
+	replied(r, "turn-own-q", "[digest] Which branch?", true)
+	if len(r.notes) != 1 || r.notes[0].TurnID != "turn-own-q" {
+		t.Fatalf("notes = %+v, want only the user's own turn told at once", r.notes)
+	}
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Merge #12688 now?" {
+		t.Fatalf("pending %v, want the held question's stand-in", got)
+	}
+
+	// A wake's reply is its wake's to end; one whose turn ended before it registered was already ended, and only once.
+	r = newOutcomeRig(t)
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	worker := r.session(domain.KindWorker)
+	r.report(worker, domain.ReportBlocked, "Which region?")
+	r.afterGather()
+	r.endWakeTurn("[digest] B picked us-east-1.")
+	replied(r, "turn-1", "[digest] B picked us-east-1.")
+	r.tick(r.h)
+	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "B picked us-east-1." {
+		t.Fatalf("pending %v, want the wake's line once", got)
+	}
+}
+
 func TestTurnEndEndsTheWakeAtOnceAndOnlyOnce(t *testing.T) {
 	r := newOutcomeRig(t)
 	worker := r.session(domain.KindWorker)

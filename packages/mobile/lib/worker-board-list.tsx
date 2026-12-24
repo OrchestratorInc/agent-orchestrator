@@ -29,6 +29,7 @@ import { ARCHIVE_CLOUD_SESSION_CONFIRM } from "./cloud/sessionMenu";
 import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
+import { useWorkerOwners } from "./orchestrator/useWorkerOwners";
 import { filterWorkerSessions } from "./worker-search";
 import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
 import { beginRestore, endRestore, useRestoreInFlight } from "./archive/restoreGate";
@@ -587,6 +588,7 @@ function WorkerBoard({
 		archive: confirmDeleteSession,
 		recover: runWorkerRecovery,
 	}), [renameWorker, updateWorkerPin, updateWorkerRead, confirmDeleteSession, runWorkerRecovery]);
+	const ownerOf = useWorkerOwners(currentHostId);
 	const renderItem = useCallback(({ item }: { item: BoardRow }) => {
 		if (item.kind === "archive") return <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} />;
 		if (item.kind === "archive-status") return <ArchiveStatusRow loading={pagedArchive.loading} error={pagedArchive.error}
@@ -597,13 +599,16 @@ function WorkerBoard({
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined || restoreInFlight}
 			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
+		// A worker a V2 orchestrator started names it, with its face.
+		const owner = ownerOf(item.session);
 		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
-			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
+			projectName={owner ? `by ${owner.name}` : showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
+			ownerLook={owner?.look}
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
 	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness]);
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness, ownerOf]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -699,7 +704,7 @@ const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
 };
 
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
-	"session" | "hostId" | "projectName" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
+	"session" | "hostId" | "projectName" | "ownerLook" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
 	showMachine: boolean;
 	/** The row's machine's freshness: dims the row once it can't be reached. */
 	freshness?: MachineFreshness;

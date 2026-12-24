@@ -360,16 +360,41 @@ func piInstalledModels(ctx context.Context, binary, workingDir string, env map[s
 }
 
 func providerCatalogFingerprint(agentID string, env map[string]string) string {
-	var paths []string
+	var paths, modelConfigs []string
 	switch agentID {
 	case "opencode", "kilocode", "mimo-code":
 		paths = []string{providerCachePath(agentID, env)}
+		if home := catalogHome(env); agentID == "kilocode" && home != "" {
+			// Project files are per-session worktree content (see repoMayHoldConfig).
+			dirs := []string{filepath.Join(xdgDir(home, env, "XDG_CONFIG_HOME", ".config"), "kilo"), filepath.Join(home, ".kilo"), filepath.Join(home, ".kilocode"), envValue(env, "KILO_CONFIG_DIR")}
+			modelConfigs = []string{filepath.Join(dirs[0], "config.json"), envValue(env, "KILO_CONFIG")}
+			for _, dir := range dirs {
+				for _, name := range []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"} {
+					if dir != "" {
+						modelConfigs = append(modelConfigs, filepath.Join(dir, name))
+					}
+				}
+			}
+		}
 	case "pi", "kimchi":
 		dir := piCatalogDir(agentID, env)
 		paths = []string{filepath.Join(dir, "models-store.json"), filepath.Join(dir, "models.json")}
 	case "omp":
-		path := filepath.Join(piCatalogDir(agentID, env), "models.db")
+		dir := piCatalogDir(agentID, env)
+		path := filepath.Join(dir, "models.db")
 		paths = []string{path, path + "-wal"}
+		// OMP migrates a legacy models.json when neither YAML file exists.
+		modelConfigs = []string{filepath.Join(dir, "models.yml"), filepath.Join(dir, "models.yaml"), filepath.Join(dir, "models.json")}
+	}
+	var existing []string
+	for _, path := range modelConfigs {
+		if info, err := os.Stat(path); path != "" && err == nil && info.Mode().IsRegular() {
+			existing = append(existing, path)
+		}
+	}
+	var models string
+	if len(existing) > 0 {
+		models = ";models=" + fingerprintConfigPaths(existing)
 	}
 	if agentID == "pi" || agentID == "kimchi" {
 		// Pi and Kimchi rewrite these files with the same contents on every
@@ -382,7 +407,7 @@ func providerCatalogFingerprint(agentID string, env map[string]string) string {
 			_, _ = fmt.Fprintf(&stamp, ";%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
 		}
 	}
-	return stamp.String()
+	return stamp.String() + models
 }
 
 // Preserve explicit JSON provider containers even when their model array is empty.

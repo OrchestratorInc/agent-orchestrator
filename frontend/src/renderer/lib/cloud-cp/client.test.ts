@@ -915,6 +915,14 @@ describe("mentions and the personal inbox", () => {
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
 
+	it("does not treat a refused reinvite as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.reinviteTeamMember("org", "team", "member")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
 	it("sends an explicit zero limit for the threads view, and none when left out", async () => {
 		const { client, calls } = recording({ items: [] });
 		await client.listMyCommentThreads({ status: "open", limit: 0 });
@@ -1045,10 +1053,10 @@ describe("move export", () => {
 		expect(await client.exportSessionMove("org", "s")).toEqual({ moveId: "exp-1", status: "running", branchMayBePushed: true, message: "still moving", retryAfterMs: 5_000 });
 		expect(await client.getSessionMoveExport("org", "s", "exp-1")).toMatchObject({ moveId: "exp-1", handoffNote: "note" });
 		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
-		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?maxTranscriptBytes=268435456");
-		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1?maxTranscriptBytes=268435456", "GET"]);
+		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?maxTranscriptBytes=268435456&copyArtifacts=true");
+		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1?maxTranscriptBytes=268435456&copyArtifacts=true", "GET"]);
 		await client.exportSessionMove("org", "s", { moveId: "exp-1" }).catch(() => undefined);
-		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&maxTranscriptBytes=268435456");
+		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&maxTranscriptBytes=268435456&copyArtifacts=true");
 	});
 
 	it("keeps a timed-out export's details", async () => {

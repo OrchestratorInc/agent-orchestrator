@@ -323,10 +323,10 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Session" }));
+			await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Standalone session" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
@@ -348,12 +348,12 @@ describe("NewChatPage", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await user.click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await screen.findByRole("menuitem", { name: "Local repo" });
 		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
 		// project's name ends with its Cloud mark.
 		const items = screen.getAllByRole("menuitem");
-		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		const order = [/^Standalone session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
 		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
@@ -432,19 +432,22 @@ describe("NewChatPage", () => {
 		useUiStore.setState({ newChatSending: false });
 		let refuse!: (error: unknown) => void;
 		h.launch.mockReturnValueOnce(new Promise<string>((_, fail) => { refuse = fail; }));
-		renderPage();
+		renderPage().showProject(STANDALONE_WORKSPACE_ID);
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		let sent!: Promise<unknown>;
 		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined); });
 		// Set before the first message paints, so it lands where the session shows it.
 		expect(useUiStore.getState().newChatSending).toBe(true);
+		expect(useUiStore.getState().startingStandaloneTitle).toBe("Fix the build");
 		await waitFor(() => expect(h.launch).toHaveBeenCalled());
 		await act(async () => {
 			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
 			await sent;
 		});
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		// Leaving mid-send gives the bar back too.
 		h.launch.mockReturnValueOnce(new Promise<string>(() => undefined));
@@ -452,6 +455,7 @@ describe("NewChatPage", () => {
 		expect(useUiStore.getState().newChatSending).toBe(true);
 		cleanup();
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 	});
 
 	it("returns a refused brief to the composer and restores the selectors", async () => {
@@ -894,7 +898,7 @@ describe("Home (the New session page the app opens on)", () => {
 		const tray = h.workspace?.composerTray;
 		cleanup();
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Session" }));
+		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Standalone session" }));
 		await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Project" }));
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
 	});
