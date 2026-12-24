@@ -11,7 +11,6 @@ export interface NudgesConfig {
 	nearLimit: boolean;
 	upgrade: boolean;
 	tryCloud: boolean;
-	reengage: boolean;
 	/** First warning, percent of the window or week used. */
 	warnPct: number;
 	/** Second warning, which offers the upgrade. */
@@ -19,8 +18,6 @@ export interface NudgesConfig {
 	/** Days with a limit reached (nudgeSignals.limitDays) that suggest the next plan. */
 	upgradeLimitDays: number;
 	upgradeSnoozeDays: number;
-	reengageDays: number;
-	reengageSnoozeDays: number;
 	tryCloudMinTasks: number;
 	tryCloudMaxShows: number;
 	tryCloudGapDays: number;
@@ -30,13 +27,10 @@ export const DEFAULT_NUDGES_CONFIG: Readonly<NudgesConfig> = Object.freeze({
 	nearLimit: true,
 	upgrade: true,
 	tryCloud: true,
-	reengage: true,
 	warnPct: 75,
 	urgentPct: 90,
 	upgradeLimitDays: 2,
 	upgradeSnoozeDays: 14,
-	reengageDays: 10,
-	reengageSnoozeDays: 30,
 	tryCloudMinTasks: 5,
 	tryCloudMaxShows: 3,
 	tryCloudGapDays: 7,
@@ -72,13 +66,10 @@ export function nudgesConfig(raw: CloudCpNudges | null | undefined): NudgesConfi
 		nearLimit: flag(raw.nearLimit, d.nearLimit),
 		upgrade: flag(raw.upgrade, d.upgrade),
 		tryCloud: flag(raw.tryCloud, d.tryCloud),
-		reengage: flag(raw.reengage, d.reengage),
 		warnPct,
 		urgentPct,
 		upgradeLimitDays: Math.max(1, count(raw.upgradeLimitDays, d.upgradeLimitDays)),
 		upgradeSnoozeDays: count(raw.upgradeSnoozeDays, d.upgradeSnoozeDays),
-		reengageDays: Math.max(1, count(raw.reengageDays, d.reengageDays)),
-		reengageSnoozeDays: count(raw.reengageSnoozeDays, d.reengageSnoozeDays),
 		tryCloudMinTasks: count(raw.tryCloudMinTasks, d.tryCloudMinTasks),
 		tryCloudMaxShows: count(raw.tryCloudMaxShows, d.tryCloudMaxShows),
 		tryCloudGapDays: count(raw.tryCloudGapDays, d.tryCloudGapDays),

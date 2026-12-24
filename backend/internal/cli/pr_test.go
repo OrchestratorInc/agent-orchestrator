@@ -27,15 +27,63 @@ func TestPRMergePostsToDaemon(t *testing.T) {
 	var request struct {
 		PRURL           string `json:"prUrl"`
 		ExpectedHeadSHA string `json:"expectedHeadSha"`
+		Admin           bool   `json:"admin"`
 	}
 	if err := json.Unmarshal([]byte(capture.body), &request); err != nil {
 		t.Fatalf("decode merge request: %v", err)
 	}
-	if request.PRURL != prMergeTestURL || request.ExpectedHeadSHA != prMergeTestHeadSHA {
+	if request.Admin || request.PRURL != prMergeTestURL || request.ExpectedHeadSHA != prMergeTestHeadSHA {
 		t.Fatalf("merge request = %#v, want the supplied PR URL and reviewed head SHA", request)
 	}
 	if !strings.Contains(out, "merged PR #42 using squash") {
 		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestPRAdminMergeRequiresConfirmedAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		allowed bool
+	}{
+		{"allowed", http.StatusOK, true},
+		{"denied", http.StatusOK, false},
+		{"unavailable", http.StatusForbidden, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			var merged atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case cliInvokedRequest:
+					w.WriteHeader(http.StatusNoContent)
+				case "GET /api/v1/prs/42/merge-access":
+					if r.URL.Query().Get("prUrl") != prMergeTestURL {
+						t.Errorf("unexpected access query: %s", r.URL.RawQuery)
+					}
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]bool{"canMergeAsAdmin": tc.allowed})
+				case "POST /api/v1/prs/42/merge":
+					merged.Store(true)
+					var req mergePRRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Admin || req.PRURL != prMergeTestURL || req.ExpectedHeadSHA != prMergeTestHeadSHA {
+						t.Errorf("unexpected merge request: %+v, err=%v", req, err)
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"prNumber":42}`))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+
+			_, _, err := executeCLI(t, aliveDeps(), "pr", "merge", "42", "--admin", "--url", prMergeTestURL, "--expected-head-sha", prMergeTestHeadSHA)
+			if (err == nil) != tc.allowed || merged.Load() != tc.allowed {
+				t.Fatalf("allowed=%t, merge sent=%t, err=%v", tc.allowed, merged.Load(), err)
+			}
+		})
 	}
 }
 

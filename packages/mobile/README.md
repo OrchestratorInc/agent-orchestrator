@@ -42,10 +42,9 @@ desktop/CLI ───── 127.0.0.1:3001 (loopback, no auth, unchanged)
 
 LAN transport is **plaintext HTTP by design** and is for trusted home networks. A raw
 Tailscale `100.x` endpoint is plaintext unless its pairing record has `secure: true`; iOS
-blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. The
-desktop source contains an automatic secure-pairing attempt, but fresh configurations
-report no secure-pairing availability while the mode is off, and current v2 endpoint data
-do not establish a verified working path. Use a managed HTTPS endpoint whose pairing
+blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. While
+secure pairing is active, the offer lists the Tailscale Serve HTTPS name first, marked
+`secure: true`; it has not been verified on a real device. Use a managed HTTPS endpoint whose pairing
 record is marked `secure: true` for remote access. Background: [`docs/adr/0001-lan-listener-for-mobile.md`](../../docs/adr/0001-lan-listener-for-mobile.md).
 
 ## Orchestrator Cloud

@@ -62,15 +62,25 @@ func (s *server) loadCuaTools(ctx context.Context) {
 	if s.cuaLoaded {
 		return
 	}
-	var response struct {
-		Tools []cuaAgentTool `json:"tools"`
-	}
-	if err := s.daemon.GetJSON(ctx, "computer-use/agent-tools", &response); err != nil || len(response.Tools) == 0 {
-		return
+	var tools []cuaAgentTool
+	if s.cuaTools != nil {
+		var err error
+		tools, err = s.cuaTools(ctx)
+		if err != nil || len(tools) == 0 {
+			return
+		}
+	} else {
+		var response struct {
+			Tools []cuaAgentTool `json:"tools"`
+		}
+		if err := s.daemon.GetJSON(ctx, "computer-use/agent-tools", &response); err != nil || len(response.Tools) == 0 {
+			return
+		}
+		tools = response.Tools
 	}
 	s.cuaLoaded = true
-	s.cuaNames = make(map[string]bool, len(response.Tools))
-	for _, tool := range response.Tools {
+	s.cuaNames = make(map[string]bool, len(tools))
+	for _, tool := range tools {
 		s.cuaNames[tool.Name] = true
 		readOnly := readOnlyCuaTools[tool.Name]
 		s.mcp.AddTool(&mcp.Tool{

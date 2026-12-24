@@ -2,7 +2,7 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { fileReferenceSource } from "../lib/file-reference-source";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useFileAnnotationReveal } from "./diffs/useFileAnnotationReveal";
 import { useTranslation } from "react-i18next";
@@ -14,10 +14,10 @@ import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceDiffScope, WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
 import { useUiStore } from "../stores/ui-store";
-import { FileAnnotationComposer, LineFeedbackButtonControl, PanelMessage, type FileAnnotationModel } from "./WorkspaceDiffView";
+import { FileAnnotationComposer, fileAnnotationKey, LineFeedbackButtonControl, PanelMessage, type ActiveFileAnnotationTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
 import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./diffs/pierreTheme";
 import { SelectionAskButton } from "./diffs/SelectionAskButton";
-import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
+import { codeReference, selectedCodeText, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { filePathBasename } from "../../shared/local-file";
@@ -130,13 +130,61 @@ export function ReadOnlyFileView({
 	// session has a Chat composer; in edit mode a selection belongs to the editor.
 	const askInChat = useAskInChat(sessionId, hostId);
 	const captureSource = fileReferenceSource(source, commitSha);
-	const codeSelection = useCodeSelection(containerRef, (selection) => captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, chatReferences && askInChat !== undefined && captureSource !== undefined && !editing);
+	// An unpublished artifact's selected lines open a note on them, for the session's chat box.
+	const notesOnLines = Boolean(annotation.add) && source.kind === "artifact" && !editing;
+	const codeSelection = useCodeSelection(containerRef, (selection) => notesOnLines ? beginRangeAnnotation(selection.range.start, selection.range.end, selectedCodeText(selection)) : captureSource ? askInChat?.({ ...codeReference(detail.path, selection, false), side: side === "before" ? "old" : "file", endSide: side === "before" ? "old" : "file", ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, notesOnLines || (chatReferences && askInChat !== undefined && captureSource !== undefined && !editing));
+	// Notes on lines open their box once the lines are selected, as notes on text do: no Ask in chat step.
+	const { ask: askAboutSelection, source: selectionSource } = codeSelection;
+	useEffect(() => {
+		if (!notesOnLines) return;
+		// A Shift+arrow selection grows while Shift is held: its box opens once Shift is let go.
+		let extending = false;
+		const open = () => {
+			const current = selectionSource.get();
+			if (current && !current.dragging && !extending) askAboutSelection();
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Shift") extending = true;
+		};
+		const onKeyUp = (event: KeyboardEvent) => {
+			if (event.key !== "Shift") return;
+			extending = false;
+			open();
+		};
+		// Focus leaving the window loses the key's release: Shift counts as let go.
+		const onBlur = () => {
+			extending = false;
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		document.addEventListener("keyup", onKeyUp, true);
+		window.addEventListener("blur", onBlur);
+		open();
+		const unsubscribe = selectionSource.subscribe(open);
+		return () => {
+			unsubscribe();
+			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("keyup", onKeyUp, true);
+			window.removeEventListener("blur", onBlur);
+		};
+	}, [askAboutSelection, notesOnLines, selectionSource]);
 	const onPostRender = useLatestCallback(() => {
 		gutterHover.restoreAfterRender();
 		onContentReady?.();
 		revealRequestedLine();
 		annotationReveal.reveal();
 	});
+	const activeTargets = useMemo(
+		() => annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null),
+		[annotation.targets, detail.path],
+	);
+	// The same list until a box opens or closes: Pierre redraws its rows for a new one, which would drop a selection being dragged.
+	// A range's box opens under its last line, and each carries its target's key: two can open under the same line.
+	const lineAnnotations = useMemo<LineAnnotation<string>[] | undefined>(
+		() => activeTargets.length > 0
+			? activeTargets.map((target) => ({ lineNumber: target.endLine ?? (target.line as number), metadata: fileAnnotationKey(target) }))
+			: undefined,
+		[activeTargets],
+	);
 	if (detail.binary) {
 		if (detail.imageMediaType) {
 			return (
@@ -157,15 +205,34 @@ export function ReadOnlyFileView({
 	if (detail.contentTruncated) {
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
 	}
-	const activeTargets = annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null);
-	const lineAnnotations: LineAnnotation<"feedback">[] | undefined = activeTargets.length > 0
-		? activeTargets.map((target) => ({ lineNumber: target.line as number, metadata: "feedback" }))
-		: undefined;
 	const file: FileContents = {
 		name: detail.path,
 		contents: detail.content,
 		cacheKey: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
 	};
+	function beginRangeAnnotation(start: number, end: number, copyText?: string): boolean {
+		const first = Math.min(start, end);
+		const last = Math.max(start, end);
+		const lines = detail.content.replace(/\n$/, "").split("\n");
+		const target: ActiveFileAnnotationTarget = {
+			path: detail.path,
+			previousPath: detail.previousPath,
+			side: "file",
+			line: first,
+			...(last > first ? { endLine: last } : {}),
+			lineKind: "context",
+			lineText: lines.slice(first - 1, last).join("\n"),
+			...(copyText ? { copyText } : {}),
+			scope,
+			surface: "focused",
+			workspaceVersion: detail.workspaceVersion,
+			fileFingerprint: detail.fileFingerprint,
+		};
+		// Selecting lines whose box is open keeps it, and what is written in it: begin would close it.
+		const key = fileAnnotationKey(target);
+		if (!annotation.targets.some((open) => fileAnnotationKey(open) === key)) annotation.begin(target);
+		return true;
+	}
 	const beginLineAnnotation = (line: number) => {
 		annotation.begin({
 			path: detail.path,
@@ -191,7 +258,7 @@ export function ReadOnlyFileView({
 			onPointerMove={gutterHover.onPointerMove}
 			ref={containerRef}
 		>
-			<File<"feedback">
+			<File<string>
 				disableWorkerPool={typeof Worker === "undefined"}
 				edit={editing}
 				editStateKey={`${sessionUiKey(sessionId, hostId)}:${detail.path}:file:${editorInstanceId}`}
@@ -216,8 +283,9 @@ export function ReadOnlyFileView({
 					unsafeCSS: AO_PIERRE_SURFACE_CSS,
 				}}
 				renderAnnotation={(line) => {
-					const target = activeTargets.find((open) => open.line === line.lineNumber);
-					return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+					const target = activeTargets.find((open) => fileAnnotationKey(open) === line.metadata);
+					// Pierre keys its slots by place: keyed by its target, a box never takes over another's text.
+					return target ? <FileAnnotationComposer annotation={annotation} key={fileAnnotationKey(target)} target={target} /> : null;
 				}}
 				onEditChange={(event) => onEditChange?.(event.file.contents)}
 				onEditComplete={() => "reject"}
@@ -230,34 +298,41 @@ export function ReadOnlyFileView({
 			/>
 			{annotationReveal.loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationLoading")}</p>
 			: annotationReveal.changed || annotationReveal.unverified ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationChangedDuringOpen")}</p> : null}
-			<SelectionAskButton onAsk={codeSelection.ask} onDismiss={codeSelection.dismiss} source={codeSelection.source} />
+			{notesOnLines ? null : <SelectionAskButton onAsk={codeSelection.ask} onDismiss={codeSelection.dismiss} source={codeSelection.source} />}
 		</div>
 	);
 }
 
-/** An unsupported artifact still has a useful destination on its owning machine. */
-function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+/** Opens a local artifact in the system's app for it; a failure shows as a toast. */
+export function OpenInDefaultAppButton({ path, sessionId }: { path: string; sessionId: string }) {
 	const { t } = useTranslation();
-	const open = useOpenSessionArtifacts();
-	const [openingDefault, setOpeningDefault] = useState(false);
-	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
+	const [opening, setOpening] = useState(false);
 	const openDefault = async () => {
-		setOpeningDefault(true);
+		setOpening(true);
 		try {
 			await openLocalFileInDefaultApp({ sessionId, path, root: "artifact" });
 		} finally {
-			setOpeningDefault(false);
+			setOpening(false);
 		}
 	};
+	if (!window.ao?.localFile) return null;
+	return (
+		<Button size="sm" variant="secondary" disabled={opening} onClick={() => void openDefault()}>
+			{t("files.openInDefaultApp")}
+		</Button>
+	);
+}
+
+/** An unsupported artifact still has a useful destination on its owning machine. */
+export function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+	const { t } = useTranslation();
+	const open = useOpenSessionArtifacts();
+	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
 	return (
 		<PanelMessage action={local ? (
 			<div className="flex flex-col items-center gap-2">
 				<div className="flex flex-wrap items-center justify-center gap-2">
-					{window.ao?.localFile ? (
-						<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
-							{t("files.openInDefaultApp")}
-						</Button>
-					) : null}
+					<OpenInDefaultAppButton path={path} sessionId={sessionId} />
 					<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
 						{t("artifacts.showIn", { name: fileManagerName() })}
 					</Button>

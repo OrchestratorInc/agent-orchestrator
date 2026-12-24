@@ -1,6 +1,8 @@
 package acp
 
 import (
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,7 +87,40 @@ func (d *Driver) sessionDirectories(launch LaunchConfig, directories []string, i
 	return normalizeAdditionalDirectories(launch.WorkspacePath, directories, supported, d.cfg.ImplicitWorkspaceDirectories)
 }
 
+func (c *conversation) browserCapability(fallbackEnv map[string]string) string {
+	if c != nil && c.proc != nil {
+		if c.proc.browserCapability != "" {
+			return c.proc.browserCapability
+		}
+		if c.proc.acpState != nil && c.proc.acpState.BrowserCapability != "" {
+			return c.proc.acpState.BrowserCapability
+		}
+	}
+	return fallbackEnv["AO_BROWSER_CAPABILITY"]
+}
+
+func isSideAOMCPURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(parsed.Path, "/mcp/side/")
+}
+
+func aoHTTPMCPURL(configs []ports.ChatMCPServerConfig) string {
+	for _, cfg := range configs {
+		if strings.TrimSpace(cfg.Name) == "ao" && strings.EqualFold(strings.TrimSpace(cfg.Type), "http") {
+			return strings.TrimSpace(cfg.URL)
+		}
+	}
+	return ""
+}
+
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
+	return normalizeMCPServersWithBrowserCapability(configs, caps, "")
+}
+
+func normalizeMCPServersWithBrowserCapability(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities, browserCapability string) ([]acpsdk.McpServer, error) {
 	if len(configs) == 0 {
 		return []acpsdk.McpServer{}, nil
 	}
@@ -119,8 +154,16 @@ func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCap
 			if strings.TrimSpace(config.URL) == "" {
 				return nil, errors.Errorf("ACP MCP server %q requires a URL", name)
 			}
+			headers := config.Headers
+			if name == "ao" && browserCapability != "" && !isSideAOMCPURL(config.URL) {
+				headers = maps.Clone(headers)
+				if headers == nil {
+					headers = map[string]string{}
+				}
+				headers["X-AO-Browser-Capability"] = browserCapability
+			}
 			servers = append(servers, acpsdk.McpServer{Http: &acpsdk.McpServerHttpInline{
-				Name: name, Type: "http", Url: config.URL, Headers: httpHeaders(config.Headers),
+				Name: name, Type: "http", Url: config.URL, Headers: httpHeaders(headers),
 			}})
 		case "sse":
 			if !caps.Sse {

@@ -105,7 +105,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
 	mountTelemetry(r, cfg, deps.Telemetry, deps.SessionStateCounts)
-	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit)
+	mountSessionStates(r, deps.SessionStateCounts, deps.SessionStatesQuit, deps.LoadOrchestratorMode)
 	mountUsageFlush(r, deps.UsageFlush)
 	mountTelemetryIdentity(r, deps.TelemetryIdentity)
 	mountMobile(r, deps.Mobile)
@@ -136,8 +136,8 @@ func mountUsageFlush(r chi.Router, flush func(context.Context)) {
 // mountSessionStates serves the desktop main process (loopback, no Origin):
 // the live-session status counts for the ao.app.active heartbeat, and the
 // quit call that sends ao.sessions.state_snapshot and the open
-// ao.sessions.state_rollup. Counts only: no session IDs or names.
-func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool)) {
+// ao.sessions.state_rollup. Counts and mode only: no session IDs or names.
+func mountSessionStates(r chi.Router, counts func(context.Context) map[string]any, quit func(context.Context, string, bool), loadMode func(context.Context) (domain.OrchestratorMode, error)) {
 	forbidden := func(w http.ResponseWriter) {
 		envelope.WriteJSON(w, http.StatusForbidden, map[string]any{"status": "forbidden", "service": daemonmeta.ServiceName})
 	}
@@ -150,6 +150,11 @@ func mountSessionStates(r chi.Router, counts func(context.Context) map[string]an
 		if counts != nil {
 			if c := counts(req.Context()); c != nil {
 				out = c
+			}
+		}
+		if loadMode != nil {
+			if mode, err := loadMode(req.Context()); err == nil {
+				out["orchestrator_mode"] = mode
 			}
 		}
 		envelope.WriteJSON(w, http.StatusOK, out)

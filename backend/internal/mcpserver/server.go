@@ -47,6 +47,7 @@ type server struct {
 	mcp    *mcp.Server
 
 	toolCalled func(name string, failed bool)
+	cuaTools   func(ctx context.Context) ([]cuaAgentTool, error)
 
 	// cuaMu guards the computer-use tools, which are added to mcp the first
 	// time the daemon can list them.

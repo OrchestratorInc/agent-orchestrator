@@ -6,7 +6,7 @@ const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|sha
 const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(cli\/|skillassets\/|adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
 
 export const LANES = {
-  go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],
+  go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/, /^frontend\/src\/renderer\/components\/projectbots\/orchestrator-objectives\.ts$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
   frontend: [FRONTEND],
   docs: [/^frontend\/src\/docs\//, DOCS_REFERENCE],
@@ -64,6 +64,13 @@ function vitestTarget(lanes, all, files) {
   return related.join(' ');
 }
 
+export function storageGroups(packages = '') {
+  const alone = ['./internal/storage/sqlite', './internal/service/chat'];
+  const selected = packages.split(' ').filter(Boolean);
+  const rest = selected.filter(pkg => !alone.includes(pkg)).join(' ');
+  return [...alone.filter(pkg => selected.includes(pkg)), ...(rest ? [rest] : [])];
+}
+
 export function outputs(pick) {
   return [
     `lanes=${JSON.stringify(pick.lanes)}`,
@@ -72,7 +79,7 @@ export function outputs(pick) {
     `vitest=${pick.vitest}`,
     `go_core=${pick.goCore ?? ''}`,
     `go_core_shards=${JSON.stringify(pick.goCoreShards ?? [0])}`,
-    `go_storage=${pick.goStorage ?? ''}`,
+    `go_storage=${JSON.stringify(storageGroups(pick.goStorage))}`,
   ].join('\n') + '\n';
 }
 

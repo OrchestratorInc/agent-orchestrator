@@ -89,6 +89,10 @@ export function setApiBaseUrl(nextBaseUrl: string | null): void {
 	baseUrlListeners.forEach((listener) => listener());
 }
 
+export function getApiDaemonStatus(): DaemonStatus {
+	return daemonStatus;
+}
+
 // The renderer records every supervisor status here so API requests made while
 // no daemon URL is trusted can return the actual startup failure, not a generic
 // availability message.
@@ -320,6 +324,7 @@ const EXPECTED_PROBE_CONFLICTS = new Set([
 	"GET /api/v1/sessions/:id/conversation/config-options",
 	"GET /api/v1/sessions/:id/conversation/models",
 	"GET /api/v1/sessions/:id/conversation/skills",
+	"GET /api/v1/sessions/:id/conversation/goal",
 	// A remote host older than the new chat page's skill scan answers 404; the
 	// page keeps the list a session last reported.
 	"GET /api/v1/agents/:id/skills",

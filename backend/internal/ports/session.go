@@ -72,6 +72,14 @@ type SpawnConfig struct {
 	// EffortOverride preserves the distinction between an omitted task override
 	// and an explicit empty value meaning provider default.
 	EffortOverride bool
+	// ModelFromSettings marks an AgentConfig model (and effort) the daemon took
+	// from a saved Settings default, not from the request. One the agent
+	// refuses is dropped so the session starts on the agent's own default.
+	ModelFromSettings bool
+	// EffortFromSettings marks an AgentConfig effort the daemon took from a
+	// saved Settings default. One the model refuses is dropped; a refused
+	// effort the request named still fails.
+	EffortFromSettings bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool
@@ -131,6 +139,10 @@ type SpawnConfig struct {
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// Walled runs the session inside the sandbox in its own worktree.
+	Walled bool
+	// CloudOrigin is the Cloud session that asked for this one.
+	CloudOrigin *domain.CloudOrigin
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer

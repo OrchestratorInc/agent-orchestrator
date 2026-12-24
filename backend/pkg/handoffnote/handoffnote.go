@@ -307,6 +307,10 @@ func render(in Input, older, recent []Turn, artifacts, inheritedCap int) string 
 		for _, file := range in.Artifacts[:artifacts] {
 			fmt.Fprintf(&b, "- %s\n", quoteHandoffLine(file.Path, handoffChangedFileCap))
 		}
+		if hidden := len(in.Artifacts) - artifacts; hidden > 0 {
+			fmt.Fprintf(&b, "(%d more not listed)\n", hidden)
+		}
+		fmt.Fprintf(&b, "You cannot open them here. The user can, on %s, from this session in Orchestrator's archive.\n", in.MovedFrom)
 	} else if len(in.Artifacts) > 0 {
 		fmt.Fprintf(&b, "\n## Session artifacts\nFiles already in the session artifact directory `%s` (%d). Read the one a request is about before writing it again, and update it instead of starting over:\n",
 			quoteHandoffLine(in.ArtifactDir, handoffHistoryPathCap), len(in.Artifacts))

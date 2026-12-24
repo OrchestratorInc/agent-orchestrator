@@ -349,7 +349,7 @@ func wireSessionFork(dataDir string, store *sqlite.Store, sessionSvc *sessionsvc
 				return err
 			}
 			resume := func(ctx context.Context, id domain.SessionID) error {
-				_, err := sessionSvc.ResumeAgent(ctx, id)
+				_, err := sessionSvc.ResumeAgentQuietly(ctx, id)
 				return err
 			}
 			if err := tellPRMoved(ctx, messenger.Send, queue, resume, from, message); err != nil {

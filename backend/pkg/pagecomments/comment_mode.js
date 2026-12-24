@@ -3,7 +3,7 @@
 // and the control plane adds it, through standalone.js, to a cloud session's
 // HTML file framed in the desktop app. The host turns it on and off with the
 // MCP Apps message ui/notifications/host-context-changed, params.comments
-// ({ on, picking, pending, accent, tint, marks, reveal }); LocalArtifactPageComments.tsx
+// ({ on, picking, pending, accent, tint, pins, marks, reveal }); LocalArtifactPageComments.tsx
 // in the desktop app is the host. It never contains a closing script tag: it
 // is served inline.
 //
@@ -22,8 +22,12 @@ function createCommentMode(notify, zoomOf) {
     // lets it go. Escape is reported (ao/commentEscape) while the host has
     // comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
+    var pinColors = null, places = new Map();
+    // One pin per comment, kept across redraws: a pin replaced between press and release would lose its click.
+    var pinButtons = new Map();
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-    var picks = new Map(), pendingRange = null, pendingQuote = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false;
+    // Quotes and paths apart: page text may read like a path.
+    var picks = new Map(), elementPicks = new Map(), pendingRange = null, pendingQuote = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -75,6 +79,69 @@ function createCommentMode(notify, zoomOf) {
     function inRootless(r) {
       return { left: r.left, top: r.top, width: r.width, height: r.height };
     }
+    function fromRoot(b) {
+      var root = document.documentElement.getBoundingClientRect();
+      return { x: root.left + b.left * zoomOf(), y: root.top + b.top * zoomOf(), w: b.width * zoomOf(), h: b.height * zoomOf() };
+    }
+    function pathOf(el) {
+      var steps = [];
+      for (; el && el !== document.body; el = el.parentElement) {
+        var position = 1;
+        for (var other = el.previousElementSibling; other; other = other.previousElementSibling) {
+          if (other.localName === el.localName) position++;
+        }
+        steps.unshift(el.localName + ":" + position);
+      }
+      return el ? ["body"].concat(steps).join(">") : "";
+    }
+    function nameOf(el) {
+      return (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    }
+    // The page's text next before or after an element, not one inside it nor a canvas's unseen fallback.
+    function textBeside(el, step) {
+      var walker = document.createTreeWalker(document.body, 4);
+      walker.currentNode = el;
+      for (var node = walker[step](); node; node = walker[step]()) {
+        if (/\S/.test(node.data) && isPageText(node) && !el.contains(node) && !node.parentElement.closest("canvas,noscript")) return node;
+      }
+      return null;
+    }
+    // What tells an element with no text from others once the page is loaded again: its id, or that of a box holding
+    // nothing else of its kind; else its name, its source and the text around it. Its turn among its siblings does not.
+    function signatureOf(el) {
+      var tag = el.localName, before = textBeside(el, "previousNode"), after = textBeside(el, "nextNode");
+      var holdsText = function (box) { return box.contains(before) || box.contains(after); };
+      for (var box = el; box !== document.body && !holdsText(box); box = box.parentElement) {
+        var id = box.getAttribute("id");
+        // As long as the host keeps (MAX_SIGNATURE_LENGTH in LocalArtifactPageComments.tsx).
+        if (id && document.querySelectorAll("[id=" + JSON.stringify(id) + "]").length === 1 && (box === el || box.getElementsByTagName(tag).length === 1)) return (tag + "#" + id).slice(0, 2000);
+      }
+      var words = function (node) { return node && box.contains(node) ? node.data.replace(/\s+/g, " ").trim().slice(0, 100) : ""; };
+      return JSON.stringify([tag, nameOf(el), (el.getAttribute("src") || "").slice(-200), words(before), words(after)]).slice(0, 2000);
+    }
+    // The one element with a signature; null when none has it, or several do.
+    function elementBySignature(tag, signature) {
+      // An id's element is looked up, however many others of its kind the page has.
+      var box = signature.charAt(0) === "[" ? null : document.getElementById(signature.slice(tag.length + 1));
+      if (box) {
+        var el = box.localName === tag ? box : box.getElementsByTagName(tag)[0];
+        return el && signatureOf(el) === signature ? el : null;
+      }
+      var alike = document.body.getElementsByTagName(tag);
+      // Too many to compare on every redraw (a drawing's shapes).
+      if (alike.length > 100) return null;
+      var found = [].filter.call(alike, function (el) { return signatureOf(el) === signature; });
+      return found.length === 1 ? found[0] : null;
+    }
+    // An element by its path on a page known to be the one it was picked on, as `where` describes it; null for one with another name.
+    function elementByPath(path, where) {
+      var el = path.split(">").slice(1).reduce(function (box, step) {
+        var at = step.split(":"), position = 0;
+        return box && [].find.call(box.children, function (child) { return child.localName.toLowerCase() === at[0].toLowerCase() && ++position === Number(at[1]); });
+      }, document.body);
+      var name = where.split("\"")[1];
+      return el && (!name || nameOf(el).replace(/"/g, "'").indexOf(name) === 0) ? el : null;
+    }
     function showPickBox(el) {
       hovered = el;
       if (!el) { pickBox.style.display = "none"; return; }
@@ -112,7 +179,7 @@ function createCommentMode(notify, zoomOf) {
     }
     // The selected page text, cut where its whitespace-collapsed form reaches `limit` characters.
     function rangeText(range, limit) {
-      var text = "", block = null, length = 0, gap = false, cut = null, last = null, blocks = new Map();
+      var text = "", block = null, length = 0, gap = false, first = null, cut = null, last = null, blocks = new Map();
       eachPageText(range.commonAncestorContainer, function (node) {
         if (cut || !range.intersectsNode(node)) return;
         var start = node === range.startContainer ? range.startOffset : 0;
@@ -143,6 +210,7 @@ function createCommentMode(notify, zoomOf) {
           }
           length = next;
           gap = false;
+          first = first || { node: node, offset: start + i };
           i += units - 1;
           last = { node: node, offset: start + i + 1 };
           if (length === limit) {
@@ -153,7 +221,7 @@ function createCommentMode(notify, zoomOf) {
         }
         text += part;
       });
-      return { text: text, cut: cut };
+      return { text: text, first: first, cut: cut };
     }
     function blockOf(el) {
       var view = document.defaultView || window;
@@ -190,10 +258,11 @@ function createCommentMode(notify, zoomOf) {
       pendingRange = null;
       paintPending();
     }
-    function remember(quote, target) {
-      picks.delete(quote);
-      picks.set(quote, target);
-      if (picks.size > 50) picks.delete(picks.keys().next().value);
+    function remember(quote, target, cache) {
+      cache = cache || picks;
+      cache.delete(quote);
+      cache.set(quote, target);
+      if (cache.size > 50) cache.delete(cache.keys().next().value);
     }
     // A range the page redrew under it collapses; an element it removed leaves the page.
     function stale(target) {
@@ -202,10 +271,7 @@ function createCommentMode(notify, zoomOf) {
     function applyPending(quote) {
       pendingQuote = quote;
       var target = quote === null ? undefined : picks.get(quote);
-      if (target && stale(target)) {
-        picks.delete(quote);
-        target = undefined;
-      }
+      if (target && stale(target)) target = undefined;
       if (quote !== null && !target && (target = findQuote(quote))) remember(quote, target);
       var was = picked;
       if (target && !target.nodeType) {
@@ -239,6 +305,8 @@ function createCommentMode(notify, zoomOf) {
         return;
       }
       var pick = range.cloneRange();
+      // A drag may begin at the end of the block before the text it quotes.
+      pick.setStart(quoted.first.node, quoted.first.offset);
       if (quoted.cut) pick.setEnd(quoted.cut.node, quoted.cut.offset);
       remember(text, pick);
       clearSelection();
@@ -261,17 +329,85 @@ function createCommentMode(notify, zoomOf) {
       return { text: text, at: at };
     }
     // The first range whose text reads as quote, ignoring whitespace.
-    function findQuote(quote, index) {
-      var wanted = String(quote || "").replace(/\s+/g, "");
-      if (!wanted || !document.body) return null;
-      index = index || textIndex();
-      var text = index.text, at = index.at;
-      var start = text.indexOf(wanted);
-      if (start < 0) return null;
+    function findQuote(quote) {
+      var index = textIndex(), wanted = withoutSpace(quote);
+      var start = wanted ? index.text.indexOf(wanted) : -1;
+      return start < 0 ? null : rangeAt(index, start, wanted.length);
+    }
+    function withoutSpace(text) {
+      return String(text || "").replace(/\s+/g, "");
+    }
+    function rangeAt(index, start, length) {
+      var first = index.at[start], last = index.at[start + length - 1];
       var range = document.createRange();
-      range.setStart(at[start][0], at[start][1]);
-      range.setEnd(at[start + wanted.length - 1][0], at[start + wanted.length - 1][1] + 1);
+      range.setStart(first[0], first[1]);
+      range.setEnd(last[0], last[1] + 1);
       return range;
+    }
+    // Once found, a quote is followed only in its own element, as the copy there that was picked, or by its turn among equal matches when that element is redrawn.
+    function findPlaced(place, quote, index) {
+      var wanted = withoutSpace(quote), starts = [];
+      if (!wanted) return null;
+      for (var start = index.text.indexOf(wanted); start >= 0; start = index.text.indexOf(wanted, start + wanted.length)) starts.push(start);
+      var turn = 0;
+      if (place.element && place.element.isConnected) {
+        var inside = starts.filter(function (at) { return place.element.contains(index.at[at][0]); }), from = place.picked;
+        if (from) place.inner = Math.max(0, inside.findIndex(function (at) { return index.at[at][0] === from.startContainer && index.at[at][1] === from.startOffset; }));
+        place.picked = null;
+        turn = inside.length ? starts.indexOf(inside[place.inner] === undefined ? inside[0] : inside[place.inner]) : -1;
+      }
+      else if (place.matches) turn = starts.length === place.matches ? place.turn : -1;
+      if (!(turn in starts)) return null;
+      var range = rangeAt(index, starts[turn], wanted.length);
+      place.element = elementOf(range.startContainer);
+      place.turn = turn;
+      place.matches = starts.length;
+      return range;
+    }
+    function alikeOf(el) {
+      return Array.from(document.body.getElementsByTagName(el.localName));
+    }
+    // The element now at a mark's path, unless the mark's own was removed: then it was already there beside it, or one fewer of its kind is left.
+    function redrawn(place, el) {
+      return el && place.alike && (place.alike.indexOf(el) >= 0 || alikeOf(el).length !== place.alike.length) ? null : el;
+    }
+    // Where a mark is now, or was last while its text or element is gone or not displayed; null until first displayed.
+    function placeOf(mark, index) {
+      var key = mark.path || mark.quote, place = places.get(mark.id);
+      if (!place || place.key !== key) {
+        var pick = mark.path ? elementPicks.get(key) : picks.get(key);
+        // Another element picked since at the same path is not this comment's.
+        if (mark.path) pick = pick && (pick.signature || "") === (mark.signature || "") ? pick.element : null;
+        place = { key: key, element: pick ? elementOf(pick.nodeType ? pick : pick.startContainer) : null, picked: pick && !pick.nodeType ? pick : null, inner: 0, turn: 0, matches: 0, box: null };
+        places.set(mark.id, place);
+      }
+      var range = mark.path ? null : findPlaced(place, mark.quote, index);
+      if (mark.path && !(place.element && place.element.isConnected)) {
+        // By its signature alone, unless the host says (with `where`) that the page has not changed: a path may lead to another element now, and a wrong pin is worse than none.
+        place.element = typeof mark.where === "string" ? redrawn(place, elementByPath(mark.path, mark.where)) : mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
+      }
+      var live = range || (place.element && place.element.isConnected ? place.element : null);
+      if (mark.path && live) place.alike = alikeOf(live);
+      var rect = live && live.getBoundingClientRect();
+      if (rect && (rect.width || rect.height)) {
+        place.box = inRoot(rect);
+        return { range: range, element: place.element, box: place.box, rect: boxOf(rect) };
+      }
+      return place.box && { range: range, element: null, box: place.box, rect: fromRoot(place.box) };
+    }
+    function inView(b) {
+      return b.x + b.w > 0 && b.y + b.h > 0 && b.x < document.documentElement.clientWidth && b.y < window.innerHeight;
+    }
+    // Out of sight inside the page, which the host cannot see: "scrolled" away in a scroller, or "hidden" by a box that clips its overflow.
+    function cutOff(el, at) {
+      while (el && el !== document.body && el !== document.documentElement) {
+        var style = window.getComputedStyle(el), box = el.getBoundingClientRect();
+        var outside = at.y + at.h <= box.top || at.y >= box.bottom || at.x + at.w <= box.left || at.x >= box.right;
+        if (outside && /auto|scroll/.test(style.overflow) && box.width && box.height) return "scrolled";
+        if (outside && /hidden|clip/.test(style.overflow)) return "hidden";
+        el = /absolute|fixed/.test(style.position) ? el.offsetParent : el.parentElement;
+      }
+      return "";
     }
     var marksScheduled = false;
     function scheduleMarks() {
@@ -299,29 +435,44 @@ function createCommentMode(notify, zoomOf) {
     }
     function drawMarks() {
       if (!markLayer) return;
-      markLayer.textContent = "";
-      var ranges = [], revealed = null;
-      var index = marks.length ? textIndex() : null;
-      marks.forEach(function (mark) {
-        var range = findQuote(mark.quote, index);
-        if (!range) return;
-        ranges.push(range);
-        if (mark.id === revealId) revealed = range;
-        var r = inRoot(range.getBoundingClientRect());
+      var ranges = [], revealed = null, kept = new Set();
+      var index = marks.length ? pageTextIndex() : null, next = -Infinity;
+      var placed = marks.map(function (mark) { return { mark: mark, place: placeOf(mark, index) }; }).filter(function (pin) { return pin.place; });
+      // A pin that would cover the one above goes just under it, as in stackPins (LocalArtifactComments.tsx).
+      placed.sort(function (a, b) { return a.place.box.top - b.place.box.top || a.mark.n - b.mark.n; });
+      placed.forEach(function (item) {
+        var mark = item.mark, place = item.place, top = Math.max(place.box.top, next);
+        next = top + 26;
+        if (place.range) ranges.push(place.range);
+        var open = mark.id === revealId;
+        if (open) revealed = place;
         var right = inRoot({ left: document.documentElement.clientWidth - 28, top: 0, width: 0, height: 0 }).left;
-        var pin = document.createElement("button");
-        pin.type = "button";
-        pin.setAttribute("data-ao-comment-ui", "");
-        pin.textContent = String(mark.n);
+        var pin = pinButtons.get(mark.id);
+        if (!pin || pin.parentNode !== markLayer) {
+          pin = document.createElement("button");
+          pin.type = "button";
+          pin.setAttribute("data-ao-comment-ui", "");
+          pin.addEventListener("click", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            notify("ao/commentMark", { id: mark.id });
+          });
+          pinButtons.set(mark.id, pin);
+          markLayer.appendChild(pin);
+        }
+        kept.add(mark.id);
+        if (pin.textContent !== String(mark.n)) pin.textContent = String(mark.n);
+        pin.setAttribute("aria-expanded", String(open));
+        var look = pinColors ? (open ? pinColors.open : pinColors.rest) : { color: "#fff", background: accent };
         pin.style.cssText = "position:absolute;width:20px;height:20px;border-radius:10px 10px 10px 3px;border:0;padding:0;" +
-          "font:600 10px/20px system-ui,sans-serif;text-align:center;cursor:pointer;color:#fff;background:" + accent +
-          ";left:" + right + "px;top:" + r.top + "px";
-        pin.addEventListener("click", function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          notify("ao/commentMark", { id: mark.id });
-        });
-        markLayer.appendChild(pin);
+          "font:600 10px/20px system-ui,sans-serif;text-align:center;cursor:pointer;color:" + look.color + ";background:" + look.background +
+          ";box-shadow:" + (open ? "0 0 0 2px " + look.color + ",0 0 0 4px " + look.background + ";z-index:1" : "0 0 0 1px color-mix(in srgb," + look.color + " 40%,transparent)") +
+          ";left:" + right + "px;top:" + top + "px";
+      });
+      pinButtons.forEach(function (pin, id) {
+        if (kept.has(id)) return;
+        pin.remove();
+        pinButtons.delete(id);
       });
       var highlights = window.CSS && window.CSS.highlights;
       if (highlights && window.Highlight) {
@@ -329,11 +480,17 @@ function createCommentMode(notify, zoomOf) {
         else highlights.delete("ao-comment");
       }
       if (revealed && scrollPending) {
-        scrollPending = false;
-        var target = revealed.startContainer.parentElement;
-        if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
+        // Nothing to scroll to: a last place out of view would open the comment unseen.
+        if (!revealed.element && !inView(revealed.rect)) revealed = null;
+        else scrollPending = false;
+        if (revealed && revealed.element) revealed.element.scrollIntoView({ block: "center", behavior: "smooth" });
       }
-      if (revealId) notify("ao/commentRect", { id: revealId, rect: revealed ? boxOf(revealed.getBoundingClientRect()) : null });
+      if (!revealId) return;
+      var cut = revealed ? cutOff(revealed.element, revealed.rect) : "";
+      // Hidden text has no place to open beside, like text not displayed.
+      var report = { id: revealId, rect: revealed && cut !== "hidden" ? revealed.rect : null };
+      if (cut === "scrolled") report.scrolledAway = true;
+      notify("ao/commentRect", report);
     }
     function applyComments(c) {
       commentOn = c.on === true;
@@ -351,12 +508,17 @@ function createCommentMode(notify, zoomOf) {
         pendingQuote = null;
         picked = null;
         picks.clear();
+        elementPicks.clear();
       }
       if (typeof c.accent === "string") accent = c.accent;
       if (typeof c.tint === "string") tint = c.tint;
+      if (c.pins && c.pins.rest && c.pins.open) pinColors = c.pins;
       marks = commentOn && Array.isArray(c.marks) ? c.marks.filter(function (m) {
-        return m && typeof m.id === "string" && typeof m.quote === "string" && typeof m.n === "number";
+        return m && typeof m.id === "string" && (typeof m.quote === "string" || typeof m.path === "string") && typeof m.n === "number";
       }) : [];
+      places.forEach(function (_, id) {
+        if (!marks.some(function (m) { return m.id === id; })) places.delete(id);
+      });
       var nextReveal = commentOn && typeof c.reveal === "string" ? c.reveal : null;
       if (!nextReveal) scrollPending = false;
       else if (nextReveal !== revealId) scrollPending = true;
@@ -460,12 +622,22 @@ function createCommentMode(notify, zoomOf) {
       if (!el) return;
       clearPending();
       picked = el;
-      // Its text as the page holds it, so findQuote finds it again for the pin; an element
-      // with no text (an image, a chart) sends its name instead, and is told by that.
-      var text = pageTextOf(el).replace(/\s+/g, " ").trim().slice(0, 600).trim();
-      var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+      // Its text as the page holds it, so findPlaced finds it again for the pin; an element
+      // with no text (an image, a chart) sends its name, path and signature instead.
+      // A canvas's text is its fallback, which the page does not show.
+      var text = el.localName === "canvas" ? "" : pageTextOf(el).replace(/\s+/g, " ").trim().slice(0, 600).trim();
+      var pick = { text: text, name: text ? "" : nameOf(el), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) };
+      if (!text) {
+        pick.path = pathOf(el);
+        // What a published link's page takes for its text (an SVG's own styles, say), one past the 200 it hashes: a space there is not the end.
+        pick.linkText = Array.from((el.innerText === undefined ? el.textContent : el.innerText).replace(/\s+/g, " ").trim()).slice(0, 201).join("");
+        // Told afresh each time: the host gives an open box the new one.
+        var signature = signatureOf(el);
+        if (elementBySignature(el.localName, signature) === el) pick.signature = signature;
+      }
       if (text) remember(text, el);
-      notify("ao/commentPick", { text: text, name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
+      else remember(pick.path, { element: el, signature: pick.signature }, elementPicks);
+      notify("ao/commentPick", pick);
     }, true);
     document.addEventListener("keydown", function (e) {
       if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});
@@ -477,22 +649,42 @@ function createCommentMode(notify, zoomOf) {
       schedulePicked();
     }, { passive: true, capture: true });
     window.addEventListener("resize", scheduleMarks);
-    // A page that changes all the time (a counter, an animation) redraws the
-    // pins at most a few times a second, and not at all with none to draw.
+    document.addEventListener("transitionend", redrawSoon);
+    // A page that changes all the time (a counter, an animation, staggered
+    // transitions) redraws the pins at most a few times a second, and not at all with none to draw.
     var mutationTimer = null;
+    function redrawSoon() {
+      if (mutationTimer !== null || !commentOn || (!marks.length && !revealId && !picked && pendingQuote === null)) return;
+      mutationTimer = window.setTimeout(function () {
+        mutationTimer = null;
+        if (pendingQuote !== null && (!picked || stale(picked))) applyPending(pendingQuote);
+        scheduleMarks();
+      }, 200);
+    }
+    // The page's text as last read, until its text or elements change: a class or style change leaves it as it was.
+    var textCache = null, observer = null;
+    function onMutations(list) {
+      var changed = false;
+      for (var i = 0; i < list.length; i++) {
+        if (commentUi(list[i].target)) continue;
+        changed = true;
+        if (list[i].type !== "attributes") textCache = null;
+      }
+      if (changed) redrawSoon();
+    }
+    function pageTextIndex() {
+      // Changes not yet delivered count too.
+      if (observer) onMutations(observer.takeRecords());
+      if (!textCache || !observer) textCache = textIndex();
+      return textCache;
+    }
     if (window.MutationObserver) {
-      new window.MutationObserver(function (list) {
-        if (mutationTimer !== null || !commentOn || (!marks.length && !revealId && !picked && pendingQuote === null)) return;
-        for (var i = 0; i < list.length; i++) {
-          if (commentUi(list[i].target)) continue;
-          mutationTimer = window.setTimeout(function () {
-            mutationTimer = null;
-            if (pendingQuote !== null && (!picked || stale(picked))) applyPending(pendingQuote);
-            scheduleMarks();
-          }, 200);
-          return;
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+      observer = new window.MutationObserver(onMutations);
+      observer.observe(document.documentElement, {
+        childList: true, subtree: true, characterData: true,
+        // A tab or a section may open this way, moving the text below it.
+        attributes: true, attributeFilter: ["class", "style", "hidden", "open"],
+      });
     }
   return {
     apply: applyComments,

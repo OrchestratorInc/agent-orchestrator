@@ -5,12 +5,16 @@ import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 type NewChatSearch = { project?: string; host?: string; report?: boolean };
 
-export const Route = createFileRoute("/_shell/new")({
-	validateSearch: (search: Record<string, unknown>): NewChatSearch => ({
+export function validateNewChatSearch(search: Record<string, unknown>): NewChatSearch {
+	return {
 		project: typeof search.project === "string" && search.project ? search.project : undefined,
 		host: typeof search.host === "string" && search.host ? search.host : undefined,
 		report: search.report === true ? true : undefined,
-	}),
+	};
+}
+
+export const Route = createFileRoute("/_shell/new")({
+	validateSearch: validateNewChatSearch,
 	component: NewChatRoute,
 });
 

@@ -202,6 +202,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(projects))
 	views := m.identities(projects)
+	renames, _ := m.store.ListRepositoryRenames(ctx)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -210,6 +211,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		} else {
 			folderMissing = !exists
 		}
+		key := summaryRepoKey(row)
 		out = append(out, Summary{
 			ID:                domain.ProjectID(row.ID),
 			Name:              projectDisplayName(row),
@@ -219,7 +221,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
-			RepoKey:           summaryRepoKey(row),
+			RepoKey:           key,
+			CurrentRepoKey:    domain.CurrentRepoKey(key, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})

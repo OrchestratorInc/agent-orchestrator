@@ -12,7 +12,7 @@ import { InlineBanner } from "../InlineBanner";
 import { openGitHub } from "../openGitHub";
 import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { canRestore } from "../sessionStatus";
-import { useApp } from "../store";
+import { useAppSelector, useAppSnapshot } from "../store";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -20,7 +20,7 @@ import { fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useRefreshActions } from "../useRefreshActions";
 import { workerActionSymbol } from "../worker-action-model";
-import { sessionLink } from "./automationMessages";
+import { artifactLink, sessionLink } from "./automationMessages";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { useChatPushTiming } from "./chatPushTiming";
@@ -47,7 +47,16 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const navigation = useNavigation();
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, restore, refreshHost, waitForConnection } = useApp();
+	const getAppState = useAppSnapshot();
+	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.machine);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const connection = useAppSelector((state) => state.connection);
+	const unreachable = useAppSelector((state) => state.unreachable);
+	const linkHealth = useAppSelector((state) => state.linkHealth);
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
+	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
@@ -57,12 +66,11 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	useSessionContentShown(Boolean(snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable);
 
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
-		if (currentHostId) await refreshHost(currentHostId);
+		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		await conversation.refresh();
 	});
 
 	const title = session.displayName || session.issueTitle || session.issueLabel || snapshot?.title || session.id;
-	const projectName = conversationProjectLabel(session, projects);
 	const harness = snapshot?.harness || session.harness || "Agent";
 	useLayoutEffect(() => {
 		navigation.setOptions({ headerTitle: () => <ConversationTitle title={title} subtitle={projectName} harness={harness} /> });
@@ -75,9 +83,18 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: currentHostId } });
 			return;
 		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: currentHostId } });
+			return;
+		}
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);
 	}, [config?.host, currentHostId, router]);
-	const nameOfSession = useCallback((sessionId: string) => sessions.find((candidate) => candidate.id === sessionId)?.displayName || undefined, [sessions]);
+	const nameOfSession = useCallback(
+		(sessionId: string) => getAppState().sessions.find((candidate) => candidate.id === sessionId)?.displayName || undefined,
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- sessionNamesKey changes whenever any session id or displayName changes
+		[getAppState, sessionNamesKey],
+	);
 
 	// The board's restore: the session's machine must be reachable, one request
 	// at a time, and a failure stays here with its reason. Success needs nothing
@@ -99,7 +116,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		setRestoring(true);
 		setRestoreError(undefined);
 		try {
-			await restore(session.id, currentHostId ?? undefined);
+			await getAppState().restore(session.id, currentHostId ?? undefined);
 			if (mounted.current) haptics.success();
 		} catch (cause) {
 			if (!mounted.current) return;
@@ -110,7 +127,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			restoringRef.current = false;
 			if (mounted.current) setRestoring(false);
 		}
-	}, [currentHostId, offline, restorable, restore, session.id]);
+	}, [currentHostId, getAppState, offline, restorable, session.id]);
 
 	const bar = (
 		<View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>

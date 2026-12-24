@@ -60,6 +60,11 @@ func (s *server) callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input 
 		args = append(args, screenshot)
 	}
 	cmd := process.CommandContext(ctx, exe, args...)
+	if dir := strings.TrimSpace(s.cfg.WorkspacePath); dir != "" {
+		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+			cmd.Dir = dir
+		}
+	}
 	cmd.Env = s.browserEnv()
 	out, err := cmd.Output()
 	if err != nil {

@@ -37,10 +37,14 @@ import {
 	useState,
 	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
+	type ReactElement,
 	type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
+import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
+import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
@@ -60,12 +64,12 @@ import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-high
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
-import { ChatEntrance, isChatQuiet } from "./chat-entrance";
+import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -132,10 +136,74 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
  */
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
+const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
-const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
+
+export const SETTLED_MARKDOWN_CACHE_MAX_CHARS = 500_000;
+const SETTLED_MARKDOWN_CACHE_MAX_ENTRIES = 2_000;
+
+interface SettledMarkdownCacheEntry {
+	element: ReactElement;
+	chars: number;
+}
+
+class SettledMarkdownCache {
+	private readonly entries = new Map<string, SettledMarkdownCacheEntry>();
+	private totalChars = 0;
+	private parseCount = 0;
+
+	constructor(
+		private readonly maxChars = SETTLED_MARKDOWN_CACHE_MAX_CHARS,
+		private readonly maxEntries = SETTLED_MARKDOWN_CACHE_MAX_ENTRIES,
+	) {}
+
+	getOrRender(key: string, chars: number, render: () => ReactElement): ReactElement {
+		const cached = this.entries.get(key);
+		if (cached !== undefined) {
+			this.entries.delete(key);
+			this.entries.set(key, cached);
+			return cached.element;
+		}
+		this.parseCount += 1;
+		const element = render();
+		const cost = Math.max(1, chars);
+		if (cost > this.maxChars) return element;
+		while (
+			this.entries.size > 0 &&
+			(this.totalChars + cost > this.maxChars || this.entries.size >= this.maxEntries)
+		) {
+			const oldest = this.entries.entries().next().value;
+			if (!oldest) break;
+			this.entries.delete(oldest[0]);
+			this.totalChars -= oldest[1].chars;
+		}
+		this.entries.set(key, { element, chars: cost });
+		this.totalChars += cost;
+		return element;
+	}
+
+	clear(): void {
+		this.entries.clear();
+		this.totalChars = 0;
+		this.parseCount = 0;
+	}
+
+	stats(): { entries: number; chars: number; parses: number } {
+		return { entries: this.entries.size, chars: this.totalChars, parses: this.parseCount };
+	}
+}
+
+const settledMarkdownCache = new SettledMarkdownCache();
+
+export function resetSettledMarkdownCacheForTests(): void {
+	settledMarkdownCache.clear();
+}
+
+export function getSettledMarkdownCacheStatsForTests(): { entries: number; chars: number; parses: number } {
+	return settledMarkdownCache.stats();
+}
 
 const InsideMarkdownLink = createContext(false);
 /** Inside a file chip, code takes the chip's surface and colour, not its own. */
@@ -150,6 +218,8 @@ const InertImages = createContext(false);
 /** Web links fetch their site icon on render and their preview on hover or focus. */
 const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+export const TurnArtifactPaths = createContext<{ sessionId: string; paths: Set<string> } | undefined>(undefined);
+
 /**
  * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
  * reports itself here, so the reply can show that artifact as a card under its bubbles.
@@ -352,14 +422,33 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
-	const plugins = useMemo(() => {
-		const base = renderMath ? MATH_PLUGINS : PLUGINS;
-		return remarkPlugins ? [...base, ...remarkPlugins] : base;
-	}, [renderMath, remarkPlugins]);
-	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
-		[rehypePlugins, sourceOffset],
-	);
+	const hasCustomPlugins = Boolean(remarkPlugins?.length || rehypePlugins?.length);
+	const settledElement = useMemo(() => {
+		if (streaming) return null;
+		if (hasCustomPlugins) {
+			const baseRemark = renderMath ? MATH_PLUGINS : PLUGINS;
+			const mergedRemark = remarkPlugins?.length ? [...baseRemark, ...remarkPlugins] : baseRemark;
+			const mergedRehype: NonNullable<Options["rehypePlugins"]> = [
+				...(rehypePlugins ?? []),
+				[rehypeExcerptSource, { offset: sourceOffset }],
+			];
+			return (
+				<Markdown remarkPlugins={mergedRemark} rehypePlugins={mergedRehype} components={COMPONENTS} urlTransform={chatUrlTransform}>
+					{text}
+				</Markdown>
+			);
+		}
+		const key = `c:${renderMath ? 1 : 0}:${sourceOffset}:${text}`;
+		return settledMarkdownCache.getOrRender(key, text.length, () =>
+			Markdown({
+				remarkPlugins: renderMath ? MATH_PLUGINS : PLUGINS,
+				rehypePlugins: sourceOffset === 0 ? DEFAULT_EXCERPT_REHYPE_PLUGINS : [[rehypeExcerptSource, { offset: sourceOffset }]],
+				components: COMPONENTS,
+				urlTransform: chatUrlTransform,
+				children: text,
+			}),
+		);
+	}, [hasCustomPlugins, rehypePlugins, remarkPlugins, renderMath, sourceOffset, streaming, text]);
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
@@ -373,13 +462,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					className,
 				)}
 			>
-				{streaming ? (
-					<StreamingMarkdown text={text} math={renderMath} />
-				) : (
-					<Markdown remarkPlugins={plugins} rehypePlugins={settledPlugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
-						{text}
-					</Markdown>
-				)}
+				{streaming ? <StreamingMarkdown text={text} math={renderMath} /> : settledElement}
 			</div>
 			</LinkPreviews.Provider>
 			</InertImages.Provider>
@@ -496,13 +579,16 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
 	"use no memo";
 	const gate = useContext(ChatEntrance);
-	const [mounted, setMounted] = useState(false);
-	useEffect(() => {
-		setMounted(true);
-		return () => setMounted(false);
-	}, []);
 	const quiet = isChatQuiet(gate);
-	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
+	const [mounted, setMounted] = useState(quiet);
+	useEffect(() => {
+		if (mounted) return;
+		setMounted(true);
+	}, [mounted]);
+	const needsKatex =
+		((text.includes("```") || text.includes("~~~")) && MATH_FENCE.test(text)) ||
+		(math && (text.includes("$") || text.includes("\\(") || text.includes("\\[")));
+	const katex = useKatex(needsKatex);
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
 		const typeset = new Map<string, string>();
@@ -546,7 +632,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}
@@ -720,7 +806,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// is still encoded, so a name's own "#" or "?" (%23, %3F) stays.
 	const linkedFile = hrefTarget && sessionId && onFileOpen ? explicitWorkspaceFilePath(hrefTarget) : undefined;
 	const ownArtifact = linkedFile && sessionId && sessionArtifactPath(linkedFile, sessionId) ? linkedFile : undefined;
-	const openInFiles = ownArtifact ?? (filePath && hrefTarget && !/\.html?$/i.test(filePath) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+	const line = filePath && hrefTarget ? workspaceFileReferenceLine(hrefTarget, href?.match(/#.*$/)?.[0] ?? "") : undefined;
+	const openInFiles = ownArtifact ?? (filePath && hrefTarget && (!/\.html?$/i.test(filePath) || line != null) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
 	if (remoteHost && href && ((isHostLocalWebLink(href) && !hostLocalLinks) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
 		const unavailable = <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
 			{children}<span className="sr-only"> (remote preview unavailable)</span>
@@ -786,7 +873,6 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				if (openInFiles && onFileOpen) {
 					event.preventDefault();
-					const line = workspaceFileReferenceLine(href ?? "");
 					if (line == null) onFileOpen(openInFiles);
 					else onFileOpen(openInFiles, line);
 					return;
@@ -868,8 +954,8 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
-	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
 	}
@@ -878,55 +964,6 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
-
-const ORIGIN_PREVIEW_ELEMENTS = ["a", "br", "code", "del", "em", "img", "strong"];
-const ORIGIN_PREVIEW_COMPONENTS: Components = {
-	a: ({ href, children }) => href && isAoLink(href)
-		? <MarkdownLink href={href}>{children}</MarkdownLink>
-		: <>{children}</>,
-	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
-};
-
-/**
- * A collapsed cross-boundary report preview. Inline formatting and canonical
- * session links remain useful, while block UI, external links, and remote image
- * fetches stay inert until the reader expands the report.
- */
-export const OriginPreviewMarkdown = memo(function OriginPreviewMarkdown({ text }: { text: string }) {
-	return (
-		<div className="chat-md whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-			<Markdown
-				allowedElements={ORIGIN_PREVIEW_ELEMENTS}
-				unwrapDisallowed
-				remarkPlugins={PLUGINS}
-				components={ORIGIN_PREVIEW_COMPONENTS}
-				urlTransform={chatUrlTransform}
-			>
-				{text}
-			</Markdown>
-		</div>
-	);
-});
-
-/** Linkify canonical session URLs without interpreting any surrounding text as Markdown. */
-export const SessionLinkedText = memo(function SessionLinkedText({ text }: { text: string }) {
-	const links = findSessionLinks(text);
-	if (links.length === 0) return text;
-	const content: ReactNode[] = [];
-	let cursor = 0;
-	for (const link of links) {
-		if (link.start > cursor) content.push(text.slice(cursor, link.start));
-		content.push(
-			<MarkdownLink key={`${link.start}:${link.text}`} href={link.text}>
-				{link.text}
-			</MarkdownLink>,
-		);
-		cursor = link.end;
-	}
-	if (cursor < text.length) content.push(text.slice(cursor));
-	return <>{content}</>;
-});
 
 /**
  * A mermaid fence, with host-local links blocked on remote hosts.
@@ -1322,12 +1359,22 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 	/** Renders each run of plain text, for inline images and chips; keep it stable. */
 	renderText?: (text: string) => ReactNode;
 }) {
+	const element = useMemo(
+		() =>
+			settledMarkdownCache.getOrRender(`u:${text}`, text.length, () =>
+				Markdown({
+					remarkPlugins: USER_PLUGINS,
+					components: USER_COMPONENTS,
+					urlTransform: chatUrlTransform,
+					children: text,
+				}),
+			),
+		[text],
+	);
 	return (
 		<UserTextRenderer.Provider value={renderText}>
 			<UserMessageChips.Provider value>
-				<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
-					{text}
-				</Markdown>
+				{element}
 			</UserMessageChips.Provider>
 		</UserTextRenderer.Provider>
 	);
@@ -1337,22 +1384,41 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
  * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
  * chat: the artifact's picture, then its name. A card opens the artifact as its
  * link does, and hovering shows the link's own preview. A link whose artifact is
- * not listed (yet) gets no card; the link in the text still stands.
+ * not listed yet gets no card and has the list read again, once, so the card of a
+ * file a worker has just made does not wait for the list's next refresh.
  */
+const artifactListsAsked = new Set<string>();
+
 export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
 	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const queryClient = useContext(QueryClientContext);
 	const cards = hrefs.flatMap((href) => {
 		const target = parseArtifactLink(href);
 		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
 		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
 		return session && artifact ? [{ href, session, artifact }] : [];
 	});
-	if (cards.length === 0) return null;
+	const unlisted = hrefs.filter((href) => parseArtifactLink(href) && !cards.some((card) => card.href === href)).join("\n");
+	const remoteHostId = sessionLinkHostId && sessionLinkHostId !== LOCAL_HOST ? sessionLinkHostId : undefined;
+	useEffect(() => {
+		if (!unlisted || !source.ready || !queryClient) return;
+		const fresh = unlisted.split("\n").filter((href) => !artifactListsAsked.has(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`));
+		if (fresh.length === 0) return;
+		for (const href of fresh) artifactListsAsked.add(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`);
+		void queryClient.invalidateQueries({ queryKey: remoteHostId ? remoteWorkspaceQueryKey(remoteHostId) : sessionLinkSourceKind === "cloud" ? cloudSessionsQueryKey : workspaceQueryKey });
+		// A Cloud session's file list is its own read: one that failed is asked again too.
+		if (remoteHostId || sessionLinkSourceKind !== "cloud") return;
+		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
+		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
+	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
+	const turn = useContext(TurnArtifactPaths);
+	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
+	if (previews.length === 0) return null;
 	return (
 		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.
 		<ul className="flex min-w-0 flex-wrap gap-2" data-reply-artifacts="">
-			{cards.map(({ href, session, artifact }) => {
+			{previews.map(({ href, session, artifact }) => {
 				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
 				return (
 					<li key={href} className="w-40 min-w-0">

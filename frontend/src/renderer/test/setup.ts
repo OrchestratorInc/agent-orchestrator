@@ -1,4 +1,4 @@
-import { beforeEach, expect } from "vitest";
+import { afterAll, beforeEach, expect } from "vitest";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 import { setLoadingDelayForTest } from "../lib/loading-delay";
@@ -137,6 +137,32 @@ if (typeof window !== "undefined") {
 		value: ResizeObserverStub,
 	});
 
+	// jsdom's rAF tracks pending callbacks around a single setInterval, which
+	// wedges after vi.useFakeTimers()/useRealTimers() if a frame was queued.
+	const pendingAnimationFrames = new Map<number, () => void>();
+	window.requestAnimationFrame = (callback) => {
+		const clearTimer = window.clearTimeout;
+		const id = window.setTimeout(() => {
+			pendingAnimationFrames.delete(id);
+			if (typeof window === "undefined") return;
+			callback(performance.now());
+		}, 16);
+		pendingAnimationFrames.set(id, () => {
+			if (typeof window !== "undefined") clearTimer.call(window, id);
+		});
+		return id;
+	};
+	window.cancelAnimationFrame = (id) => {
+		const cancel = pendingAnimationFrames.get(id);
+		pendingAnimationFrames.delete(id);
+		if (cancel) cancel();
+		else window.clearTimeout(id);
+	};
+	afterAll(() => {
+		for (const cancel of pendingAnimationFrames.values()) cancel();
+		pendingAnimationFrames.clear();
+	});
+
 	// jsdom has no Web Animations API. Components that animate from a
 	// requestAnimationFrame callback (the file tree's expand slide) would
 	// otherwise throw after their test has already passed.
@@ -191,9 +217,6 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Modular sidebar is on by default in Developer mode. Existing tests expect the
-	// classic right sidebar unless they set `modularSidebar: true` on the store.
-	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -224,6 +247,7 @@ if (typeof window !== "undefined") {
 		app: {
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
@@ -257,6 +281,8 @@ if (typeof window !== "undefined") {
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onOpenSettingsShortcut: () => () => undefined,
 			onPreviousSessionShortcut: () => () => undefined,
 			onNextSessionShortcut: () => () => undefined,
@@ -505,6 +531,8 @@ if (typeof window !== "undefined") {
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
 			onUsage: () => () => undefined,
+			setNewTabsInCloud: () => undefined,
+			onNewTab: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -644,6 +672,7 @@ if (typeof window !== "undefined") {
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
 			startMove: async () => ({ ok: false, status: 501, body: {} }),
@@ -659,6 +688,8 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			finishPaneSplit: async () => undefined,
+			claimPaneSplit: async () => true,
 			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
@@ -694,6 +725,7 @@ if (typeof window !== "undefined") {
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	};
 } // end if (typeof window !== "undefined")

@@ -34,6 +34,8 @@ WHEN OLD.activity_state <> NEW.activity_state
     OR OLD.branch_naming <> NEW.branch_naming
     OR OLD.role_agent <> NEW.role_agent
     OR OLD.owner_name <> NEW.owner_name
+    OR OLD.reviewer_harness <> NEW.reviewer_harness
+    OR OLD.reviewer_agent_config <> NEW.reviewer_agent_config
     OR OLD.usage_limit_json <> NEW.usage_limit_json
 BEGIN
     INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
@@ -50,7 +52,13 @@ BEGIN
             'autoInjectReview', json(CASE WHEN NEW.auto_inject_review THEN 'true' ELSE 'false' END),
             'autoInjectCI', json(CASE WHEN NEW.auto_inject_ci THEN 'true' ELSE 'false' END),
             'autoReviewEnabled', json(CASE WHEN NEW.auto_review_enabled THEN 'true' ELSE 'false' END),
-            'provisionState', NEW.provision_state
+            'provisionState', NEW.provision_state,
+            'reviewerHarness', NEW.reviewer_harness,
+            'reviewerConfigChanged', json(CASE
+                WHEN OLD.reviewer_harness <> NEW.reviewer_harness
+                    OR OLD.reviewer_agent_config <> NEW.reviewer_agent_config
+                    OR OLD.auto_review_enabled <> NEW.auto_review_enabled
+                THEN 'true' ELSE 'false' END)
         ),
         CASE
             WHEN OLD.updated_at IS NEW.updated_at
@@ -99,6 +107,8 @@ WHEN OLD.activity_state <> NEW.activity_state
     OR OLD.branch_naming <> NEW.branch_naming
     OR OLD.role_agent <> NEW.role_agent
     OR OLD.owner_name <> NEW.owner_name
+    OR OLD.reviewer_harness <> NEW.reviewer_harness
+    OR OLD.reviewer_agent_config <> NEW.reviewer_agent_config
 BEGIN
     INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
     VALUES (NEW.project_id, NEW.id, 'session_updated',
@@ -114,7 +124,13 @@ BEGIN
             'autoInjectReview', json(CASE WHEN NEW.auto_inject_review THEN 'true' ELSE 'false' END),
             'autoInjectCI', json(CASE WHEN NEW.auto_inject_ci THEN 'true' ELSE 'false' END),
             'autoReviewEnabled', json(CASE WHEN NEW.auto_review_enabled THEN 'true' ELSE 'false' END),
-            'provisionState', NEW.provision_state
+            'provisionState', NEW.provision_state,
+            'reviewerHarness', NEW.reviewer_harness,
+            'reviewerConfigChanged', json(CASE
+                WHEN OLD.reviewer_harness <> NEW.reviewer_harness
+                    OR OLD.reviewer_agent_config <> NEW.reviewer_agent_config
+                    OR OLD.auto_review_enabled <> NEW.auto_review_enabled
+                THEN 'true' ELSE 'false' END)
         ),
         CASE
             WHEN OLD.updated_at IS NEW.updated_at

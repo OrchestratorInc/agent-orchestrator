@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getDocument } from "pdfjs-dist";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { imageCommentAnchor } from "../../shared/artifact-comments";
 import { useArtifactCommentQueue } from "../hooks/useArtifactCommentQueue";
 import { ArtifactZoomContext, ArtifactZoomController } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
@@ -30,7 +32,7 @@ describe("FileMediaPreview", () => {
 		vi.unstubAllGlobals();
 		textLayer.render.mockClear();
 		textLayer.cancel.mockClear();
-		useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
 	});
 
 	it.each(["image", "video", "audio"] as const)("uses renderer-origin CORS for protected %s", (kind) => {
@@ -186,11 +188,14 @@ describe("FileMediaPreview", () => {
 				</TooltipProvider>
 			);
 		}
-		render(<Harness />);
+		render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
 		expect(controller.hasTarget()).toBe(true);
 		act(() => { useArtifactCommentsStore.getState().setPicking(key); });
 		expect(controller.hasTarget()).toBe(false);
 		act(() => { useArtifactCommentsStore.getState().setPicking(null); });
 		expect(controller.hasTarget()).toBe(true);
+		// A thread on the image keeps its pins on show out of comment mode.
+		act(() => { useArtifactCommentsStore.getState().addThread(key, { sessionId: "session-1", path: "shot.png", name: "shot.png" }, { place: { kind: "media", anchor: imageCommentAnchor({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }) }, body: "Crop this" }); });
+		expect(controller.hasTarget()).toBe(false);
 	});
 });

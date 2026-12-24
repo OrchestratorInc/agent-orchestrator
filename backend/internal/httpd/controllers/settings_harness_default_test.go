@@ -23,16 +23,22 @@ func (s *harnessDefaultSettingsService) Get(context.Context) (settingssvc.Snapsh
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func (s *harnessDefaultSettingsService) UpdateHarnessDefault(_ context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (settingssvc.Snapshot, error) {
+func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, agent domain.AgentHarness, patch settingssvc.HarnessDefaultPatch) (settingssvc.Snapshot, error) {
 	if agent != domain.HarnessCodex {
 		return settingssvc.Snapshot{}, settingssvc.ErrUnknownHarness
 	}
 	value := s.defaults[string(agent)]
-	if disabledModels != nil {
-		value.DisabledModels = *disabledModels
+	if patch.DisabledModels != nil {
+		value.DisabledModels = *patch.DisabledModels
 	}
-	if permissions != nil {
-		value.Permissions = *permissions
+	if patch.Permissions != nil {
+		value.Permissions = *patch.Permissions
+	}
+	if patch.DefaultModel != nil {
+		value.DefaultModel = *patch.DefaultModel
+	}
+	if patch.DefaultEffort != nil {
+		value.DefaultEffort = *patch.DefaultEffort
 	}
 	s.defaults[string(agent)] = value
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
@@ -65,5 +71,12 @@ func TestSettingsHarnessDefaultPatchRequiresAPreference(t *testing.T) {
 	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after both = %+v", got)
+	}
+	if code := patch("codex", `{"defaultModel":"gpt-5","defaultEffort":"high"}`); code != http.StatusOK {
+		t.Fatalf("default model status=%d", code)
+	}
+	want = domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions, DefaultModel: "gpt-5", DefaultEffort: "high"}
+	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a default model patch must keep disabled models and permissions: %+v", got)
 	}
 }

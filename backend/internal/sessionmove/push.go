@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -68,6 +69,28 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 	}
 	// The worktree already holds the WIP content; point the index at it too.
 	_, err = runGit(ctx, worktree, nil, nil, "reset", "-q")
+	return err
+}
+
+// pushAccessTimeout bounds the dry run, so an unreachable origin fails the preview instead of stalling it.
+var pushAccessTimeout = 30 * time.Second
+
+// CheckPushAccess dry-runs pushing c to origin, refusing as PushBranch would but writing nothing.
+func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
+	dryRun, cancel := context.WithTimeout(ctx, pushAccessTimeout)
+	defer cancel()
+	ref := "refs/heads/" + c.Branch
+	out, err := runGitEndingTree(dryRun, worktree, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil && errors.Is(dryRun.Err(), context.DeadlineExceeded) {
+		return errors.Errorf("%w: no answer within %s", ErrRemoteUnreachable, pushAccessTimeout)
+	}
+	err = remoteError(err, out)
+	if errors.Is(err, ErrRemoteAhead) {
+		return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
+	}
 	return err
 }
 

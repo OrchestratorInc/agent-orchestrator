@@ -50,7 +50,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	const positionKey = source.kind === "artifact" && source.savedVersion === undefined ? mediaPlaybackKey(sessionId, path, hostId) : undefined;
 	const commentKey = commentQueue?.key;
 	const picking = useArtifactCommentsStore((state) => Boolean(commentKey && state.pickingFor === commentKey));
-	const hasMediaComments = useArtifactCommentsStore((state) => Boolean(commentKey && state.pending[commentKey]?.comments.some((comment) => comment.place.kind === "media")));
+	const hasMediaComments = Boolean(commentQueue?.comments.some((comment) => comment.place.kind === "media"));
 	const [draftOpen, setDraftOpen] = useState(false);
 	useEffect(() => {
 		setDraftOpen(false);
