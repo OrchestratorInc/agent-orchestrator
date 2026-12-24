@@ -55,6 +55,7 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 		// apply); anything else keeps the login with the caveat.
 		rejected, step, verifyErr := verifyCursorLogin(ctx, binary)
 		if verifyErr != nil {
+			ports.RecordAuthEvidence(ctx, domain.AgentAccountIdentity{})
 			return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, append(steps, step), verifyErr
 		}
 		if rejected {

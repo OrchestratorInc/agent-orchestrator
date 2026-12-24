@@ -1302,6 +1302,8 @@ func (s *Service) keepCatalogUntilSignIn(ctx context.Context, agentName string, 
 	catalog.RefreshRecommended = false
 	if err := s.saveCatalog(ctx, cached.ProjectID, catalog, generation, 0); err != nil {
 		catalog.Warning = appendCacheWarning(catalog.Warning)
+	} else if current, ok, _ := s.cachedCatalog(ctx, catalog.AgentID, cached.ProjectID); ok && current.Generation > generation {
+		return current.Catalog
 	}
 	return catalog
 }
