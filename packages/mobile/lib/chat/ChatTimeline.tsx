@@ -612,17 +612,17 @@ function Timeline({
 	const settingUp = useLinger(Boolean(startup?.visible) || isSettingUp(snapshot.controller.state, snapshot.turns), GREETING_GAP_MS);
 	const items = useMemo(() => {
 		const all = readableConversationItems(snapshot, sentTurnId);
-		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.v2, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const beforeOrchestrator = useMemo(() => {
-		if (!orchestrator.face) return undefined;
-		const eras = orchestratorEras(items, true);
+		if (!orchestrator.face && !orchestrator.hadOrchestrator) return undefined;
+		const eras = orchestratorEras(items, Boolean(orchestrator.face));
 		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
-	}, [items, orchestrator.face]);
+	}, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);

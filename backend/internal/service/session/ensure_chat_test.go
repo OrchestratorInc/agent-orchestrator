@@ -508,6 +508,17 @@ func TestMarkOrchestratorsV1MarksEachStayInV2Once(t *testing.T) {
 		t.Fatal("the project is still marked as in V2")
 	}
 
+	// An orchestrator that has ended keeps its conversation, so it is marked too.
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", V2Marked: true}}}
+	store.conversation.LatestSequence = 25
+	svc.MarkOrchestratorsV1(ctx)
+	if len(store.written) != 2 || store.written[1].ProviderItemID != domain.OrchestratorV1ProviderItemID+"@25" || st.projects["mer"].Config.Identity.V2Marked {
+		t.Fatalf("written = %+v, want a V2 → V1 marker in the ended orchestrator's conversation", store.written)
+	}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store.written = store.written[:1]
+
 	store.conversation.LatestSequence = 31
 	if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
 		t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)

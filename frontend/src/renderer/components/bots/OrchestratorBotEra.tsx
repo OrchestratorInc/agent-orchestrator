@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo } from "react";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { BOT_COLORS } from "../../../../../packages/shared/orchestrator/bot-look";
+import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { useBotChatStyle } from "../../stores/ui-store";
 import { isOrchestratorSession, type WorkspaceSession } from "../../types/workspace";
 import { BotEraLook, ChatBotIdentity } from "../chat/ChatTimelineItems";
@@ -11,12 +12,14 @@ import { BotMascot } from "./BotMascot";
  * name, face and chat style, between its "Switched to" and "Switched back" lines.
  */
 export function OrchestratorBotEra({ session, children }: { session: WorkspaceSession; children: ReactNode }) {
-	// A remote host's chat never reads this machine's projects.
-	const { data: workspaces = [] } = useWorkspaceQuery({ enabled: !session.hostId });
+	// A remote host's chat reads that host's projects, never this machine's.
+	const local = useWorkspaceQuery({ enabled: !session.hostId });
+	const remote = useRemoteHostWorkspacesQuery(session.hostId ?? "", { enabled: Boolean(session.hostId) });
+	const workspaces = (session.hostId ? remote.data : local.data) ?? [];
 	const bot = isOrchestratorSession(session) ? workspaces.find((workspace) => workspace.id === session.workspaceId)?.identity : undefined;
 	const style = useBotChatStyle(session.workspaceId);
 	const name = bot?.name;
-	const color = bot?.color;
+	const color = bot ? bot.color || BOT_COLORS[0] : undefined;
 	const identity = useMemo(
 		() => (name && color ? { name, face: <BotMascot color={color} className="size-icon-md" /> } : undefined),
 		[name, color],

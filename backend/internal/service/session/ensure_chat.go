@@ -202,14 +202,27 @@ func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1M
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
 	existing, err := s.activeOrchestrators(ctx, projectID)
-	if err != nil || len(existing) == 0 {
-		return
-	}
-	conversation, err := marker.ConversationForSession(ctx, newestSession(existing).ID)
 	if err != nil {
 		return
 	}
-	if conversation.LatestSequence > 0 {
+	if len(existing) == 0 {
+		// An ended orchestrator keeps its conversation, and an ensure-chat restores it.
+		ended := false
+		if existing, err = s.List(ctx, ListFilter{ProjectID: projectID, Active: &ended, OrchestratorOnly: true}); err != nil {
+			return
+		}
+	}
+	if len(existing) == 0 {
+		if _, err := marker.UnmarkProjectOrchestratorV2(ctx, string(projectID)); err != nil && s.logger != nil {
+			s.logger.Warn("orchestrator mode: clear the V1 → V2 marker", "project", projectID, "err", err)
+		}
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, newestSession(existing).ID)
+	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+		return
+	}
+	if err == nil && conversation.LatestSequence > 0 {
 		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV1Event})
 		if err := marker.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 			ID:             uuid.NewString(),
