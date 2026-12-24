@@ -82,15 +82,19 @@ describe("OrchestratorDetails", () => {
 
 		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship faster."));
 		expect(texts(tree)).toContain("A new objective clears these rules, and it writes new ones.");
+		api.listProjectRoutines.mockResolvedValue([{ id: "rt_1", name: "Daily progress check", scheduleText: "Every day at 9:00", paused: false }]);
 		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
 		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "Ship faster." });
 		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("");
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
+		api.listProjectRoutines.mockResolvedValue([]);
 
 		await act(async () => tree.root.findByProps({ title: "Clear objective" }).props.onPress());
 		const clear = alert.mock.calls.at(-1)?.[2]?.find((button: { text: string }) => button.text === "Clear objective");
 		await act(async () => clear.onPress());
 		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { objective: "" });
 		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("");
+		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).toHaveLength(0);
 	});
 
 	it("shows the objective and rules the machine stored", async () => {

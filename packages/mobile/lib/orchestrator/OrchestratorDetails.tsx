@@ -50,6 +50,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const [savedRules, setSavedRules] = useState(presentation.objectiveRules ?? "");
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
+	const [routinesRevision, setRoutinesRevision] = useState(0);
 
 	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
 	const save = async (body: Parameters<typeof setOrchestratorIdentity>[2], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
@@ -99,6 +100,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		setObjective(stored ? stored.objective ?? "" : objectiveText);
 		setRules(nextRules);
 		setSavedRules(nextRules);
+		setRoutinesRevision((n) => n + 1);
 	};
 	const clearObjective = () => {
 		Alert.alert("Clear the objective?", "The orchestrator stops working toward it. Its rules and the routines that came with it are removed.", [
@@ -106,6 +108,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			{ text: "Clear objective", style: "destructive", onPress: () => void save({ objective: "" }, () => {}).then((saved) => {
 				if (saved === null) return;
 				for (const set of [setObjective, setSavedObjective, setRules, setSavedRules]) set("");
+				setRoutinesRevision((n) => n + 1);
 			}) },
 		]);
 	};
@@ -176,7 +179,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			{objectiveDirty ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong || rulesTooLong} onPress={() => void saveObjective()} /> : null}
 			{savedObjective && !objectiveDirty ? <Button title="Clear objective" variant="danger" disabled={saving} onPress={clearObjective} /> : null}
 
-			<OrchestratorRoutines config={config} projectId={projectId} />
+			<OrchestratorRoutines config={config} projectId={projectId} revision={routinesRevision} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
