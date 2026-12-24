@@ -140,12 +140,28 @@ func TestHostAnswersSyncModeBeforeDA1(t *testing.T) {
 	defer f.cancel()
 
 	go func() {
-		_, _ = f.pty.WriteOutput([]byte("\x1b[?202"))
+		_, _ = f.pty.WriteOutput([]byte("\x1b[?0202"))
 		_, _ = f.pty.WriteOutput([]byte("6$p\x1b[?1007$p\x1b[c\x1b[?2026h\x1b[?2026$p"))
 	}()
 	for _, want := range []string{"\x1b[?2026;2$y", string(da1Reply), "\x1b[?2026;1$y"} {
 		if got := readPTYInput(t, f); got != want {
 			t.Fatalf("PTY input = %q, want %q", got, want)
 		}
+	}
+}
+
+func TestModeQueriesLeaveRoomForDA1(t *testing.T) {
+	m := &modeTracker{replies: make(chan []byte, 2*deviceReplyReserve)}
+	for range cap(m.replies) {
+		_, _ = m.Write([]byte("\x1b[?2026$p"))
+	}
+	_, _ = m.Write([]byte("\x1b[c"))
+	close(m.replies)
+	var last string
+	for reply := range m.replies {
+		last = string(reply)
+	}
+	if last != string(da1Reply) {
+		t.Fatalf("last reply = %q, want DA1", last)
 	}
 }

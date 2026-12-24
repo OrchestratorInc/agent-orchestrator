@@ -152,6 +152,7 @@ type host struct {
 	// modeTracker). record updates it together with the ring under mu, so when
 	// handleConn snapshots the ring, the tracker is up to the same chunk.
 	modes      *modeTracker
+	queries    modeTracker
 	fg         *foregroundTracker // nil where the PTY cannot name its foreground
 	fgOnce     sync.Once
 	fgWatchers atomic.Int32
@@ -215,7 +216,7 @@ func (h *host) applyLargestLocked() {
 func (h *host) run(ctx context.Context) error {
 	// Pump PTY output to ring + broadcast.
 	if answersDeviceAttributes {
-		h.modes.replies = make(chan []byte, 4)
+		h.queries.replies = make(chan []byte, 2*deviceReplyReserve)
 		go h.writeDeviceReplies()
 	}
 	go h.pumpPTY()
@@ -286,6 +287,9 @@ func (h *host) pumpPTY() {
 	for {
 		n, err := h.cfg.PTY.Read(buf)
 		if n > 0 {
+			if answersDeviceAttributes {
+				_, _ = h.queries.Write(buf[:n])
+			}
 			if raw, ok := titles.scan(buf[:n]); ok {
 				h.setTitle(domain.NormalizeTerminalTitle(raw))
 			}

@@ -215,14 +215,17 @@ func (m *modeTracker) dispatch(final byte) {
 			m.set(n, on)
 		}
 	case 'c':
-		if len(bytes.TrimLeft(m.params, "0")) == 0 {
+		if m.replies != nil && len(bytes.TrimLeft(m.params, "0")) == 0 {
 			m.queueReply(da1Reply)
 		}
 	case 'p':
-		switch string(m.params) {
-		case "!":
+		switch {
+		case string(m.params) == "!":
 			m.st.softReset()
-		case "?2026$":
+		case m.replies != nil && len(m.params) > 0 && m.params[0] == '?' && string(bytes.TrimLeft(m.params[1:], "0")) == "2026$":
+			if len(m.replies) >= cap(m.replies)-deviceReplyReserve {
+				return
+			}
 			if m.syncOutput {
 				m.queueReply([]byte("\x1b[?2026;1$y"))
 			} else {
