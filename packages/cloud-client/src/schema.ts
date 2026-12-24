@@ -1572,6 +1572,27 @@ export interface paths {
         patch: operations["setOrchestratorMode"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description What an Orchestrator V2 orchestrator takes along when it moves to another place: its routines, its open follow-ups and its settings. Only for a project that is the caller's alone. Read it after exportSessionMove answered, when nothing here runs any more. Offered when offering.features lists project-computers. */
+        get: operations["getOrchestratorState"];
+        /** @description Bring an orchestrator's state here. It replaces the routines and the open follow-ups that getOrchestratorState shows, and sets the settings given, all or nothing. The same body again changes nothing: a routine it already has keeps its next run, and a follow-up that fired or was canceled here is not opened again. */
+        put: operations["putOrchestratorState"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines": {
         parameters: {
             query?: never;
@@ -2221,7 +2242,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description What move/export would push now: the branch, the uncommitted paths it would commit and the conversation it would carry. Changes nothing. */
+        /** @description What move/export would push now: the branch, the uncommitted paths it would commit and the conversation it would carry. Changes nothing. For an orchestrator, on a control plane whose offering.features lists project-computers, only the conversation moves (conversationOnly): its branch is empty and it has no changes. */
         get: operations["previewSessionMove"];
         put?: never;
         post?: never;
@@ -2243,7 +2264,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Stops the session's agent, then commits the session's uncommitted work, ignored files aside, as one commit on its branch and pushes the branch, so an AO daemon's move/import can continue the session from it. Delete the session once the import succeeds; if the move fails, agent/restart starts its terminal agent again. Viewers get 403. A branch the remote has commits for that the session lacks fails the push. Asked again while a move holds the session (its export running, or answered and the move neither ended nor abandoned), it answers with that move, under the same moveId (200 once answered, 202 while it runs), instead of starting another. */
+        /** @description Stops the session's agent, then commits the session's uncommitted work, ignored files aside, as one commit on its branch and pushes the branch, so an AO daemon's move/import can continue the session from it. Delete the session once the import succeeds; if the move fails, agent/restart starts its terminal agent again. Viewers get 403. A branch the remote has commits for that the session lacks fails the push. Asked again while a move holds the session (its export running, or answered and the move neither ended nor abandoned), it answers with that move, under the same moveId (200 once answered, 202 while it runs), instead of starting another. An orchestrator moves its conversation only (SessionMoveExport.conversationOnly): nothing is committed or pushed, its Cloud workers keep running, and its routines, follow-ups and their reports wait until the move ends. */
         post: operations["exportSessionMove"];
         delete?: never;
         options?: never;
@@ -5568,6 +5589,12 @@ export interface paths {
          *     a run token fetched with the old credential stops working, and the
          *     machine gets a new tunnel at the same address. A registration that
          *     makes a tunnel can take more than a minute.
+         *
+         *     With `syncOnly` the machine is listed without an address and gets no
+         *     tunnel: nobody can open it, and it only syncs its linked projects. A
+         *     machine already listed with an address and the same `token` stays as
+         *     it is; only a missing host key is filled in. A later registration
+         *     without `syncOnly` lists it fully.
          *      */
         put: operations["putRemoteHost"];
         post?: never;
@@ -5778,6 +5805,10 @@ export interface components {
              * @description The export this answers, as GET .../move/export/{moveId} names it.
              */
             moveId?: string;
+            /** @description The session is an orchestrator: only its conversation moved, and the manifest's branch and tip are empty. Absent means false. */
+            conversationOnly?: boolean;
+            /** @description With conversationOnly, the orchestrator's live Cloud workers. They keep running, and lose their parent when this session is deleted as moved. */
+            workers?: string[];
             manifest: {
                 /** Format: uuid */
                 sourceSessionId: string;
@@ -5894,6 +5925,8 @@ export interface components {
             token: string;
             /** @description The machine's Ed25519 public key, unpadded base64url. Stored on the listing; from then on the machine's own requests need `hostSignature`. A registration without it keeps the listing's key, and removing the machine clears it. */
             hostKey?: string;
+            /** @description List the machine only to sync its linked projects, with no address and no tunnel. listRemoteHosts leaves it out. Send it only when offering.features lists project-computers, with `hostKey` and without `url`. */
+            syncOnly?: boolean;
         };
         BillingSummary: {
             /** @description Stripe billing is configured on the deployment. */
@@ -6190,6 +6223,8 @@ export interface components {
              * @description When the computer last synced this project. Absent before the first time.
              */
             lastSyncedAt?: string;
+            /** @description The project's Cloud orchestrator may message its own workers there. Absent means false. */
+            ownWorkers?: boolean;
         };
         /** @description The small public state of one session, shown where the session does not run. Only the place that runs a session writes its card, and a moved session has a card only where it runs now. It holds these fields and no others: never a path, a prompt, a transcript, tool output or an environment name or value. A sender cuts text that is too long; a receiver does not refuse it. */
         SessionCard: {
@@ -6266,7 +6301,7 @@ export interface components {
         };
         RemoteHostProjectsSync: {
             projects: components["schemas"]["RemoteHostProjectSync"][];
-            /** @description When to ask again if nothing happens before. */
+            /** @description When to ask again if nothing happens before. Shorter for a computer that can't be asked to sync (it has no tunnel) while one of its linked projects has live work in another place. */
             syncAfterSeconds: number;
         };
         RemoteHostProjectSync: {
@@ -6849,7 +6884,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. project-computers when a project can be linked to a local project on the person's computers (linkProjectComputer); without it those operations answer 404 PROJECT_COMPUTERS_DISABLED. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. project-computers when a project can be linked to a local project on the person's computers (linkProjectComputer), a computer can be listed only to sync (putRemoteHost's syncOnly) and an orchestrator can move between places (getOrchestratorState); without it those operations answer 404 PROJECT_COMPUTERS_DISABLED. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7993,6 +8028,8 @@ export interface components {
             prWatch?: boolean;
             /** @description How many different PRs it may watch at once. Absent means the default, 5. */
             prWatchLimit?: number;
+            /** @description Where its new workers run, as OrchestratorIdentity.workersRunOn. Absent means Auto. */
+            workersRunOn?: string;
             /** @description Whether its first-open setup (look and name) is done. */
             setUp: boolean;
             nameSet: boolean;
@@ -8007,6 +8044,8 @@ export interface components {
             objectiveRules?: string;
             prWatch?: boolean;
             prWatchLimit?: number;
+            /** @description Where its new workers run unless the person says otherwise: computer (the person's own), cloud, or the hostId of one of their remote machines. Empty means Auto. */
+            workersRunOn?: string;
             setUp?: boolean;
         } & {
             [key: string]: unknown;
@@ -8059,6 +8098,82 @@ export interface components {
              */
             runAs?: "worker" | "orchestrator";
         };
+        OrchestratorState: {
+            routines: components["schemas"]["CarriedRoutine"][];
+            followUps: components["schemas"]["CarriedFollowUp"][];
+            settings: components["schemas"]["CarriedOrchestratorSettings"];
+            /** @description The instructions of the follow-ups that do not travel, so the orchestrator can be told: from getOrchestratorState those about a worker, from putOrchestratorState those of the body that can't be kept here. */
+            leftOut: string[];
+        };
+        /** @description A field left out keeps what is stored; an empty list removes all. */
+        PutOrchestratorStateInput: {
+            routines?: components["schemas"]["CarriedRoutine"][];
+            followUps?: components["schemas"]["CarriedFollowUp"][];
+            settings?: components["schemas"]["CarriedOrchestratorSettings"];
+            /** @description Live Cloud workers of this project without a parent that become workers of its live orchestrator, without a restart. Others are skipped. */
+            adoptWorkers?: string[];
+        };
+        CarriedRoutine: {
+            name: string;
+            /** @description A 5-field cron expression, in timezone. */
+            schedule: string;
+            /** @description An IANA time zone name. */
+            timezone: string;
+            instruction: string;
+            onlyIfChanged?: boolean;
+            /** @enum {string} */
+            runAs: "worker" | "orchestrator";
+            deliversDigest?: boolean;
+            paused?: boolean;
+            objectiveManaged?: boolean;
+            /**
+             * Format: date-time
+             * @description Its last run; that time is not run again.
+             */
+            lastRunAt?: string;
+            /**
+             * Format: date-time
+             * @description When it runs next. A time in the past runs once on arrival. Without it, the first time after lastRunAt, else after now.
+             */
+            nextRunAt?: string;
+        };
+        CarriedFollowUp: {
+            /** @enum {string} */
+            kind: "timer" | "event_watch";
+            /** @description It is about the person, not a pull request or a plain timer. */
+            user?: boolean;
+            /** @description The pull request of a PR watch, as owner/repo#12. */
+            pr?: string;
+            /** @description The event it waits for: user_replied, question_answered or user_returned with user (on a timer, the event that makes it needless); addressed, review_requested, new_commits, ci_finished or closed with pr. */
+            match?: string;
+            instruction: string;
+            /** Format: date-time */
+            dueAt?: string;
+            attempts?: number;
+            maxAttempts?: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description getOrchestratorState gives every setting, an unset one as its empty value. In a PUT, one left out or null is kept. */
+        CarriedOrchestratorSettings: {
+            objective?: string | null;
+            objectiveTemplate?: string | null;
+            objectiveRules?: string | null;
+            prWatch?: boolean | null;
+            /** @description 0 is the default limit. */
+            prWatchLimit?: number | null;
+            orchestratorRules?: string | null;
+            /** @enum {string|null} */
+            doneReports?: "wake" | "log" | null;
+            /** @enum {string|null} */
+            silentWorkers?: "log" | "wake" | "off" | null;
+            digest?: {
+                enabled?: boolean;
+            } | null;
+            paused?: boolean | null;
+            /** @description As OrchestratorIdentity.workersRunOn. */
+            workersRunOn?: string | null;
+        };
         ProjectRoutineList: {
             routines: components["schemas"]["ProjectRoutine"][];
         };
@@ -8077,6 +8192,8 @@ export interface components {
             prWatch?: boolean | null;
             prWatchLimit?: number | null;
             morningBrief?: boolean | null;
+            /** @description As OrchestratorIdentity.workersRunOn; empty goes back to Auto. Send it only when offering.features lists project-computers. */
+            workersRunOn?: string | null;
             setUp?: boolean | null;
         };
         ProjectRepositoryEntry: {
@@ -14972,6 +15089,8 @@ export interface operations {
             content: {
                 "application/json": {
                     localProjectId: components["schemas"]["LocalProjectId"];
+                    /** @description The project's Cloud orchestrator may message the workers on this computer whose card names it as parent, whatever the computer's cloudAccess is. Leaving it out keeps what the link has; removing the link ends it. */
+                    ownWorkers?: boolean;
                 };
             };
         };
@@ -16081,6 +16200,72 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The orchestrator's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorState"];
+                };
+            };
+            /** @description `PROJECT_SHARED`: other people can reach this project. */
+            403: components["responses"]["Error"];
+            /** @description `PROJECT_COMPUTERS_DISABLED`, or the caller has no such orchestrator. */
+            404: components["responses"]["Error"];
+            /** @description `ORCHESTRATOR_V2_REQUIRED`: the project runs Orchestrator V1. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutOrchestratorStateInput"];
+            };
+        };
+        responses: {
+            /** @description The state as stored now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorState"];
+                };
+            };
+            /** @description `PROJECT_SHARED`: other people can reach this project. */
+            403: components["responses"]["Error"];
+            /** @description `PROJECT_COMPUTERS_DISABLED`, or the caller has no such orchestrator. */
+            404: components["responses"]["Error"];
+            /** @description `ORCHESTRATOR_V2_REQUIRED`: the project runs Orchestrator V1. `NO_LIVE_ORCHESTRATOR`: adoptWorkers needs an orchestrator that runs in AO Cloud. `SESSION_MOVING`: the orchestrator here is moving out. */
+            409: components["responses"]["Error"];
+            /** @description `INVALID_ORCHESTRATOR_STATE`: a routine, a follow-up or a setting breaks its rules or a limit; the message says which. Nothing changed. */
+            422: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectRoutines: {
         parameters: {
             query?: never;
@@ -16832,7 +17017,7 @@ export interface operations {
             query?: {
                 /** @description Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only. */
                 deleteArtifacts?: boolean;
-                /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
+                /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. For an orchestrator it also removes the project's routines and open follow-ups, which live where it moved; read them first (getOrchestratorState). */
                 moveId?: string;
             };
             header?: never;
@@ -17457,6 +17642,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The session is an orchestrator; only its conversation moves. Absent means false. */
+                        conversationOnly?: boolean;
                         branch: string;
                         changes: {
                             path: string;
@@ -23204,9 +23391,11 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            /** @description `PROJECT_COMPUTERS_DISABLED`: `syncOnly` while offering.features does not list project-computers. */
+            404: components["responses"]["Error"];
             /** @description `fixed_address_limit_reached`: the account uses all of its fixed addresses. A registration with `url` still succeeds. */
             409: components["responses"]["Error"];
-            /** @description `validation_error`: the label or token is missing or invalid, `url` is invalid, or `url` is missing on a deployment that gives no fixed addresses. */
+            /** @description `validation_error`: the label or token is missing or invalid, `url` is invalid, `url` is missing on a deployment that gives no fixed addresses, or `syncOnly` comes with a `url` or without a `hostKey`. */
             422: components["responses"]["ValidationError"];
             /** @description `tunnel_rate_limited`: the account made too many fixed-address writes; try later. Also for a new `token` on a machine with a fixed tunnel, with or without `url`. */
             429: components["responses"]["Error"];

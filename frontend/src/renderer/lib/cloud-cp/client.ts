@@ -59,6 +59,10 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateGitHubRepositoryResponse,
 	CloudCpCreateStandaloneProjectRequest,
 	CloudCpCreateOrchestratorRequest,
+	CloudCpProjectComputer,
+	CloudCpLinkProjectComputerRequest,
+	CloudCpOrchestratorState,
+	CloudCpPutOrchestratorStateRequest,
 	CloudCpSetOrchestratorIdentityRequest,
 	CloudCpProjectRepository,
 	CloudCpProjectRoutineList,
@@ -1066,6 +1070,11 @@ export interface CloudCpClient {
 	/** An Orchestrator V2 orchestrator: a project with no repository yet, the caller's own (POST /orgs/{orgId}/orchestrators). */
 	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
+	/** Links a project of one of the caller's computers to this Cloud project. */
+	linkProjectComputer(orgId: string, projectId: string, hostId: string, body: CloudCpLinkProjectComputerRequest, options?: CloudCpRequestOptions): Promise<{ computer: CloudCpProjectComputer }>;
+	/** What an orchestrator has besides its chat: routines, reminders and settings. */
+	getOrchestratorState(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
+	putOrchestratorState(orgId: string, projectId: string, state: CloudCpPutOrchestratorStateRequest, options?: CloudCpRequestOptions): Promise<CloudCpOrchestratorState>;
 	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/orchestrator-mode: V1 or V2, for everyone in the project. */
 	setOrchestratorMode(orgId: string, projectId: string, mode: "v1" | "v2", options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
@@ -2146,6 +2155,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		linkProjectComputer: (orgId, projectId, hostId, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/computers/${seg(hostId)}`, { body, signal: o?.signal }),
+		getOrchestratorState: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { signal: o?.signal }),
+		putOrchestratorState: (orgId, projectId, state, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/state`, { body: state, signal: o?.signal }),
 		setOrchestratorIdentity: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
 		setOrchestratorMode: (orgId, projectId, mode, o) =>

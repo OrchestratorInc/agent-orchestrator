@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
 import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
@@ -78,6 +78,11 @@ const moves = vi.hoisted(() => ({
 }));
 vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ useContinueInCloud: () => moves.toCloud }));
 vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ useContinueHere: () => moves.toHere }));
+
+// With an orchestrator's work running in several places, the row lists all of them.
+const places = vi.hoisted(() => ({ on: false, state: { places: [] as unknown[], current: "local", moving: false } as Record<string, unknown> }));
+vi.mock("../hooks/useOrchestratorPlaces", () => ({ useProjectComputers: () => places.on }));
+vi.mock("../hooks/useMovePlaces", () => ({ useMovePlaces: () => places.state }));
 
 function makeSession(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return {
@@ -252,6 +257,56 @@ describe("SessionQuickDetailsPanel", () => {
 			resetCloudTried();
 			markCloudTried("proj-2");
 			expect(useCloudTriedStore.getState().tried["proj-1"]).toBeUndefined();
+		});
+
+		describe("when work can run in several places", () => {
+			const toCloud = vi.fn();
+			const all = [
+				{ id: "local", kind: "local", label: "This computer" },
+				{ id: "cloud", kind: "cloud", label: "Cloud", move: toCloud },
+				{ id: "host-1", kind: "host", label: "build-server", move: vi.fn() },
+				{ id: "host-2", kind: "host", label: "gpu-box", note: "Offline" },
+			];
+			beforeEach(() => { places.on = true; places.state = { places: all, current: "local", moving: false }; toCloud.mockReset(); });
+			afterEach(() => { places.on = false; });
+			const open = (hostId?: string) => {
+				renderWithProviders(<SessionQuickDetailsPanel hostId={hostId} onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ hostId })} subagentsAvailable />);
+				const row = screen.getByTestId("quick-details-move-row");
+				fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+				return row;
+			};
+
+			it("lists every place by name and moves to the one that is picked", () => {
+				expect(within(open()).getByText("This computer")).toBeInTheDocument();
+				expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["This computer", "Cloud", "build-server", "gpu-boxOffline"]);
+				expect(screen.getByRole("menuitemradio", { name: /gpu-box/ })).toHaveAttribute("aria-disabled", "true");
+				fireEvent.click(screen.getByRole("menuitemradio", { name: "Cloud" }));
+				expect(toCloud).toHaveBeenCalledTimes(1);
+			});
+
+			it("names the remote host a worker runs on", () => {
+				places.state = { places: all, current: "host-1", moving: false };
+				expect(within(open("host-1")).getByText("build-server")).toBeInTheDocument();
+			});
+
+			it("offers a move that did not work again", () => {
+				const run = vi.fn();
+				places.state = { places: all, current: "local", moving: false, retry: { message: "It did not reach Cloud.", run } };
+				open();
+				expect(screen.getByText("It did not reach Cloud.")).toBeInTheDocument();
+				fireEvent.click(screen.getByRole("menuitem", { name: "Try again" }));
+				expect(run).toHaveBeenCalledTimes(1);
+			});
+
+			it("says nothing with one place, or for the orchestrator itself", () => {
+				places.state = { places: all.slice(0, 1), current: "local", moving: false };
+				const one = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+				expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+				one.unmount();
+				places.state = { places: all, current: "local", moving: false };
+				renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+				expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			});
 		});
 
 		it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {

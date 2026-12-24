@@ -1,6 +1,8 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
-import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
+import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning, type CloudCpOrchestratorState } from "./cloud-cp";
+import { apiErrorException } from "./api-error-exception";
 import type { clientForSessionHost } from "./host-clients";
 import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
@@ -178,6 +180,8 @@ export interface MoveCloudRequest {
 	agentWasRunning?: boolean;
 	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
 	artifactImportId?: string;
+	/** An orchestrator's rules, routines and reminders, as this computer had them after the export. */
+	orchestratorState?: CloudCpOrchestratorState;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -211,6 +215,8 @@ export function moveLeftSessionAsItWas(error: MoveError): boolean {
 export type MoveNewProject = (
 	| { kind: "github"; repositoryKey: string; request: CloudCpCreateGitHubProjectRequest }
 	| { kind: "token"; repositoryKey: string; request: CloudCpCreateProjectRequest }
+	/** The orchestrator's own place in Cloud, made or given the repositories it lacks. */
+	| { kind: "orchestrator"; repositoryKey: string; request: { displayName: string }; ensure: () => Promise<string> }
 ) & {
 	/**
 	 * Every key an existing Cloud project of the repository may be listed
@@ -226,7 +232,7 @@ export const PROJECT_REPOSITORY_EXISTS = "project_repository_exists";
 
 export interface MoveDeps {
 	source: DaemonClient;
-	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects" | "getSessionStart" | "deleteSession">;
+	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects" | "getSessionStart" | "deleteSession" | "putOrchestratorState">;
 	onStep?: (step: MoveStep) => void;
 	wait?: (ms: number) => Promise<void>;
 	now?: () => number;
@@ -284,6 +290,12 @@ export async function moveSession(
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
 		repositories?: boolean;
+		/**
+		 * The session is its project's orchestrator: only its conversation moves,
+		 * with its rules, routines and reminders, and no branch. adoptWorkers are
+		 * the workers that already run in Cloud, which report to it there.
+		 */
+		orchestrator?: { projectId: string; adoptWorkers: string[] };
 	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
@@ -305,20 +317,23 @@ export async function moveSession(
 		// The agent here has not stopped yet, so a failure leaves the session as it was.
 		deps.onStep?.("project");
 		try {
-			const { project } = create.kind === "github"
-				? await deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project` })
-				: await deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project` });
-			projectId = project.id;
+			if (create.kind === "orchestrator") projectId = await create.ensure();
+			else {
+				const { project } = create.kind === "github"
+					? await deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project` })
+					: await deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project` });
+				projectId = project.id;
+			}
 		} catch (error) {
 			// The organization has a project for the repository already, one this
 			// computer did not list: the session moves into it.
-			const existing = error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
+			const existing = create.kind !== "orchestrator" && error instanceof CloudCpError && error.code === PROJECT_REPOSITORY_EXISTS
 				? await (create.workspaceKeys
 					? findCloudWorkspace(deps.cloud, target.orgId, create.workspaceKeys)
 					: findCloudProject(deps.cloud, target.orgId, create.repositoryKeys ?? [create.repositoryKey])).catch(() => undefined)
 				: undefined;
 			if (!existing) {
-				const reason = error instanceof CloudCpError && error.status !== 0 ? error : "Could not reach Orchestrator Cloud.";
+				const reason = error instanceof AoError || (error instanceof CloudCpError && error.status !== 0) ? error : "Could not reach Orchestrator Cloud.";
 				const role = create.workspaceKeys && error instanceof CloudCpError && error.status === 403 ? " A Cloud project with several repositories needs an organization owner or admin." : "";
 				throw new MoveError(apiErrorMessage(reason, "Could not connect the repository to Orchestrator Cloud") + role, "project", errorCode(error), true);
 			}
@@ -416,6 +431,27 @@ export async function moveSession(
 			);
 		}
 
+		if (input.orchestrator) {
+			// The session is there. Until its rules, routines and reminders are too, this one does not end.
+			state.createUnsettled = true;
+			const refused = await carryOrchestratorState(deps, target.orgId, request.projectId, input.orchestrator, state, settle);
+			if (refused) {
+				try {
+					await deps.cloud.deleteSession(target.orgId, cloudSessionId);
+				} catch (error) {
+					if (!(error instanceof CloudCpError && error.status === 404)) {
+						throw new MoveError(`${apiErrorMessage(refused)} Orchestrator Cloud did not end the orchestrator it started yet. ${settle}`, "import", errorCode(refused), false, pushed, "settle");
+					}
+				}
+				state.createUnsettled = false;
+				state.current = undefined;
+				state.key = crypto.randomUUID();
+				state.artifacts = undefined;
+				state.artifactImportId = crypto.randomUUID();
+				return rollback("import", refused, "Orchestrator Cloud could not take the orchestrator's rules and routines", pushed);
+			}
+		}
+
 		if (request.repositories) {
 			// Until every repository is in place, Cloud may still fail to fetch one.
 			state.createUnsettled = true;
@@ -483,7 +519,7 @@ export async function moveSession(
 		() =>
 			deps.source.POST("/api/v1/sessions/{sessionId}/move/export", {
 				...path,
-				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}), ...(deps.uploadArtifacts ? { artifactsCopied: true } : {}), ...(input.repositories ? { repositories: true } : {}) },
+				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}), ...(deps.uploadArtifacts ? { artifactsCopied: true } : {}), ...(input.repositories ? { repositories: true } : {}), ...(input.orchestrator ? { conversationOnly: true } : {}) },
 			}),
 		"export",
 		noAnswer,
@@ -491,6 +527,14 @@ export async function moveSession(
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
 	const m = exported.data.manifest;
+	if (input.orchestrator) {
+		// Read now that nothing here changes it any more, and before anything starts in Cloud.
+		try {
+			state.orchestratorState = await readOrchestratorState(deps.source, input.orchestrator.projectId);
+		} catch (error) {
+			return rollback("export", error, "This computer could not read the orchestrator's rules and routines");
+		}
+	}
 	if (input.repositories && !(m.repositories && m.repositories.length > 1 && m.repositories.every((repo) => repo.tip))) {
 		return rollback("export", undefined, "This computer's Orchestrator did not say where every repository is, so nothing moved.");
 	}
@@ -531,11 +575,11 @@ export async function moveSession(
 	if (inChat && !target.chat) warnings.push({ kind: "interface", reason: target.harness });
 	const request: CloudSessionRequest = state.current ?? {
 		projectId,
-		kind: "worker",
+		kind: input.orchestrator ? "orchestrator" : "worker",
 		harness: target.harness,
 		displayName: clipCodeUnits(m.displayName || target.harness, 100),
 		prompt: exported.data.handoffNote,
-		branch: m.branch,
+		...(input.orchestrator ? {} : { branch: m.branch }),
 		interfaceMode: inChat && target.chat ? "chat" : "tui",
 		...(sameAgent && m.model ? { model: m.model } : {}),
 		...(effort ? { reasoningEffort: effort } : {}),
@@ -548,6 +592,49 @@ export async function moveSession(
 	state.pushed = movePushed(m);
 	return startInCloud(request, state.pushed);
 }
+
+async function readOrchestratorState(daemon: DaemonClient, projectId: string): Promise<CloudCpOrchestratorState> {
+	const { data, error } = await daemon.GET("/api/v1/projects/{id}/orchestrator/state", { params: { path: { id: projectId } } });
+	if (error || !data) throw apiErrorException(error, "This computer could not read the orchestrator's rules and routines");
+	return data;
+}
+
+/** Tries of the step that hands over an orchestrator's state, which is safe to repeat. */
+const STATE_TRIES = 3;
+
+/**
+ * Gives the orchestrator that started in Cloud its rules, routines and
+ * reminders, and the workers that already run there. Answers with Cloud's
+ * refusal; throws when it got no clear answer, which Try again settles.
+ */
+async function carryOrchestratorState(
+	deps: MoveDeps,
+	orgId: string,
+	cloudProjectId: string,
+	orchestrator: { projectId: string; adoptWorkers: string[] },
+	state: MoveCloudRequest,
+	settle: string,
+): Promise<unknown> {
+	let failure: unknown;
+	for (let attempt = 0; attempt < STATE_TRIES; attempt += 1) {
+		if (attempt > 0) await (deps.wait ?? sleep)(1_000 * attempt);
+		try {
+			// A move finished after a quit reads it again: it is kept here until the move completes.
+			state.orchestratorState ??= await readOrchestratorState(deps.source, orchestrator.projectId);
+			const { leftOut: _, ...carried } = state.orchestratorState;
+			await deps.cloud.putOrchestratorState(orgId, cloudProjectId, { ...carried, ...(orchestrator.adoptWorkers.length ? { adoptWorkers: orchestrator.adoptWorkers } : {}) });
+			return undefined;
+		} catch (error) {
+			failure = error;
+			// The session that just started may not count as running yet.
+			if (cloudRefused(error) && errorCode(error) !== NO_LIVE_ORCHESTRATOR) return error;
+		}
+	}
+	throw new MoveError(`The orchestrator started in Orchestrator Cloud, but its rules and routines did not arrive yet. ${settle}`, "import", errorCode(failure), false, undefined, "settle");
+}
+
+const NO_LIVE_ORCHESTRATOR = "NO_LIVE_ORCHESTRATOR";
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export const MOVE_START_BUDGET_MS = 10 * 60_000;
 
@@ -632,7 +719,7 @@ async function carryTranscript(
 
 export interface MoveHereDeps {
 	daemon: DaemonClient;
-	cloud: Pick<CloudCpClient, "exportSessionMove" | "getSessionMoveExport" | "restartSessionAgent" | "deleteSession">;
+	cloud: Pick<CloudCpClient, "exportSessionMove" | "getSessionMoveExport" | "restartSessionAgent" | "deleteSession" | "getOrchestratorState">;
 	/**
 	 * Called with the export's moveId while Orchestrator Cloud is still on it,
 	 * and with undefined once it is done or can no longer finish: Try again
@@ -730,6 +817,12 @@ export async function moveSessionHere(
 		 */
 		importUnsettled?: boolean;
 		repositories?: boolean;
+		/**
+		 * The session is the orchestrator of this Cloud project: its
+		 * conversation, rules, routines and reminders come here, and its workers
+		 * in Cloud keep running and report here.
+		 */
+		orchestrator?: { cloudProjectId: string };
 	},
 	deps: MoveHereDeps,
 ): Promise<MoveHereResult> {
@@ -851,6 +944,18 @@ export async function moveSessionHere(
 	// abandoned it runs a new export, as the agent may have run again by then.
 	deps.onExportMove?.(undefined);
 
+	let orchestratorState: CloudCpOrchestratorState | undefined;
+	if (input.orchestrator) {
+		// Read while Cloud holds the session, so nothing there changes it any more.
+		try {
+			orchestratorState = await deps.cloud.getOrchestratorState(orgId, input.orchestrator.cloudProjectId);
+		} catch (error) {
+			const message = apiErrorMessage(error, "Orchestrator Cloud did not give the orchestrator's rules and routines.");
+			if (input.importUnsettled) throw new MoveError(`${message} ${IMPORT_UNSETTLED}`, "export", errorCode(error), false, undefined, "settle");
+			throw new MoveError(message, "export", errorCode(error), await restart());
+		}
+	}
+
 	const artifactFiles = exported.artifacts?.files ?? [];
 	let downloaded: { files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] } = { files: [], left: artifactFiles };
 	if (artifactFiles.length > 0 && deps.downloadArtifacts) {
@@ -873,6 +978,7 @@ export async function moveSessionHere(
 			manifest: { ...m, ...input.settings, ...(mode ? { mode } : {}) },
 			handoffNote: exported.handoffNote,
 			...(exported.transcript ? { transcript: exported.transcript } : {}),
+			...(input.orchestrator ? { kind: "orchestrator" as const, workers: exported.workers ?? [] } : {}),
 			...(downloaded.files.length > 0 ? { artifacts: downloaded.files } : {}),
 		},
 	});
@@ -913,6 +1019,16 @@ export async function moveSessionHere(
 		);
 	}
 
+	if (orchestratorState) {
+		const { leftOut: _, ...carried } = orchestratorState;
+		const failure = await placeOrchestratorState(deps, projectId, carried);
+		if (failure) {
+			// It runs here already, so Cloud's stays stopped; both steps are safe to repeat.
+			deps.onImportUnsettled?.();
+			throw new MoveError(`The orchestrator runs on this computer, but its rules and routines did not arrive yet: ${failure} Try again finishes the move.`, "import", undefined, false, pushed, "settle");
+		}
+	}
+
 	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
 	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
 	const artifactsUnconfirmed = exported.artifacts?.complete === false;
@@ -949,6 +1065,22 @@ export async function moveSessionHere(
 		}
 	}
 	return { ...moved, ...(deleteError ? { deleteError } : {}) };
+}
+
+/** Gives the orchestrator that started here what it had in Cloud; answers with why it could not. */
+async function placeOrchestratorState(deps: MoveHereDeps, projectId: string, state: Omit<CloudCpOrchestratorState, "leftOut">): Promise<string | undefined> {
+	let failure = "";
+	for (let attempt = 0; attempt < STATE_TRIES; attempt += 1) {
+		if (attempt > 0) await (deps.wait ?? sleep)(1_000 * attempt);
+		try {
+			const { error } = await deps.daemon.PUT("/api/v1/projects/{id}/orchestrator/state", { params: { path: { id: projectId } }, body: state });
+			if (!error) return undefined;
+			failure = apiErrorMessage(error, "This computer refused them.");
+		} catch {
+			failure = "This computer's Orchestrator did not answer.";
+		}
+	}
+	return failure;
 }
 
 /** Pages read looking for a project, at most: 2,000 projects. */

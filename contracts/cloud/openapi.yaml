@@ -2564,6 +2564,13 @@ paths:
               properties:
                 localProjectId:
                   $ref: "#/components/schemas/LocalProjectId"
+                ownWorkers:
+                  type: boolean
+                  description: >-
+                    The project's Cloud orchestrator may message the workers
+                    on this computer whose card names it as parent, whatever
+                    the computer's cloudAccess is. Leaving it out keeps what
+                    the link has; removing the link ends it.
       responses:
         "200":
           description: The link, new or unchanged.
@@ -3553,6 +3560,73 @@ paths:
                 $ref: "#/components/schemas/ProjectResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator/state:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getOrchestratorState
+      tags: [Projects]
+      description: >-
+        What an Orchestrator V2 orchestrator takes along when it moves to
+        another place: its routines, its open follow-ups and its settings. Only
+        for a project that is the caller's alone. Read it after
+        exportSessionMove answered, when nothing here runs any more. Offered
+        when offering.features lists project-computers.
+      responses:
+        "200":
+          description: The orchestrator's state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrchestratorState"
+        "403":
+          description: "`PROJECT_SHARED`: other people can reach this project."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`PROJECT_COMPUTERS_DISABLED`, or the caller has no such orchestrator."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`ORCHESTRATOR_V2_REQUIRED`: the project runs Orchestrator V1."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putOrchestratorState
+      tags: [Projects]
+      description: >-
+        Bring an orchestrator's state here. It replaces the routines and the
+        open follow-ups that getOrchestratorState shows, and sets the settings
+        given, all or nothing. The same body again changes nothing: a routine
+        it already has keeps its next run, and a follow-up that fired or was
+        canceled here is not opened again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutOrchestratorStateInput"
+      responses:
+        "200":
+          description: The state as stored now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrchestratorState"
+        "403":
+          description: "`PROJECT_SHARED`: other people can reach this project."
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`PROJECT_COMPUTERS_DISABLED`, or the caller has no such orchestrator."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`ORCHESTRATOR_V2_REQUIRED`: the project runs Orchestrator V1. `NO_LIVE_ORCHESTRATOR`: adoptWorkers needs an orchestrator that runs in AO Cloud. `SESSION_MOVING`: the orchestrator here is moving out."
+          $ref: "#/components/responses/Error"
+        "422":
+          description: "`INVALID_ORCHESTRATOR_STATE`: a routine, a follow-up or a setting breaks its rules or a limit; the message says which. Nothing changed."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4289,6 +4363,9 @@ paths:
             Deletes the session only as the copy a move to an AO daemon left:
             the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE)
             when the session was restarted or has activity after that export.
+            For an orchestrator it also removes the project's routines and open
+            follow-ups, which live where it moved; read them first
+            (getOrchestratorState).
           schema: { type: string, format: uuid }
       responses:
         "202":
@@ -4889,7 +4966,10 @@ paths:
       tags: [Sessions]
       description: >-
         What move/export would push now: the branch, the uncommitted paths it
-        would commit and the conversation it would carry. Changes nothing.
+        would commit and the conversation it would carry. Changes nothing. For
+        an orchestrator, on a control plane whose offering.features lists
+        project-computers, only the conversation moves (conversationOnly): its
+        branch is empty and it has no changes.
       parameters:
         - name: repositories
           in: query
@@ -4911,6 +4991,9 @@ paths:
                 type: object
                 required: [branch, changes]
                 properties:
+                  conversationOnly:
+                    type: boolean
+                    description: The session is an orchestrator; only its conversation moves. Absent means false.
                   branch: { type: string }
                   changes:
                     type: array
@@ -5000,7 +5083,10 @@ paths:
         push. Asked again while a move holds the session (its export running,
         or answered and the move neither ended nor abandoned), it answers with
         that move, under the same moveId (200 once answered, 202 while it
-        runs), instead of starting another.
+        runs), instead of starting another. An orchestrator moves its
+        conversation only (SessionMoveExport.conversationOnly): nothing is
+        committed or pushed, its Cloud workers keep running, and its routines,
+        follow-ups and their reports wait until the move ends.
       parameters:
         - name: moveId
           in: query
@@ -11246,6 +11332,12 @@ paths:
         a run token fetched with the old credential stops working, and the
         machine gets a new tunnel at the same address. A registration that
         makes a tunnel can take more than a minute.
+
+        With `syncOnly` the machine is listed without an address and gets no
+        tunnel: nobody can open it, and it only syncs its linked projects. A
+        machine already listed with an address and the same `token` stays as
+        it is; only a missing host key is filled in. A later registration
+        without `syncOnly` lists it fully.
       requestBody:
         required: true
         content:
@@ -11260,8 +11352,11 @@ paths:
         "409":
           description: "`fixed_address_limit_reached`: the account uses all of its fixed addresses. A registration with `url` still succeeds."
           $ref: "#/components/responses/Error"
+        "404":
+          description: "`PROJECT_COMPUTERS_DISABLED`: `syncOnly` while offering.features does not list project-computers."
+          $ref: "#/components/responses/Error"
         "422":
-          description: "`validation_error`: the label or token is missing or invalid, `url` is invalid, or `url` is missing on a deployment that gives no fixed addresses."
+          description: "`validation_error`: the label or token is missing or invalid, `url` is invalid, `url` is missing on a deployment that gives no fixed addresses, or `syncOnly` comes with a `url` or without a `hostKey`."
           $ref: "#/components/responses/ValidationError"
         "429":
           description: "`tunnel_rate_limited`: the account made too many fixed-address writes; try later. Also for a new `token` on a machine with a fixed tunnel, with or without `url`."
@@ -12064,6 +12159,17 @@ components:
           type: string
           format: uuid
           description: The export this answers, as GET .../move/export/{moveId} names it.
+        conversationOnly:
+          type: boolean
+          description: >-
+            The session is an orchestrator: only its conversation moved, and
+            the manifest's branch and tip are empty. Absent means false.
+        workers:
+          type: array
+          description: With conversationOnly, the orchestrator's live Cloud workers. They keep running, and lose their parent when this session is deleted as moved.
+          items:
+            type: string
+            format: uuid
         manifest:
           type: object
           required: [sourceSessionId, sourceLabel, repoKey, branch, tip, wip, harness]
@@ -12262,6 +12368,9 @@ components:
           type: string
           pattern: "^[A-Za-z0-9_-]{43}$"
           description: The machine's Ed25519 public key, unpadded base64url. Stored on the listing; from then on the machine's own requests need `hostSignature`. A registration without it keeps the listing's key, and removing the machine clears it.
+        syncOnly:
+          type: boolean
+          description: List the machine only to sync its linked projects, with no address and no tunnel. listRemoteHosts leaves it out. Send it only when offering.features lists project-computers, with `hostKey` and without `url`.
     BillingSummary:
       type: object
       additionalProperties: false
@@ -12763,6 +12872,9 @@ components:
           type: string
           format: date-time
           description: When the computer last synced this project. Absent before the first time.
+        ownWorkers:
+          type: boolean
+          description: The project's Cloud orchestrator may message its own workers there. Absent means false.
     SessionCard:
       type: object
       required: [id, kind, title, harness, status, place, createdAt, updatedAt]
@@ -12943,7 +13055,10 @@ components:
         syncAfterSeconds:
           type: integer
           minimum: 1
-          description: When to ask again if nothing happens before.
+          description: >-
+            When to ask again if nothing happens before. Shorter for a computer
+            that can't be asked to sync (it has no tunnel) while one of its
+            linked projects has live work in another place.
     RemoteHostProjectSync:
       type: object
       additionalProperties: false
@@ -14293,7 +14408,9 @@ components:
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
             Desktop tab and doesn't poll the desktop.
             project-computers when a project can be linked to a local project
-            on the person's computers (linkProjectComputer); without it those
+            on the person's computers (linkProjectComputer), a computer can be
+            listed only to sync (putRemoteHost's syncOnly) and an orchestrator
+            can move between places (getOrchestratorState); without it those
             operations answer 404 PROJECT_COMPUTERS_DISABLED. Empty when none
             apply.
           items:
@@ -16849,6 +16966,9 @@ components:
           minimum: 1
           maximum: 50
           description: How many different PRs it may watch at once. Absent means the default, 5.
+        workersRunOn:
+          type: string
+          description: Where its new workers run, as OrchestratorIdentity.workersRunOn. Absent means Auto.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16892,6 +17012,12 @@ components:
           type: integer
           minimum: 1
           maximum: 50
+        workersRunOn:
+          type: string
+          description: >-
+            Where its new workers run unless the person says otherwise:
+            computer (the person's own), cloud, or the hostId of one of their
+            remote machines. Empty means Auto.
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16992,6 +17118,154 @@ components:
             worker runs it in a hidden worker that reports back to the
             orchestrator; orchestrator runs it in the orchestrator's own
             conversation. Absent means orchestrator.
+    OrchestratorState:
+      type: object
+      required: [routines, followUps, settings, leftOut]
+      properties:
+        routines:
+          type: array
+          items:
+            $ref: "#/components/schemas/CarriedRoutine"
+        followUps:
+          type: array
+          items:
+            $ref: "#/components/schemas/CarriedFollowUp"
+        settings:
+          $ref: "#/components/schemas/CarriedOrchestratorSettings"
+        leftOut:
+          type: array
+          description: >-
+            The instructions of the follow-ups that do not travel, so the
+            orchestrator can be told: from getOrchestratorState those about a
+            worker, from putOrchestratorState those of the body that can't be
+            kept here.
+          items:
+            type: string
+    PutOrchestratorStateInput:
+      type: object
+      description: A field left out keeps what is stored; an empty list removes all.
+      properties:
+        routines:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CarriedRoutine"
+        followUps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/CarriedFollowUp"
+        settings:
+          $ref: "#/components/schemas/CarriedOrchestratorSettings"
+        adoptWorkers:
+          type: array
+          description: >-
+            Live Cloud workers of this project without a parent that become
+            workers of its live orchestrator, without a restart. Others are
+            skipped.
+          items:
+            type: string
+            format: uuid
+    CarriedRoutine:
+      type: object
+      required: [name, schedule, timezone, instruction, runAs]
+      properties:
+        name:
+          type: string
+        schedule:
+          type: string
+          description: A 5-field cron expression, in timezone.
+        timezone:
+          type: string
+          description: An IANA time zone name.
+        instruction:
+          type: string
+        onlyIfChanged:
+          type: boolean
+        runAs:
+          type: string
+          enum: [worker, orchestrator]
+        deliversDigest:
+          type: boolean
+        paused:
+          type: boolean
+        objectiveManaged:
+          type: boolean
+        lastRunAt:
+          type: string
+          format: date-time
+          description: Its last run; that time is not run again.
+        nextRunAt:
+          type: string
+          format: date-time
+          description: When it runs next. A time in the past runs once on arrival. Without it, the first time after lastRunAt, else after now.
+    CarriedFollowUp:
+      type: object
+      required: [kind, instruction, createdAt]
+      properties:
+        kind:
+          type: string
+          enum: [timer, event_watch]
+        user:
+          type: boolean
+          description: It is about the person, not a pull request or a plain timer.
+        pr:
+          type: string
+          description: The pull request of a PR watch, as owner/repo#12.
+        match:
+          type: string
+          description: >-
+            The event it waits for: user_replied, question_answered or
+            user_returned with user (on a timer, the event that makes it
+            needless); addressed, review_requested, new_commits, ci_finished or
+            closed with pr.
+        instruction:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+    CarriedOrchestratorSettings:
+      type: object
+      description: getOrchestratorState gives every setting, an unset one as its empty value. In a PUT, one left out or null is kept.
+      properties:
+        objective:
+          type: [string, "null"]
+        objectiveTemplate:
+          type: [string, "null"]
+        objectiveRules:
+          type: [string, "null"]
+        prWatch:
+          type: [boolean, "null"]
+        prWatchLimit:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 50
+          description: 0 is the default limit.
+        orchestratorRules:
+          type: [string, "null"]
+        doneReports:
+          type: [string, "null"]
+          enum: [wake, log, null]
+        silentWorkers:
+          type: [string, "null"]
+          enum: [log, wake, "off", null]
+        digest:
+          type: [object, "null"]
+          properties:
+            enabled:
+              type: boolean
+        paused:
+          type: [boolean, "null"]
+        workersRunOn:
+          type: [string, "null"]
+          description: As OrchestratorIdentity.workersRunOn.
     ProjectRoutineList:
       type: object
       required: [routines]
@@ -17045,6 +17319,9 @@ components:
           maximum: 50
         morningBrief:
           type: [boolean, "null"]
+        workersRunOn:
+          type: [string, "null"]
+          description: As OrchestratorIdentity.workersRunOn; empty goes back to Auto. Send it only when offering.features lists project-computers.
         setUp:
           type: [boolean, "null"]
     ProjectRepositoryEntry:

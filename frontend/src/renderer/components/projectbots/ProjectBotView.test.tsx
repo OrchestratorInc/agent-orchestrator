@@ -11,6 +11,8 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 		agents: [] as string[],
 		hosts: [] as object[],
 		cloudLoading: false,
+		// The place the orchestrator runs on, when that is another project than the page's.
+		home: undefined as object | undefined,
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -26,6 +28,11 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
+vi.mock("../../hooks/useOrchestratorPlaces", () => ({
+	useOrchestratorHome: (project?: { sessions: object[] }) => ({ home: state.home ?? project, sessions: project?.sessions }),
+}));
+vi.mock("../../hooks/useRunsOn", () => ({ useRunsOn: () => undefined }));
+vi.mock("../CombineOrchestrators", () => ({ CombineOffer: () => null }));
 vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
 	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
@@ -68,6 +75,22 @@ describe("ProjectBotView", () => {
 		state.ensure = { data: undefined, error: null };
 		state.hosts = [];
 		state.cloudLoading = false;
+		state.home = undefined;
+	});
+
+	it("goes to the place the orchestrator runs on, and never starts a second one here", () => {
+		state.workspace = { ...state.workspace, identity: { ...bot, setUp: false } };
+		state.home = { id: "ao-cloud", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", sessions: [], identity: bot };
+		show();
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-cloud" }, search: {}, replace: true });
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		expect(setBot).not.toHaveBeenCalled();
+	});
+
+	it("goes to a remote host's page with its host", () => {
+		state.home = { id: "ao-far", name: "ao", path: "/code/ao", hostId: "h1", sessions: [], identity: bot };
+		show();
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao-far" }, search: { host: "h1" }, replace: true });
 	});
 
 	it("is still loading a project not found while the Cloud projects are read", () => {

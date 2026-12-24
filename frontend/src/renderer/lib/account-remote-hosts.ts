@@ -49,6 +49,15 @@ export async function saveAccountRemoteHost(baseUrl: string, host: Omit<AccountR
 	}, null);
 }
 
+/**
+ * Lists this computer for syncing its projects only: it gets no address and no
+ * tunnel, and the account's other devices do not show it. A computer already
+ * listed with an address stays as it is.
+ */
+export async function saveSyncOnlyHost(baseUrl: string, host: { hostId: string; label: string; token: string; hostKey: string }): Promise<void> {
+	await request(baseUrl, "PUT", `/${encodeURIComponent(host.hostId)}`, { label: host.label, token: host.token, hostKey: host.hostKey, syncOnly: true }, null);
+}
+
 export async function setAccountHostCloudAccess(baseUrl: string, hostId: string, level: CloudAccessLevel): Promise<void> {
 	await request(baseUrl, "PUT", `/${encodeURIComponent(hostId)}/cloud-sessions`, { level }, null);
 }

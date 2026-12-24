@@ -14,6 +14,7 @@ const env = vi.hoisted(() => {
 		suggestionsEnabled: true,
 		/** A control plane that predates offering.cloudSuggestions. */
 		legacyOffering: false,
+		features: [] as string[],
 		requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
 		subscribe: (listener: () => void) => {
 			listeners.add(listener);
@@ -34,6 +35,7 @@ vi.mock("../../../lib/cloud-session", () => ({
 vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: env.status === "authenticated" ? "u1" : "" }) }));
 vi.mock("../../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({
+		features: env.features,
 		org: { id: "org-1", offering: env.legacyOffering ? { providers: ["freestyle"] } : { providers: ["freestyle"], cloudSuggestions: { workersMin: 3, enabled: env.suggestionsEnabled } } },
 	}),
 }));
@@ -66,7 +68,7 @@ const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: re
 beforeEach(() => {
 	window.localStorage.clear();
 	resetCloudSuggestionsStore();
-	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [] });
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, suggestionsEnabled: true, legacyOffering: false, requests: [], features: [] });
 	systemLoad.read.mockReset();
 	systemLoad.read.mockImplementation(async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }));
 	api.GET.mockReset();
@@ -227,6 +229,14 @@ describe("CloudSuggestionsHost", () => {
 		renderWithApp(<CloudSuggestionsHost />, sessions());
 		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
 		expect(systemLoad.read).not.toHaveBeenCalled();
+	});
+
+	it("reads it with suggestions off while work may run in several places, for Auto, and still suggests nothing", async () => {
+		env.features = ["project-computers"];
+		useCloudSuggestionsStore.getState().setUserEnabled(false);
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().signals.memory?.usedPct).toBe(90));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
 	});
 
 	it("fails closed signed in when the control plane predates offering.cloudSuggestions", async () => {

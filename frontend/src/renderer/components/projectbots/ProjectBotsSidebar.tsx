@@ -5,6 +5,7 @@ import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrche
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sessionUiKey } from "../../lib/hosts";
 import { isArchivedSession } from "../../lib/standalone-archive";
+import { type OrchestratorPlaces, SEPARATE_PLACES } from "../../lib/orchestrator-places";
 import { applyOrder } from "../../lib/sidebar-order";
 import { botFaceKey, botFaceOf, useBotFaceStore } from "../../stores/bot-face-store";
 import { orchestratorActivityTime, type useSidebarViewStore } from "../../stores/sidebar-view-store";
@@ -29,7 +30,7 @@ export function useProjectOrchestratorBot(workspace: WorkspaceSummary): Workspac
 	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 }
 
-export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
+export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[], places: OrchestratorPlaces = SEPARATE_PLACES) {
 	const parents = new Map<string, WorkspaceSummary>();
 	const cloudParents = new Map<string, WorkspaceSummary>();
 	const parentsFor = (project: WorkspaceSummary) => project.kind === CLOUD_PROJECT_KIND ? cloudParents : parents;
@@ -49,7 +50,7 @@ export function sidebarWorkerOwners(projects: readonly WorkspaceSummary[]) {
 			const hostId = session.hostId ?? project.hostId;
 			const parent = session.parentSessionId ? parentsFor(project).get(sessionUiKey(session.parentSessionId, hostId)) : undefined;
 			const owner = parent ?? (isProjectBotWorkspace(project) ? project : undefined);
-			if (owner) owners.set(sessionUiKey(session.id, hostId), owner);
+			if (owner) owners.set(sessionUiKey(session.id, hostId), places.homeOf(owner));
 		}
 	}
 	return owners;
@@ -77,22 +78,36 @@ export function sidebarOrchestrators(
 		ReturnType<typeof useSidebarViewStore.getState>,
 		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
 	> & { cloudUserId?: string },
-	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
+	places: OrchestratorPlaces = SEPARATE_PLACES,
+	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects], places),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
-	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
-	const byId = new Map(bots.map((project) => [key(project), project]));
-	const pinned = new Set(pinnedOrchestratorIds);
-	const own = (project: BotWorkspace) => !project.shared
+	const own = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
+	const key = (project: WorkspaceSummary) => places.rowKey(own(project));
+	const byId = new Map(bots.map((project) => [own(project), places.homeOf(project) as BotWorkspace]));
+	const rowsOf = (ids: readonly string[]) => [...new Set(ids.flatMap((id) => byId.get(id) ?? []))];
+	const pins = rowsOf(pinnedOrchestratorIds);
+	const pinned = new Set(pins);
+	const mine = (project: BotWorkspace) => !project.shared
 		&& (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId);
-	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => own(project) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
-	for (const owner of workerOwners.values()) projectIds.add(key(owner));
-	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
-	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
-	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => mine(project) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(own)]);
+	for (const owner of workerOwners.values()) projectIds.add(own(owner));
+	const listed = rowsOf([...projectIds]).filter((project) => !pinned.has(project));
+	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, lastOfEach(orchestratorOrder.map(places.rowKey)), "end")];
 	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
-	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
+	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, placesActivityAt(project, places, orchestratorActivityAt));
 	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
+}
+
+/** A chat that opens at a new place puts that place's own key first; the row keeps the spot it had. */
+function lastOfEach(keys: readonly string[]): string[] {
+	return keys.filter((key, index) => keys.lastIndexOf(key) === index);
+}
+
+/** The latest activity kept for any place of an orchestrator. */
+export function placesActivityAt(project: WorkspaceSummary, places: OrchestratorPlaces, activityAt: Readonly<Record<string, number>>): number | undefined {
+	const latest = Math.max(0, ...places.placesOf(project).map((place) => activityAt[sessionUiKey(place.id, place.hostId)] ?? 0));
+	return latest || undefined;
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {

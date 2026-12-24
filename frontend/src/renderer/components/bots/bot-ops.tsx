@@ -6,6 +6,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import type { RunsOnChoices } from "../../hooks/useRunsOn";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
@@ -62,6 +63,8 @@ export type BotOps = {
 	 * by its daemon, and this machine's folders are never offered.
 	 */
 	host?: { id: string; label: string };
+	/** Where its new workers can run, when that is a choice. */
+	runsOn?: RunsOnChoices;
 	savingRepos: boolean;
 	reposError: unknown;
 	/** Renames the bot or changes its look. */
@@ -156,7 +159,11 @@ export function projectRepoView(repo: ProjectRepo): BotViewRepo {
  * Cloud (target.cloudOrgId), with the same operations. `routines: false` skips
  * reading its routines, for a screen that only edits its repos (Settings).
  */
-export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true }: { routines?: boolean } = {}): BotOps {
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true, sessions: allSessions = workspace.sessions }: {
+	routines?: boolean;
+	/** The orchestrator's sessions in every place it has, when it has more than this one. */
+	sessions?: readonly WorkspaceSession[];
+} = {}): BotOps {
 	const projectId = workspace.id;
 	const hostId = target.hostId;
 	const cloudOrgId = target.cloudOrgId;
@@ -305,7 +312,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 	});
 	return useMemo(() => {
-		const started = workspace.sessions
+		const started = allSessions
 			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator")
 			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
 		const sessions = started.filter((session) => session.isTerminated !== true);
@@ -331,5 +338,5 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				pausing,
 			},
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, allSessions]);
 }

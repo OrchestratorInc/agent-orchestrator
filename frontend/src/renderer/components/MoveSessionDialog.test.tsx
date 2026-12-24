@@ -73,11 +73,16 @@ vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () =
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: false }),
 	useCloudSessionsQuery: () => ({ data: cloud.sessions, isPending: false }),
+	useWorkspaceQuery: () => ({ data: daemon.localProjects }),
 	workspaceQueryKeyForHost: (host?: string) => ["workspace", host ?? "local"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	cloudProjectsQueryKey: ["cloud-projects"],
 	workspaceQueryOptions: { queryKey: ["workspace", "local"], queryFn: async () => daemon.localProjects },
 }));
+vi.mock("../hooks/useOrchestratorPlaces", async () => {
+	const { SEPARATE_PLACES } = await import("../lib/orchestrator-places");
+	return { useLocalPlace: () => undefined, useOrchestratorPlaces: () => SEPARATE_PLACES, useProjectComputers: () => false };
+});
 vi.mock("../hooks/useAgentReadinessQuery", () => ({ useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
 
 const session = {

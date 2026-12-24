@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check, Circle, CircleAlert, Loader2 } from "@/components/app-icons";
@@ -26,9 +26,9 @@ import {
 	settingsDialogHeaderClass,
 } from "../ui/dialog";
 
-type RowStatus = "checking" | "unavailable" | "ready" | "moving" | "moved" | "failed";
+export type RowStatus = "checking" | "unavailable" | "ready" | "moving" | "moved" | "failed";
 
-interface RowState {
+export interface RowState {
 	status: RowStatus;
 	changes: number;
 	untracked: number;
@@ -216,7 +216,14 @@ function resolveSessions(workspaces: readonly WorkspaceSummary[] | undefined, id
 }
 
 /** One session in the batch: its branch, what it would push, and how its move went. */
-function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState: (id: string, move: SessionMove, state: RowState) => void }) {
+export function BatchMoveRow({ session, onState, choice, note }: {
+	session: WorkspaceSession;
+	onState: (id: string, move: SessionMove, state: RowState) => void;
+	/** A tick for whether it moves, in the place of the status until the move starts. */
+	choice?: ReactNode;
+	/** Said instead of what moves, such as why it stays. */
+	note?: string;
+}) {
 	const { t } = useTranslation();
 	const move = useSessionMove(session);
 	const status = rowStatus(move);
@@ -257,8 +264,8 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 								.join(" · ");
 	return (
 		<li className="flex items-start gap-2.5 py-2 text-sm" data-move-row={session.id} data-move-status={status}>
-			<span className="mt-0.5 grid size-icon-sm shrink-0 place-items-center" aria-hidden="true">
-				{status === "checking" || status === "moving" ? (
+			<span className="mt-0.5 grid size-icon-sm shrink-0 place-items-center" aria-hidden={choice ? undefined : "true"}>
+				{choice ? choice : status === "checking" || status === "moving" ? (
 					<Loader2 className="size-icon-sm animate-spin text-muted-foreground" />
 				) : status === "moved" ? (
 					<Check className="size-icon-sm text-success" />
@@ -277,7 +284,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 					className={cn("block text-xs", status === "failed" ? "text-destructive" : completeFailed ? "text-warning" : "text-settings-muted")}
 					role={status === "failed" || completeFailed ? "alert" : undefined}
 				>
-					{detail}
+					{note ?? detail}
 				</span>
 				{status === "moved" ? <MoveWarnings sessionId={session.id} warnings={move.result?.warnings} /> : null}
 			</span>

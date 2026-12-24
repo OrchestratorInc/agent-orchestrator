@@ -22,6 +22,8 @@ import {
 	GitPullRequestClosed,
 	GitPullRequestDraft,
 	Laptop,
+	LoaderCircle,
+	Monitor,
 	List,
 	MoreHorizontal,
 	Package,
@@ -65,6 +67,9 @@ import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { ChangeCountDescription } from "./ChangedFilesList";
 import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
 import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
+import { useMovePlaces } from "../hooks/useMovePlaces";
+import { useProjectComputers } from "../hooks/useOrchestratorPlaces";
+import { PlaceMenuItems } from "./WorkerPlace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
@@ -236,6 +241,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
+	const projectComputers = useProjectComputers();
 
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
@@ -527,7 +533,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
 
 			{/* Where it runs, and the move to the other place */}
-			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
+			{orchestrator ? null : projectComputers ? <QuickPlaceMenu session={session} /> : hostId ? null : <QuickMoveMenu session={session} />}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -704,6 +710,58 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	);
 });
 
+/** The row that says where the session runs and opens the menu of places. */
+function QuickPlaceTrigger({ icon: Icon, label, invite = false, busy = false }: { icon: typeof Cloud; label: string; invite?: boolean; busy?: boolean }) {
+	return (
+		<DropdownMenuTrigger asChild>
+			<Pressable
+				className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				data-quick-details-row=""
+				data-testid="quick-details-move-row"
+				type="button"
+			>
+				<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
+					<span className="relative inline-flex shrink-0">
+						<Icon aria-hidden="true" className={cn("size-icon-sm text-muted-foreground group-hover:text-foreground", busy && "animate-spin")} />
+						{invite ? (
+							<span
+								aria-hidden="true"
+								className="pointer-events-none absolute -right-1 -top-1 size-2 rounded-full bg-status-working ring-2 ring-(--quick-details-fill)"
+								data-cloud-invite-badge=""
+							/>
+						) : null}
+					</span>
+					<span className="truncate font-medium">{label}</span>
+				</span>
+				<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
+			</Pressable>
+		</DropdownMenuTrigger>
+	);
+}
+
+/**
+ * Where a worker runs, among every place its orchestrator's work can run: this
+ * computer, Cloud and each remote host. The same menu as the label on its row.
+ */
+function QuickPlaceMenu({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const state = useMovePlaces(session);
+	const here = state.places.find((place) => place.id === state.current);
+	if (!here || (state.places.length < 2 && !state.retry)) return null;
+	return (
+		<DropdownMenu>
+			<QuickPlaceTrigger
+				busy={state.moving}
+				icon={state.moving ? LoaderCircle : here.kind === "cloud" ? Cloud : here.kind === "host" ? Monitor : Laptop}
+				label={state.moving ? t("workerPlace.moving") : state.retry ? t("workerPlace.failed") : here.label}
+			/>
+			<DropdownMenuContent align="end" className="min-w-48">
+				<PlaceMenuItems {...state} />
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 /**
  * Where the session runs, This computer or Cloud, as a menu of the two places
  * with the current one checked. Picking the other place opens the move dialog, which
@@ -730,29 +788,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 				if (open) markCloudTried(session.workspaceId);
 			}}
 		>
-			<DropdownMenuTrigger asChild>
-				<Pressable
-					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-					data-quick-details-row=""
-					data-testid="quick-details-move-row"
-					type="button"
-				>
-					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
-						<span className="relative inline-flex shrink-0">
-							<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground group-hover:text-foreground" />
-							{invite ? (
-								<span
-									aria-hidden="true"
-									className="pointer-events-none absolute -right-1 -top-1 size-2 rounded-full bg-status-working ring-2 ring-(--quick-details-fill)"
-									data-cloud-invite-badge=""
-								/>
-							) : null}
-						</span>
-						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
-					</span>
-					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
-				</Pressable>
-			</DropdownMenuTrigger>
+			<QuickPlaceTrigger icon={Icon} invite={invite} label={session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")} />
 			<DropdownMenuContent align="end" className="min-w-48">
 				<DropdownMenuRadioGroup
 					value={place}

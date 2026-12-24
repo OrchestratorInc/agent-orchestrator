@@ -42,6 +42,8 @@ const eventStreamHostname = "ao-events.localhost";
 // free connection first and a posted video waited, black, for its metadata; a
 // paused video that has not read its whole file also keeps its connection.
 const mediaHostname = "ao-media.localhost";
+// And a request the daemon holds open until an agent asks for something.
+const heldRequestHostname = "ao-requests.localhost";
 let daemonServesIPv6Loopback = false;
 
 /** Moves the loopback daemon address to `hostname` on the same port while the daemon serves [::1]. */
@@ -64,6 +66,12 @@ export function eventStreamBaseUrl(baseUrl: string, ipv6Loopback = daemonServesI
 /** The base URL chat photos and videos load from; see mediaHostname. */
 export function mediaBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string {
 	return loopbackAliasBaseUrl(baseUrl, mediaHostname, ipv6Loopback);
+}
+
+/** The base URL a held request goes to, or undefined when it would take one of the API's own connections. */
+export function heldRequestBaseUrl(baseUrl: string, ipv6Loopback = daemonServesIPv6Loopback): string | undefined {
+	const held = loopbackAliasBaseUrl(baseUrl, heldRequestHostname, ipv6Loopback);
+	return held && held !== baseUrl.replace(/\/+$/, "") ? held : undefined;
 }
 
 export function hasTrustedApiBaseUrl(): boolean {
@@ -161,6 +169,9 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/desktop/cloud-suggestions/state",
 	"/api/v1/desktop/cloud-suggestions/requests",
 	"/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome",
+	"/api/v1/desktop/cloud-workers/sessions/{sessionId}/requests",
+	"/api/v1/desktop/cloud-workers/requests",
+	"/api/v1/desktop/cloud-workers/requests/{requestId}/result",
 	"/api/v1/events",
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",

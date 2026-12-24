@@ -7,6 +7,7 @@ import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
 import { useCloudGate } from "../hooks/useCloudGate";
+import { useProjectComputers } from "../hooks/useOrchestratorPlaces";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
@@ -64,7 +65,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { mutate: pinSession } = usePinSession();
 	const { mutate: unpinSession } = useUnpinSession();
 	const developerMode = useUiStore((state) => state.developerMode);
-	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
+	// Where an orchestrator's work stays together wherever it runs, every place is offered under one name.
+	const byPlace = useProjectComputers() || developerMode;
+	const canMoveToHost = byPlace && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
 		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
@@ -161,13 +164,13 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (cloudEnabled && canMoveToCloud(session)) {
 		destinations.push({
 			kind: "item", id: "session-move-to-cloud", icon: <Cloud aria-hidden="true" />,
-			label: developerMode ? t("remote.aoCloud") : t("move.menuItem"), disabled: running, onSelect: () => openMoveSession(session),
+			label: byPlace ? t(developerMode ? "remote.aoCloud" : "shell.cloudProjectBadge") : t("move.menuItem"), disabled: running, onSelect: () => openMoveSession(session),
 		});
 	}
 	if (canMoveHere) {
 		destinations.push({
 			kind: "item", id: "session-move-here", icon: <Laptop aria-hidden="true" />,
-			label: developerMode ? t("remote.thisComputer") : t("moveHere.menuItem"), onSelect: () => openMoveSession(session),
+			label: byPlace ? t("remote.thisComputer") : t("moveHere.menuItem"), onSelect: () => openMoveSession(session),
 		});
 	}
 	if (move && moveTargets.length) {
@@ -184,7 +187,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			});
 		}
 	}
-	if (!developerMode) {
+	if (!byPlace) {
 		entries.push(...destinations);
 	} else if (destinations.length) {
 		entries.push({
