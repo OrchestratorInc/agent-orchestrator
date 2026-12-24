@@ -3,19 +3,19 @@ package auggie
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 var nativeImportID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// NativeImportNode contains only visible text or the recorded workspace root.
-type NativeImportNode struct {
+// nativeImportNode contains only visible text or the recorded workspace root.
+type nativeImportNode struct {
 	Type     int    `json:"type"`
 	Content  string `json:"content"`
 	TextNode struct {
@@ -29,8 +29,8 @@ type NativeImportNode struct {
 	} `json:"ide_state_node"`
 }
 
-// NativeImportSession is the local session shape in Auggie 0.36.0.
-type NativeImportSession struct {
+// nativeImportSession is the local session shape in Auggie 0.36.0.
+type nativeImportSession struct {
 	SessionID string `json:"sessionId"`
 	Created   string `json:"created"`
 	Modified  string `json:"modified"`
@@ -39,25 +39,22 @@ type NativeImportSession struct {
 	Cloud     bool   `json:"isCloudAgent"`
 	Poseidon  string `json:"poseidonAgentId"`
 	Parent    string `json:"parentConversationId"`
-	State     struct {
-		Model string `json:"modelId"`
-	} `json:"agentState"`
-	History []struct {
+	History   []struct {
 		Summary  bool   `json:"isHistorySummary"`
 		Finished string `json:"finishedAt"`
 		Exchange struct {
 			Request       string             `json:"request_message"`
 			Response      string             `json:"response_text"`
-			RequestNodes  []NativeImportNode `json:"request_nodes"`
-			ResponseNodes []NativeImportNode `json:"response_nodes"`
+			RequestNodes  []nativeImportNode `json:"request_nodes"`
+			ResponseNodes []nativeImportNode `json:"response_nodes"`
 		} `json:"exchange"`
 	} `json:"chatHistory"`
 }
 
-// ReadNativeImportSession confines reads to the exact listed UUID and refuses
+// readNativeImportSession confines reads to the exact listed UUID and refuses
 // cloud agents/subagents, whose execution directory is not the local worktree.
-func ReadNativeImportSession(ctx context.Context, root, id string) (NativeImportSession, error) {
-	var session NativeImportSession
+func readNativeImportSession(ctx context.Context, root, id string) (nativeImportSession, error) {
+	var session nativeImportSession
 	if err := ctx.Err(); err != nil {
 		return session, err
 	}
@@ -110,7 +107,7 @@ func (*Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]string
 
 // ProbeNativeSession checks backing state without launching Auggie.
 func (*Plugin) ProbeNativeSession(ctx context.Context, ref ports.NativeSessionRef) (ports.NativeSessionAvailability, error) {
-	_, err := ReadNativeImportSession(ctx, ref.ConfigDir, ref.NativeSessionID)
+	_, err := readNativeImportSession(ctx, ref.ConfigDir, ref.NativeSessionID)
 	if errors.Is(err, os.ErrNotExist) {
 		return ports.NativeSessionAvailabilityUnavailable, nil
 	}
@@ -122,7 +119,7 @@ func (*Plugin) ProbeNativeSession(ctx context.Context, ref ports.NativeSessionRe
 
 // LocateTranscript returns the exact native JSON file after validating it.
 func (*Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRef) (string, bool, error) {
-	if _, err := ReadNativeImportSession(ctx, ref.ConfigDir, ref.NativeSessionID); err != nil {
+	if _, err := readNativeImportSession(ctx, ref.ConfigDir, ref.NativeSessionID); err != nil {
 		return "", false, err
 	}
 	return filepath.Join(ref.ConfigDir, "sessions", ref.NativeSessionID+".json"), true, nil

@@ -7,7 +7,7 @@
  * lost, and the turn id that reaches the daemon is the one that was clicked.
  */
 
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -178,7 +178,7 @@ describe("ChatWorkspace rollback", () => {
 	// when the response settles without shifting the message footer.
 	it("keeps the rollback control mounted but disabled while a turn is in flight", () => {
 		render(<ChatWorkspace snapshot={chatFixture} onRollback={vi.fn()} />);
-		expect(screen.getAllByRole("button", { name: "Roll back to here" })[0]).toBeDisabled();
+		expect(screen.getAllByRole("button", { name: "Roll back to here" })[0]).toHaveAttribute("aria-disabled", "true");
 	});
 
 	// Feature detection reaches the UI as an absent callback, following how the model
@@ -220,6 +220,53 @@ describe("ChatWorkspace rollback", () => {
 		);
 		expect(screen.getByText(/1 turn was rolled back/)).toBeInTheDocument();
 		expect(screen.getByText(/no longer remembers it/)).toBeInTheDocument();
+	});
+
+	// A switch to another agent, even from another window, can take rollback away
+	// while the confirmation is open; Confirm must not then close on nothing.
+	it("closes the confirmation when the agent stops offering rollback", async () => {
+		const onRollback = vi.fn();
+		const snapshot = idleSnapshot();
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+		rerender(<ChatWorkspace snapshot={snapshot} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		// Offered again later, it does not reopen on its own.
+		rerender(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onRollback).not.toHaveBeenCalled();
+	});
+
+	// A rollback still in flight when the agent stops offering rollback may fail
+	// later; that failure must not reopen a confirmation nobody asked for again.
+	it("keeps a confirmation closed when its rollback fails after rollback was withdrawn", async () => {
+		let fail: (error: Error) => void = () => {};
+		const onRollback = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+		const snapshot = idleSnapshot();
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Roll back" }));
+		expect(onRollback).toHaveBeenCalledTimes(1);
+
+		rerender(<ChatWorkspace snapshot={snapshot} />);
+		await act(async () => { fail(new Error("refused")); });
+		rerender(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("reopens the confirmation when its rollback fails while rollback is still offered", async () => {
+		let fail: (error: Error) => void = () => {};
+		const onRollback = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
+		render(<ChatWorkspace snapshot={idleSnapshot()} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Roll back" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await act(async () => { fail(new Error("refused")); });
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
 	it("surfaces a refusal inside the confirmation rather than closing on it", async () => {

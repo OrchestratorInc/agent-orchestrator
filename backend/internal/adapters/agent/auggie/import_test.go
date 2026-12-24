@@ -38,10 +38,10 @@ func TestAuggieNativeProbeRefusesMissingAndSymlink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, id+".json")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if _, err := ReadNativeImportSession(context.Background(), root, id); err == nil {
+	if _, err := readNativeImportSession(context.Background(), root, id); err == nil {
 		t.Fatal("followed native transcript symlink")
 	}
-	if _, err := ReadNativeImportSession(context.Background(), root, "../escape"); err == nil {
+	if _, err := readNativeImportSession(context.Background(), root, "../escape"); err == nil {
 		t.Fatal("accepted traversal id")
 	}
 }

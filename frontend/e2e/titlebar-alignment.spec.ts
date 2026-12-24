@@ -3,10 +3,7 @@ import { installFakeAgent } from "./support/fake-bridge";
 
 test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36" });
 
-// The nav cluster sits on the native traffic lights' centerline, which is the
-// framed panel's header centerline: 6px inset + 1px border + 36px / 2 = 25.
-// Native fullscreen has no frame, so the flush 36px row centers at 18.
-const trafficLightCenter = (fullScreen: boolean) => (fullScreen ? 18 : 25);
+const TRAFFIC_LIGHT_CENTER = 25;
 
 async function geometry(page: Page) {
 	return page.evaluate(() => {
@@ -50,7 +47,7 @@ for (const mode of ["chat", "tui"] as const) {
 			}
 			await expect.poll(async () => {
 				const boxes = await geometry(page);
-				return Math.abs(boxes.nav.center - trafficLightCenter(fullScreen));
+				return Math.abs(boxes.nav.center - TRAFFIC_LIGHT_CENTER);
 			}).toBeLessThanOrEqual(1);
 			if (mode === "chat" && !fullScreen) {
 				await page.setViewportSize({ width: 700, height: 800 });
@@ -59,6 +56,18 @@ for (const mode of ["chat", "tui"] as const) {
 				await expect.poll(() => page.evaluate(() => Number.parseFloat(document.querySelector<HTMLElement>('[data-testid="session-terminal-region"]')!.style.getPropertyValue("--ao-sidebar-layout-width")))).toBeGreaterThan(100);
 			}
 			const expanded = await geometry(page);
+			// Windowed and fullscreen both draw the selected tab as a rounded pill,
+			// never the legacy underline.
+			const activeTab = await page.evaluate(() => {
+				const frame = document.querySelector<HTMLElement>("[data-terminal-tab-frame][data-active]")!;
+				const underline = frame.querySelector<HTMLElement>('[data-testid="active-terminal-tab-indicator"]');
+				return {
+					pillRadius: getComputedStyle(frame, "::before").borderTopLeftRadius,
+					underline: underline ? getComputedStyle(underline).display : "none",
+				};
+			});
+			expect(activeTab.underline).toBe("none");
+			expect(activeTab.pillRadius).not.toBe("0px");
 			const expandedTab = await page.getByRole("tab").first().boundingBox();
 			expect(Math.abs(expandedTab!.x - expanded.region.x)).toBeLessThanOrEqual(1);
 			await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
@@ -69,7 +78,7 @@ for (const mode of ["chat", "tui"] as const) {
 			// Chromium can report a fractional CSS-pixel centerline after the sidebar
 			// transition. Keep the smoke assertion strict without rejecting subpixel
 			// rasterization differences across CI runners.
-			expect(Math.abs(collapsed.nav.center - trafficLightCenter(fullScreen))).toBeLessThanOrEqual(2);
+			expect(Math.abs(collapsed.nav.center - TRAFFIC_LIGHT_CENTER)).toBeLessThanOrEqual(2);
 			const firstTab = await page.getByRole("tab").first().boundingBox();
 			expect(firstTab!.x).toBeGreaterThanOrEqual(collapsed.nav.x + collapsed.nav.width);
 			if (!fullScreen) {
@@ -110,36 +119,41 @@ async function expectFloatingBarCentered(page: Page) {
 	const bar = (await floatingBarControls(page))!;
 	expect(bar.frameTop).toBeCloseTo(49, 1);
 	for (const control of bar.controls) {
-		expect(Math.abs(control.center - trafficLightCenter(false)), control.label).toBeLessThanOrEqual(0.5);
+		expect(Math.abs(control.center - TRAFFIC_LIGHT_CENTER), control.label).toBeLessThanOrEqual(0.5);
 		expect(Math.abs(control.above - control.below), control.label).toBeLessThanOrEqual(0.5);
 	}
 }
 
-test("floating top bar controls are vertically centered between the window edge and the panel @T0", async ({ page }) => {
-	await page.emulateMedia({ reducedMotion: "reduce" });
-	await installFakeAgent(page, {
-		platform: "MacIntel",
-		workers: [{ id: "bar-worker", provider: "codex", title: "Bar worker", mode: "chat", status: "idle", activity: "idle" }],
-	});
-	await page.route("**/api/v1/sessions/bar-worker/conversation{,?*}", (route) => route.fulfill({ json: {
-		conversationId: "bar-conversation", sessionId: "bar-worker", harness: "codex", mode: "chat", controller: "ready",
-		latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: [], messages: [], activities: [], settings: {},
-	} }));
-	await page.route("**/api/v1/sessions/bar-worker/conversation/models", (route) => route.fulfill({ json: { models: [], selected: {} } }));
-	await page.route("**/api/v1/sessions/bar-worker/conversation/skills", (route) => route.fulfill({ json: { skills: [] } }));
-	const nav = page.locator('[data-slot="titlebar-nav"]');
-	for (const path of ["/#/projects/fake-proj", "/#/projects/fake-proj/sessions/bar-worker"]) {
-		await page.goto(path);
-		await expect(page.locator(".center-panel-shell--floating-topbar")).toBeVisible({ timeout: 20_000 });
-		if (await nav.getByRole("button", { name: "Expand sidebar", exact: true }).count()) {
-			await nav.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+for (const fullScreen of [false, true]) {
+	test(`floating top bar controls are vertically centered between the window edge and the panel, fullscreen=${fullScreen} @T0`, async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await installFakeAgent(page, {
+			platform: "MacIntel",
+			workers: [{ id: "bar-worker", provider: "codex", title: "Bar worker", mode: "chat", status: "idle", activity: "idle" }],
+		});
+		await page.route("**/api/v1/sessions/bar-worker/conversation{,?*}", (route) => route.fulfill({ json: {
+			conversationId: "bar-conversation", sessionId: "bar-worker", harness: "codex", mode: "chat", controller: "ready",
+			latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: [], messages: [], activities: [], settings: {},
+		} }));
+		await page.route("**/api/v1/sessions/bar-worker/conversation/models", (route) => route.fulfill({ json: { models: [], selected: {} } }));
+		await page.route("**/api/v1/sessions/bar-worker/conversation/skills", (route) => route.fulfill({ json: { skills: [] } }));
+		await page.addInitScript((fullscreen) => {
+			window.ao!.window.isFullScreen = async () => fullscreen;
+		}, fullScreen);
+		const nav = page.locator('[data-slot="titlebar-nav"]');
+		for (const path of ["/#/projects/fake-proj", "/#/projects/fake-proj/sessions/bar-worker"]) {
+			await page.goto(path);
+			await expect(page.locator(".center-panel-shell--floating-topbar")).toBeVisible({ timeout: 20_000 });
+			if (await nav.getByRole("button", { name: "Expand sidebar", exact: true }).count()) {
+				await nav.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+			}
+			await expectFloatingBarCentered(page);
+			await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+			await expect(nav.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
+			await expectFloatingBarCentered(page);
 		}
-		await expectFloatingBarCentered(page);
-		await nav.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
-		await expect(nav.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
-		await expectFloatingBarCentered(page);
-	}
-});
+	});
+}
 
 for (const mode of ["chat", "tui"] as const) {
 	test(`${mode} title moves continuously left during sidebar collapse @T0`, async ({ page }) => {
@@ -150,7 +164,8 @@ for (const mode of ["chat", "tui"] as const) {
 			latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: [], messages: [], activities: [], settings: {},
 		} }));
 		await page.goto("/#/projects/fake-proj/sessions/motion-worker");
-		await expect(page.getByRole("tab").first()).toBeVisible();
+		// A cold renderer on CI can take several seconds to show the page, as in chat-turn-settle.
+		await expect(page.getByRole("tab").first()).toBeVisible({ timeout: 15_000 });
 		const nav = page.locator('[data-slot="titlebar-nav"]');
 		if (await nav.getByRole("button", { name: "Expand sidebar", exact: true }).count()) {
 			await nav.getByRole("button", { name: "Expand sidebar", exact: true }).click();

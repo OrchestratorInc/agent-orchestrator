@@ -62,6 +62,7 @@ describe("BrowserImportDialog", () => {
 			usage: vi.fn(async () => ({ sessions: [] })),
 			delete: vi.fn(),
 			setDefault: vi.fn(),
+			hasSiteData: vi.fn(async () => true),
 			discoverImportSources: vi.fn(async () => ({ sources: [source, firefoxSource], warnings: ["safari-access-denied" as const] })),
 			import: vi.fn(async () => ({
 				sourceName: source.name,
@@ -186,6 +187,7 @@ describe("BrowserImportDialog", () => {
 			usage: vi.fn(async () => ({ sessions: [] })),
 			delete: vi.fn(),
 			setDefault: vi.fn(),
+			hasSiteData: vi.fn(async () => true),
 			discoverImportSources: vi.fn(async () => ({ sources: [source, firefoxSource] })),
 			import: vi.fn(async () => { throw new Error("Firefox cookie data is unavailable."); }),
 			onImportProgress: vi.fn(() => () => undefined),
@@ -391,6 +393,7 @@ describe("BrowserImportDialog", () => {
 			usage: vi.fn(async () => ({ sessions: [] })),
 			delete: vi.fn(),
 			setDefault: vi.fn(),
+			hasSiteData: vi.fn(async () => true),
 			discoverImportSources: vi.fn(async () => ({ sources: [braveSource] })),
 			import: vi.fn(async () => {
 				throw new Error(`Error invoking remote method 'browserProfiles:import:start': Error: ${message}`);
@@ -462,6 +465,7 @@ describe("BrowserImportDialog", () => {
 			usage: vi.fn(async () => ({ sessions: [] })),
 			delete: vi.fn(),
 			setDefault: vi.fn(),
+			hasSiteData: vi.fn(async () => true),
 			discoverImportSources: vi.fn(async () => ({ sources: [safariSource] })),
 			import: vi.fn(async () => { throw new Error(message); }),
 			onImportProgress: vi.fn(() => () => undefined),
@@ -501,6 +505,7 @@ describe("BrowserImportDialog", () => {
 			usage: vi.fn(async () => ({ sessions: [] })),
 			delete: vi.fn(),
 			setDefault: vi.fn(),
+			hasSiteData: vi.fn(async () => true),
 			discoverImportSources: vi.fn(async () => { throw new Error("Browser discovery failed."); }),
 			import: vi.fn(),
 			onImportProgress: vi.fn(() => () => undefined),

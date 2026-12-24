@@ -46,7 +46,3 @@ export function agentReadiness(
 		lastUsedAt: options.lastUsedAt ?? null,
 	};
 }
-
-export function agentReadinessResponse(agents: AgentReadinessSnapshot[]) {
-	return { data: { agents }, error: undefined };
-}

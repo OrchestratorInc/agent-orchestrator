@@ -10,7 +10,7 @@ it("does not send machine A's saved bearer when manually pairing machine B", () 
 	// start blank rather than load the active machine's saved credentials.
 	expect(config).toMatch(/export const DEFAULT_CONFIG:[\s\S]*?host: ""[\s\S]*?password: ""/);
 	expect(form).toContain('password: editingHost?.token ?? ""');
-	expect(form).toContain("const [cfg, setCfg] = useState<ServerConfig>(() => {");
+	expect(form).toContain("const [cfg, setCfg] = useState<ServerConfig>(() => saved && editingHost");
 	expect(form).not.toMatch(/\bloadConfig\b/);
 });
 
@@ -23,4 +23,12 @@ it("holds the page while connecting and closes it only while it is still on top"
 	expect(route).toContain("onBusyChange={setBusy}");
 	expect(route).toContain("if (!busy) return;\n\t\tnavigation.setOptions({ gestureEnabled: false });\n\t\treturn () => navigation.setOptions({ gestureEnabled: true });\n\t}, [busy, navigation]);");
 	expect(route).toContain("if (!navigation.isFocused()) return;\n\t\t\t\t\tbackOr(router);\n\t\t\t\t\tdone?.();");
+});
+
+// A pairing typed by hand asks for notifications as a scan does; an edit (no
+// connection handed back) does not spend the one-shot prompt again.
+it("asks for notifications after a new manual pairing, not after an edit", () => {
+	const route = read("../app/connect.tsx");
+	expect(route).toContain("onConnected={(connection) => {");
+	expect(route).toContain("if (connection) void registerForPush(connection, { ask: true })");
 });

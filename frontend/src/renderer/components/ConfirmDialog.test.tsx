@@ -21,7 +21,7 @@ test("starts on the confirm button for destructive confirms, so Enter confirms, 
 	const props = { title: "Kill?", description: "Sure?", confirmLabel: "Kill it", onConfirm: vi.fn(), onOpenChange: vi.fn() };
 	const { rerender } = render(<ConfirmDialog {...props} open destructive />);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Kill it" })).toHaveFocus());
-	expect(screen.getByRole("button", { name: "Close dialog" })).toHaveAttribute("tabindex", "-1");
+	expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
 
 	rerender(<ConfirmDialog {...props} open={false} destructive />);
 	await waitFor(() => expect(opener).toHaveFocus());
@@ -44,6 +44,17 @@ test("starts on Cancel while it can't be confirmed yet, so focus never stays beh
 	render(<ConfirmDialog open confirmDisabled title="Make a new link?" description="Sure?" confirmLabel="Make new link" onConfirm={vi.fn()} onOpenChange={vi.fn()} />);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
 	opener.remove();
+});
+
+test("starts on Cancel when asked, so a repeated Enter cancels instead of confirming", async () => {
+	const user = userEvent.setup();
+	const onConfirm = vi.fn();
+	const onOpenChange = vi.fn();
+	render(<ConfirmDialog open initialFocus="cancel" title="Switch profile?" description="Pages reload." confirmLabel="Switch profile" onConfirm={onConfirm} onOpenChange={onOpenChange} />);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+	await user.keyboard("{Enter}");
+	expect(onConfirm).not.toHaveBeenCalled();
+	expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
 test("ignores Escape while busy", () => {
@@ -69,6 +80,6 @@ test("uses the same centered settings-dialog layout as nearby app dialogs", () =
 
 	const dialog = screen.getByRole("dialog", { name: "Kill session?" });
 
-	expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "z-overlay", "bg-overlay", "p-0");
+	expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "z-overlay", "bg-popover", "p-0");
 	expect(screen.getByRole("button", { name: "Confirm kill" }).querySelector("svg")).toBeNull();
 });

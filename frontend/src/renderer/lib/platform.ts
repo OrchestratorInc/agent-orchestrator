@@ -31,3 +31,8 @@ export function isLinuxPlatform(): boolean {
 export function hidesShellTopbar(): boolean {
 	return isMacPlatform();
 }
+
+/** The primary shortcut modifier as a shortcut hint shows it before a key: "⌘" on macOS, "Ctrl+" elsewhere. */
+export function primaryModifierPrefix(): string {
+	return isMacPlatform() ? "⌘" : "Ctrl+";
+}

@@ -53,4 +53,7 @@ func TestConversationSnapshotRangeReadsOnlyTheTail(t *testing.T) {
 	if len(one.Activities) != 1 || one.Activities[0].ID != activity.ID || len(one.Messages) != 0 {
 		t.Fatalf("one-row read = %d activities, %d messages", len(one.Activities), len(one.Messages))
 	}
+	if len(one.Turns) != 1 || !one.Turns[0].HasEventPrompt || one.Turns[0].HasHumanPrompt {
+		t.Fatalf("activity-only page lost its off-page automation prompt: %+v", one.Turns)
+	}
 }

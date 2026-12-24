@@ -10,13 +10,18 @@
 // - Claude Code: Claude's manual redirect, which shows a code to paste back
 //   (what `claude setup-token` does in a terminal without a browser).
 // - Codex: ChatGPT's device-code sign-in (`codex login --device-auth`).
+// - agy: none. Google offers agy's client no code sign-in.
 //
 // Claude yields the long-lived `sk-ant-oat01-…` setup token; Codex yields the
-// auth.json the CLI would write. Both are what Orchestrator Cloud stores.
+// auth.json the CLI would write; agy's code goes to the control plane, which
+// exchanges it (with agy's client secret, which only it holds) for the Google
+// sign-in agy keeps in its token file. Each is what Orchestrator Cloud stores.
 //
 // Either result is uploaded with PUT /me/providers/{agent}; the control plane
 // validates it against the provider before storing it. Nothing is kept on the
 // phone.
+
+import { AGY_LOOPBACK_PATH, agyLoopbackRedirect, buildAgyAuthorizeUrl } from "../../../shared/cloud/agy-sign-in";
 
 export type LoginDeps = {
 	fetch: typeof fetch;
@@ -205,13 +210,28 @@ type CodexAuthorization = { authorizationCode: string; codeVerifier: string };
 /** Poll until the person approves the code, the code expires, or the caller gives up. */
 export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<LoginDeps, "fetch" | "sleep">, signal?: AbortSignal): Promise<CodexAuthorization> {
 	const deadline = Date.now() + CODEX_DEVICE_TIMEOUT_MS;
+	// The last try's request failure, if it got no answer: reported at the
+	// deadline instead of an expired code, so a lasting outage shows its cause.
+	let lastFailure: unknown;
 	while (Date.now() < deadline) {
 		if (signal?.aborted) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
-		const response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
-		});
+		let response: Response;
+		try {
+			response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
+			});
+		} catch (cause) {
+			if ((cause as { name?: string })?.name === "AbortError") throw cause;
+			lastFailure = cause;
+			// No network for this try: Android cuts a backgrounded app's network
+			// while the person approves the code in the browser. Try again; a
+			// cancel meanwhile ends the loop at its top.
+			if (!signal?.aborted) await deps.sleep(device.intervalMs);
+			continue;
+		}
+		lastFailure = undefined;
 		if (response.ok) {
 			const body = await response.json() as Record<string, unknown>;
 			if (typeof body.authorization_code !== "string" || typeof body.code_verifier !== "string") throw new Error("ChatGPT returned an unexpected approval.");
@@ -221,6 +241,7 @@ export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<L
 		if (response.status !== 403 && response.status !== 404) throw new Error(`ChatGPT sign-in failed (${response.status}).`);
 		await deps.sleep(device.intervalMs);
 	}
+	if (lastFailure !== undefined) throw lastFailure;
 	throw new Error("The ChatGPT code expired. Start again.");
 }
 
@@ -266,4 +287,20 @@ export async function finishCodexLogin(approval: CodexAuthorization, deps: Pick<
 /** Finish Codex's browser sign-in: the loopback code, exchanged as the CLI does, written as auth.json. */
 export function finishCodexBrowserLogin(login: CodexBrowserLogin, code: string, deps: Pick<LoginDeps, "fetch">, now: () => Date = () => new Date()): Promise<string> {
 	return finishCodexLogin({ authorizationCode: code, codeVerifier: login.verifier }, deps, now, login.redirectUri);
+}
+
+// ---- agy (Google Antigravity) ----------------------------------------------
+
+// The protocol is the desktop's (packages/shared/cloud/agy-sign-in.ts): agy's
+// own Google client, loopback on 127.0.0.1 at any port.
+export { AGY_LOOPBACK_PATH, agyLoopbackRedirect };
+
+export type AgyLogin = { authorizeUrl: string; verifier: string; state: string; redirectUri: string };
+
+/** The Google authorization agy's own sign-in opens, with its PKCE pair. */
+export async function startAgyLogin(deps: Pick<LoginDeps, "randomBytes" | "sha256Base64">, redirectUri: string): Promise<AgyLogin> {
+	const verifier = base64Url(deps.randomBytes(32));
+	const challenge = base64ToUrl(await deps.sha256Base64(verifier));
+	const state = base64Url(deps.randomBytes(32));
+	return { authorizeUrl: buildAgyAuthorizeUrl(redirectUri, challenge, state), verifier, state, redirectUri };
 }

@@ -82,8 +82,8 @@ const COLOR_KEYS: readonly (keyof PrivacyGuideColors)[] = ["bg", "fg", "muted", 
 
 // Used for any color the renderer did not send; they match AO's default theme.
 const DEFAULT_COLORS: Record<PrivacyGuideScheme, PrivacyGuideColors & { ok: string }> = {
-	dark: { bg: "oklch(0.300 0.002 250)", fg: "oklch(0.970 0.002 250)", muted: "oklch(0.720 0.002 250)", border: "oklch(1 0 0 / 9%)", ok: "#4ade80" },
-	light: { bg: "oklch(1 0 0)", fg: "oklch(0.18 0 0)", muted: "oklch(0.5 0 0)", border: "oklch(0 0 0 / 10%)", ok: "#16a34a" },
+	dark: { bg: "oklch(0.308 0.002 75)", fg: "oklch(0.970 0.002 85)", muted: "oklch(0.730 0.003 80)", border: "oklch(1 0 0 / 9%)", ok: "#4ade80" },
+	light: { bg: "oklch(1 0 0)", fg: "oklch(0.18 0.002 70)", muted: "oklch(0.5 0.003 70)", border: "oklch(0 0 0 / 10%)", ok: "#16a34a" },
 };
 
 export const PRIVACY_GUIDE_HEIGHT = 72;

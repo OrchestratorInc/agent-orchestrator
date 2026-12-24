@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/auggie"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestAuggieListedNativeHistory(t *testing.T) {
@@ -21,12 +24,9 @@ func TestAuggieListedNativeHistory(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	listed := []byte(`[{"sessionId":"` + id + `","workspaceRoot":"/work/repo","modified":"2026-11-03T00:05:00Z"},{"sessionId":"` + id + `","workspaceRoot":"/work/repo"},{"sessionId":"../escape","workspaceRoot":"/work/repo"}]`)
-	files, err := auggieListedSources(root, listed)
-	if err != nil || len(files) != 1 || files[0].nativeID() != id {
-		t.Fatalf("listed=%+v err=%v", files, err)
-	}
-	got, err := readAuggieTranscript(context.Background(), root, path)
+	svc := New(&importStore{}, "", chatSupported)
+	svc.SetAgents(importAgents{domain.HarnessAuggie: auggie.New()})
+	got, err := svc.read(context.Background(), domain.HarnessAuggie, root, nil, id)
 	if err != nil || got.cwd != "/work/repo" || got.title != "fix widget" || len(got.messages) != 2 || got.messages[1].Text != "fixed" {
 		t.Fatalf("native=%+v err=%v", got, err)
 	}
@@ -35,16 +35,13 @@ func TestAuggieListedNativeHistory(t *testing.T) {
 		if err := os.WriteFile(path, []byte(cloud), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readAuggieTranscript(context.Background(), root, path); err == nil {
+		if _, err := svc.read(context.Background(), domain.HarnessAuggie, root, nil, id); err == nil {
 			t.Fatalf("accepted remote/subagent marker %s", marker)
 		}
 	}
-	if _, err := auggieListedSources(root, []byte("not JSON")); err == nil {
-		t.Fatal("accepted malformed provider list")
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := discoverAuggie(ctx, root); err == nil {
+	if _, err := svc.discover(ctx, domain.HarnessAuggie, root, nil); err == nil {
 		t.Fatal("ignored cancelled discovery")
 	}
 }
@@ -81,7 +78,9 @@ func TestAuggieHistoryRetainsOpeningAndNewestWithinBudget(t *testing.T) {
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := readAuggieTranscript(context.Background(), root, path)
+			svc := New(&importStore{}, "", chatSupported)
+			svc.SetAgents(importAgents{domain.HarnessAuggie: auggie.New()})
+			got, err := svc.read(context.Background(), domain.HarnessAuggie, root, nil, id)
 			if err != nil {
 				t.Fatal(err)
 			}

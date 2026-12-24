@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -20,7 +20,7 @@ func (s *Store) GetDisplayPRFactsForSession(ctx context.Context, id domain.Sessi
 		return domain.PRFacts{}, false, nil
 	}
 	if err != nil {
-		return domain.PRFacts{}, false, fmt.Errorf("display pr facts for %s: %w", id, err)
+		return domain.PRFacts{}, false, errors.Errorf("display pr facts for %s: %w", id, err)
 	}
 	return prFactsFromGen(r), true, nil
 }
@@ -31,7 +31,7 @@ func (s *Store) GetDisplayPRFactsForSession(ctx context.Context, id domain.Sessi
 func (s *Store) ListPRFactsForSession(ctx context.Context, id domain.SessionID) ([]domain.PRFacts, error) {
 	rows, err := s.qr.ListPRFactsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list pr facts for %s: %w", id, err)
+		return nil, errors.Errorf("list pr facts for %s: %w", id, err)
 	}
 	out := make([]domain.PRFacts, 0, len(rows))
 	for _, r := range rows {
@@ -50,11 +50,11 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListPRFactsBySessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list pr facts for sessions: %w", err)
+		return nil, errors.Errorf("list pr facts for sessions: %w", err)
 	}
 	for _, r := range rows {
 		out[r.SessionID] = append(out[r.SessionID], prFactsFromListRow(gen.ListPRFactsBySessionRow(r)))
@@ -62,6 +62,28 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 	for _, id := range ids {
 		if out[id] == nil {
 			out[id] = []domain.PRFacts{}
+		}
+	}
+	return out, nil
+}
+
+// ListPRStateTimes maps each session owning a PR in state to when its newest
+// such PR reached it: the recorded state change, or the PR's last update for a
+// row stored before state changes were timed.
+func (s *Store) ListPRStateTimes(ctx context.Context, state domain.PRState) (map[domain.SessionID]time.Time, error) {
+	rows, err := s.qr.ListPRStateTimes(ctx, state)
+	if err != nil {
+		return nil, errors.Errorf("list pr state times: %w", err)
+	}
+	out := make(map[domain.SessionID]time.Time, len(rows))
+	for _, r := range rows {
+		at := r.UpdatedAt
+		if r.StateChangedAt.Valid {
+			at = r.StateChangedAt.Time
+		}
+		at = at.UTC()
+		if prev, seen := out[r.SessionID]; !seen || at.After(prev) {
+			out[r.SessionID] = at
 		}
 	}
 	return out, nil
@@ -90,6 +112,7 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		ExternalComments:         r.ExternalComments,
 		ExternalApproved:         r.ExternalApproved,
 		ExternalChangesRequested: r.ExternalChangesRequested,
+		StaleChangesRequested:    r.StaleChangesRequested != 0,
 		StackParent:              int(r.StackParentNumber),
 		Host:                     r.Host,
 		Repo:                     r.Repo,

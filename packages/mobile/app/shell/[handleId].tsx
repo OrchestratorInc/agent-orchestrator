@@ -1,9 +1,12 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRef } from "react";
 import { View } from "react-native";
-import { hostRouteMatches } from "../../lib/hostRoute";
+import { hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
+import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import TerminalSessionScreen from "../../lib/session/TerminalSessionScreen";
 import { Spinner } from "../../lib/Spinner";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -20,8 +23,21 @@ export default function ShellRoute() {
 
 function ShellRouteContent() {
 	const { hostId: routeHostId } = useLocalSearchParams<{ hostId?: string }>();
-	const { config, currentHostId, connection, loading } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const loading = useAppSelector((state) => state.loading);
+	const machine = useAppSelector((state) => state.machine);
+	const appMachine = useAppSelector(machineState);
 	const router = useRouter();
+	// Once the shell has opened, it stays through an app switch: the terminal
+	// reconnects by itself, as a terminal session's does. Unmounted, it was
+	// rebuilt and its screen replayed on every return.
+	const openedFor = useRef<string | null>(null);
+	if (config && machine) openedFor.current = machine;
+	const opened = Boolean(machine) && openedFor.current === machine;
+	// Not for a connection an app switch closed: that one reconnects. A machine
+	// that refused this phone says so rather than spinning (see machineState).
+	const state = !config && !opened ? appMachine : "ok";
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
 	if (!hostRouteMatches(routeHostId, currentHostId)) {
@@ -39,8 +55,11 @@ function ShellRouteContent() {
 			</View>
 		);
 	}
-	if (!config && connection === "closed") {
-		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><EmptyState icon="wifi-off" title="Machine offline" message="This shell opens once the app reconnects." /></View>;
+	if (state === "rejected") {
+		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><MachineRejectedState /></View>;
+	}
+	if (state === "offline") {
+		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><MachineOfflineState message="This shell opens once the app reconnects." /></View>;
 	}
 	return <View style={{ flex: 1, paddingTop: glassInset, backgroundColor: t.bgBase }}><TerminalSessionScreen /></View>;
 }

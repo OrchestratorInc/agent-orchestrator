@@ -29,15 +29,22 @@ export const settingsIcons = {
 	update: symbols.update,
 	report: { ios: "ladybug", android: "bug_report" },
 	emulateMachines: symbols.devices,
+	device: symbols.phone,
 	feature: { ios: "lightbulb", android: "lightbulb" },
+	experimental: { ios: "testtube.2", android: "science" },
 	// Orchestrator Cloud's page and its coding agents' pages.
 	organization: { ios: "building.2", android: "group" },
+	// Open a shared session, by the mark shared projects carry.
+	shared: symbols.shared,
 	// The organization's plan and its usage, on Orchestrator Cloud's page.
 	plan: { ios: "gauge.medium", android: "speed" },
 	usageWindow: { ios: "clock", android: "history" },
 	usageWeek: { ios: "calendar", android: "data_usage" },
 	runningSessions: { ios: "play.circle", android: "play_arrow" },
 	totalSessions: { ios: "square.3.layers.3d", android: "stacks" },
+	// The organization's usage credits, and running on them past the plan's limits.
+	credits: { ios: "bolt.circle", android: "bolt" },
+	creditOverflow: { ios: "arrow.up.forward.circle", android: "arrow_upward" },
 	github: { ios: "chevron.left.forwardslash.chevron.right", android: "code" },
 	credential: { ios: "key", android: "verified_user" },
 	status: symbols.checkCircle,
@@ -49,20 +56,29 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// An artifact's share link: publishing it, who can open it, and a page's files.
+	share: symbols.share,
+	notPublished: symbols.globe,
+	// The link serves an older version of the file: Republish updates it.
+	outdated: { ios: "exclamationmark.circle", android: "difference" },
+	publishedVersion: symbols.history,
+	currentVersion: symbols.rename,
+	fileSize: symbols.file,
+	pageFiles: symbols.attach,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
 
 /** What a row's value says about its state. The words carry it; the colour backs them up. */
-export type SettingsTone = "default" | "good" | "bad";
+export type SettingsTone = "default" | "good" | "warning" | "bad";
 
 export function settingsToneColor(t: Theme, tone: SettingsTone | undefined): string {
-	return tone === "good" ? t.green : tone === "bad" ? t.red : t.textSecondary;
+	return tone === "good" ? t.green : tone === "warning" ? t.amber : tone === "bad" ? t.red : t.textSecondary;
 }
 
 /** A status row's dot: the tone's colour, or a quiet grey when there is nothing to say. */
 export function settingsStatusDotColor(t: Theme, tone: SettingsTone | undefined): string {
-	return tone === "good" || tone === "bad" ? settingsToneColor(t, tone) : t.textTertiary;
+	return tone && tone !== "default" ? settingsToneColor(t, tone) : t.textTertiary;
 }
 
 export type SettingsFormProps = { children?: ReactNode; testID?: string };
@@ -94,6 +110,8 @@ export type SettingsValueRowProps = RowBase & {
 	tone?: SettingsTone;
 	/** Shows the platform's spinner in place of the value. */
 	loading?: boolean;
+	/** The value in full under the label, for a message too long for one line (Android always puts it there). */
+	wraps?: boolean;
 };
 
 /** An action that runs in place: a native button row. */
@@ -123,6 +141,11 @@ export type SettingsAccountRowProps = {
 	name: string;
 	email?: string;
 	avatar: ReactElement;
+	/** In place of the email: what is wrong with the account (a session that expired). */
+	status?: { label: string; tone?: SettingsTone };
+	/** The row's own action, named at its end; the whole row does it. */
+	action?: string;
+	onPress?: () => void;
 	loading?: boolean;
 	testID?: string;
 };
@@ -192,6 +215,8 @@ export type SettingsChoiceOption<T extends string> = SettingsOption<T> & {
 export type SettingsChoiceSectionProps<T extends string> = {
 	/** Names the choice for screen readers; the page title already shows it. */
 	label: string;
+	/** Heads the choices, on a page that holds more than this one choice. */
+	title?: string;
 	options: readonly SettingsChoiceOption<T>[];
 	selectedValue: T;
 	onValueChange(next: T): void;

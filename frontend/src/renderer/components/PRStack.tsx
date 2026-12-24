@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CornerDownRight, Plus } from "lucide-react";
+import { CornerDownRight, GitMerge, Plus } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { prStackQueryKey } from "../hooks/usePRStack";
@@ -8,15 +8,17 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
-import { canStackOn, type PRStackInfo, type PRStackLayer } from "../lib/pr-stack";
-import { openPRTab } from "../lib/pr-tabs";
+import { canStackOn, stackLayerToRebase, stackRebaseMessage, type PRStack, type PRStackInfo, type PRStackLayer } from "../lib/pr-stack";
+import { openPR } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
+import { pullRequestDragProps } from "../lib/reference-drag";
 import type { WorkspaceSession } from "../types/workspace";
 import { AppLink } from "./AppLink";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { prStateIcon } from "./PRPills";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 
 export type PRStackSectionData = {
 	info: PRStackInfo;
@@ -54,7 +56,8 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
 
 /**
  * One layer of the stack. This PR is plain text, a layer with an AO session opens
- * as a tab in that session, and the rest open on GitHub.
+ * in that session’s right sidebar, and
+ * the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -64,23 +67,82 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 	const open = () => {
 		const owner = layer.sessionId;
 		if (!owner) return;
-		openPRTab(sessionUiKey(owner, hostId), layer.url);
+		openPR(sessionUiKey(owner, hostId), layer.url);
 		if (owner !== session.id) navigateToSession(session.workspaceId, owner, hostId);
 	};
 	return (
-		<li aria-current={current ? "true" : undefined} className={rowClass} title={title}>
+		<li aria-current={current ? "true" : undefined} className={rowClass} title={title} {...(layer.url ? pullRequestDragProps(layer.url) : {})}>
 			<state.icon aria-hidden="true" className={cn(markClass, state.className)} />
 			<span className="sr-only">{t(`pr.tab.state.${layer.state}`)}</span>
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
-				<button className={linkClass} onClick={open} type="button"><LayerName layer={layer} /></button>
+				<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
 			) : layer.url ? (
 				<AppLink className={linkClass} href={layer.url} noHoverPreview rel="noopener noreferrer" target="_blank"><LayerName layer={layer} /></AppLink>
 			) : (
 				<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground"><LayerName layer={layer} /></span>
 			)}
+			{/* How far behind, in the words and mark of the branch's own "commits behind main". */}
+			{(layer.behindParent ?? 0) > 0 ? (
+				<span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title={t("pr.stack.behindTitle", { count: layer.behindParent })}>
+					<GitMerge aria-hidden="true" className="size-icon-xs shrink-0" />
+					{t("pr.stack.behindCount", { count: layer.behindParent })}
+					<span className="sr-only">{t("pr.stack.needsRebase")}</span>
+				</span>
+			) : null}
 		</li>
+	);
+}
+
+function rebaseRequestKey(layer: PRStackLayer, below: PRStackLayer): string {
+	return `${layer.number}:${layer.headSha ?? ""}:${below.headSha ?? ""}`;
+}
+
+/**
+ * The next layer to rebase onto the one below it. Its agent does the rebase, as
+ * the session's own "Update from base" does; a layer AO doesn't track, or a
+ * whole stack at once, rebases from GitHub's merge box instead.
+ */
+function StackRebaseRow({ hostId, stack }: { hostId?: string; stack: PRStack }) {
+	const { t } = useTranslation();
+	const next = stackLayerToRebase(stack);
+	// Asked once per layer, head, and parent head: the rebase push moves the
+	// head, and a parent that moves again needs a fresh request.
+	const [asked, setAsked] = useState<string>();
+	const ask = useMutation({
+		mutationFn: async ({ layer, below }: { layer: PRStackLayer; below: PRStackLayer }) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {
+				params: { path: { sessionId: layer.sessionId ?? "" } },
+				body: { message: stackRebaseMessage(layer, below) },
+			});
+			if (error) throw apiErrorException(error, t("pr.stack.askRebaseFailed", { number: layer.number }));
+			return rebaseRequestKey(layer, below);
+		},
+		onSuccess: (head) => setAsked(head),
+	});
+	if (!next) return null;
+	const { layer, below } = next;
+	const sent = asked === rebaseRequestKey(layer, below);
+	return (
+		<div className="flex min-w-0 flex-col gap-1 px-1.5" data-testid="pr-stack-rebase">
+			<p className="m-0 text-xs leading-normal text-muted-foreground" role="status">
+				{sent ? t("pr.stack.askedRebase", { number: layer.number }) : t("pr.stack.behind", { number: layer.number, below: below.number })}
+			</p>
+			<div className="flex flex-wrap items-center gap-2">
+				{layer.sessionId && !sent ? (
+					<Button className="-ml-2 h-6 px-2 text-xs" disabled={ask.isPending} onClick={() => ask.mutate(next)} size="sm" type="button" variant="ghost">
+						{t("pr.stack.askRebase", { number: layer.number })}
+					</Button>
+				) : null}
+				{layer.url ? (
+					<ProductExternalLink className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" href={layer.url}>
+						{t("pr.stack.rebaseOnGitHub")}
+					</ProductExternalLink>
+				) : null}
+			</div>
+			{ask.error instanceof Error ? <p className="m-0 text-xs leading-normal text-error" role="alert">{ask.error.message}</p> : null}
+		</div>
 	);
 }
 
@@ -138,6 +200,7 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 		>
 			<textarea
 				aria-label={t("pr.stack.newTaskPlaceholder")}
+				data-field="textarea"
 				className="min-h-24 w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-passive focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
 				onChange={(event) => setBrief(event.target.value)}
 				onKeyDown={onKeyDown}
@@ -189,6 +252,7 @@ export function PRStackSection({ hostId, pr, section, session }: {
 					</li>
 				</ol>
 			) : null}
+			{stack ? <StackRebaseRow hostId={hostId} key={stack.number} stack={stack} /> : null}
 			{info.parent ? (
 				<div className={cn(rowClass, "justify-between")}>
 					<ProductExternalLink className="min-w-0 truncate text-muted-foreground underline-offset-2 hover:underline" href={info.parent.url}>
@@ -202,10 +266,10 @@ export function PRStackSection({ hostId, pr, section, session }: {
 			{add.error instanceof Error ? <p className="m-0 text-xs leading-normal text-error" role="status">{add.error.message}</p> : null}
 			{section.canStartTask ? (
 				<>
-					<button className={cn(rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
+					<Pressable className={cn("text-center", rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
 						<Plus aria-hidden="true" className={markClass} />
 						{t("pr.stack.newTask")}
-					</button>
+					</Pressable>
 					<StackTaskDialog hostId={hostId} onOpenChange={setComposing} open={composing} pr={pr} session={session} />
 				</>
 			) : null}

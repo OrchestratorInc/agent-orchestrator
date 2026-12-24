@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -17,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -26,7 +25,7 @@ var (
 	// ErrRateLimited is returned when GitLab responds with HTTP 429.
 	// Callers needing structured retry hints (Retry-After / RateLimit-Reset)
 	// should use errors.As to extract a *RateLimitError.
-	ErrRateLimited = fmt.Errorf("gitlab scm: rate limited")
+	ErrRateLimited = errors.Errorf("gitlab scm: rate limited")
 )
 
 // RateLimitError carries the structured backoff hints from a GitLab 429
@@ -206,7 +205,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return RESTResponse{}, fmt.Errorf("gitlab scm: encode %s body: %w", path, err)
+			return RESTResponse{}, errors.Errorf("gitlab scm: encode %s body: %w", path, err)
 		}
 		rdr = bytes.NewReader(b)
 	}
@@ -214,7 +213,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 	u := c.restURL(path, q)
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s request: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: build %s request: %w", path, err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -226,7 +225,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: %s %s: %w", method, path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := readResponseBody(resp, path)
@@ -253,18 +252,18 @@ func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType str
 	header.Set("Content-Type", contentType)
 	part, err := form.CreatePart(header)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: build %s form: %w", path, err)
 	}
 	if _, err := part.Write(data); err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: build %s form: %w", path, err)
 	}
 	if err := form.Close(); err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s form: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: build %s form: %w", path, err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.restURL(path, nil), &buf)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: build %s request: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: build %s request: %w", path, err)
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("User-Agent", c.userAgent)
@@ -273,7 +272,7 @@ func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType str
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("gitlab scm: POST %s: %w", path, err)
+		return RESTResponse{}, errors.Errorf("gitlab scm: POST %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, err := readResponseBody(resp, path)
@@ -319,7 +318,7 @@ func (c *Client) doGET(ctx context.Context, path string, q url.Values) (RESTResp
 
 	if resp.StatusCode == http.StatusNotModified {
 		if prevETag == "" || prevBody == nil {
-			return RESTResponse{StatusCode: resp.StatusCode}, fmt.Errorf("gitlab scm: GET %s returned 304 without a cached body", path)
+			return RESTResponse{StatusCode: resp.StatusCode}, errors.Errorf("gitlab scm: GET %s returned 304 without a cached body", path)
 		}
 		// Another request may have replaced or evicted the cache entry while
 		// this request was in flight. Replay only the body we revalidated.
@@ -501,7 +500,7 @@ func parseNextLink(linkHeader string) string {
 // so the GitLab token is never attached to a different host (review Item 6).
 // The error is transient: callers must not advance any ETag or sync cursor on
 // this failure (the cross-cutting durable-state rule).
-var ErrPaginationURLRejected = fmt.Errorf("gitlab scm: pagination URL rejected")
+var ErrPaginationURLRejected = errors.Errorf("gitlab scm: pagination URL rejected")
 
 // validatePaginationURL validates a Link: rel="next" URL against the client's
 // configured REST base before the URL is followed. It requires the same scheme,
@@ -517,7 +516,7 @@ var ErrPaginationURLRejected = fmt.Errorf("gitlab scm: pagination URL rejected")
 func (c *Client) validatePaginationURL(next string) error {
 	nextURL, err := url.Parse(next)
 	if err != nil {
-		return fmt.Errorf("gitlab scm: parse pagination URL: %w", ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: parse pagination URL: %w", ErrPaginationURLRejected)
 	}
 	// Relative next URLs (no host) are safe — they resolve against the trusted
 	// restBase on the next request.
@@ -526,27 +525,27 @@ func (c *Client) validatePaginationURL(next string) error {
 	}
 	base, err := url.Parse(c.restBase)
 	if err != nil {
-		return fmt.Errorf("gitlab scm: parse REST base: %w", ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: parse REST base: %w", ErrPaginationURLRejected)
 	}
 	// Reject HTTPS-to-HTTP downgrades explicitly (the reviewer's verbatim rule).
 	if base.Scheme == "https" && nextURL.Scheme == "http" {
-		return fmt.Errorf("gitlab scm: pagination URL downgrades https to http: %w", ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: pagination URL downgrades https to http: %w", ErrPaginationURLRejected)
 	}
 	// Require same scheme, host, and port as the configured REST base.
 	if !strings.EqualFold(nextURL.Scheme, base.Scheme) {
-		return fmt.Errorf("gitlab scm: pagination URL scheme %q != base %q: %w", nextURL.Scheme, base.Scheme, ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: pagination URL scheme %q != base %q: %w", nextURL.Scheme, base.Scheme, ErrPaginationURLRejected)
 	}
 	if !strings.EqualFold(nextURL.Hostname(), base.Hostname()) {
-		return fmt.Errorf("gitlab scm: pagination URL host %q != base %q: %w", nextURL.Hostname(), base.Hostname(), ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: pagination URL host %q != base %q: %w", nextURL.Hostname(), base.Hostname(), ErrPaginationURLRejected)
 	}
 	if nextURL.Port() != base.Port() {
-		return fmt.Errorf("gitlab scm: pagination URL port %q != base %q: %w", nextURL.Port(), base.Port(), ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: pagination URL port %q != base %q: %w", nextURL.Port(), base.Port(), ErrPaginationURLRejected)
 	}
 	// Require the same API base path prefix (e.g. /api/v4). This prevents a
 	// same-host URL pointing at a different API version (e.g. /api/v5) from
 	// being followed.
 	if !strings.HasPrefix(nextURL.Path, base.Path) {
-		return fmt.Errorf("gitlab scm: pagination URL path %q does not start with API base %q: %w", nextURL.Path, base.Path, ErrPaginationURLRejected)
+		return errors.Errorf("gitlab scm: pagination URL path %q does not start with API base %q: %w", nextURL.Path, base.Path, ErrPaginationURLRejected)
 	}
 	return nil
 }
@@ -572,7 +571,7 @@ func (c *Client) storeCacheEntry(cacheKey, etag string, body []byte) {
 func readResponseBody(resp *http.Response, path string) ([]byte, error) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		err = fmt.Errorf("gitlab scm: read %s body: %w", path, err)
+		err = errors.Errorf("gitlab scm: read %s body: %w", path, err)
 		if resp.StatusCode >= 400 {
 			err = errors.Join(err, classifyError(resp, body))
 		}
@@ -617,7 +616,7 @@ func classifyError(resp *http.Response, body []byte) error {
 		if msg == "" {
 			msg = resp.Status
 		}
-		return fmt.Errorf("gitlab scm: %s", msg)
+		return errors.Errorf("gitlab scm: %s", msg)
 	}
 }
 

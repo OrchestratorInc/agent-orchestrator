@@ -1,9 +1,10 @@
 {
 	"title": "Docs",
 	"pages": [
-		"---Getting Started---",
+		"---Getting started---",
 		"index",
 		"installation",
+		"agent-setup",
 		"quickstart",
 		"platforms",
 		"---Using Orchestrator---",
