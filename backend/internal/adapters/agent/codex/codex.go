@@ -556,7 +556,8 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 const (
 	codexLookupMarker = "AO_CODEX_PATH="
 	nodeLookupMarker  = "AO_NODE_PATH="
-	codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n` + nodeLookupMarker + `%s\n' "$(command -v codex)" "$(command -v node)"`
+	// exec skips the profile's exit hooks, so their output cannot follow the result.
+	codexLookupScript = `exec /bin/sh -c 'printf "\n` + codexLookupMarker + `%s\n` + nodeLookupMarker + `%s\n" "$1" "$2"' sh "$(command -v codex)" "$(command -v node)"`
 )
 
 var loginShellLookupTimeout = 1250 * time.Millisecond

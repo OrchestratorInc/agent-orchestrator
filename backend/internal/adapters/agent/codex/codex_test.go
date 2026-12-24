@@ -1418,7 +1418,7 @@ func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	profile := "PATH='" + installDir + ":" + nodeDir + ":'\"$PATH\"\nexport PATH\n"
+	profile := "PATH='" + installDir + ":" + nodeDir + ":'\"$PATH\"\nexport PATH\ntrap 'echo " + codexLookupMarker + "/bin/sh' EXIT\n"
 	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
 		t.Fatal(err)
 	}
