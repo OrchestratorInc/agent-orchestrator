@@ -37,6 +37,13 @@ func (l *linkedWithLaptop) OrchestratorAddress(_ context.Context, worker domain.
 	return "web-1 --place Laptop", nil
 }
 
+func (*linkedWithLaptop) NewWorkers(_ context.Context, project domain.ProjectID, runOn string) string {
+	if project != "mer" {
+		return ""
+	}
+	return "where \"" + runOn + "\" says"
+}
+
 const sendToLaptop, sendHere = "`ao send --session web-1 --place Laptop --message ", "`ao send --session web-boss --message "
 
 func arrivingFromLaptop(m *Manager, store *moveStore, ws *moveWorkspace) (*recordingAgent, domain.SessionTransfer) {
@@ -126,5 +133,52 @@ func TestAMoveThatCannotKeepItsOrchestratorStartsNothing(t *testing.T) {
 	}
 	if agent.launchCalls != 0 || len(store.sessions) != before {
 		t.Fatalf("%d agents started, %d sessions left", agent.launchCalls, len(store.sessions)-before)
+	}
+}
+
+func TestAnOrchestratorIsToldWhereItsWorkersRun(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		mode    domain.OrchestratorMode
+		kind    domain.SessionKind
+		project domain.ProjectID
+		links   LinkedProjects
+		want    string
+	}{
+		{"its setting", domain.OrchestratorModeV2, domain.KindOrchestrator, "mer", &linkedWithLaptop{}, `New ones run where "cloud" says`},
+		{"off for this project", domain.OrchestratorModeV2, domain.KindOrchestrator, "web", &linkedWithLaptop{}, ""},
+		{"no linked projects", domain.OrchestratorModeV2, domain.KindOrchestrator, "mer", nil, ""},
+		{"V1", domain.OrchestratorModeV1, domain.KindOrchestrator, "mer", &linkedWithLaptop{}, ""},
+		{"a worker", domain.OrchestratorModeV2, domain.KindWorker, "mer", &linkedWithLaptop{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, _, _ := newMoveManager(t)
+			setOrchestratorMode(m, tc.mode)
+			store.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web"}
+			for id, project := range store.projects {
+				project.Config.Identity = &domain.OrchestratorIdentity{WorkersRunOn: "cloud"}
+				store.projects[id] = project
+			}
+			prompt := func() string {
+				t.Helper()
+				text, err := m.buildSystemPrompt(ctx, tc.kind, tc.project, domain.SessionID(tc.project)+"-1", "", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return text
+			}
+			before := prompt()
+			if tc.links != nil {
+				m.SetLinkedProjects(tc.links)
+			}
+			after := prompt()
+			if tc.want == "" && after != before {
+				t.Errorf("the prompt changed:\n%s", after)
+			}
+			if tc.want != "" && (strings.Contains(before, "Where Your Workers Run") || !strings.Contains(after, tc.want)) {
+				t.Errorf("prompt without %q:\n%s", tc.want, after)
+			}
+		})
 	}
 }

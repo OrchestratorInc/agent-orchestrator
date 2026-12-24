@@ -1075,6 +1075,9 @@ type LinkedProjects interface {
 	// OrchestratorAddress is what `ao send --session` takes to reach the
 	// orchestrator in another place that a worker here reports to, or empty.
 	OrchestratorAddress(ctx context.Context, worker domain.SessionRecord) (string, error)
+	// NewWorkers names where new workers of a project run under its setting, or
+	// is empty while its sessions can run on this computer only.
+	NewWorkers(ctx context.Context, project domain.ProjectID, runOn string) string
 }
 
 // SetLinkedProjects wires what linked projects know. Set it before request handling begins.
@@ -8658,6 +8661,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if pointer := strings.TrimSpace(pointer); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
+	}
+	if v2Orchestrator {
+		if places := m.workerPlacesPrompt(ctx, projectID, project); places != "" {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, places)
+		}
 	}
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
