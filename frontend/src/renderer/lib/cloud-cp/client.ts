@@ -866,6 +866,8 @@ export interface CloudCpClient {
 	listSessionParticipants(orgId: string, sessionIds: readonly string[], options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSharedSessionParticipants[] }>;
 	/** Shares the holder's draft and caret live with the session; counts as a keystroke. */
 	publishComposerDraft(orgId: string, sessionId: string, epoch: number, text: string, cursor: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
+	/** Stops one task of the session's `backgroundTasks`; 409 when it already ended or cannot be stopped. */
+	stopBackgroundTask(orgId: string, sessionId: string, taskId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	createShareLink(orgId: string, projectId: string, body: CloudCpCreateShareLinkRequest, options?: CloudCpRequestOptions): Promise<{ link: CloudCpShareLink }>;
 	listShareLinks(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ links: CloudCpShareLink[] }>;
 	/**
@@ -1556,9 +1558,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { query: { repositories: o?.repositories ? "true" : undefined, looseFiles: o?.looseFiles ? "true" : undefined }, signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
-			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined }, signal: o?.signal })),
+			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionStart: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/start`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>
@@ -1944,6 +1946,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal: o?.signal }),
 		publishComposerDraft: (orgId, sessionId, epoch, text, cursor, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/draft`, { body: { epoch, text, cursor }, signal: o?.signal }),
+		stopBackgroundTask: (orgId, sessionId, taskId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/background-tasks/${seg(taskId)}/stop`, { resourceForbidden: true, signal: o?.signal }),
 		createShareLink: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares`, { body, signal: o?.signal }),
 		listShareLinks: (orgId, projectId, o) =>

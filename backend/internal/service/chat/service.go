@@ -1701,6 +1701,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 	}
+	if pauseDrainOnStart(ctx) {
+		controller.beginSwitchContinuePause()
+	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,
 	)
@@ -3355,26 +3358,31 @@ func (s *Service) StartChat(ctx context.Context, cfg StartConfig) (StartResult, 
 // StartResult is the durable outcome of a launch.
 type StartResult = ports.ChatControllerStarted
 
-// StartChatTurn delivers the initial prompt as a normal turn.
+// StartChatTurn delivers the initial prompt as a normal turn. sender is the
+// session that wrote it (the orchestrator that spawned this one), or empty.
 //
 // It goes through the controller rather than the mode-gated Send, because the
 // session row is still being written when spawn calls this: reading the persisted
 // mode here would race the write that sets it.
-func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	controller, err := s.Controller(id)
 	if err != nil {
 		return "", err
 	}
-	turn, err := controller.Send(ctx, ports.ChatUserMessage{
+	turn, err := controller.Send(ctx, s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text:               text,
+		SenderSessionID:    string(sender),
 		SpawnOpeningPrompt: true,
+		// A brief an orchestrator wrote is still the user's task: it is delivered and
+		// queued as theirs, and the sender only names who wrote it.
+		AuthoredByUser: sender != "",
 		// The initial prompt is the user's task brief. Origin records who AUTHORED
 		// a message, not who delivered it — the daemon carrying it to the provider
 		// no more makes it the daemon's message than the network makes it the
 		// network's. Attributing it to the daemon rendered the user's own request
 		// as a system notice.
 		Origin: domain.MessageOriginHuman,
-	})
+	}))
 	if err != nil {
 		return "", err
 	}
@@ -3462,6 +3470,17 @@ func (s *Service) SetConfigOption(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value)
+}
+
+func (s *Service) setConfigOptionLocked(
+	ctx context.Context,
+	record domain.SessionRecord,
+	controller *Controller,
+	configID string,
+	value ports.ChatConfigOptionValue,
+) ([]ports.ChatConfigOption, error) {
+	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
