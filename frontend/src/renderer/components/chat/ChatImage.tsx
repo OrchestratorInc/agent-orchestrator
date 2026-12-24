@@ -12,6 +12,7 @@
  * Images mixed into a sentence stay in the sentence.
  */
 
+import { chatImageHostUrl } from "../../lib/host-clients";
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
 import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
@@ -143,7 +144,7 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
-	const url = useChatImageSrc(rawUrl);
+	const url = chatImageHostUrl(useChatImageSrc(rawUrl));
 	const label = alt ?? "";
 	const usable = Boolean(url && url !== failedSrc && !inLink);
 	const openInGallery = useMediaGalleryItem(
