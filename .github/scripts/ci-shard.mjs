@@ -304,6 +304,8 @@ export function selectVitestShard(items, shardIndex, shardCount, relPathOf = Str
   );
 }
 
+const PLAYWRIGHT_TEST_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
+
 export function listRendererSmokeSpecs(frontendDir) {
   const e2eDir = join(frontendDir, 'e2e');
   const found = [];
@@ -311,7 +313,7 @@ export function listRendererSmokeSpecs(frontendDir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith('.spec.ts')) {
+      else if (PLAYWRIGHT_TEST_FILE.test(entry.name)) {
         found.push(relative(frontendDir, full).replaceAll('\\', '/'));
       }
     }
@@ -335,10 +337,11 @@ export function playwrightExactFileFilter(relPath) {
 }
 
 export function selectStorageOtherPackages(storagePackages) {
-  return storagePackages
-    .split(/\s+/)
-    .filter(Boolean)
-    .filter(pkg => !DEDICATED_STORAGE_DIRECT_SHARDS.has(pkg));
+  const packages = storagePackages.split(/\s+/).filter(Boolean);
+  if (packages.join(' ') !== storagePackages) {
+    throw new Error('storage packages must be separated by single spaces, or the dedicated jobs skip theirs');
+  }
+  return packages.filter(pkg => !DEDICATED_STORAGE_DIRECT_SHARDS.has(pkg));
 }
 
 function main(argv) {

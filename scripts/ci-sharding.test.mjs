@@ -235,6 +235,7 @@ test('storage jobs cover every non-empty subset of dedicated storage packages wi
     }
     assertExactPartition(ranShards, subset, `storage subset ${input}`);
   }
+  assert.throws(() => selectStorageOtherPackages('./internal/storage/sqlite\t./internal/session_manager'), /single spaces/);
 });
 
 test('go-test-parallel.sh runs every test of every package exactly once', t => {
