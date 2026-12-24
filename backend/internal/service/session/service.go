@@ -699,6 +699,9 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			// A daemon-selected agent goes through the same launch checks as
 			// an explicit one.
 			cfg.Harness = roleHarness(project, cfg.Kind)
+			if cfg.AutomationRunID != nil && cfg.RequestedMode == "" {
+				cfg.RequestedMode = sessionmanager.AutomationSessionMode(cfg.Kind, cfg.Harness, cfg.AgentConfig.Effort)
+			}
 		}
 	} else {
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {

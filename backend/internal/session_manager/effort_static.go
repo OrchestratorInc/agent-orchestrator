@@ -42,6 +42,17 @@ func kiroEffortLevelError(harness domain.AgentHarness, effort string) error {
 		ports.ErrUnsupportedEffort, harness, effort, strings.Join(kiroagent.EffortLevels, ", "))
 }
 
+// AutomationSessionMode is the session mode an automation run on harness needs.
+// A Copilot worker with an effort runs in Terminal, the only mode where Copilot
+// takes one, so the saved effort does not depend on the daemon's default mode.
+// Every other run leaves the mode to the spawn's defaults.
+func AutomationSessionMode(kind domain.SessionKind, harness domain.AgentHarness, effort string) domain.SessionMode {
+	if harness == domain.HarnessCopilot && kind == domain.KindWorker && strings.TrimSpace(effort) != "" {
+		return domain.SessionModeTUI
+	}
+	return ""
+}
+
 // CheckEffortOffline refuses an explicit effort that no launch of harness can
 // take, using only what is known without running the agent or reading its
 // model catalog: a harness with no effort at all, a level outside Kiro's list,

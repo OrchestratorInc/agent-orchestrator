@@ -51,6 +51,39 @@ func TestSpawnOrchestratorFillsMissingProjectRoleAgents(t *testing.T) {
 	}
 }
 
+// The scheduler cannot name the mode of a run whose project has no worker agent
+// yet, so the spawn that picks Copilot also starts it where it takes an effort.
+func TestAutomationRunStartsTerminalWhenFilledAgentIsCopilotWithEffort(t *testing.T) {
+	run := domain.AutomationRunID("run-1")
+	for _, tc := range []struct {
+		name  string
+		agent domain.AgentHarness
+		run   *domain.AutomationRunID
+		want  domain.SessionMode
+	}{
+		{name: "Copilot automation", agent: domain.HarnessCopilot, run: &run, want: domain.SessionModeTUI},
+		{name: "Codex automation", agent: domain.HarnessCodex, run: &run},
+		{name: "Copilot outside an automation", agent: domain.HarnessCopilot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &roleFillingStore{fakeStore: newFakeStore()}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st}
+			svc.SetPreferredProjectAgent(pickAgent(tc.agent))
+			if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: tc.run,
+				AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if fc.spawnedCfg.Harness != tc.agent || fc.spawnedCfg.RequestedMode != tc.want {
+				t.Fatalf("spawned %q in %q, want %q in %q", fc.spawnedCfg.Harness, fc.spawnedCfg.RequestedMode, tc.agent, tc.want)
+			}
+		})
+	}
+}
+
 func TestOrchestratorStartFillsMissingWorkerWithoutChangingOrchestrator(t *testing.T) {
 	st := &roleFillingStore{fakeStore: newFakeStore()}
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{

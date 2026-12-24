@@ -490,7 +490,7 @@ func (s *Service) checkEffort(ctx context.Context, definition domain.Automation)
 // including one that names no agent while its project's default is Copilot.
 // Copilot takes effort only in its Terminal, and an orchestrator run always
 // starts in Chat. A worker run is started in Terminal instead (see
-// automationSessionMode).
+// sessionmanager.AutomationSessionMode).
 func (s *Service) checkEffortMode(ctx context.Context, definition domain.Automation) error {
 	if definition.Kind != domain.KindOrchestrator || strings.TrimSpace(definition.Effort) == "" {
 		return nil
@@ -509,17 +509,6 @@ func refusedEffort(message string) error {
 	refusal := apierr.Invalid("UNSUPPORTED_EFFORT", message, nil)
 	refusal.Cause = sentryobs.ErrCallerInput
 	return refusal
-}
-
-// automationSessionMode is the session mode a run on harness needs. A Copilot worker
-// with an effort runs in Terminal, the only mode where Copilot takes one, so
-// the saved effort does not depend on the daemon's default mode. Every other
-// run leaves the mode to the spawn's defaults.
-func automationSessionMode(definition domain.Automation, harness domain.AgentHarness) domain.SessionMode {
-	if harness == domain.HarnessCopilot && definition.Kind == domain.KindWorker && strings.TrimSpace(definition.Effort) != "" {
-		return domain.SessionModeTUI
-	}
-	return ""
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the

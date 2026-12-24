@@ -268,10 +268,10 @@ func (s *Service) continuable(ctx context.Context, definition domain.Automation,
 		return false, nil
 	}
 	harness, ok, err := s.runHarness(ctx, definition)
-	if err != nil || !ok || automationSessionMode(definition, harness) == domain.SessionModeTUI {
+	if err != nil || !ok || (harness != "" && session.Harness != harness) {
 		return false, err
 	}
-	return harness == "" || session.Harness == harness, nil
+	return sessionmanager.AutomationSessionMode(definition.Kind, session.Harness, definition.Effort) != domain.SessionModeTUI, nil
 }
 
 // runHarness is the agent a run launches: the automation's own, or else its
@@ -290,14 +290,14 @@ func (s *Service) runHarness(ctx context.Context, definition domain.Automation) 
 	return project.Config.Worker.Harness, true, nil
 }
 
-// sessionMode is the mode a run requests. An unreadable project leaves it to
-// Spawn, which reads the project again and reports the failure.
+// sessionMode is the mode a run requests. An unreadable project, or one whose
+// role has no agent yet, leaves it to Spawn, which picks the agent.
 func (s *Service) sessionMode(ctx context.Context, definition domain.Automation) domain.SessionMode {
 	harness, _, err := s.runHarness(ctx, definition)
 	if err != nil {
 		return ""
 	}
-	return automationSessionMode(definition, harness)
+	return sessionmanager.AutomationSessionMode(definition.Kind, harness, definition.Effort)
 }
 
 // Reconcile repairs crash-interrupted claims, projects durable completion, and
