@@ -140,14 +140,20 @@ async function change(context, action) {
 // for it, "" when it confirmed none. The page can show another session if the
 // user opens one meanwhile, so its URL does not say which session is ours.
 async function submitTask(page, context, port, prompt) {
-  const created = page.waitForResponse((response) => {
+  let requestId;
+  let retrying = false;
+  const created = page.waitForResponse(async (response) => {
     const request = response.request();
     const url = new URL(request.url());
     if (request.method() !== "POST" || url.port !== port || !/^\/api\/v1\/(sessions|orchestrators\/delegate)$/.test(url.pathname)) return false;
     try {
       const body = request.postDataJSON();
-      return (body.brief ?? body.prompt)?.trim() === prompt.trim();
+      if ((body.brief ?? body.prompt)?.trim() !== prompt.trim() || body.clientRequestId !== (requestId ??= body.clientRequestId)) return false;
     } catch { return false; }
+    // The app refreshes its model list and sends the same request once more.
+    if (response.ok() || retrying) return true;
+    retrying = (await response.json().catch(() => null))?.code === "MODEL_CAPABILITIES_UNAVAILABLE";
+    return !retrying;
   }, { timeout: 60_000 }).catch(() => null);
   context.submitted += 1;
   await locate(page, SELECTORS.submit).first().click();
@@ -287,8 +293,13 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
     if (context.submitted > context.started.length) {
       context.undoFailed = true;
       context.undone.push("a task was submitted but AO did not confirm its session on this computer: check the app for one");
+      console.error(context.undone.at(-1));
     }
-    for (const id of context.started) await attempt(`end audit session ${id}`, async () => (await daemon.call("POST", `sessions/${encodeURIComponent(id)}/kill`))?.cleanupPending ? "ended, but AO is still cleaning up its files" : "done");
+    for (const id of context.started) await attempt(`end audit session ${id}`, async () => {
+      const ended = await daemon.call("POST", `sessions/${encodeURIComponent(id)}/kill`);
+      if (ended?.ok !== true) throw new Error("AO did not confirm it");
+      return ended.cleanupPending ? "ended, but AO is still cleaning up its files" : "done";
+    });
   })());
   let detail;
   let displayName = label;

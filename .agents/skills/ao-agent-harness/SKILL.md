@@ -82,7 +82,8 @@ add it. Without it the live checks are SKIP.
 
 Exit codes: `0` every check passed, `1` something failed (a check, or cleaning
 up after the run), `3` nothing failed but some checks are BLOCKED or SKIP, so the
-integration is not proven yet.
+integration is not proven yet. A run stopped by Ctrl-C or SIGTERM exits `130` or
+`143`, even if cleaning up failed: its last output lines say what is left.
 
 `scripts/audit.mjs` builds AO from the checkout and starts it on an isolated
 daemon, in a temporary folder that it deletes afterwards. Then it checks:
@@ -143,8 +144,10 @@ at each step, pass or fail:
 
 The screenshots and `ui-report.md` go in the run folder. At the end, and on
 Ctrl-C, it sets the default session interface back and ends the sessions it
-started. The report is written either way. It lists those sessions and anything
-the audit could not undo, which also makes the exit code `1`.
+started. The report is written either way, unless the run stops while it is still
+connecting to the app, before it has changed anything. It lists those sessions
+and anything the audit could not undo, which also makes the exit code of a
+finished run `1`.
 
 ## 6. Fix, then hand off
 

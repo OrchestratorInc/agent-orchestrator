@@ -23,6 +23,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { Agent, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -138,7 +139,37 @@ async function samePath(a, b) {
 
 // ------------------------------------------------------------------ AO API
 
-function api({ baseURL, exited }, { cleanup = false } = {}) {
+// Sends one request to the daemon with this process ID, never to another one
+// that took over its port: the same connection first has to answer with that ID.
+async function requestDaemon({ baseURL, pid }, method, path, payload, timeoutMs) {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const connect = agent.createConnection;
+  let connected = false;
+  agent.createConnection = (options, done) => {
+    if (connected) return void done(new Error("the connection to the audit's daemon was lost"));
+    connected = true;
+    return connect.call(agent, options, done);
+  };
+  const signal = AbortSignal.timeout(timeoutMs);
+  const exchange = (verb, url, body) => new Promise((done, fail) => {
+    const headers = body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) };
+    const request = httpRequest(url, { agent, method: verb, headers, signal }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("error", fail);
+      response.on("end", () => done({ status: response.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+    });
+    request.on("error", fail);
+    request.end(body);
+  });
+  try {
+    const health = await exchange("GET", `${baseURL}/healthz`);
+    if (JSON.parse(health.text).pid !== pid) throw new Error("another daemon answers on the audit's port");
+    return await exchange(method, `${baseURL}/api/v1/${path}`, payload);
+  } finally { agent.destroy(); }
+}
+
+function api(daemon, { cleanup = false } = {}) {
   const call = (method, path, body, timeoutMs) => {
     if (stopping && !cleanup) return never();
     const request = send(method, path, body, timeoutMs);
@@ -151,18 +182,10 @@ function api({ baseURL, exited }, { cleanup = false } = {}) {
   const send = async (method, path, body, timeoutMs = 60_000) => {
     const started = Date.now();
     try {
-      // Once this daemon is gone, another one can be listening on its port.
-      if (exited()) throw new Error("the audit's daemon has exited");
-      const response = await fetch(`${baseURL}/api/v1/${path}`, {
-        method,
-        headers: body === undefined ? undefined : { "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const text = await response.text();
+      const { status, text } = await requestDaemon(daemon, method, path, body === undefined ? undefined : JSON.stringify(body), timeoutMs);
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch { data = { text: text.slice(0, 4000) }; }
-      return { ok: response.ok, status: response.status, method, path, data, ms: Date.now() - started };
+      return { ok: status >= 200 && status < 300, status, method, path, data, ms: Date.now() - started };
     } catch (error) {
       return { ok: false, status: 0, method, path, data: null, error: error.message, ms: Date.now() - started };
     }
@@ -325,7 +348,7 @@ async function startDaemon({ repo, root, aoBinary, timeoutMs }) {
   }
   return {
     baseURL,
-    exited: () => exited,
+    pid: child.pid,
     dataDir: env.AO_DATA_DIR,
     acpRuntime: env.AO_ACP_RUNTIME_DIR ?? null,
     logs: () => logs,
