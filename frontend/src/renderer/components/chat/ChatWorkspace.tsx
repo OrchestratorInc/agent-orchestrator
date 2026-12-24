@@ -6277,6 +6277,7 @@ export function Timeline({
 		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
+	const hideSubagentLaunches = useContext(HideSubagentLaunches);
 	const timelineStartTime = useContext(TimelineStartTime);
 	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
 	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
@@ -6291,8 +6292,8 @@ export function Timeline({
 		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
-		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId)) : undefined),
-		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId],
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId, hideSubagentLaunches)) : undefined),
+		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId, hideSubagentLaunches],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -9619,10 +9620,11 @@ function stampable(item: ConversationItem): boolean {
  * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) opens the turn.
  * A turn that opens on the "New messages" line sits 12px under the one above, the line's own gap below it.
  */
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined, hideSubagents: boolean): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
 	const firstMessage = group.items.find(stampable);
-	if (bubbles && firstNewMessageId && firstMessage?.id === firstNewMessageId) return { gap: 12 };
+	const opener = group.items.find((item) => stampable(item) || (!hideSubagents && isSubagentLaunch(item)));
+	if (bubbles && firstNewMessageId && opener?.id === firstNewMessageId) return { gap: 12 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
