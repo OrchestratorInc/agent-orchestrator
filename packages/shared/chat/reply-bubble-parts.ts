@@ -100,11 +100,7 @@ export function commandLines(block: string): string[] {
 	return whole && commands.length <= MOST_COMMANDS ? commands : [];
 }
 
-/**
- * What running a shell block's body runs: the body as it was written, or, when
- * it is written with `$` prompts, its commands without them. Empty when a block
- * with a prompt also has lines without one, which may be output, or that can't be told apart.
- */
+/** What Run sends for a shell block: its text without `$` prompts, or "" when it may also hold output. */
 export function commandToRun(body: string): string {
 	const lines = body.split("\n");
 	const aside = (line: string) => line.trim() === "" || line.trimStart().startsWith("#");

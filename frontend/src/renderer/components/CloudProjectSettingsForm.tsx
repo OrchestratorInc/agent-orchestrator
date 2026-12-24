@@ -110,8 +110,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 					updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
 					break;
 				} catch (error) {
-					// A control plane older than a setting rejects it. Save the rest and put
-					// the setting back, so later saves do not keep failing on it.
+					// An older control plane rejects a newer setting: save the rest without it.
 					const rejected = NEWER_SETTINGS.find(({ key, rejects }) => rest.config?.[key] !== undefined && rejects(error));
 					if (!rejected || !rest.config) throw error;
 					const { [rejected.key]: _rejected, ...config } = rest.config;
@@ -174,11 +173,7 @@ function configKeyUnsupported(error: unknown, path: string): boolean {
 		error.message === `unsupported or null ${path}`;
 }
 
-/**
- * Settings a control plane may predate. It rejects one as an unknown setting,
- * with exactly this answer. Any other failure, even one that names the
- * setting, is a failure to save and is reported as one.
- */
+/** Settings an older control plane rejects with exactly this answer; any other failure is a failure to save. */
 const NEWER_SETTINGS = [
 	{ key: "coAuthorCommits", rejects: (error: unknown) => configKeyUnsupported(error, "config.coAuthorCommits"), message: "settings.cloudProject.coAuthorCommitsUnsupported" },
 	{ key: "allowDefaultBranchPush", rejects: (error: unknown) => configKeyUnsupported(error, "config.allowDefaultBranchPush"), message: "settings.cloudProject.defaultBranchPushUnsupported" },

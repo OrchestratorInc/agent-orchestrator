@@ -4354,8 +4354,7 @@ export function CloudSessionChatSurface({
 				if (files.attachmentIds.length
 					? queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)
 					: !attachments?.length && quotesComment(files.text)) {
-					// Sent as a message, which carries its files or says it quotes a comment, then steered in from the queue: a
-					// steer the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					// A steer cannot carry files or the quotesOthers mark: it goes as a message, then is steered in from the queue.
 					const composerEpoch = leaseRef.current.epoch;
 					const key = clientMessageId ?? crypto.randomUUID();
 					showSend({
