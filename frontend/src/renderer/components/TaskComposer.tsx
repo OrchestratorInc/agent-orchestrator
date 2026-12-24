@@ -1721,10 +1721,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (selectedAgent) {
 				const { effort: rememberedEffort, effortChosen, ...picked } = rememberedPreference("launch");
+				// A recovered send may have started another agent than the one now picked.
+				const dropsApply = !replay?.agent || replay.agent === selectedAgent;
 				const preference: TaskComposerAgentPreference = {
 					...picked,
-					...(droppedModel !== undefined ? { model: "", mode: "" } : {}),
-					...(droppedEffort === undefined && rememberedEffort !== undefined
+					...(dropsApply && droppedModel !== undefined ? { model: "", mode: "" } : {}),
+					...((!dropsApply || droppedEffort === undefined) && rememberedEffort !== undefined
 						? { effort: rememberedEffort, ...(effortChosen ? { effortChosen } : {}) }
 						: {}),
 				};

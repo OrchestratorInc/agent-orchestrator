@@ -489,6 +489,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			let settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
+			// Saved before the launch starts, so a fallback it makes always replaces this record.
+			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, dropped: saved?.dropped, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, {
 				clientRequestId: saved?.clientRequestId ?? clientMessageId,
@@ -507,7 +509,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				},
 				attachments,
 			});
-			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, dropped: saved?.dropped, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
