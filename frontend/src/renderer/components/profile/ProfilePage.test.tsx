@@ -164,6 +164,8 @@ describe("ProfilePage", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
 		const summary = await within(dialog).findByTestId("account-deletion-summary");
 		expect(summary).toHaveTextContent("The content of your 12 cloud sessions");
+		expect(summary).toHaveTextContent("Your private projects and everything in them, even if you shared them");
+		expect(summary).toHaveTextContent("Sessions that guests or teammates started through your orchestrator");
 		expect(summary).toHaveTextContent("Your 3 personal skills");
 		expect(summary).toHaveTextContent("Ada's workspace");
 		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
@@ -172,7 +174,6 @@ describe("ProfilePage", () => {
 		const stays = within(within(dialog).getByTestId("account-deletion-stays")).getAllByRole("listitem");
 		expect(stays.map((item) => item.textContent)).toEqual([
 			"Messages you sent in teammates' sessions, by “Deleted user”, with the files you attached",
-			"Your private projects that a teammate uses or has access to",
 			"Prompts you saved in a shared project, without your name",
 			"Pull requests from your sessions that a teammate took over, without your name",
 			"Your GitHub username on a GitHub connection or repository address an organization shares",

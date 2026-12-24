@@ -58,6 +58,8 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-summary">
 				<li>{t("profile.delete.itemAccount")}</li>
 				<li>{t("profile.delete.itemSessions", { count: preview.sessions })}</li>
+				<li>{t("profile.delete.itemProjects")}</li>
+				<li>{t("profile.delete.itemGuestSessions")}</li>
 				<li>{t("profile.delete.itemSkills", { count: preview.personalSkills })}</li>
 				<li>{t("profile.delete.itemSecrets")}</li>
 				<li>{t("profile.delete.itemName")}</li>
@@ -78,7 +80,6 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 			<p>{t("profile.delete.stays")}</p>
 			<ul className="flex list-disc flex-col gap-1 ps-5" data-testid="account-deletion-stays">
 				<li>{t("profile.delete.staysMessages")}</li>
-				<li>{t("profile.delete.staysProjects")}</li>
 				<li>{t("profile.delete.staysPrompts")}</li>
 				<li>{t("profile.delete.staysPullRequests")}</li>
 				<li>{t("profile.delete.staysGitHub")}</li>
