@@ -5573,6 +5573,7 @@
 	"settings.agentAccounts.switchFailed": "A troca falhou. O agente continua na conta anterior.",
 	"settings.agentAccounts.cloudLoginOf": "Login do {{provider}}",
 	"settings.agentAccounts.cloudRemoveDescription": "O Orchestrator exclui o login {{email}}. As sessões que usam esse login precisam passar para outra conta antes.",
+	"settings.agentAccounts.cloudRemoveInSessionDescription": "O Orchestrator remove {{email}} das suas contas. As sessões que usam essa conta precisam terminar ou passar para outra conta antes. Isso não encerra sua sessão no {{agent}}: um login feito dentro de uma sessão continua válido até que o {{agent}} o revogue.",
 	"files.readOnlySnapshot": "This revision is read-only. Open the workspace copy to edit.",
 	"files.treeTruncated": "Some paths are not shown. Narrow the filter to find more files.",
 	"files.finishEditingToOpen": "Save or cancel editing before opening in the center.",

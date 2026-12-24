@@ -5354,6 +5354,7 @@
 	"settings.agentAccounts.switchFailed": "Geçiş başarısız oldu. Aracı önceki hesabında kalır.",
 	"settings.agentAccounts.cloudLoginOf": "{{provider}} oturumu",
 	"settings.agentAccounts.cloudRemoveDescription": "Orchestrator, {{email}} oturum açma bilgilerini siler. Bu hesapta çalışan oturumlar önce başka bir hesaba taşınmalıdır.",
+	"settings.agentAccounts.cloudRemoveInSessionDescription": "Orchestrator, {{email}} hesabını hesaplarınızdan kaldırır. Bu hesapta çalışan oturumlar önce sona ermeli veya başka bir hesaba taşınmalıdır. Bu işlem {{agent}} oturumunuzu kapatmaz: bir oturum içinde yapılan giriş, {{agent}} iptal edene kadar geçerli kalır.",
 	"files.readOnlySnapshot": "Bu sürüm salt okunurdur. Düzenlemek için çalışma alanındaki kopyayı açın.",
 	"files.treeTruncated": "Bazı yollar gösterilmiyor. Daha fazla dosya bulmak için filtreyi daraltın.",
 	"files.finishEditingToOpen": "Ortada açmadan önce düzenlemeyi kaydedin veya iptal edin.",

@@ -5573,6 +5573,7 @@
 	"settings.agentAccounts.switchFailed": "El cambio falló. El agente sigue en su cuenta anterior.",
 	"settings.agentAccounts.cloudLoginOf": "Inicio de sesión de {{provider}}",
 	"settings.agentAccounts.cloudRemoveDescription": "Orchestrator elimina el inicio de sesión {{email}}. Las sesiones que lo usan deben pasar antes a otra cuenta.",
+	"settings.agentAccounts.cloudRemoveInSessionDescription": "Orchestrator quita {{email}} de tus cuentas. Las sesiones que lo usan deben terminar o pasar antes a otra cuenta. Esto no cierra tu sesión en {{agent}}: un inicio de sesión hecho dentro de una sesión sigue siendo válido hasta que {{agent}} lo revoque.",
 	"files.readOnlySnapshot": "This revision is read-only. Open the workspace copy to edit.",
 	"files.treeTruncated": "Some paths are not shown. Narrow the filter to find more files.",
 	"files.finishEditingToOpen": "Save or cancel editing before opening in the center.",

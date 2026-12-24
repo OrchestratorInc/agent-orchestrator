@@ -5411,6 +5411,7 @@
 	"settings.agentAccounts.switchFailed": "切り替えに失敗しました。エージェントは以前のアカウントのままです。",
 	"settings.agentAccounts.cloudLoginOf": "{{provider}} ログイン",
 	"settings.agentAccounts.cloudRemoveDescription": "Orchestrator は {{email}} のログインを削除します。このアカウントで実行中のセッションは、先に別のアカウントへ移動してください。",
+	"settings.agentAccounts.cloudRemoveInSessionDescription": "Orchestrator は {{email}} をアカウントから削除します。これを使用しているセッションは、先に終了するか別のアカウントへ移動してください。{{agent}} からサインアウトするわけではありません。セッション内で行ったログインは、{{agent}} が取り消すまで有効です。",
 	"files.readOnlySnapshot": "This revision is read-only. Open the workspace copy to edit.",
 	"files.treeTruncated": "Some paths are not shown. Narrow the filter to find more files.",
 	"files.finishEditingToOpen": "Save or cancel editing before opening in the center.",

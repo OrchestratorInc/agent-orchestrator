@@ -501,8 +501,6 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
 	const { chatHarnesses } = useCloudOffering();
-	// An agent the control plane does not offer (or Grok as a reviewer) stays
-	// visible while it is the saved choice, but cannot be picked anew.
 	const offered = offeredCloudAgentProviders(chatHarnesses).filter((agent) => role !== "reviewer" || agent !== "grok");
 	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
 		value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative />, disabled: !offered.includes(agent),

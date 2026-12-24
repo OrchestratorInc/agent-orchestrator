@@ -5030,6 +5030,25 @@ it.each([
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
 	});
 
+it("starts nothing for a Cloud project whose agent Cloud stopped offering, and offers no login", async () => {
+		const queryClient = cloudFixture("grok", {}, [{ id: "grok-connection", provider: "grok", label: "default", validationState: "valid", updatedAt: "2026-12-21T00:00:00Z", config: {} }]);
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "default", displayName: "Default", default: true }]));
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		expect(await screen.findByText(/Orchestrator Cloud does not run grok\./i)).toBeInTheDocument();
+		expect(task.canSubmit).toBe(false);
+		await act(async () => {
+			await expect(task.launch("Fix the bug", { clientRequestId: "req-withdrawn" })).rejects.toThrow(/does not run grok/i);
+		});
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
+	});
+
 it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {
 		const queryClient = cloudFixture("claude-code", {}, []);
 		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {

@@ -92,10 +92,11 @@ export function CloudAgentSetupStep({
 	// once the connections list refetches — fill the still-empty selects with it
 	// rather than forcing the user to reopen this step.
 	useEffect(() => {
-		if (readyAgentId === "") return;
-		setWorkerAgent((current) => (current === "" ? readyAgentId : current));
-		setOrchestratorAgent((current) => (current === "" ? readyAgentId : current));
-	}, [readyAgentId]);
+		// Also replaces a choice Cloud has stopped offering while this step was open.
+		const offered = (current: string) => cloudAgents.some((agent) => agent.id === current) ? current : readyAgentId;
+		setWorkerAgent(offered);
+		setOrchestratorAgent(offered);
+	}, [cloudAgents, readyAgentId]);
 
 	const anyAgentReady = cloudAgents.some((agent) => agent.authentication.state === "authorized");
 	const canCreate = !isCreating && workerAgent !== "" && orchestratorAgent !== "" && !templateMissing && !createBlocked;

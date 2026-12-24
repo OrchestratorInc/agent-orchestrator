@@ -4,6 +4,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
+import { cloudAgentOffered } from "../lib/cloud-agents";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -169,7 +170,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
-				const harness = selectCloudOrchestratorHarness(connections);
+				const preferred = selectCloudOrchestratorHarness(connections);
+				const offered = preferred && (cloudAgentOffered(preferred, undefined) ||
+					cloudAgentOffered(preferred, await client.me().then((me) => me.chatHarnesses, () => undefined)));
+				const harness = offered ? preferred : undefined;
 				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
 					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
 				});

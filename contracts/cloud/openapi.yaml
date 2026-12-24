@@ -14509,7 +14509,7 @@ components:
           maxItems: 1
           items:
             $ref: "#/components/schemas/ProjectReviewer"
-          description: Empty or absent uses the session agent for reviews.
+          description: Empty or absent uses the session agent when it is Claude Code or Codex, and Claude Code for any other agent.
         autoReview:
           type: boolean
           description: Defaults to enabled when absent. Independent of session autoInjectReview feedback delivery.

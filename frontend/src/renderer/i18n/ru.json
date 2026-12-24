@@ -5600,6 +5600,7 @@
 	"settings.agentAccounts.switchFailed": "Не удалось переключить аккаунт. Агент остаётся на прежнем аккаунте.",
 	"settings.agentAccounts.cloudLoginOf": "Вход в {{provider}}",
 	"settings.agentAccounts.cloudRemoveDescription": "Orchestrator удалит вход {{email}}. Сессии, работающие на нём, сначала нужно перевести на другой аккаунт.",
+	"settings.agentAccounts.cloudRemoveInSessionDescription": "Orchestrator уберёт {{email}} из ваших аккаунтов. Сессии, работающие на нём, сначала нужно завершить или перевести на другой аккаунт. Это не выполняет выход из {{agent}}: вход, сделанный внутри сессии, действует, пока {{agent}} его не отзовёт.",
 	"files.readOnlySnapshot": "Эта версия доступна только для чтения. Для редактирования откройте копию из рабочего пространства.",
 	"files.treeTruncated": "Некоторые пути не показаны. Уточните фильтр, чтобы найти больше файлов.",
 	"files.finishEditingToOpen": "Сохраните или отмените редактирование, прежде чем открывать в центре.",

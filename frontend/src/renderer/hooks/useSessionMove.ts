@@ -14,7 +14,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp";
@@ -237,8 +237,8 @@ export function useSessionMove(session: WorkspaceSession) {
 					? t("move.cloudNeedsUpdate")
 					: finishing
 						? undefined
-						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness)
-							? t("move.cloudAgentUnsupported", { agent: harness })
+						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness) || !cloudAgentOffered(harness, offering.chatHarnesses)
+							? t("move.cloudAgentUnsupported", { agent: agentLabel(harness) })
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: preview.error
