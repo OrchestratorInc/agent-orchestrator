@@ -3907,8 +3907,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}
 
 	const dropImagesWithoutChips = useLatestCallback((paths: string[]) => {
-		if (!sendAwaitsDictation.current && (submitInFlight.current || controlsDisabled || draftMutationPending)) return;
-		if (historyBrowse.current || queuedEditRecovery) return;
+		if (disabled || composerMutation.pending || acceptedMutationWaiting || durableDelivery || historyBrowse.current || queuedEditRecovery) return;
+		if (!sendAwaitsDictation.current && (submitInFlight.current || submitting)) return;
 		const retained = sendAwaitsDictation.current ? [] : visibleRetainedAttachments;
 		const gone = [...retained, ...fileAttachments.getAttachments()].flatMap((file) => {
 			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
