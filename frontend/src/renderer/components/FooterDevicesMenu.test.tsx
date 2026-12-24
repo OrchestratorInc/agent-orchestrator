@@ -75,6 +75,11 @@ function renderMenu(onOpenDevicesPage = vi.fn(), rail = false) {
 	return { onOpenDevicesPage, client };
 }
 
+function useTimedUser() {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
+	return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
 describe("FooterDevicesMenu", () => {
 	beforeEach(() => {
 		mocks.status.mockResolvedValue(onStatus);
@@ -134,7 +139,7 @@ describe("FooterDevicesMenu", () => {
 
 	it("shows the code in the menu and notices the phone that pairs with it", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -158,24 +163,26 @@ describe("FooterDevicesMenu", () => {
 
 		const codes = mocks.code.mock.calls.length;
 		mocks.devices.mockResolvedValue([iphone]);
-		expect(await screen.findByText("iPhone 17 Pro was added.", {}, { timeout: 4000 })).toBeInTheDocument();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(await screen.findByText("iPhone 17 Pro was added.")).toBeInTheDocument();
 		// The spent code is retired without minting another that nothing shows.
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await act(() => vi.advanceTimersByTimeAsync(100));
 		expect(mocks.code.mock.calls.length).toBe(codes);
-	}, 10_000);
+	});
 
 	it("names no phone when two new devices arrive in the same read", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await screen.findByTestId("pairing-qr");
 		mocks.devices.mockResolvedValue([iphone, ipad]);
-		expect(await screen.findByTestId("devices-connect", {}, { timeout: 4000 })).toHaveTextContent("Connect another device");
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect another device");
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 		expect(screen.queryByText(/was added\./)).toBeNull();
-	}, 10_000);
+	});
 
 	it("offers Try again when reads of a cached empty list keep stalling", async () => {
 		mocks.devices.mockResolvedValue([]);
@@ -239,12 +246,12 @@ describe("FooterDevicesMenu", () => {
 	it("waits for the address while a connector is installing instead of opening Settings", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.status.mockResolvedValue({ ...onStatus, endpoints: [], tunnel: { supported: false, installing: true } });
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(mocks.status.mock.calls.length).toBeGreaterThan(1));
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		await act(() => vi.advanceTimersByTimeAsync(50));
 		expect(onOpenDevicesPage).not.toHaveBeenCalled();
 		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
 		// No address to put beside a code yet, so none is made: an unused code
@@ -253,15 +260,16 @@ describe("FooterDevicesMenu", () => {
 
 		// Once a read says there is an address, the code is asked for and shown.
 		mocks.status.mockResolvedValue(onStatus);
-		await waitFor(() => expect(mocks.code).toHaveBeenCalled(), { timeout: 4000 });
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await waitFor(() => expect(mocks.code).toHaveBeenCalled());
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
-	}, 10_000);
+	});
 
 	it("does not take a list read that started before the code went up for its scan", async () => {
 		mocks.devices.mockResolvedValue([]);
 		let releaseCode: (value: unknown) => void = () => {};
 		mocks.code.mockReturnValue(new Promise((resolve) => { releaseCode = resolve; }));
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -270,7 +278,8 @@ describe("FooterDevicesMenu", () => {
 		let releaseList: (value: unknown) => void = () => {};
 		const calls = mocks.devices.mock.calls.length;
 		mocks.devices.mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve; }));
-		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(calls), { timeout: 4000 });
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(calls));
 		// The code goes up, then the held poll answers with a new phone. It may
 		// have paired before the code or scanned it: neither is claimed, and the
 		// menu goes back to the list, since the code may be spent.
@@ -281,7 +290,7 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect another device");
 		expect(screen.queryByText("iPhone 17 Pro was added.")).toBeNull();
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
-	}, 15_000);
+	});
 
 	it("decides Connect from its own status read, not a cache write while it runs", async () => {
 		mocks.devices.mockResolvedValue([]);
@@ -311,7 +320,7 @@ describe("FooterDevicesMenu", () => {
 	it("swaps the code when a revoke removes devices, without calling it a pairing", async () => {
 		codesInTurn();
 		mocks.devices.mockResolvedValue([ipad]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -319,16 +328,17 @@ describe("FooterDevicesMenu", () => {
 		const first = shownToken();
 
 		mocks.devices.mockResolvedValue([]);
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
 		// The QR itself now carries a new code, not just another request made.
-		await waitFor(() => expect(shownToken()).not.toBe(first), { timeout: 4000 });
+		await waitFor(() => expect(shownToken()).not.toBe(first));
 		expect(shownToken()).toMatch(/^code-\d+$/);
 		expect(screen.queryByText(/was added\./)).toBeNull();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
-	}, 10_000);
+	});
 
 	it("does not call a paired phone that is re-keyed a new pairing", async () => {
 		mocks.devices.mockResolvedValue([ipad]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -338,7 +348,8 @@ describe("FooterDevicesMenu", () => {
 		// that name scanning as it was revoked would look like too: no pairing is
 		// claimed, and the menu goes back to the list as it is now.
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }]);
-		expect(await screen.findByTestId("devices-connect", {}, { timeout: 4000 })).toHaveTextContent("Connect another device");
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect another device");
 		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 		expect(screen.queryByText("iPad Air was added.")).toBeNull();
 
@@ -346,12 +357,13 @@ describe("FooterDevicesMenu", () => {
 		await user.click(screen.getByTestId("devices-connect"));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }, iphone]);
-		expect(await screen.findByText("iPhone 17 Pro was added.", {}, { timeout: 4000 })).toBeInTheDocument();
-	}, 15_000);
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(await screen.findByText("iPhone 17 Pro was added.")).toBeInTheDocument();
+	});
 
 	it("notices the phone that scans even when another device is revoked in the same read", async () => {
 		mocks.devices.mockResolvedValue([ipad]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -359,13 +371,14 @@ describe("FooterDevicesMenu", () => {
 
 		// The iPad is revoked while the iPhone scans: one leaves, a different one arrives.
 		mocks.devices.mockResolvedValue([iphone]);
-		expect(await screen.findByText("iPhone 17 Pro was added.", {}, { timeout: 4000 })).toBeInTheDocument();
-	}, 10_000);
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(await screen.findByText("iPhone 17 Pro was added.")).toBeInTheDocument();
+	});
 
 	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
 		codesInTurn();
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -373,11 +386,12 @@ describe("FooterDevicesMenu", () => {
 		const first = shownToken();
 
 		mocks.status.mockResolvedValue({ ...onStatus, password: "rotated" });
-		await waitFor(() => expect(shownToken()).not.toBe(first), { timeout: 8000 });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		await waitFor(() => expect(shownToken()).not.toBe(first));
 		expect(shownToken()).toMatch(/^code-\d+$/);
 		expect(screen.queryByText(/was added\./)).toBeNull();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
-	}, 15_000);
+	});
 
 	it("says a device with no last-seen time is not connected, not seen ages ago", async () => {
 		mocks.devices.mockResolvedValue([{ ...ipad, lastSeenAt: "0001-01-01T00:00:00Z" }]);
@@ -470,14 +484,15 @@ describe("FooterDevicesMenu", () => {
 
 	it("says it cannot see the phone when the list stops loading after the code is up", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 
 		mocks.devices.mockRejectedValue(new Error("boom"));
-		const retry = await screen.findByTestId("devices-list-retry", {}, { timeout: 4000 });
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		const retry = await screen.findByTestId("devices-list-retry");
 		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		// The code stays up; a read that works again brings the waiting state back.
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
@@ -485,11 +500,11 @@ describe("FooterDevicesMenu", () => {
 		await user.click(retry);
 		await waitFor(() => expect(screen.queryByTestId("devices-list-retry")).toBeNull());
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for your phone…");
-	}, 10_000);
+	});
 
 	it("says a failed list read after the code is up even when it lands at the last good read's time", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		const { client } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
@@ -500,13 +515,14 @@ describe("FooterDevicesMenu", () => {
 		const clock = vi.spyOn(Date, "now").mockReturnValue(lastGood);
 		try {
 			mocks.devices.mockRejectedValue(new Error("boom"));
-			expect(await screen.findByTestId("devices-list-retry", {}, { timeout: 4000 })).toBeInTheDocument();
+			await act(() => vi.advanceTimersByTimeAsync(2_000));
+			expect(await screen.findByTestId("devices-list-retry")).toBeInTheDocument();
 			expect(client.getQueryState(mobileDevicesQueryKey)?.errorUpdatedAt).toBe(lastGood);
 			expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		} finally {
 			clock.mockRestore();
 		}
-	}, 10_000);
+	});
 
 	it("keeps focus in the menu when the code arrives under a focused Open in Settings", async () => {
 		mocks.devices.mockResolvedValue([]);
@@ -753,23 +769,23 @@ describe("FooterDevicesMenu", () => {
 		// The code is still being made when another phone pairs with the shared password.
 		let resolveCode: (value: unknown) => void = () => {};
 		mocks.code.mockReturnValue(new Promise((resolve) => { resolveCode = resolve; }));
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		mocks.devices.mockResolvedValue([iphone]);
 		// Past the next 2 second poll, which sees it before any code is shown.
-		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 		resolveCode({ code: "one-time", expiresAt: Date.now() + 600_000 });
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
-		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 		expect(screen.queryByText("iPhone 17 Pro was added.")).toBeNull();
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
-	}, 10_000);
+	});
 
 	it("does not take a device paired elsewhere just before Connect for the phone that scanned", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await screen.findByTestId("devices-connect");
@@ -778,26 +794,27 @@ describe("FooterDevicesMenu", () => {
 		await user.click(screen.getByTestId("devices-connect"));
 		await screen.findByTestId("pairing-qr");
 		// Past the next 2 second poll, nothing new has appeared.
-		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 		expect(screen.queryByText("iPhone 17 Pro was added.")).toBeNull();
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
-	}, 10_000);
+	});
 
 	it("says a failed status refresh while the code is up, and recovers on the next read", async () => {
 		mocks.devices.mockResolvedValue([]);
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await user.click(await screen.findByTestId("devices-connect"));
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 
 		mocks.status.mockRejectedValue(new Error("daemon down"));
-		const retry = await screen.findByTestId("devices-list-retry", {}, { timeout: 8000 });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		const retry = await screen.findByTestId("devices-list-retry");
 		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		mocks.status.mockResolvedValue(onStatus);
 		await user.click(retry);
 		await waitFor(() => expect(screen.queryByTestId("devices-list-retry")).toBeNull());
-	}, 15_000);
+	});
 
 	it("offers the connection's status again when its first read fails", async () => {
 		mocks.devices.mockResolvedValue([]);
