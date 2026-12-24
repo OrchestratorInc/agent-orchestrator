@@ -70,7 +70,8 @@ type SidebarViewState = {
 	density: SidebarDensity;
 	/**
 	 * Projects added to the Orchestrators list, in the order added. Every
-	 * orchestrator the person owns is listed anyway; this keeps shared ones.
+	 * orchestrator the person owns is listed anyway; this keeps shared and
+	 * teammates' ones the person messaged here.
 	 */
 	orchestratorProjectIds: string[] | null;
 	orchestratorOrder: string[];
@@ -148,8 +149,8 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 			: state.orchestratorActivityAt;
 		let nextIds = state.orchestratorProjectIds;
 		let idsChanged = false;
-		if (options?.ensureListed && nextIds !== null && !nextIds.includes(projectId)) {
-			nextIds = [...nextIds, projectId];
+		if (options?.ensureListed && !(nextIds ?? []).includes(projectId)) {
+			nextIds = [...(nextIds ?? []), projectId];
 			idsChanged = true;
 		}
 		let nextOrder = state.orchestratorOrder;
