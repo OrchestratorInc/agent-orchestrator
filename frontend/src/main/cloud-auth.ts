@@ -249,7 +249,7 @@ export function protectedStorageAvailable(): boolean {
   return backend !== "basic_text" && backend !== "unknown";
 }
 
-function keyringOpensWithoutPrompt(): boolean {
+function unlockKeyringWithoutPrompt(): boolean {
   try {
     const reply = execFileSync(
       "gdbus",
@@ -262,7 +262,7 @@ function keyringOpensWithoutPrompt(): boolean {
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 },
     );
-    return /^\(\[objectpath '.+'\], objectpath '\/'\)/.test(reply);
+    return reply.startsWith("([objectpath ");
   } catch {
     return false;
   }
@@ -272,7 +272,7 @@ function keyringOpensWithoutPrompt(): boolean {
 export function selectLinuxKeyring(env: Record<string, string | undefined>): void {
   if (process.platform !== "linux" || app.commandLine.hasSwitch("password-store")) return;
   const usesKWallet = env.KDE_FULL_SESSION || /kde|plasma/i.test(`${env.XDG_CURRENT_DESKTOP} ${env.DESKTOP_SESSION}`);
-  if (!usesKWallet && keyringOpensWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
+  if (!usesKWallet && unlockKeyringWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
 function encodeStore(store: AuthStore): Buffer {

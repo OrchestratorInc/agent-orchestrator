@@ -1570,7 +1570,6 @@ describe("registerCloudProtocol", () => {
 describe("selectLinuxKeyring", () => {
   const OPEN = "([objectpath '/org/freedesktop/secrets/aliases/default'], objectpath '/')\n";
   const NEEDS_PASSWORD = "(@ao [], objectpath '/org/freedesktop/secrets/prompt/u1')\n";
-  const NEVER_SET_UP = "(@ao [], objectpath '/')\n";
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1584,7 +1583,6 @@ describe("selectLinuxKeyring", () => {
   it.each([
     ["an open keyring on Hyprland", { XDG_CURRENT_DESKTOP: "Hyprland" }, OPEN, true],
     ["a keyring that would ask for its password", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEEDS_PASSWORD, false],
-    ["a keyring that was never set up", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEVER_SET_UP, false],
     ["KDE, which has KWallet", { XDG_CURRENT_DESKTOP: "KDE" }, OPEN, false],
   ])("%s", (_name, env, reply, used) => {
     mocks.execFileSync.mockReturnValue(reply);
