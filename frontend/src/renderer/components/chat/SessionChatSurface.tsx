@@ -88,6 +88,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
+import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { useConversationGoal } from "../../hooks/useConversationGoal";
@@ -836,6 +837,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
 	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
+	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? renderSnapshot?.items : undefined);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;
@@ -1136,6 +1138,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
+			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 			<ChatWorkspace
 				showSetupStep={showSetupStep}
 				onAddToSideChat={sideEnabled && (sideChats.activeId || sideCreationEnabled) ? attachToSide : undefined}
@@ -1370,6 +1373,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				cancelQueuedTurnPendingTurnId={commands.cancelQueuedTurnPendingTurnId}
 				editQueuedTurnPendingTurnId={commands.editQueuedTurnPendingTurnId}
 			/>
+			</HiddenWorkerReportsContext.Provider>
 			</ForkSessionContext.Provider>
 		</div>
 		</>
