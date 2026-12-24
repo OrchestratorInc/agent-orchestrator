@@ -17,7 +17,7 @@ func TestSessionHistory_PrintsTurnsForTheCurrentSession(t *testing.T) {
 		requested = r.Method + " " + r.URL.RequestURI()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"turns":[
-			{"userRequest":"second ask","agentResponse":"second answer","at":"2026-10-11T09:02:00Z","harness":"codex"},
+			{"userRequest":"second ask","agentResponse":"  second answer","at":"2026-10-11T09:02:00Z","harness":"codex","unfinished":true,"failed":true},
 			{"userRequest":"first ask","agentResponse":"","at":"2026-10-11T09:01:00Z","unfinished":true,"failed":true}],"total":5,"offset":2}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -32,8 +32,8 @@ func TestSessionHistory_PrintsTurnsForTheCurrentSession(t *testing.T) {
 		t.Fatalf("request = %q", requested)
 	}
 	for _, want := range []string{
-		"## Turn 3 of 5", "codex", "second ask", "second answer",
-		"## Turn 2 of 5", "(failed)", "first ask", "(the provider gave no reason)",
+		"## Turn 3 of 5", "codex", "second ask", "Assistant:\n  second answer\n\n(the provider gave no reason)\n",
+		"## Turn 2 of 5", "(failed)", "first ask", "Assistant:\n(the provider gave no reason)\n",
 		"1 older turns remain. Run `ao session history demo-1 --offset 4 --limit 2`",
 	} {
 		if !strings.Contains(out, want) {
