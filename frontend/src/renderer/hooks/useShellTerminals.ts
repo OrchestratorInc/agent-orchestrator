@@ -6,6 +6,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { appI18n } from "../i18n";
+import { registerCloudPane } from "../lib/cloud-pane";
 import { resumeCloudSession } from "../lib/cloud-lifecycle";
 import { withQueryFields } from "../lib/query-result";
 import { useUiStore } from "../stores/ui-store";
@@ -183,7 +184,16 @@ export function adoptedShellHandle(handleId: string): string | undefined {
 	return adoptedShellHandles.get(handleId);
 }
 
-const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+export const isPendingShellHandle = (handleId: string) => handleId.startsWith(PENDING_SHELL_PREFIX);
+
+/** The tab a shell belongs to: the pending tab it was opened from, or its own handle. */
+export function shellTabIdentity(handleId: string): string {
+	for (const [pending, adopted] of adoptedShellHandles) {
+		if (adopted === handleId && isPendingShellHandle(pending)) return pending;
+	}
+	return handleId;
+}
+
 const hostKey = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : LOCAL_HOST);
 
 const reopeningShells = new Set<string>();
@@ -274,6 +284,7 @@ export function useShellTerminals(hostId?: HostId) {
 }
 
 export type OpenShellTerminalInput = {
+	paneRequestId?: string;
 	projectId?: string;
 	sessionId?: string;
 	shell?: string;
@@ -353,6 +364,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		sessionId,
 		shell,
 		cloud,
+		paneRequestId,
 		optimisticShell,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		if (usePreviewData && !remote) {
@@ -384,6 +396,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 				createdAt: new Date().toISOString(),
 				cloud,
 			};
+			if (paneRequestId) registerCloudPane(shell.handleId, paneRequestId);
 			setCloudShellTerminals([...cloudShellTerminals, shell]);
 			return shell;
 		}
@@ -542,8 +555,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 /** The part of an open request that is sent again on retry. */
 function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
 	if (!input) return {};
-	const { projectId, sessionId, shell, cloud } = input;
-	return { projectId, sessionId, shell, cloud };
+	const { projectId, sessionId, shell, cloud, paneRequestId } = input;
+	return { projectId, sessionId, shell, cloud, paneRequestId };
 }
 
 /** Closes a shell and destroys its PTY. */

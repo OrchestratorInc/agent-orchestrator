@@ -24,6 +24,7 @@ import { TooltipProvider } from "./ui/tooltip";
 
 const {
 	attachMock,
+	captureInputMock,
 	getMock,
 	postMock,
 	prepareForActivationMock,
@@ -40,15 +41,18 @@ const {
 	xtermUnmounts,
 	xtermFocusRequests,
 	visibleContentCallback,
+	xtermInitError,
 } = vi.hoisted(
 	() => ({
 		attachMock: vi.fn(() => vi.fn()),
+		captureInputMock: vi.fn(),
 		getMock: vi.fn(async (_path: string, _options: unknown) => ({ data: undefined })),
 		postMock: vi.fn(),
 		prepareForActivationMock: vi.fn(async (): Promise<void> => undefined),
 		requestActivationFocusMock: vi.fn(),
 		sendUserInputMock: vi.fn(),
 		terminalError: { value: undefined as string | undefined },
+		xtermInitError: { value: undefined as Error | undefined },
 		terminalState: { value: "idle" },
 		replaySettled: { value: true },
 		hasAttached: { value: false },
@@ -58,6 +62,7 @@ const {
 			exitNotice?: string;
 			waitForInitialOutput?: boolean;
 			shellTerminalHandleId?: string;
+			awaitingHandle?: boolean;
 		}>,
 		cloudMuxOptions: [] as Array<{
 			kind: "agent" | "workspace";
@@ -78,6 +83,13 @@ const dropSetup = vi.hoisted(() => ({
 }));
 // Read through a function: an assignment in a test would otherwise narrow it for the checks that follow.
 const droppedFileProps = () => dropSetup.props;
+const adoptedShells = vi.hoisted(() => new Map<string, string>());
+vi.mock("../hooks/useShellTerminals", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../hooks/useShellTerminals")>()),
+	adoptedShellHandle: (handleId: string) => adoptedShells.get(handleId),
+	shellTabIdentity: (handleId: string) => [...adoptedShells].find(([, adopted]) => adopted === handleId)?.[0] ?? handleId,
+}));
+
 vi.mock("../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ features: dropSetup.maxAttachmentBytes === undefined ? [] : ["attachments"], maxAttachmentBytes: dropSetup.maxAttachmentBytes }),
 }));
@@ -117,6 +129,7 @@ vi.mock("./XtermTerminal", () => ({
 		isVisible?: boolean;
 		onVisibleContent?: () => void;
 		onLinkOpen?: (uri: string) => void;
+		onError?: (error: unknown) => void;
 		onReady?: (terminal: AttachableTerminal) => void;
 		supportsCursorColorScheme?: boolean;
 		saveDroppedFile?: unknown;
@@ -134,6 +147,10 @@ vi.mock("./XtermTerminal", () => ({
 			if (props.focusRequested && props.isVisible !== false) xtermFocusRequests.value += 1;
 		}, [props.focusRequested, props.isVisible]);
 		useEffect(() => {
+			if (xtermInitError.value) {
+				props.onError?.(xtermInitError.value);
+				return;
+			}
 			const disposable = { dispose: vi.fn() };
 			props.onReady?.({
 				cols: 80,
@@ -167,11 +184,19 @@ vi.mock("./XtermTerminal", () => ({
 vi.mock("../hooks/useTerminalSession", () => ({
 	useTerminalSession: (
 		_session: WorkspaceSession | undefined,
-		options: { coverInitialReplay?: boolean; createMux?: () => unknown; exitNotice?: string; waitForInitialOutput?: boolean; shellTerminalHandleId?: string },
+		options: {
+			coverInitialReplay?: boolean;
+			createMux?: () => unknown;
+			exitNotice?: string;
+			waitForInitialOutput?: boolean;
+			shellTerminalHandleId?: string;
+			awaitingHandle?: boolean;
+		},
 	) => {
 		terminalSessionOptions.push(options);
 		return {
 			attach: attachMock,
+			captureInput: captureInputMock,
 			state: terminalState.value,
 			error: terminalError.value,
 			replaySettled: replaySettled.value,
@@ -205,6 +230,7 @@ beforeEach(() => {
 	postMock.mockReset();
 	postMock.mockResolvedValue({ data: {} });
 	terminalError.value = undefined;
+	xtermInitError.value = undefined;
 	terminalState.value = "idle";
 	replaySettled.value = true;
 	hasAttached.value = false;
@@ -696,11 +722,24 @@ describe("TerminalPane empty states", () => {
 		}
 	});
 
+	it("shows an error message when the terminal fails to initialize", () => {
+		xtermInitError.value = new Error("WebGL is unavailable");
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			expect(screen.getByText(/Terminal failed to initialize/)).toBeInTheDocument();
+			expect(screen.queryByTestId("xterm")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+			consoleError.mockRestore();
+		}
+	});
+
 	it("shows a no-selection message when no session is selected", () => {
 		const view = renderPane();
 		try {
 			expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-			expect(screen.getByText("No session selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
+			expect(screen.getByText("No worker selected. Pick a worker to attach its terminal.")).toBeInTheDocument();
 		} finally {
 			view.restore();
 		}
@@ -710,7 +749,7 @@ describe("TerminalPane empty states", () => {
 		const view = renderPane(worker);
 		try {
 			expect(screen.getByRole("status")).toHaveTextContent("Preparing the agent");
-			expect(screen.queryByText("No session selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
+			expect(screen.queryByText("No worker selected. Pick a worker to attach its terminal.")).not.toBeInTheDocument();
 		} finally {
 			view.restore();
 		}
@@ -727,8 +766,8 @@ describe("TerminalPane empty states", () => {
 		}
 	});
 
-	it("selects a temporary shell without attaching xterm to its temporary handle", () => {
-		const shell = {
+	it("keeps one xterm from a pending shell tab to the shell the daemon creates", async () => {
+		const pending = {
 			handleId: "pending-shell:test",
 			sessionId: worker.id,
 			workingDir: "",
@@ -736,25 +775,46 @@ describe("TerminalPane empty states", () => {
 			createdAt: "2026-08-31T00:00:00Z",
 			optimistic: true,
 		} satisfies ShellTerminal;
-		const view = renderCachedPane({
-			session: worker,
-			sessions: [worker],
-			// The authoritative shell can replace the optimistic cache row before
-			// the selected target changes. A pending handle itself is the contract.
-			shellTerminals: [],
-			terminalTarget: {
+		const created = {
+			handleId: "shell-1",
+			sessionId: worker.id,
+			workingDir: "/repo",
+			title: "Terminal 1",
+			createdAt: "2026-08-31T00:00:01Z",
+		} satisfies ShellTerminal;
+		const targetFor = (shell: ShellTerminal) =>
+			({
 				generation: shell.createdAt,
 				kind: "shell",
 				handleId: shell.handleId,
 				sessionId: worker.id,
 				title: shell.title,
-			},
+			}) satisfies TerminalTarget;
+		const view = renderCachedPane({
+			session: worker,
+			sessions: [worker],
+			shellTerminals: [pending],
+			terminalTarget: targetFor(pending),
 		});
 		try {
-			expect(screen.getByTestId("optimistic-terminal")).toBeInTheDocument();
-			expect(screen.queryByTestId("xterm")).not.toBeInTheDocument();
+			const terminal = await waitFor(() => activeXterm());
+			expect(terminalSessionOptions.at(-1)?.awaitingHandle).toBe(true);
 			expect(terminalSessionOptions.at(-1)?.shellTerminalHandleId).toBeUndefined();
+			const mounts = xtermMounts.value;
+
+			adoptedShells.set(pending.handleId, created.handleId);
+			act(() => {
+				view.queryClient.setQueryData(shellTerminalsQueryKey, [created]);
+			});
+			view.show(worker, targetFor(created));
+
+			expect(activeXterm()).toBe(terminal);
+			expect(xtermMounts.value).toBe(mounts);
+			expect(xtermUnmounts.value).toBe(0);
+			expect(terminalSessionOptions.at(-1)?.awaitingHandle).toBe(false);
+			expect(terminalSessionOptions.at(-1)?.shellTerminalHandleId).toBe(created.handleId);
 		} finally {
+			adoptedShells.clear();
 			view.restore();
 		}
 	});

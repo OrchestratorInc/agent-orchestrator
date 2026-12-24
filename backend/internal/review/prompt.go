@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,6 +38,7 @@ Do these steps in order for each PR:
 ~~~
 
    - Substitute the PR's owner/repo/number and that task's exact queued head commit for commit_id. Never omit commit_id: GitHub otherwise attaches the review to the latest PR commit, which may differ from the code you inspected.
+   - Keep the hidden `+"`"+reviewMarkerTemplate+"`"+` line at the end of the summary, with that task's run ID: it tells Orchestrator the review is yours.
    - The worker receives only your inline comments, never the summary, and treats each one as a required change. So:
      - Put every finding that requires a change in "comments" as its own inline comment on the most relevant changed line, including design-level findings (anchor them on the line that best shows the problem).
      - Leave optional or nice-to-have suggestions out of "comments"; mention them in the summary only.
@@ -72,6 +74,10 @@ Do not retry a failing submit command more than twice. If step 1 still fails, go
 	return prompt, systemPrompt
 }
 
+// reviewMarkerTemplate ends every posted review summary, whichever command
+// posts it, so the lifecycle never relays AO's own review as human feedback.
+var reviewMarkerTemplate = domain.ReviewRunMarker("<run-id>")
+
 // reviewShellText describes the shell commands a reviewer harness permits when
 // its policy denies everything else, so the reviewer does not spend its turn on
 // denied variants. It must match that harness's permission rules.
@@ -89,9 +95,17 @@ Run each one alone, without pipes, redirections (including ` + "`2>&1`" + `), ch
 }
 
 func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {
+	return reviewSubmitExamplesFor(spec, runtime.GOOS)
+}
+
+func reviewSubmitExamplesFor(spec LaunchSpec, goos string) (post, record, rules string) {
 	const gh = "gh api --method POST repos/{owner}/{repo}/pulls/{number}/reviews --input - --jq '.id'"
 	ao := fmt.Sprintf("ao review submit --session %s --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body -", spec.WorkerID)
-	const payload = `{"event":"COMMENT","commit_id":"<head-commit-from-queue>","body":"<summary>","comments":[{"path":"<file>","line":<n>,"side":"RIGHT","body":"<finding>"}]}`
+	payload := `{"event":"COMMENT","commit_id":"<head-commit-from-queue>","body":"<summary>\n\n` + reviewMarkerTemplate + `","comments":[{"path":"<file>","line":<n>,"side":"RIGHT","body":"<finding>"}]}`
+	const guardedPostBaseRules = `Use only ao review post-github for step 1, never gh api directly, even if an older task says otherwise. Use the worker session shown above and that task's exact run ID; never substitute another worker or task.
+If step 1 says the run is not active, skip that task without posting or recording it and continue with the next task in this queue.`
+	const codexGuardedPostRules = guardedPostBaseRules + "\n" + `For any other "check review run before posting" error, do not bypass the check or record this task; report the error. The fallback to recording without a review ID only applies if the run check passed and the GitHub post failed.`
+	const agyGuardedPostRules = `Run each submission command alone as shown, without extra pipes, redirections (including ` + "`2>&1`" + `), chaining, environment assignments, or heredocs.` + "\n" + guardedPostBaseRules + "\n" + `Never bypass "check review run before posting" by calling gh api directly. If step 1 fails with a "check review run before posting" error because Orchestrator was temporarily unavailable, proceed to step 2 without --review-id so Orchestrator can validate and record the verdict once reachable; for any other "check review run before posting" error (such as mismatched PR, commit, worker, or missing fields), do not record this task and report the error. The fallback to recording without a review ID also applies if the run check passed and the GitHub post failed.`
 	switch spec.Harness {
 	case domain.ReviewerClaudeCode:
 		const delimiter = ports.ReviewSubmitHeredocDelimiter
@@ -109,18 +123,25 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 		record := strings.TrimSuffix(ao, " --body -") + " --body-json -"
 		return "printf '%s' '<review JSON>' | ao review post-github",
 			"printf '%s' '<review Markdown as one JSON string>' | " + record,
-			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t (JSON allows no raw control characters in a string), escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes() + ". Do not use base64."
+			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t (JSON allows no raw control characters in a string), escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes(openCodeV2DeniedPrintfChars) + ". Do not use base64."
 	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
 		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
-	case domain.ReviewerCodex:
+	case domain.ReviewerCodex, domain.ReviewerAgy:
 		body := `{"runId":"<run-id>","endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
+		guardedRules := codexGuardedPostRules
+		if spec.Harness == domain.ReviewerAgy {
+			guardedRules = agyGuardedPostRules
+		}
+		if spec.Harness == domain.ReviewerAgy && goos == "windows" {
+			record := strings.TrimSuffix(ao, " --body -") + " --body-json -"
+			return "'<review JSON>' | ao review post-github --session " + string(spec.WorkerID),
+				"'<review Markdown as one JSON string>' | " + record,
+				"Write each body as JSON on one line inside the single quotes (in POSIX shells, prefix with printf '%s' ). Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t, escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes(agyWindowsDeniedBodyChars) + ".\n" + guardedRules
+		}
 		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
 		record = "printf '%s' '<one-paragraph review Markdown>' | " + ao
-		return post, record, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.
-Use only ao review post-github for step 1, never gh api directly, even if an older task says otherwise. Use the worker session shown above and that task's exact run ID; never substitute another worker or task.
-If step 1 says the run is not active, skip that task without posting or recording it and continue with the next task in this queue.
-For any other "check review run before posting" error, do not bypass the check or record this task; report the error. The fallback to recording without a review ID only applies if the run check passed and the GitHub post failed.`
+		return post, record, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.` + "\n" + guardedRules
 	default:
 		post = "printf '%s' '" + payload + "' | " + gh
 	}
@@ -132,11 +153,15 @@ For any other "check review run before posting" error, do not bypass the check o
 // denies in a printf operand (besides newline); see reviewerPermissions.
 const openCodeV2DeniedPrintfChars = "'$`|;&<>"
 
+// agyWindowsDeniedBodyChars mirrors agy's windowsDeniedBodyChars: shell
+// metacharacters disallowed in Windows Agy full-line submission allow regexes.
+const agyWindowsDeniedBodyChars = "'$`|;&<>()%^!"
+
 // shellSafeJSONEscapes lists each denied character with its four-digit JSON
 // unicode escape, for example a dollar sign as backslash, u, 0024.
-func shellSafeJSONEscapes() string {
-	parts := make([]string, 0, len(openCodeV2DeniedPrintfChars))
-	for _, r := range openCodeV2DeniedPrintfChars {
+func shellSafeJSONEscapes(chars string) string {
+	parts := make([]string, 0, len(chars))
+	for _, r := range chars {
 		// One backslash: the reviewer copies this escape into its JSON verbatim.
 		parts = append(parts, fmt.Sprintf("%c as "+`\`+"u%04x", r, r))
 	}

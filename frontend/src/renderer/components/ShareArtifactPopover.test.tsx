@@ -7,7 +7,7 @@ import type { CloudShareFile, CloudShareGrant, CloudShareGrants, CloudShareInspe
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore, type LocalArtifactThread } from "../stores/artifact-comments-store";
 import { ShareArtifactButton, ShareArtifactMenuPopover, publishTitle, resetShareCachesForTests, useArtifactShareFile, useReconciledShareLinks } from "./ShareArtifactPopover";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -56,6 +56,9 @@ const localFile = { sessionId: "sess-1", path: "docs/report.html", projectId: "p
 /** A cloud session's file, already in the bucket: the click publishes it. */
 const cloudFile: Omit<CloudShareFile, "baseUrl" | "shareId"> = { source: "cloud", orgId: "org-1", sessionId: "cloud-1", path: "docs/report.html", projectId: "" };
 const inspection: CloudShareInspection = { name: "report.html", size: 2048, unsupported: false, fingerprint: "fp-1" };
+/** A file on this computer as inspected, and its version as its comments are stamped with it. */
+const STAMP = "2026-12-22T06:00:00.250123Z";
+const localInspection: CloudShareInspection = { ...inspection, fingerprint: `2048:${Date.parse(STAMP)}` };
 const links: CloudShareLinks = { shares: [], limit: 3, used: 1, unlimited: false, privateLinks: true };
 const share: CloudShareLink = {
 	id: SHARE_ID, slug: "abc", name: "report.html", contentUrl: "https://abc.share.test/", viewerUrl: "https://viewer.test/artifact/abc",
@@ -107,9 +110,10 @@ beforeEach(() => {
 });
 
 describe("ShareArtifactButton on a cloud session's file", () => {
-	it("publishes at once, then offers to move the file's open threads to the link", async () => {
+	it("publishes at once but leaves the file's open threads here, offering to move them", async () => {
 		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
 		useArtifactCommentsStore.getState().addThread(key, { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carry.mockClear();
 		try {
 			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
 			publishSpy.mockImplementation(async () => {
@@ -119,10 +123,119 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 			});
 			const popover = await openPopover(cloudFile);
 			expect(await within(popover).findByText("Published")).toBeTruthy();
+			expect(mocks.carry).not.toHaveBeenCalled();
 			const row = within(popover).getByTestId("share-move-threads");
 			expect(row).toHaveTextContent("1 open thread is still only on this computer");
 			await userEvent.click(within(row).getByRole("button", { name: "Move to page" }));
-			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)");
+			expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)", undefined, expect.any(Function), undefined);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it.each([
+		["those written on the version published, as its switch says", [STAMP, STAMP], 2, "2 threads from another version of the file stay on this computer"],
+		["none when all are from other versions, with no switch", [], 0, "2 threads from another version of the file stay on this computer"],
+	])("publishes a file on this computer with its open threads: %s", async (_which, onVersion, going, stays) => {
+		const key = artifactCommentsKey(localFile.sessionId, localFile.path);
+		const { addThread, setThreadResolved } = useArtifactCommentsStore.getState();
+		const owner = { sessionId: localFile.sessionId, path: localFile.path, name: "report.html" };
+		const place = { kind: "file" as const };
+		const ids = onVersion.map((stamp) => addThread(key, owner, { place, body: "Tighten it", stamp }));
+		addThread(key, owner, { place, body: "On an older version", stamp: "2026-12-22T05:00:00Z" });
+		addThread(key, owner, { place, body: "On an unknown version" });
+		setThreadResolved(key, addThread(key, owner, { place, body: "Done", stamp: STAMP }), true);
+		mocks.carry.mockClear();
+		try {
+			const { inspectSpy, listSpy, publishSpy } = stub(localInspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...localInspection, shareId: SHARE_ID, publishedFingerprint: localInspection.fingerprint });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [share] });
+				return { status: "published", replaced: false, share };
+			});
+			const popover = await openPopover(localFile);
+			const publish = await within(popover).findByRole("button", { name: "Publish" });
+			expect(within(popover).getByTestId("share-other-version-threads")).toHaveTextContent(stays);
+			if (going > 0) {
+				expect(within(popover).getByTestId("share-keep-threads")).toHaveTextContent(`Puts the ${going} open threads on the published page`);
+				expect(within(within(popover).getByTestId("share-keep-threads")).getByRole("switch")).toBeChecked();
+			} else expect(within(popover).queryByTestId("share-keep-threads")).toBeNull();
+			await userEvent.click(publish);
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			if (going === 0) return expect(mocks.carry).not.toHaveBeenCalled();
+			await waitFor(() => expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)", expect.any(Function), undefined, expect.any(Function)));
+			const goes = (mocks.carry.mock.calls[0] as unknown[])[4] as (thread: LocalArtifactThread) => boolean;
+			expect(useArtifactCommentsStore.getState().pending[key]!.threads!.filter(goes).map((thread) => thread.id)).toEqual(ids);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("republishes with the threads that waited for this version on this link, and leaves the ones kept back", async () => {
+		const key = artifactCommentsKey(localFile.sessionId, localFile.path);
+		const { addThread } = useArtifactCommentsStore.getState();
+		const owner = { sessionId: localFile.sessionId, path: localFile.path, name: "report.html" };
+		const place = { kind: "file" as const };
+		const waited = addThread(key, owner, { place, body: "On the new text", stamp: STAMP, waitsFor: "abc" });
+		addThread(key, owner, { place, body: "Kept back", stamp: STAMP });
+		addThread(key, owner, { place, body: "On text since gone", stamp: "2026-12-22T05:00:00Z", waitsFor: "abc" });
+		addThread(key, owner, { place, body: "For an earlier link", stamp: STAMP, waitsFor: "old" });
+		mocks.carry.mockClear();
+		try {
+			const { listSpy, publishSpy } = stub({ ...localInspection, shareId: SHARE_ID, publishedFingerprint: "1:1" }, { ...links, used: 2, shares: [share] }, { status: "published", replaced: true, share });
+			const popover = await openPopover(localFile, "report.html", "Republish");
+			await waitFor(() => expect(publishSpy).toHaveBeenCalledOnce());
+			await waitFor(() => expect(mocks.carry).toHaveBeenCalledExactlyOnceWith(expect.anything(), "abc", key, "(comment on this point)", expect.any(Function), undefined, expect.any(Function)));
+			const goes = (mocks.carry.mock.calls[0] as unknown[])[4] as (thread: LocalArtifactThread) => boolean;
+			expect(useArtifactCommentsStore.getState().pending[key]!.threads!.filter(goes).map((thread) => thread.id)).toEqual([waited]);
+			// Only while the link serves what this publish put on it.
+			const servesIt = (mocks.carry.mock.calls[0] as unknown[])[6] as () => Promise<boolean>;
+			expect(await servesIt()).toBe(true);
+			listSpy.mockResolvedValue({ ...links, used: 2, shares: [{ ...share, sha256: "f".repeat(64) }] });
+			expect(await servesIt()).toBe(false);
+			expect(within(popover).getByTestId("share-move-threads")).toHaveTextContent("May quote text that isn't on the page");
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("republishes a cloud session's file with the threads that waited for the version it is listed at", async () => {
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		const { addThread } = useArtifactCommentsStore.getState();
+		const owner = { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" };
+		const waited = addThread(key, owner, { place: { kind: "file" }, body: "On the new text", stamp: STAMP, waitsFor: "abc" });
+		addThread(key, owner, { place: { kind: "file" }, body: "On text since gone", stamp: "2026-12-22T05:00:00Z", waitsFor: "abc" });
+		mocks.carry.mockClear();
+		try {
+			stub({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-0" }, { ...links, used: 2, shares: [share] }, { status: "published", replaced: true, share });
+			render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ShareArtifactButton file={{ ...cloudFile, fingerprint: "fp-1" }} name="report.html" revision={STAMP} /></TooltipProvider></QueryClientProvider>);
+			await userEvent.click(await screen.findByRole("button", { name: "Republish: report.html" }));
+			await waitFor(() => expect(mocks.carry).toHaveBeenCalledOnce());
+			const goes = (mocks.carry.mock.calls[0] as unknown[])[4] as (thread: LocalArtifactThread) => boolean;
+			expect(useArtifactCommentsStore.getState().pending[key]!.threads!.filter(goes).map((thread) => thread.id)).toEqual([waited]);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("keeps the threads on this computer when the link has no page the file's views can name", async () => {
+		const key = artifactCommentsKey(localFile.sessionId, localFile.path);
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: localFile.sessionId, path: localFile.path, name: "report.html" }, { place: { kind: "file" }, body: "Tighten it" });
+		mocks.carry.mockClear();
+		try {
+			const pageless = { ...share, viewerUrl: undefined };
+			const { inspectSpy, listSpy, publishSpy } = stub(inspection, links);
+			publishSpy.mockImplementation(async () => {
+				inspectSpy.mockResolvedValue({ ...inspection, shareId: SHARE_ID, publishedFingerprint: "fp-1" });
+				listSpy.mockResolvedValue({ ...links, used: 2, shares: [pageless] });
+				return { status: "published", replaced: false, share: pageless };
+			});
+			const popover = await openPopover(localFile);
+			await userEvent.click(await within(popover).findByRole("button", { name: "Publish" }));
+			expect(await within(popover).findByText("Published")).toBeTruthy();
+			expect(within(popover).queryByTestId("share-move-threads")).toBeNull();
+			expect(mocks.carry).not.toHaveBeenCalled();
+			expect(useArtifactCommentsStore.getState().pending[key]?.threads).toHaveLength(1);
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
 		}
@@ -424,6 +537,20 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		publishSpy.mockResolvedValue({ status: "published", replaced: false, share: { ...share, id: "new" } });
 		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish" }));
 		await waitFor(() => expect(publishSpy).toHaveBeenCalledWith({ ...cloudFile, baseUrl: "https://cp.test", fingerprint: "fp-1", access: "restricted" }));
+	});
+
+	it("takes the link's threads' notes out of the chat box once the file is unpublished, keeping its own notes", async () => {
+		stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+		vi.spyOn(aoBridge.cloudShare, "unpublish").mockResolvedValue(undefined);
+		const key = artifactCommentsKey(cloudFile.sessionId, cloudFile.path);
+		const owner = { sessionId: cloudFile.sessionId, path: cloudFile.path, name: "report.html" };
+		const store = useArtifactCommentsStore.getState();
+		store.addSharedThreadToChat(key, owner, { id: "t1", place: { kind: "file" }, createdAt: "2026-12-21T00:00:00Z", comments: [{ id: "c1", body: "Theirs", createdAt: "2026-12-21T00:00:00Z", author: "Sam" }] });
+		store.add(key, owner, { place: { kind: "file" }, feedback: "Mine" });
+		await openPopover(cloudFile, "report.html", "Published");
+		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
+		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+		await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((note) => note.feedback)).toEqual(["Mine"]));
 	});
 
 	it("says nothing of comments when unpublishing a file that takes none", async () => {

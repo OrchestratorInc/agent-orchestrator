@@ -44,3 +44,18 @@ it("opens the host's home folder for a default under ~", async () => {
 	await waitFor(() => expect(get).toHaveBeenCalledWith("/api/v1/fs/dirs", { params: { query: {} } }));
 	expect(await screen.findByText("/home/you")).toBeInTheDocument();
 });
+
+it("takes several folders at once, ticked across folders", async () => {
+	const listings: Record<string, string[]> = { "/srv": ["/srv/api", "/srv/team"], "/srv/team": ["/srv/team/web"] };
+	gets.set("host-a", vi.fn(async (_route: string, { params }: { params: { query: { path?: string } } }) => {
+		const path = params.query.path ?? "/srv";
+		return { data: { path, parent: "/srv", entries: listings[path].map((entry) => ({ path: entry, name: entry.split("/").pop(), gitRepo: true })), truncated: false } };
+	}));
+	const onChooseMany = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}><RemoteDirectoryPicker hostId="host-a" hostLabel="Host A" connected onChoose={vi.fn()} onChooseMany={onChooseMany} onClose={vi.fn()} /></QueryClientProvider>);
+	await userEvent.click(await screen.findByRole("checkbox", { name: "Select api" }));
+	await userEvent.click(screen.getByRole("button", { name: "team" }));
+	await userEvent.click(await screen.findByRole("checkbox", { name: "Select web" }));
+	await userEvent.click(screen.getByRole("button", { name: "Add 2 folders" }));
+	expect(onChooseMany).toHaveBeenCalledWith(["/srv/api", "/srv/team/web"]);
+});

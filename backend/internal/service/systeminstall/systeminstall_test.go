@@ -2328,3 +2328,70 @@ func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T
 		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
 	}
 }
+
+func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
+	s := newTestService("windows", "powershell.exe")
+	t.Cleanup(s.stop)
+	const binary = `D:\tools\grok\grok.exe`
+	version := "2.0.24"
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: binary, Output: "grok " + version + " (d45bc0d81417, public 1.0.116) [unified]"}, nil
+	})
+	var ran ports.InstallCommand
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, argv ports.InstallCommand, _, _ io.Writer) error {
+		ran = argv
+		version = "2.0.25"
+		return nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	waitForStatus(t, s, TargetGrok, StatusSucceeded)
+	if !slices.Equal(ran.Argv, []string{binary, "update"}) || !slices.Contains(ran.Env, `GROK_BIN_DIR=D:\tools\grok`) {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestGrokUpdateRejectsApprovalFromDifferentChannel(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/home/test/.grok/bin/grok", Output: "grok 1.0.116"}, nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, "2.0.25"); !errors.Is(err, ErrUpdateVersion) {
+		t.Fatalf("wrong channel approval: %v", err)
+	}
+}
+
+func TestOpenCodeOfficialInstallAsksForVersionOne(t *testing.T) {
+	for name, lookupErr := range map[string]error{"pins the release": nil, "installs nothing without one": errors.New("offline")} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestService("linux", "bash")
+			s.officialVersion = func(context.Context, Target) (string, error) { return "1.19.6", lookupErr }
+			ran := make(chan []string, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				ran <- command.Env
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/home/test/.opencode/bin/opencode"}, nil
+			})
+
+			if _, err := s.StartAgent(context.Background(), TargetOpencode, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			if lookupErr != nil {
+				waitForStatus(t, s, TargetOpencode, StatusFailed)
+				if len(ran) != 0 {
+					t.Fatalf("installer ran with env %v", <-ran)
+				}
+				return
+			}
+			waitForStatus(t, s, TargetOpencode, StatusSucceeded)
+			if env := <-ran; !slices.Contains(env, "VERSION=1.19.6") {
+				t.Fatalf("installer env = %v, want VERSION=1.19.6", env)
+			}
+		})
+	}
+}

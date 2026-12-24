@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
+import { storageGroups } from './ci-lanes.mjs';
 
 const go = readFileSync(new URL('../.github/workflows/go.yml', import.meta.url), 'utf8');
 const frontend = readFileSync(new URL('../.github/workflows/frontend.yml', import.meta.url), 'utf8');
@@ -132,7 +133,9 @@ test('storage-race runs exactly the packages backend-core leaves out', () => {
   const excluded = [...runStep(job(go, 'backend-core'), 'Select shard packages').matchAll(/-e '\/(internal\/[\w\/]+)\$'/g)].map(match => `./${match[1]}`);
   const defaultMatch = go.match(/storage_packages:\n(?:.*\n){0,4}        default: '([^']+)'/);
   assert.ok(defaultMatch, 'missing storage_packages default');
-  const storageDefault = defaultMatch[1].split(/\s+/);
+  const groups = JSON.parse(defaultMatch[1]);
+  const storageDefault = groups.join(' ').split(' ');
+  assert.deepEqual(groups, storageGroups(storageDefault.join(' ')));
   assert.equal(excluded.length, 4);
   assert.deepEqual([...storageDefault].sort(), [...excluded].sort());
   assert.deepEqual([...DEDICATED_STORAGE_PACKAGES].sort(), [...excluded].sort());
@@ -188,12 +191,12 @@ if (args[0] === 'list') {
   }
 });
 
-test('vitest matrix and command agree on two complete shards', () => {
+test('vitest matrix and command agree on the shard count', () => {
   const block = job(frontend, 'vitest');
-  assert.match(block, /shard: \[1, 2\]/);
+  assert.match(block, /shard: \[1, 2, 3, 4, 5\]/);
   const script = runStep(block, 'Run vitest shard');
-  assert.match(script, /^ *npx vitest run --shard=\$\{\{ matrix\.shard \}\}\/2$/m);
-  assert.match(script, /^ *npx vitest related --run --passWithNoTests --shard=\$\{\{ matrix\.shard \}\}\/2 /m);
+  assert.match(script, /^ *npx vitest run --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/m);
+  assert.match(script, /^ *npx vitest related --run --passWithNoTests --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} /m);
   assert.match(block, /timeout-minutes: 30/);
   assert.match(job(go, 'backend-core'), /timeout-minutes: 20/);
   assert.match(job(go, 'storage-race'), /timeout-minutes: 30/);

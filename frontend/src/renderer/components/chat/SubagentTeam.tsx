@@ -19,7 +19,7 @@ import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
-import { useConversation } from "../../hooks/useConversation";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
 import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -478,7 +478,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 
 /** The line of a child that has its own conversation, read from there. */
 function SessionLineText({ agent }: { agent: Subagent }) {
-	const { snapshot } = useConversation(launchedSession(agent.launch), useContext(ChatHostId));
+	const { snapshot } = useContext(SubagentSourceContext).useConversation(launchedSession(agent.launch), useContext(ChatHostId));
 	const steps = useMemo(
 		() => (snapshot ? sessionChildTranscript(agent, snapshot.items, true).steps.filter((step) => !step.detail?.sentToChild) : []),
 		[agent, snapshot],

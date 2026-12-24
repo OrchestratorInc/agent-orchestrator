@@ -11,6 +11,8 @@ const { api, cloud } = vi.hoisted(() => ({
 		routines: [] as { id: string; paused: boolean }[],
 		reads: 0,
 		pauses: new Map<string, (reply: Reply) => void>(),
+		repos: [] as { name: string; sourcePath: string; origin: string }[],
+		removed: [] as string[],
 	},
 }));
 
@@ -20,13 +22,19 @@ vi.mock("../../lib/host-clients", () => ({
 			api.reads += 1;
 			return { data: { routines: api.routines.map((routine) => ({ ...routine })) } };
 		},
-		POST: (_path: string, { params }: { params: { path: { routineId: string } } }) =>
-			new Promise<Reply>((resolve) => api.pauses.set(params.path.routineId, resolve)),
+		DELETE: async (_path: string, { params }: { params: { path: { name: string } } }) => {
+			api.removed.push(params.path.name);
+			return {};
+		},
+		POST: (path: string, { params, body }: { params: { path: { routineId: string } }; body?: { name?: string } }) =>
+			path.endsWith("/repos")
+				? Promise.resolve({ error: body?.name ? { code: "PROJECT_REPO_ALREADY_ADDED", details: { name: "api" } } : { code: "PROJECT_REPO_NAME_TAKEN" } })
+				: new Promise<Reply>((resolve) => api.pauses.set(params.path.routineId, resolve)),
 	}),
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
 	projectReposQueryKey: () => ["repos"],
-	useProjectRepos: () => ({ data: [] }),
+	useProjectRepos: () => ({ data: api.repos }),
 	useSetOrchestratorIdentity: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, userId: cloud.userId }) }));
@@ -79,6 +87,16 @@ describe("useProjectBotOps: pausing routines", () => {
 	});
 });
 
+it("keeps the repo the daemon matches to a wanted folder spelled another way, and removes the rest", async () => {
+	api.repos = [{ name: "api", sourcePath: "/src/api", origin: "added" }, { name: "web", sourcePath: "/src/web", origin: "added" }];
+	api.removed = [];
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={newClient()}>{children}</QueryClientProvider>;
+	const { result } = renderHook(() => useProjectBotOps(workspace, {}), { wrapper });
+	await act(async () => { await result.current.saveRepos(["/src/API"]); });
+	expect(api.removed).toEqual(["web"]);
+	api.repos = [];
+});
+
 describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 	const target = { cloudOrgId: "org-1" };
 	const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -90,15 +108,38 @@ describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 			routines: [
 				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false },
 				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: away, paused: false },
+				{ id: "c", name: "Morning brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false, objectiveManaged: true, runAs: "orchestrator" },
 			],
 		});
 	});
 
-	it("reads and pauses them in Cloud, naming a time zone that is not this computer's", async () => {
+	it("reads and pauses them in Cloud without the objective's own, naming a time zone that is not this computer's", async () => {
 		const { result } = show(inCloud, target);
 		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", `Every day at 9:00 am (${away})`]));
 		act(() => result.current.setPaused!("a", true));
 		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
+	});
+
+	it("shows a routine as this computer's own does: no zone when it is this one's other name, no next run while paused", async () => {
+		const original = process.env.TZ;
+		process.env.TZ = "Asia/Calcutta";
+		cloud.listProjectRoutines.mockResolvedValue({
+			routines: [
+				{ id: "a", name: "Same", scheduleText: "Every day at 9:00 am", timezone: "Asia/Kolkata", paused: false, nextRunAt: "2026-12-23T03:30:00Z", lastRunAt: "2026-12-22T03:30:00Z", lastResult: "woke" },
+				{ id: "b", name: "Paused", scheduleText: "Every day at 9:00 am", timezone: "Asia/Calcutta", paused: true, nextRunAt: "2026-12-23T03:30:00Z" },
+				{ id: "c", name: "Unknown", scheduleText: "Every day at 9:00 am", timezone: "Mars/Base", paused: false },
+			],
+		});
+		try {
+			const { result } = show(inCloud, target);
+			await waitFor(() => expect(result.current.data).toHaveLength(3));
+			expect(result.current.data!.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", "Every day at 9:00 am", "Every day at 9:00 am (Mars/Base)"]);
+			expect(result.current.data!.map((r) => r.nextRunAt)).toEqual(["2026-12-23T03:30:00Z", undefined, undefined]);
+			expect(result.current.data![0].lastResult).toBe("woke");
+		} finally {
+			if (original === undefined) delete process.env.TZ;
+			else process.env.TZ = original;
+		}
 	});
 
 	it("shows a guest who signs in next neither the last person's routines nor a pause switch", async () => {

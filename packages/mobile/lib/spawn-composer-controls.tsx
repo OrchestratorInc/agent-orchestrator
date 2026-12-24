@@ -34,6 +34,7 @@ export function SpawnComposerControls({
 	onSpawn,
 	busy,
 	disabled,
+	sendLabel = "Start task",
 }: SpawnComposerControlsProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -87,7 +88,7 @@ export function SpawnComposerControls({
 				</InlineHost>
 			</View>
 			<InlineHost style={styles.spawnHost} colorScheme={scheme}>
-				<Button label={busy ? "Starting…" : "Start task"} variant="filled" onPress={() => onSpawn(prompt)} disabled={disabled} style={styles.spawnButton} />
+				<Button label={busy ? (sendLabel === "Start task" ? "Starting…" : "Sending…") : sendLabel} variant="filled" onPress={() => onSpawn(prompt)} disabled={disabled} style={styles.spawnButton} />
 			</InlineHost>
 		</View>
 	);

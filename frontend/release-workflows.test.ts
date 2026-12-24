@@ -35,6 +35,15 @@ function findReleaseMutationViolations(workflows: WorkflowSource[]) {
   });
 }
 
+// A release built from an older ref must not skip the check because that ref lacks the script.
+function expectAbiCheckFromWorkflowCommit(workflow: string) {
+  expect(workflow).toMatch(
+    /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: abi-tools\n\s+sparse-checkout: frontend\/scripts\/check-linux-abi\.mjs/,
+  );
+  expect(workflow).toContain("node ../abi-tools/frontend/scripts/check-linux-abi.mjs");
+  expect(workflow).not.toMatch(/-f (?:\.\/)?scripts\/check-linux-abi\.mjs/);
+}
+
 describe("desktop release workflows", () => {
   const workflowsDirectory = path.join(repositoryRoot, ".github", "workflows");
   const artifactBuilder = path.join(workflowsDirectory, "build-artifacts.yml");
@@ -188,7 +197,9 @@ run: |
     expect(builder).toContain("uses: ./.github/workflows/linux-arm64-host.yml");
     expect(builder).toContain("needs: [build, host-linux-arm64, host-packages]");
     expect(host).toContain("workflow_call:");
-    expect(host).toContain("runs-on: ubuntu-22.04-arm");
+    expect(host).toContain("runs-on: ubuntu-24.04-arm");
+    expect(host).toContain("FROM ubuntu:22.04@sha256:");
+    expectAbiCheckFromWorkflowCommit(host);
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     expect(host).not.toContain("${{ secrets.");
     // setup-self-hosted.sh downloads this exact asset name.
@@ -207,9 +218,11 @@ run: |
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     // Unsigned here, like the app: the release conductor signs the macOS ones.
     expect(host).not.toContain("${{ secrets.");
-    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-22.04", "linux-x64"]]) {
+    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-24.04", "linux-x64"]]) {
       expect(host).toContain(`- os: ${os}\n            target: ${target}`);
     }
+    expect(host).toContain("FROM ubuntu:22.04@sha256:");
+    expectAbiCheckFromWorkflowCommit(host);
     // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
     expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
     expect(host).toContain("name: digest-${{ matrix.target }}-host");
@@ -232,5 +245,17 @@ run: |
     const contents = await readFile(artifactBuilder, "utf8");
 
     expect(contents).toContain("npm run make -- --targets @electron-forge/maker-zip");
+  });
+
+  it("keeps Linux release and benchmark runners off retired ubuntu-22.04 while holding the 22.04 build container and ABI check", async () => {
+    const workflows = await readWorkflows();
+    for (const { name, contents } of workflows) {
+      expect(contents, `${name} names the retired ubuntu-22.04 runner (comments count too)`).not.toMatch(/(?<![\w-])ubuntu-22\.04(?:-arm)?(?![\w-])/);
+    }
+
+    const builder = await readFile(artifactBuilder, "utf8");
+    expect(builder).toContain('{"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}');
+    expect(builder).toContain("FROM ubuntu:22.04@sha256:");
+    expectAbiCheckFromWorkflowCommit(builder);
   });
 });

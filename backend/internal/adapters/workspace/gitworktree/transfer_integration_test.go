@@ -361,6 +361,31 @@ func TestTransferCarriesAStagedEditUndoneOnDisk(t *testing.T) {
 	}
 }
 
+func TestTransferCarriesEditsHiddenFromStatus(t *testing.T) {
+	for _, mode := range []string{"assume-unchanged", "skip-worktree", "untracked"} {
+		t.Run(mode, func(t *testing.T) {
+			git, _, _, repoB, wsA, wsB, info := transferPair(t, "feature/hidden")
+			name := "README.md"
+			if mode == "untracked" {
+				runGit(t, git, info.Path, "config", "status.showUntrackedFiles", "no")
+				name = "new.txt"
+			} else {
+				runGit(t, git, info.Path, "update-index", "--"+mode, name)
+			}
+			writeFile(t, info.Path, name, "only edit\n")
+			flags := gitOutput(t, git, info.Path, "ls-files", "-v", "--", name)
+
+			moved := moveToB(t, wsA, wsB, repoB, info, "refs/ao/preserved/tr12345678")
+			if got, err := os.ReadFile(filepath.Join(moved.Path, name)); err != nil || string(got) != "only edit\n" {
+				t.Fatalf("moved %s = %q, %v", name, got, err)
+			}
+			if got := gitOutput(t, git, info.Path, "ls-files", "-v", "--", name); got != flags {
+				t.Fatalf("source index flags changed from %q to %q", flags, got)
+			}
+		})
+	}
+}
+
 func TestTransferKeepsTrackedFilesGitIgnores(t *testing.T) {
 	git, _, _, repoB, wsA, wsB, info := transferPair(t, "feature/ignored")
 	writeFile(t, info.Path, ".gitignore", "*.log\n")
@@ -400,7 +425,7 @@ func TestCheckTransferRefusesSubmoduleWork(t *testing.T) {
 	runGit(t, git, sub, "config", "user.name", "Ao Agents")
 	check := func(step string, want bool) {
 		t.Helper()
-		err := wsA.CheckTransfer(ctx, info)
+		_, err := wsA.CheckTransfer(ctx, info)
 		if refused := errors.Is(err, ports.ErrTransferSubmodule) && strings.Contains(err.Error(), "libs/core"); refused != want || (!want && err != nil) {
 			t.Fatalf("%s: err = %v, want refused %v", step, err, want)
 		}
@@ -482,7 +507,7 @@ func TestCheckTransferRefusesUnfinishedGit(t *testing.T) {
 	runGit(t, git, info.Path, "commit", "-am", "theirs")
 	runGit(t, git, info.Path, "switch", "-q", "feature/merge")
 	_ = exec.Command(git, "-C", info.Path, "merge", "other").Run()
-	if err := wsA.CheckTransfer(ctx, info); !errors.Is(err, ports.ErrTransferGitBusy) || !strings.Contains(err.Error(), "merge") {
+	if _, err := wsA.CheckTransfer(ctx, info); !errors.Is(err, ports.ErrTransferGitBusy) || !strings.Contains(err.Error(), "merge") {
 		t.Fatalf("merge in progress: %v, want ErrTransferGitBusy", err)
 	}
 	// Conflicts without a merge, as after a stash pop, refuse as well.
@@ -495,7 +520,7 @@ func TestCheckTransferRefusesUnfinishedGit(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("index-info: %v: %s", err, out)
 	}
-	if err := wsA.CheckTransfer(ctx, info); !errors.Is(err, ports.ErrTransferGitBusy) || !strings.Contains(err.Error(), "conflicts") {
+	if _, err := wsA.CheckTransfer(ctx, info); !errors.Is(err, ports.ErrTransferGitBusy) || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("unresolved conflicts: %v, want ErrTransferGitBusy", err)
 	}
 }
@@ -508,8 +533,34 @@ func TestCheckTransferRefusesNestedRepo(t *testing.T) {
 	}
 	runGit(t, git, inner, "init", "-q")
 	writeFile(t, inner, "n.txt", "n\n")
-	if err := wsA.CheckTransfer(context.Background(), info); !errors.Is(err, ports.ErrTransferNestedRepo) || !strings.Contains(err.Error(), "deep/inner") {
+	if _, err := wsA.CheckTransfer(context.Background(), info); !errors.Is(err, ports.ErrTransferNestedRepo) || !strings.Contains(err.Error(), "deep/inner") {
 		t.Fatalf("nested repository: %v, want ErrTransferNestedRepo naming deep/inner", err)
+	}
+}
+
+func TestCheckTransferNamesTheCheckedOutBranch(t *testing.T) {
+	git, tmp, _, _, wsA, _, info := transferPair(t, "feature/root")
+	ctx := context.Background()
+	runGit(t, git, info.Path, "switch", "-qc", "feature/topic")
+	writeFile(t, info.Path, "topic.txt", "topic\n")
+	runGit(t, git, info.Path, "add", "-A")
+	runGit(t, git, info.Path, "commit", "-qm", "topic")
+	runGit(t, git, info.Path, "tag", "feature/topic")
+	if branch, err := wsA.CheckTransfer(ctx, info); err != nil || branch != "feature/topic" {
+		t.Fatalf("check = %q, %v; want feature/topic", branch, err)
+	}
+	bundle := filepath.Join(tmp, "topic.bundle")
+	if _, _, _, err := wsA.BundleTransfer(ctx, info, "", "refs/ao/preserved/trtopic00", bundle); err == nil || !strings.Contains(err.Error(), "switched from feature/root to feature/topic") {
+		t.Fatalf("bundle of the recorded branch = %v, want a refusal", err)
+	}
+	info.Branch = "feature/topic"
+	head, _, bundled, err := wsA.BundleTransfer(ctx, info, "", "refs/ao/preserved/trtopic00", bundle)
+	if err != nil || !bundled || head != gitOutput(t, git, info.Path, "rev-parse", "refs/heads/feature/topic") {
+		t.Fatalf("bundle of the checked-out branch = %s, %v, %v", head, bundled, err)
+	}
+	runGit(t, git, info.Path, "switch", "-q", "--detach")
+	if _, err := wsA.CheckTransfer(ctx, info); !errors.Is(err, ports.ErrDetachedHead) {
+		t.Fatalf("detached check = %v, want ErrDetachedHead", err)
 	}
 }
 

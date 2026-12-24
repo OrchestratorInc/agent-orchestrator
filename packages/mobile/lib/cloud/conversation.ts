@@ -14,6 +14,7 @@ import type {
 	PlanStep,
 } from "../chat/types";
 import { cloudAgentLabel } from "./agents";
+import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
@@ -304,6 +305,23 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const model = str(payload.model)?.trim();
+			const effort = str(payload.effort)?.trim();
+			const account = `your ${cloudAgentLabel(str(payload.harness) ?? session.harness)} account in the cloud`;
+			const isEffort = event.type === "session.effort_unavailable";
+			if (isEffort ? !effort : !model) continue;
+			const label = effortLabel(effort ?? "");
+			items.push({
+				kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: !isEffort ? `${model} isn't available to ${account}, so reviews in this session use the default model.`
+					: payload.role === "reviewer" ? `${label} effort isn't available for the reviewer's model on ${account}, so reviews use the model's default effort.`
+						: `${label} effort isn't available for this session's model on ${account}, so it uses the model's default effort.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
@@ -549,14 +567,17 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (!text) continue;
+		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
+		if (!text && !steeredFiles.length) continue;
 		if (event.type === "chat.turn_steered") {
+			// A steer of only files names them in its text, for a client that shows text alone.
+			const shown = steeredFiles.length && payload.displayText === "" ? "" : text ?? "";
 			if (turnId) steers.set(turnId, (steers.get(turnId) ?? 0) + 1);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId, sequence: event.sequence, revision: 1,
-				activityKind: "system", status: "completed", summary: `Steered: ${text}`,
+				activityKind: "system", status: "completed", summary: `Steered: ${text ?? ""}`,
 				detail: {
-					event: "steer", text, clientMessageId: str(payload.clientMessageId),
+					event: "steer", text: shown, ...(steeredFiles.length ? { attachedFiles: steeredFiles } : {}), clientMessageId: str(payload.clientMessageId),
 					// An orchestrator's message steered into a busy worker names only its label.
 					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
 					// Deleted while the agent was taking it: it got the message anyway.
@@ -566,7 +587,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (event.type !== "chat.assistant_delta") continue;
+		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Codex workers persisted this CLI status line as assistant text.
 		if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 		// Output frames carry no message identity, so a turn's text is one reply
