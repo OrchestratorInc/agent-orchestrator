@@ -4839,6 +4839,7 @@ registerClipboardFileIpc({
 	folder: path.join(desktopDataDir, "copied-files"),
 	platform: process.platform,
 	writeClipboard: (formats) => clipboard.write([new ClipboardItem(formats)]),
+	appName: app.getName(),
 });
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({
 	BrowserWindow,

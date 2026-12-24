@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { IpcMain } from "electron";
 import { chatImageFileName } from "./chat-image-ipc";
+import { markDownloaded } from "./quarantine";
 
 const execFileAsync = promisify(execFile);
 
@@ -26,6 +27,9 @@ export type ClipboardFileIpcDeps = {
 	writeClipboard: (formats: Record<string, Blob>) => Promise<void>;
 	/** Puts a file on the Windows clipboard as CF_HDROP, which Electron cannot write. */
 	setWindowsFileClipboard?: (filePath: string) => Promise<void>;
+	/** The app name a copied file's quarantine names as its downloader. */
+	appName: string;
+	markDownloaded?: (filePath: string, appName: string) => Promise<void>;
 };
 
 const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
@@ -51,6 +55,7 @@ async function setWindowsFileClipboard(filePath: string): Promise<void> {
 
 export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 	const setWindows = deps.setWindowsFileClipboard ?? setWindowsFileClipboard;
+	const mark = deps.markDownloaded ?? markDownloaded;
 	const copy = async (input: { name: string; bytes: Uint8Array }) => {
 		const id = randomUUID();
 		const dir = path.join(deps.folder, id);
@@ -58,6 +63,9 @@ export function registerClipboardFileIpc(deps: ClipboardFileIpcDeps): void {
 			await fs.mkdir(dir, { recursive: true, mode: 0o700 });
 			const filePath = path.join(dir, chatImageFileName(String(input.name)));
 			await fs.writeFile(filePath, input.bytes);
+			await mark(filePath, deps.appName).catch((error: unknown) => {
+				console.warn("AO: could not mark a copied file as downloaded", error);
+			});
 			if (deps.platform === "win32") await setWindows(filePath);
 			else await deps.writeClipboard(clipboardFileFormats(filePath, deps.platform));
 		} catch (error) {

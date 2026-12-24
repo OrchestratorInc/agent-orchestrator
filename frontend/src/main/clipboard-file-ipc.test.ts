@@ -17,7 +17,7 @@ function setup(platform: NodeJS.Platform, writeClipboard = vi.fn(async (_formats
 	const folder = path.join(root, "copied-files");
 	let handler!: (event: unknown, input: { name: string; bytes: Uint8Array }) => Promise<void>;
 	const setWindowsFileClipboard = vi.fn(async (_filePath: string) => undefined);
-	registerClipboardFileIpc({ ipcMain: { handle: (_channel: string, fn: typeof handler) => { handler = fn; } } as never, folder, platform, writeClipboard, setWindowsFileClipboard });
+	registerClipboardFileIpc({ ipcMain: { handle: (_channel: string, fn: typeof handler) => { handler = fn; } } as never, folder, platform, writeClipboard, setWindowsFileClipboard, appName: "Orchestrator", markDownloaded: async () => undefined });
 	return { folder, writeClipboard, setWindowsFileClipboard, copy: (name: string, bytes: Uint8Array) => handler(undefined, { name, bytes }) };
 }
 
