@@ -1165,6 +1165,8 @@ export interface CloudCpSession {
 	currentModel?: string;
 	/** The reasoning effort its turns run with now; absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with; absent when the session's mode decides it. */
+	currentApprovalMode?: string;
 	interfaceMode: CloudCpInterfaceMode;
 	deniedCommands: string[];
 	activityState: string;

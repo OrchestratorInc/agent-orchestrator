@@ -9283,6 +9283,11 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /**
+             * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
+             * @enum {string}
+             */
+            currentApprovalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
             customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
