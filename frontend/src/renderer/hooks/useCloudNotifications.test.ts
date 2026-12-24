@@ -331,6 +331,35 @@ describe("the personal inbox (/me)", () => {
 		expect(listNotifications).not.toHaveBeenCalled();
 	});
 
+	it("loads older pages, keeps them through a refresh with a new arrival, and drops them on keepLatest", async () => {
+		const stored = Array.from({ length: 60 }, (_, index) => cloudRow({ id: `n${60 - index}`, status: "unread" }));
+		const listMyNotifications = vi.fn(async ({ cursor }: { cursor?: string }) => {
+			const start = cursor ? stored.findIndex((item) => item.id === cursor) + 1 : 0;
+			const rows = stored.slice(start, start + 50);
+			const hasMore = start + 50 < stored.length;
+			return { ...page(rows), unreadCount: stored.length, page: { hasMore, nextCursor: hasMore ? rows[rows.length - 1].id : undefined } };
+		});
+		const { result, queryClient } = renderInbox({ listMyNotifications });
+		await waitFor(() => expect(result.current.items).toHaveLength(50));
+		expect(result.current.hasEarlier).toBe(true);
+
+		await act(() => result.current.loadEarlier());
+		await waitFor(() => expect(result.current.items).toHaveLength(60));
+		expect(result.current.hasEarlier).toBe(false);
+
+		stored.unshift(cloudRow({ id: "n61", status: "unread" }));
+		await act(() => queryClient.invalidateQueries());
+		await waitFor(() => expect(result.current.items.map((item) => item.id)).toEqual(stored.map((item) => item.id)));
+
+		await act(() => result.current.keepLatest());
+		await waitFor(() => expect(result.current.items).toHaveLength(50));
+
+		listMyNotifications.mockImplementation(async () => { throw new Error("offline"); });
+		await act(() => result.current.loadEarlier());
+		await waitFor(() => expect(result.current.isLoadEarlierError).toBe(true), { timeout: 10_000 });
+		expect(result.current.items).toHaveLength(50);
+	}, 15_000);
+
 	it("marks rows read by id, and all of them, through /me/notifications/state", async () => {
 		const listMyNotifications = vi.fn(async () => page([mention()]));
 		const changeMyNotificationState = vi.fn(async () => ({ updated: 1 }));
