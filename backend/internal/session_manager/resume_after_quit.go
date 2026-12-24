@@ -212,7 +212,7 @@ func (m *Manager) NoteInterruptedWork(ctx context.Context) error {
 				m.logResume("interrupted turn found; resuming it once startup finishes", "sessionID", rec.ID)
 			}
 		}
-		if rec.Kind == domain.KindOrchestrator && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
+		if rec.Kind == domain.KindOrchestrator && rec.ProvisionState.WithDefault() == domain.SessionProvisionReady && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
 			errs = append(errs, m.noteStartAfterRestart(rec.ID))
 			m.logResume("orchestrator was running; starting it once startup finishes", "sessionID", rec.ID)
 		}
@@ -319,6 +319,27 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 	default:
 		// Not reported since the launch: look again on the next sweep.
 		return nil
+	}
+}
+
+// startCutOffChats begins again, once, each chat start the last stop cut off.
+// Its prompt is still queued, or its agent has it and the sweep asks it to
+// continue.
+func (m *Manager) startCutOffChats(ctx context.Context, recs []domain.SessionRecord) {
+	for _, rec := range recs {
+		if rec.IsTerminated || rec.ProvisionState != domain.SessionProvisionFailed || rec.MoveStarted != "" ||
+			os.Remove(m.startAfterRestartPath(rec.ID)) != nil {
+			continue
+		}
+		m.runInBackground(func() {
+			_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
+			if err == nil {
+				err = m.noteResumedAfterQuit(rec.ID)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				m.logger.Warn("begin a chat start again", "sessionID", rec.ID, "error", err)
+			}
+		})
 	}
 }
 

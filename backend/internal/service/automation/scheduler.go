@@ -50,6 +50,7 @@ type schedulerStore interface {
 	CompleteAutomationRun(context.Context, domain.AutomationRunID, time.Time) (bool, error)
 	FailAutomationRun(context.Context, domain.AutomationRunID, string, time.Time) (bool, error)
 	ReleaseAutomationRun(context.Context, domain.AutomationRunID, string, time.Time) (bool, error)
+	ReleaseCutOffAutomationRun(context.Context, domain.AutomationRunID, time.Time) (bool, error)
 }
 
 func (s *Service) schedulerStore() (schedulerStore, error) {
@@ -99,6 +100,11 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 		claims = append(claims, run)
 	}
 	for _, run := range claims {
+		if ctx.Err() != nil {
+			_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "", now)
+			problems = append(problems, releaseErr)
+			continue
+		}
 		if err := s.dispatch(ctx, store, run, now); err != nil {
 			problems = append(problems, errors.Errorf("automation run %s: %w", run.ID, err))
 		} else {
@@ -194,6 +200,11 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 				_, killErr := s.spawner.RequestAutomationKill(context.WithoutCancel(ctx), session.ID, definition.OwnerID)
 				if killErr != nil {
 					return errors.Join(spawnErr, killErr)
+				}
+			}
+			if ctx.Err() != nil {
+				if released, err := store.ReleaseCutOffAutomationRun(context.WithoutCancel(ctx), run.ID, now); released || err != nil {
+					return errors.Join(spawnErr, err)
 				}
 			}
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
@@ -416,7 +427,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 			continue
 		}
-		if run.Manual && session.Activity.State == domain.ActivityExited {
+		if run.Manual && session.Activity.State == domain.ActivityExited && session.ProvisionState != domain.SessionProvisionFailed {
 			if err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}

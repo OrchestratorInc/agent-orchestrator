@@ -597,6 +597,13 @@ type ConversationSettings struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 }
 
+// FirstPrompt is the prompt of a session's only started turn.
+type FirstPrompt struct {
+	SessionID SessionID
+	TurnID    string
+	Text      string
+}
+
 // ConversationTurn is one user or automation request plus the agent work it
 // caused.
 type ConversationTurn struct {

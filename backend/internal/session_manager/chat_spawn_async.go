@@ -109,7 +109,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
+	bg, cancel := context.WithTimeout(m.startContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
 	// The outcome event reads this start's steps from the request's trace.
 	bg = carrySpawnTrace(ctx, bg)
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
@@ -375,14 +375,21 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	releaseWorkspaceGate()
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
-	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
+	if err := ctx.Err(); err != nil {
+		fail(err)
+		return
+	}
+	// A stop that comes now must not cut the hand-over off: it would fail the prompt.
+	handOverCtx, handedOver := spawnRollbackContext(ctx)
+	defer handedOver()
+	if err := m.chat.DrainChatQueue(handOverCtx, id); err != nil {
 		fail(wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
 	taskName, cancelNaming = m.startTaskNaming(in.cfg, in.record, in.project.Config)
 	stageStarted = time.Now()
-	if _, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, ""); err != nil {
+	if _, err := m.setProvisionState(handOverCtx, id, domain.SessionProvisionReady, ""); err != nil {
 		fail(err)
 		return
 	}
@@ -515,9 +522,13 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
 	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
+	cutOff := m.startContext.Err() != nil && ctx.Err() != nil
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()
+	if cutOff {
+		message = startCutOffMessage
+	}
 	var setupErr *SetupStepError
 	if errors.As(cause, &setupErr) {
 		message = setupErr.Error()
@@ -529,6 +540,11 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	if _, err := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, message, cause); err != nil {
 		m.logger.Error("spawn: record failed start", "sessionID", id, "error", err)
 		captureBackgroundFault(cleanupCtx, err, "chat_spawn", "record_failure")
+	}
+	if cutOff {
+		if err := m.beginAgainAfterRestart(cleanupCtx, id); err != nil {
+			m.logger.Warn("spawn: record a start to begin again", "sessionID", id, "error", err)
+		}
 	}
 }
 
@@ -766,10 +782,37 @@ func (m *Manager) runInBackground(work func()) {
 	go tracked()
 }
 
+// CancelStarts ends the starts that the next launch can begin again: a quit
+// would stop their agents right away.
+func (m *Manager) CancelStarts() { m.cancelStarts() }
+
+// RunStart runs a start that WaitBackgroundWorkers waits for: it goes on when
+// ctx ends, but does not begin after that.
+func (m *Manager) RunStart(ctx context.Context, start func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.backgroundWorkers.Add(1)
+	defer m.backgroundWorkers.Done()
+	startCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(m.startContext, cancel)()
+	return start(startCtx)
+}
+
 // WaitBackgroundWorkers waits for daemon-owned spawn and task-preparation work
-// after the daemon context has been cancelled.
+// after the daemon context has been cancelled, then cancels the starts that are
+// still running and gives them a moment to stop their agents.
 func (m *Manager) WaitBackgroundWorkers(ctx context.Context) error {
-	return waitForWorkers(ctx, &m.backgroundWorkers)
+	err := waitForWorkers(ctx, &m.backgroundWorkers)
+	m.cancelStarts()
+	m.cancelSubagentStarts()
+	if err == nil {
+		return nil
+	}
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return errors.Join(err, waitForWorkers(settleCtx, &m.backgroundWorkers))
 }
 
 func waitForWorkers(ctx context.Context, workers *sync.WaitGroup) error {

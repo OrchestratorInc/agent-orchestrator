@@ -172,6 +172,10 @@ func (f *schedulerMemoryStore) ReleaseAutomationRun(_ context.Context, id domain
 	return true, nil
 }
 
+func (f *schedulerMemoryStore) ReleaseCutOffAutomationRun(context.Context, domain.AutomationRunID, time.Time) (bool, error) {
+	return false, nil
+}
+
 type recordingSpawner struct {
 	store          *schedulerMemoryStore
 	calls          []ports.SpawnConfig

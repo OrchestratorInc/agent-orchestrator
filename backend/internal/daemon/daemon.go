@@ -2183,7 +2183,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 		prStopCancel()
 	}
-	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	remaining := func(limit time.Duration) time.Duration { return max(limit-time.Since(stopStarted), time.Second) }
+	startsLimit := cfg.ShutdownTimeout
+	if srv.StopAgentsRequested() {
+		sessMgr.CancelStarts()
+		// Stopping agents that hang takes most of the 30 s a reopened app waits.
+		startsLimit = min(startsLimit, 2*time.Second)
+	}
+	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), remaining(startsLimit))
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
 		log.Error("session background worker shutdown", "err", err)
 	}
@@ -2246,7 +2253,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		log.Error("mobile LAN listener shutdown", "err", err)
 	}
 	// Claims keep running during the steps above, so that time counts.
-	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), max(cfg.ShutdownTimeout-time.Since(stopStarted), time.Second))
+	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), remaining(cfg.ShutdownTimeout))
 	defer claimStopCancel()
 	if err := sessionSvc.WaitCreatedPRClaims(claimStopCtx); err != nil {
 		log.Error("created pull request claim shutdown", "err", err)

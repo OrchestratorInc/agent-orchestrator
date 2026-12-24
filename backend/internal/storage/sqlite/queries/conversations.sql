@@ -952,6 +952,9 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND NOT (state = 'queued' AND EXISTS (
+      SELECT 1 FROM sessions AS starting
+      WHERE starting.id = conversation_turns.handled_by_session_id AND starting.provision_state = 'provisioning'))
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
            AND conversation_id = sqlc.arg(held_conversation_id))
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
@@ -973,6 +976,9 @@ SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'ca
     error_message = '',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND NOT (state = 'queued' AND EXISTS (
+      SELECT 1 FROM sessions AS starting
+      WHERE starting.id = conversation_turns.handled_by_session_id AND starting.provision_state = 'provisioning'))
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
@@ -995,6 +1001,56 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
       WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
         AND conversation_turns.handled_by_review_id = sqlc.arg(review_id)
         AND conversation_turns.state IN ('queued', 'running')
+  );
+
+-- The first prompt of each session, when its agent works on it, is being given it,
+-- or was stopped since the given time.
+-- name: ListUnfinishedFirstPrompts :many
+SELECT turn.id, turn.handled_by_session_id, message.text
+FROM conversation_turns AS turn
+JOIN conversation_messages AS message ON message.turn_id = turn.id AND message.role = 'user'
+WHERE (turn.state = 'running'
+       OR (turn.state = 'queued' AND turn.promotion_started_at IS NOT NULL)
+       OR (turn.state IN ('interrupted', 'failed') AND turn.completed_at >= sqlc.arg(stopped_since)))
+  AND turn.handled_by_review_id IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS other
+      WHERE other.handled_by_session_id = turn.handled_by_session_id AND other.id <> turn.id AND other.started_at IS NOT NULL
+  )
+GROUP BY turn.id;
+
+-- A turn the agent has worked on stays: asking again would do the work twice.
+-- name: RequeueConversationTurn :execrows
+UPDATE conversation_turns
+SET state = 'queued', provider_turn_id = '', controller_generation = '', provider_input_text = '',
+    error_message = '', failure_code = '', started_at = NULL, completed_at = NULL, promotion_started_at = NULL
+WHERE conversation_turns.id = ? AND state IN ('queued', 'running', 'interrupted', 'failed')
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_activities
+      WHERE conversation_activities.turn_id = conversation_turns.id AND conversation_activities.kind NOT IN ('error', 'system')
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_messages
+      WHERE conversation_messages.turn_id = conversation_turns.id AND conversation_messages.role = 'assistant'
+  );
+
+-- name: ForgetUnusedProviderBranch :exec
+UPDATE conversation_branches SET provider_conversation_id = ''
+WHERE provider_conversation_id = (
+      SELECT session.provider_conversation_id FROM sessions AS session
+      WHERE session.id = sqlc.arg(session_id) AND session.provider_conversation_id <> ''
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS turn
+      WHERE turn.handled_by_session_id = sqlc.arg(session_id) AND turn.started_at IS NOT NULL
+  );
+
+-- name: ForgetUnusedProviderConversation :exec
+UPDATE sessions SET provider_conversation_id = ''
+WHERE sessions.id = sqlc.arg(session_id)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS turn
+      WHERE turn.handled_by_session_id = sessions.id AND turn.started_at IS NOT NULL
   );
 
 -- name: SettleOrphanedReviewTurns :exec

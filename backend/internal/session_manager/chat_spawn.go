@@ -421,7 +421,13 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
+		err := ctx.Err()
+		if err == nil {
+			handOverCtx, handedOver := spawnRollbackContext(ctx)
+			_, err = m.chat.StartChatTurn(handOverCtx, id, in.prompt)
+			handedOver()
+		}
+		if err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
@@ -429,7 +435,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		}
 	}
 
-	return m.getRecord(ctx, id)
+	return m.getRecord(context.WithoutCancel(ctx), id)
 }
 
 // SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.

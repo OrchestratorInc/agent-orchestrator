@@ -1091,8 +1091,13 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 }
 
 func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) RunStart(ctx context.Context, start func(context.Context) error) error {
+	return start(ctx)
+}
+
+func (*fakeSessionLifecycle) CancelStarts()                               {}
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error     { return nil }
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
