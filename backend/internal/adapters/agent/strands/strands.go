@@ -98,24 +98,32 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	return cmd, nil
 }
 
-// GetRestoreCommand refuses absent native history: --session-id otherwise
-// silently creates a new Strands conversation for a missing id.
+// GetRestoreCommand never resumes absent native history: --session-id would
+// silently create a new Strands conversation for a missing id.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	id := cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]
+	if id == "" {
+		return nil, false, nil
+	}
 	if !safeID.MatchString(id) {
 		return nil, false, errors.New("strands: exact native session id is required")
 	}
 	loc, err := readLocator(ctx, cfg.DataDir, cfg.Session.ID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
 	if loc.NativeSessionID != id || loc.Workspace != filepath.Clean(cfg.Session.WorkspacePath) {
 		return nil, false, errors.New("strands: native session or workspace does not match its launch")
 	}
-	if err := validateCheckpoint(ctx, cfg.DataDir, id); err != nil {
+	if err := validateCheckpoint(ctx, cfg.DataDir, id); errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	} else if err != nil {
 		return nil, false, err
 	}
 	cmd, err := p.command(ctx, cfg.DataDir, id, cfg.Permissions, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools)

@@ -132,8 +132,8 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	}
 	ref := ports.SessionRef{ID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-1"}}
 	restore := ports.RestoreConfig{DataDir: cfg.DataDir, Session: ref, SystemPrompt: "FRESH_AFTER_KILL"}
-	if _, ok, err := p.GetRestoreCommand(context.Background(), restore); err == nil || ok {
-		t.Fatal("missing checkpoint was accepted")
+	if _, ok, err := p.GetRestoreCommand(context.Background(), restore); err != nil || ok {
+		t.Fatalf("missing checkpoint must fall back to a fresh launch: ok=%v err=%v", ok, err)
 	}
 	path := checkpointPath(cfg.DataDir, "native-1")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
