@@ -195,6 +195,8 @@ type EventPayload = {
 	/** session.effort_unavailable: the effort left out, and "reviewer" when it was the reviewer's. */
 	effort?: unknown;
 	role?: unknown;
+	/** chat.agent_switched: the agent the session was moved to. */
+	targetHarness?: unknown;
 	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
@@ -601,6 +603,13 @@ export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | u
 		if (typeof payload.model === "string" && payload.model !== "") return { model: payload.model, reasoningEffort };
 	}
 	return undefined;
+}
+
+/** The agent the session's newest recorded switch (or a failed one's move back) left it on; undefined when it never switched. */
+function lastSwitchedAgent(events: readonly CloudCpClientEvent[] | undefined): string | undefined {
+	const switched = events?.findLast((event) => event.type === "chat.agent_switched");
+	const target = switched && eventPayload(switched).targetHarness;
+	return typeof target === "string" && target !== "" ? target : undefined;
 }
 
 function eventTurnID(event: CloudCpClientEvent): string | undefined {
@@ -2555,9 +2564,12 @@ export function CloudSessionChatSurface({
 	// An older control plane refuses fastMode and lists no model with supportsFast.
 	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
+	// A switch can be recorded before the session list shows the new agent: the
+	// settings here are still the old agent's, never the new one's.
+	const agentLeftRef = useRef(false);
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
-			if (!cloud) return;
+			if (!cloud || agentLeftRef.current) return;
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
 			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
@@ -2592,15 +2604,16 @@ export function CloudSessionChatSurface({
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
 	// The owner opening a shared session whose settings were never set makes
-	// their current choice the session's, once.
+	// their current choice the session's, once. Settings emptied later were
+	// cleared by an agent switch, and are not the old agent's to fill.
 	const seededSettingsRef = useRef("");
 	const liveCanConfigure = live?.canConfigure === true;
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const shareSettingsNow = shareSettings.mutate;
 	useEffect(() => {
-		if (!liveCanConfigure || !liveSettingsEmpty || seededSettingsRef.current === settingsKey) return;
+		if (!liveCanConfigure || seededSettingsRef.current === settingsKey) return;
 		seededSettingsRef.current = settingsKey;
-		if (Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
+		if (liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
 	}, [liveCanConfigure, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
@@ -2685,6 +2698,8 @@ export function CloudSessionChatSurface({
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});
+	const switchedAgent = useMemo(() => lastSwitchedAgent(eventsQuery.data), [eventsQuery.data]);
+	agentLeftRef.current = switchedAgent !== undefined && switchedAgent !== session.provider;
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
 	// message. Decided as the session opens, so a worker that connects before
@@ -3017,8 +3032,10 @@ export function CloudSessionChatSurface({
 			const shown = sessionId === session.id && orgId === cloud.orgId;
 			// A message sent with an agent switch goes to the new agent, which
 			// starts on the model and effort the switch named: the old agent's
-			// picks are not its.
-			const selectedSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
+			// picks are not its. So does one sent while a switch runs, or before
+			// the session list shows the agent it ended on.
+			const switched = afterSwitch || Boolean(cloudSwitch.running) || agentLeftRef.current;
+			const selectedSettings: CloudTurnSettings = shown && !switched && settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.

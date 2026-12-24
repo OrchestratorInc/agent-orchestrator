@@ -321,6 +321,18 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toBeUndefined());
 		});
 
+		it("sends a message without the old agent's picks while a switch runs", async () => {
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "gpt-5-codex", reasoningEffort: "high" }));
+			cloudMocks.getInterfaceTransition.mockReset().mockResolvedValue({ supported: true, targetMode: "chat", transition });
+			renderSurface();
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(1));
+			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("one more thing", undefined, "during-switch"); });
+			const request = cloudMocks.sendSessionMessage.mock.lastCall?.[2];
+			expect(request.text).toBe("one more thing");
+			expect(request).not.toHaveProperty("model");
+			expect(request).not.toHaveProperty("reasoningEffort");
+		});
+
 		it("keeps the switch's model and effort as the new agent's choice, so its next message sends them", async () => {
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider }} /></QueryClientProvider>;

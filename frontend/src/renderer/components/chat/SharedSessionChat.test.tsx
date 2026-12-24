@@ -92,6 +92,7 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 describe("shared session chat", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		localStorage.clear();
 		mocks.live = undefined;
 		mocks.features = [];
 		mocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
@@ -206,6 +207,42 @@ describe("shared session chat", () => {
 		expect(props.settingsLocked).toBe(false);
 		props.onChooseSettings({ model: "opus", reasoningEffort: "high" }, "model");
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", reasoningEffort: "high" }));
+	});
+
+	it("leaves the settings an agent switch cleared alone while the session list still shows the old agent", async () => {
+		const pick = { model: "gemini-4-neon-high", reasoningEffort: "high" };
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:agy`, JSON.stringify(pick));
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-opus-5-6", reasoningEffort: "high" }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.live = liveState({}, [me], true, "user-me", pick, true);
+		const { queryClient, rerender } = renderSurface({ ...session, provider: "agy" });
+		const show = (provider: WorkspaceSession["provider"]) => rerender(
+			<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider }} /></QueryClientProvider>,
+		);
+		await waitFor(() => expect(lastProps()).toBeDefined());
+		mocks.live = liveState({}, [me], true, "user-me", {}, true);
+		show("agy");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+		show("claude-code");
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "claude-opus-5-6", reasoningEffort: "high" }));
+		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("shares and sends no pick for an agent the session has already left", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:agy`, JSON.stringify({ model: "gemini-4-neon-high", reasoningEffort: "high" }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.agent_switched", payload: { sourceHarness: "agy", targetHarness: "claude-code" }, createdAt: "2026-12-24T00:00:00Z" },
+		], hasMore: false, nextAfter: 1 });
+		mocks.live = liveState({}, [me], true, "user-me", { model: "claude-opus-5-6" }, true);
+		renderSurface({ ...session, provider: "agy" });
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		(mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings({ model: "gemini-4-hydrogen-high" }, "model");
+		await act(async () => { await lastProps().onSend("go", [], "m-left"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "go" });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
 	it("shares Fast mode only on a model the session lists with it, keeping the saved choice", async () => {
