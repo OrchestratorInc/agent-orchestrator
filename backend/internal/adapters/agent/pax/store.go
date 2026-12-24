@@ -39,10 +39,10 @@ func configDir(env map[string]string) (string, error) {
 	if err != nil {
 		return "", errors.Errorf("%s: resolve config dir: %w", adapterID, err)
 	}
-	if !filepath.IsAbs(parent) {
-		return "", errors.Errorf("%s: config dir %q is not an absolute path", adapterID, parent)
+	parent, err = canonicalAbsolute(parent)
+	if err != nil {
+		return "", err
 	}
-	parent = canonicalAbsolute(parent)
 	current := filepath.Join(parent, configDirName)
 	if _, err := os.Stat(current); err == nil {
 		return current, nil
@@ -55,10 +55,13 @@ func configDir(env map[string]string) (string, error) {
 }
 
 // canonicalAbsolute cleans an absolute path from its root, so no ".." is left.
-func canonicalAbsolute(path string) string {
+func canonicalAbsolute(path string) (string, error) {
 	volume := filepath.VolumeName(path)
+	if !filepath.IsAbs(path) || strings.Contains(volume, "..") {
+		return "", errors.Errorf("%s: config dir %q is not a plain absolute path", adapterID, path)
+	}
 	rest := strings.TrimLeft(filepath.ToSlash(path[len(volume):]), "/")
-	return volume + filepath.Clean("/"+rest)
+	return volume + filepath.Clean("/"+rest), nil
 }
 
 // savedConversation is what Pax's store holds for one conversation id.
