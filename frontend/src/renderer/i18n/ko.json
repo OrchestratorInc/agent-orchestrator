@@ -2382,7 +2382,7 @@
 	"settings.orchestrator.objectiveSet": "목표 설정",
 	"settings.orchestrator.objectiveClear": "목표 지우기",
 	"settings.orchestrator.objectiveClearTitle": "목표를 지울까요?",
-	"settings.orchestrator.objectiveClearDescription": "오케스트레이터가 이 목표를 향한 작업을 멈춥니다. 규칙과 함께 추가된 루틴이 제거됩니다.",
+	"settings.orchestrator.objectiveClearDescription": "오케스트레이터가 이 목표를 향한 작업을 멈춥니다. 목표의 규칙과 목표와 함께 추가된 루틴이 제거됩니다.",
 	"settings.orchestrator.objectiveRules": "목표를 향한 작업 방식",
 	"settings.orchestrator.objectiveRulesHint": "이 목표를 위해 따르는 규칙입니다. 오케스트레이터 지침이 우선합니다.",
 	"settings.orchestrator.objectiveRulesNone": "아직 규칙이 없습니다. 목표를 시작하면 오케스트레이터가 직접 작성합니다.",

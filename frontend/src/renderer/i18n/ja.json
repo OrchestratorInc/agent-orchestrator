@@ -2382,7 +2382,7 @@
 	"settings.orchestrator.objectiveSet": "目標を設定",
 	"settings.orchestrator.objectiveClear": "目標をクリア",
 	"settings.orchestrator.objectiveClearTitle": "目標をクリアしますか？",
-	"settings.orchestrator.objectiveClearDescription": "オーケストレーターはこの目標に取り組むのをやめます。ルールと一緒に追加されたルーチンは削除されます。",
+	"settings.orchestrator.objectiveClearDescription": "オーケストレーターはこの目標に取り組むのをやめます。目標のルールと、目標と一緒に追加されたルーチンは削除されます。",
 	"settings.orchestrator.objectiveRules": "目標への取り組み方",
 	"settings.orchestrator.objectiveRulesHint": "この目標のために従うルール。オーケストレーターへの指示が優先されます。",
 	"settings.orchestrator.objectiveRulesNone": "ルールはまだありません。目標に取りかかるとオーケストレーターが自分で書きます。",
