@@ -1405,7 +1405,11 @@ func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
 	}
 	installDir := t.TempDir()
 	want := filepath.Join(installDir, "codex")
-	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(want, []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nodeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nodeDir, "node"), []byte("#!/bin/sh\necho 'Logged in using ChatGPT'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	shell := filepath.Join(t.TempDir(), "loginsh")
@@ -1414,12 +1418,14 @@ func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
-	profile := "PATH='" + installDir + ":'\"$PATH\"\nexport PATH\n"
+	profile := "PATH='" + installDir + ":" + nodeDir + ":'\"$PATH\"\nexport PATH\n"
 	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	daemonPath := t.TempDir()
+	t.Setenv("PATH", daemonPath)
 	t.Setenv("SHELL", shell)
 	origFileExists := fileExists
 	fileExists = func(path string) bool {
@@ -1433,5 +1439,13 @@ func TestResolveCodexBinaryRunsLookupInARealLoginShell(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("ResolveCodexBinary = %q, want %q", got, want)
+	}
+
+	status, err := New().AuthStatus(context.Background())
+	if err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("AuthStatus = %q, %v; want the launcher to run with the login shell's Node", status, err)
+	}
+	if os.Getenv("PATH") != daemonPath {
+		t.Fatal("daemon PATH was modified")
 	}
 }

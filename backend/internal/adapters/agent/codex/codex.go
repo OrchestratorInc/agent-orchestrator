@@ -553,9 +553,11 @@ func ResolveCodexBinary(ctx context.Context) (string, error) {
 	return "", errors.Errorf("codex: %w", ports.ErrAgentBinaryNotFound)
 }
 
-const codexLookupMarker = "AO_CODEX_PATH="
-
-const codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n' "$(command -v codex)"`
+const (
+	codexLookupMarker = "AO_CODEX_PATH="
+	nodeLookupMarker  = "AO_NODE_PATH="
+	codexLookupScript = `printf '\n` + codexLookupMarker + `%s\n` + nodeLookupMarker + `%s\n' "$(command -v codex)" "$(command -v node)"`
+)
 
 var loginShellLookupTimeout = 1250 * time.Millisecond
 
@@ -576,10 +578,14 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) {
 		return "", nil
 	}
-	candidate := ""
+	candidate, node := "", ""
 	for _, line := range strings.Split(string(out), "\n") {
-		if answer, ok := strings.CutPrefix(strings.TrimSpace(line), codexLookupMarker); ok {
+		line = strings.TrimSpace(line)
+		if answer, ok := strings.CutPrefix(line, codexLookupMarker); ok {
 			candidate = strings.TrimSpace(answer)
+		}
+		if answer, ok := strings.CutPrefix(line, nodeLookupMarker); ok {
+			node = strings.TrimSpace(answer)
 		}
 	}
 	if !filepath.IsAbs(candidate) {
@@ -588,6 +594,9 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	info, err := os.Stat(candidate)
 	if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
 		return "", nil
+	}
+	if filepath.IsAbs(node) {
+		agentlaunch.RememberLauncherNode(candidate, node)
 	}
 	return candidate, nil
 }

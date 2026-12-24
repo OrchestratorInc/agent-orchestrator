@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -191,7 +192,11 @@ func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]strin
 	}
 	dirs := []string{launchDir}
 	if isNodeLaunchBinary(bin) {
-		if nodeDir := nodeRuntimeDir(ctx, lookPath); nodeDir != "" && nodeDir != launchDir {
+		nodeDir := launcherNodeDir(bin)
+		if nodeDir == "" {
+			nodeDir = nodeRuntimeDir(ctx, lookPath)
+		}
+		if nodeDir != "" && nodeDir != launchDir {
 			dirs = append(dirs, nodeDir)
 		}
 	}
@@ -206,6 +211,22 @@ func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]strin
 	}
 	parts = restorePinnedDir(parts, pinnedDir)
 	env["PATH"] = strings.Join(parts, string(os.PathListSeparator))
+}
+
+var launcherNodes sync.Map
+
+// RememberLauncherNode makes launches of launcher use the Node its login shell uses.
+func RememberLauncherNode(launcher, node string) {
+	launcherNodes.Store(launcher, node)
+}
+
+func launcherNodeDir(launcher string) string {
+	node, _ := launcherNodes.Load(launcher)
+	path, _ := node.(string)
+	if info, err := os.Stat(path); err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return ""
+	}
+	return filepath.Dir(path)
 }
 
 // ProcessEnvForLaunchBinary returns this process's environment with PATH
