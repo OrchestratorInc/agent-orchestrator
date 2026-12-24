@@ -60,10 +60,15 @@ PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
 PRAGMA journal_size_limit = 33554432; -- 32 MiB
+PRAGMA wal_autocheckpoint = 8000; -- pages, about 31 MiB
 ```
 
 `journal_size_limit` is per connection: the writer cuts the `-wal` file back to
 that size when it resets the log.
+
+A background connection checkpoints the log once 1000 pages are waiting, so a
+slow disk does not stall writes. The writer checkpoints only when the log
+reaches `wal_autocheckpoint`.
 
 ### Config model
 

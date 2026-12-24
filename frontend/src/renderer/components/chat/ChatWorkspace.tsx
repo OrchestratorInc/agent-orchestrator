@@ -246,6 +246,10 @@ import {
 	type WorkerUpdateIndex,
 	WorkerUpdateRows,
 	workerUpdatesOf,
+	isOpeningBrief,
+	OpeningBrief,
+	OpeningBriefTitle,
+	openingBriefTitle,
 } from "./WorkerUpdates";
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
@@ -878,6 +882,8 @@ export interface ChatWorkspaceProps {
 	canCancelQueuedMessage?: (message: ConversationMessage) => boolean;
 	onReorderQueuedTurns?: (turnIds: string[]) => Promise<unknown>;
 	promoteQueuedTurnPendingTurnId?: string;
+	/** The agent refused a steer for good: queued messages can start a turn, not join one. */
+	steerUnsupported?: boolean;
 	cancelQueuedTurnPendingTurnId?: string;
 	editQueuedTurnPendingTurnId?: string;
 	/** Replaces the turn settings bar, for a chat whose session does not exist yet. */
@@ -1210,6 +1216,7 @@ function ChatWorkspaceContent({
 	canCancelQueuedMessage,
 	onReorderQueuedTurns,
 	promoteQueuedTurnPendingTurnId,
+	steerUnsupported,
 	cancelQueuedTurnPendingTurnId,
 	editQueuedTurnPendingTurnId,
 	draftSettings,
@@ -1354,6 +1361,13 @@ function ChatWorkspaceContent({
 	const openingTurnId = hasStartup
 		? snapshot.turns[0]?.id
 		: undefined;
+	// A queued message with nothing running and the agent ready waits only because
+	// nothing started the queue, as when a failed turn holds it. It can be sent now,
+	// and Stop has no turn to stop.
+	const queueWaiting = turn?.state === "queued" && snapshot.controller.state === "ready" && !hasStartup && !accountMoveQueues;
+	// A turn that did not complete holds the queue until the next send. After one that
+	// did, or in Cloud, the queued message is about to start and a next one waits behind it.
+	const sendResumesQueue = queueWaiting && !session?.cloud && latestSettledTurn !== undefined && latestSettledTurn.state !== "completed";
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
@@ -1617,6 +1631,7 @@ function ChatWorkspaceContent({
 			return next.length === current.length ? current : next;
 		});
 	}, [pendingSteerEchoes]);
+	const briefTitle = openingBriefTitle(session, sessionTitle || session?.title);
 	const timelineSnapshot = useMemo(() => {
 		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
@@ -1658,8 +1673,15 @@ function ChatWorkspaceContent({
 	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
+	const [pendingQueueReorders, setPendingQueueReorders] = useState(0);
 	const reorderQueuedTurns = useCallback(
-		(dockOrder: string[]) => onReorderQueuedTurns?.(fullQueuedTurnOrder(snapshot, dockOrder)) ?? Promise.resolve(),
+		(dockOrder: string[]) => {
+			if (!onReorderQueuedTurns) return Promise.resolve();
+			setPendingQueueReorders((count) => count + 1);
+			return onReorderQueuedTurns(fullQueuedTurnOrder(snapshot, dockOrder)).finally(() =>
+				setPendingQueueReorders((count) => count - 1),
+			);
+		},
 		[onReorderQueuedTurns, snapshot],
 	);
 	const stablePromoteQueuedTurn = useStableCallback(onPromoteQueuedTurn);
@@ -2004,13 +2026,17 @@ function ChatWorkspaceContent({
 		const current = queueEditRef.current;
 		if (current && !current.clientMessageId) updateQueueDraft(undefined, current.revision);
 	}, [updateQueueDraft]);
+	const joinsRunningTurn = useStableCallback(() => turn?.state === "running");
 	const promoteQueuedTurn = useCallback(
 		async (turnId: string) => {
+			// A message that starts its own turn stays in the queue until it does: an agent
+			// switch can run first.
+			const steers = joinsRunningTurn();
 			setSteerErrors(({ [turnId]: _retried, ...rest }) => rest);
-			setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
+			if (steers) setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
 			try {
 				await stablePromoteQueuedTurn(turnId);
-				uiUsage.queuedMessageSteered();
+				if (steers) uiUsage.queuedMessageSteered();
 			} catch (error) {
 				setSteerStartedAt((current) => {
 					const next = new Map(current);
@@ -2023,7 +2049,7 @@ function ChatWorkspaceContent({
 				}));
 			}
 		},
-		[stablePromoteQueuedTurn],
+		[joinsRunningTurn, stablePromoteQueuedTurn],
 	);
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
@@ -2608,7 +2634,16 @@ function ChatWorkspaceContent({
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
-		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running" && !stoppingTurn;
+		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
+	// Starting the queue sends its earliest turn, which may be one the dock does not
+	// show. Offer Send now only on that turn, and not while a promotion or reorder is on its way.
+	const queueHeadTurnId = fullQueuedTurnOrder(snapshot, [])[0];
+	const canSendQueuedMessageNow =
+		Boolean(onPromoteQueuedTurn) &&
+		queueWaiting &&
+		!promoteQueuedTurnPendingTurnId &&
+		pendingQueueReorders === 0 &&
+		visibleQueuedMessages.find((message) => !message.pending)?.turnId === queueHeadTurnId;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.
 	const queuedSteerFailures = useMemo(
@@ -2634,6 +2669,7 @@ function ChatWorkspaceContent({
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
+					canSendNow={canSendQueuedMessageNow}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
 					onBeginQueuedEdit={
 						newWorkDisabled || !draftPersistenceAvailable || !onEditQueuedTurn ? undefined : beginQueuedEdit
@@ -2655,6 +2691,7 @@ function ChatWorkspaceContent({
 			canCancelQueuedMessage,
 			canEditQueuedMessage,
 			canSteerQueuedMessage,
+			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
 			draftPersistenceAvailable,
 			handleCancelQueuedTurn,
@@ -3201,6 +3238,7 @@ function ChatWorkspaceContent({
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<BotQuestion.Provider value={botQuestion}>
+								<OpeningBriefTitle.Provider value={briefTitle}>
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
@@ -3277,6 +3315,7 @@ function ChatWorkspaceContent({
 									pendingTurnLabel={session?.cloud ? t(session.runtimeConnected ? "chat.startup.settingUpProject" : "chat.startup.startingSession") : undefined}
 									arriving={arrivingInChat}
 								/>
+								</OpeningBriefTitle.Provider>
 								</BotQuestion.Provider>
 							</ChatReviewerProvider>
 							</ChatTokenSkills.Provider>
@@ -3413,7 +3452,7 @@ function ChatWorkspaceContent({
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
 										// A bot's chat has no Stop: a message sent while it works steers it instead.
-										onInterrupt={turn && !bubbleChat && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										onInterrupt={turn && !bubbleChat && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
@@ -3423,7 +3462,7 @@ function ChatWorkspaceContent({
 										artifactPicker
 										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
-										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
+										willQueue={(Boolean(turn) && !sendResumesQueue) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
 											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
@@ -3468,7 +3507,7 @@ function ChatWorkspaceContent({
 										}
 										// Artifact and orchestrator welcomes use role-specific prompts until the
 										// conversation starts; every other idle chat keeps the default shortcut hint.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
+										emptyPlaceholder={sendResumesQueue ? t("chat.queue.resumePlaceholder") : conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : sessionRole === "orchestrator" ? t("chat.welcome.orchestratorPlaceholder") : emptyComposerPlaceholder) : undefined}
 										skills={skills}
 										skillsLoading={skillsLoading}
 										skillsFailed={skillsFailed}
@@ -6259,8 +6298,8 @@ export function Timeline({
 		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
-		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped)) : undefined),
-		[paddedRows, groups, botEraGroups, timeStamped],
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped, firstNewMessageId)) : undefined),
+		[paddedRows, groups, botEraGroups, timeStamped, firstNewMessageId],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7740,6 +7779,7 @@ export function Timeline({
 										transform: `translateY(${row.start - virtualScrollMargin}px)`,
 									} as const : !group.live ? { contain: "layout style" } as const : undefined),
 									paddingTop: rowGapsAbove?.[index].gap,
+									...(rowGapsAbove && index > 0 ? { "--bubble-row-gap": `${rowGapsAbove[index].gap}px` } as CSSProperties : undefined),
 								}}
 								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
 								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
@@ -8424,6 +8464,9 @@ const TurnGroup = memo(function TurnGroup({
 				? <LoginStatusNote status={login.status} {...(login.ownRetry && retry ? { retry } : {})} />
 				: undefined}
 			beforeActions={beforeActions}
+			disclosureKey={`${group.key}:sent:${run.key}`}
+			disclosureOpen={Boolean(activityDisclosureOverrides[`${group.key}:sent:${run.key}`])}
+			onDisclosureChange={onActivityDisclosureChange}
 		/>
 	);
 	// One flat keyed list rather than a slot per section, so a run keeps its element
@@ -8758,6 +8801,9 @@ const TimelineItem = memo(function TimelineItem({
 	status,
 	beforeActions,
 	pullRequestBurst,
+	disclosureKey,
+	disclosureOpen = false,
+	onDisclosureChange,
 }: {
 	item: ConversationItem;
 	harness?: string;
@@ -8806,6 +8852,10 @@ const TimelineItem = memo(function TimelineItem({
 	beforeActions?: ReactNode;
 	/** This message's PR feedback burst (see `pullRequestBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
+	/** Where this row's open state is kept, so Find can open an opening brief that holds a match. */
+	disclosureKey?: string;
+	disclosureOpen?: boolean;
+	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	// A bot's chat (drawn as bubbles) offers no Edit on the user's messages.
 	const bubbleChat = useContext(BubbleReplies);
@@ -8837,7 +8887,7 @@ const TimelineItem = memo(function TimelineItem({
 			);
 			// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
 			const editing = !bubbleChat && Boolean(item.turnId && messageEdit?.turnId === item.turnId);
-			return (
+			const human = (
 				<CommentTarget
 					asideId={item.asideId}
 					authorName={item.authorName}
@@ -8875,6 +8925,18 @@ const TimelineItem = memo(function TimelineItem({
 					status={status}
 				/>
 				</CommentTarget>
+			);
+			if (!isOpeningBrief(item) || editing) return human;
+			return (
+				<OpeningBrief
+					message={item}
+					queued={queued}
+					status={status}
+					open={disclosureOpen}
+					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
+				>
+					{human}
+				</OpeningBrief>
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only.
@@ -9584,9 +9646,10 @@ function stampable(item: ConversationItem): boolean {
 
 /**
  * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
- * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) opens the turn.
+ * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) or the
+ * "New messages" line opens the turn.
  */
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>): { gap: number; joined?: "user" | "bot" } {
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
@@ -9595,7 +9658,7 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
 	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
 	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP };
-	if (first === last) return { gap: 4, joined: "bot" };
+	if (first === last) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
 	return { gap: 12 };
 }
 
