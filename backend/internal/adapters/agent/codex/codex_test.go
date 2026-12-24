@@ -1291,16 +1291,6 @@ func TestErrorOriginStack(t *testing.T) {
 	errorstest.RequireOriginStack(t, err, "adapters/agent/codex")
 }
 
-func writeLoginShell(t *testing.T, answerFile string) string {
-	t.Helper()
-	shell := filepath.Join(t.TempDir(), "fakeshell")
-	script := "#!/bin/sh\n/bin/cat '" + answerFile + "'\n"
-	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return shell
-}
-
 func TestResolveCodexBinaryFindsCodexAddedToLoginShellPathAfterStartup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("login shell lookup is Unix-specific")
@@ -1317,7 +1307,11 @@ func TestResolveCodexBinaryFindsCodexAddedToLoginShellPathAfterStartup(t *testin
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("SHELL", writeLoginShell(t, answerFile))
+	shell := filepath.Join(t.TempDir(), "fakeshell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n/bin/cat '"+answerFile+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
 	origFileExists := fileExists
 	fileExists = func(path string) bool {
 		return strings.HasPrefix(path, home+string(os.PathSeparator)) && origFileExists(path)
@@ -1396,6 +1390,30 @@ func TestResolveCodexBinaryLoginShellLookupTimesOut(t *testing.T) {
 	cancel()
 	if _, err := ResolveCodexBinary(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled context: err = %v, want context.Canceled", err)
+	}
+
+	probes := filepath.Join(t.TempDir(), "probes")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho probe >> '"+probes+"'\nexec /bin/sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loginShellLookupTimeout = time.Second
+	plugin := New()
+	first := make(chan error, 1)
+	go func() {
+		_, err := plugin.ResolveBinary(context.Background())
+		first <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !origFileExists(probes); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("first lookup never started")
+		}
+	}
+	_, second := plugin.ResolveBinary(context.Background())
+	if err := <-first; !errors.Is(err, ports.ErrAgentBinaryNotFound) || !errors.Is(second, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("overlapping lookups: %v and %v, want ErrAgentBinaryNotFound", err, second)
+	}
+	if ran, err := os.ReadFile(probes); err != nil || strings.Count(string(ran), "probe") != 1 {
+		t.Fatalf("overlapping lookups ran the login shell as %q, %v; want one shared probe", ran, err)
 	}
 }
 

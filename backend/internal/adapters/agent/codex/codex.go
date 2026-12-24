@@ -13,12 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
@@ -32,12 +34,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
-// Plugin is the Codex agent adapter. It is safe for concurrent use; the binary
-// path is resolved once and cached under binaryMu.
+// Plugin is the Codex agent adapter. It is safe for concurrent use; overlapping
+// binary lookups share one result, and a found path is cached under binaryMu.
 type Plugin struct {
 	agentbase.Base
-	binaryMu       sync.Mutex
-	resolvedBinary string
+	binaryMu         sync.Mutex
+	resolvedBinary   string
+	binaryGeneration int
+	binaryLookups    singleflight.Group
 }
 
 // New returns a ready-to-register Codex adapter.
@@ -646,19 +650,35 @@ func isWindowsAppsCodexExecutable(path string) bool {
 }
 
 func (p *Plugin) codexBinary(ctx context.Context) (string, error) {
-	p.binaryMu.Lock()
-	defer p.binaryMu.Unlock()
-
-	if p.resolvedBinary != "" {
-		return p.resolvedBinary, nil
-	}
-
-	binary, err := ResolveCodexBinary(ctx)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	p.resolvedBinary = binary
-	return binary, nil
+	p.binaryMu.Lock()
+	resolved, generation := p.resolvedBinary, p.binaryGeneration
+	p.binaryMu.Unlock()
+	if resolved != "" {
+		return resolved, nil
+	}
+
+	lookup := p.binaryLookups.DoChan(strconv.Itoa(generation), func() (any, error) {
+		binary, err := ResolveCodexBinary(context.WithoutCancel(ctx))
+		if err != nil {
+			return "", err
+		}
+		p.binaryMu.Lock()
+		defer p.binaryMu.Unlock()
+		if p.binaryGeneration == generation {
+			p.resolvedBinary = binary
+		}
+		return binary, nil
+	})
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case result := <-lookup:
+		binary, _ := result.Val.(string)
+		return binary, result.Err
+	}
 }
 
 // InvalidateBinaryResolution makes the next operation resolve Codex again.
@@ -667,6 +687,7 @@ func (p *Plugin) codexBinary(ctx context.Context) (string, error) {
 func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Lock()
 	p.resolvedBinary = ""
+	p.binaryGeneration++
 	p.binaryMu.Unlock()
 }
 
