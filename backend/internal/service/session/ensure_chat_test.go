@@ -434,6 +434,11 @@ type orchestratorV2MarkerStore struct {
 	conversation *domain.ConversationRecord
 	written      []domain.ConversationActivity
 	marked       []string
+	unmarkFails  int
+}
+
+func (s *orchestratorV2MarkerStore) ConversationActivities(context.Context, string) ([]domain.ConversationActivity, error) {
+	return s.written, nil
 }
 
 func (s *orchestratorV2MarkerStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
@@ -462,6 +467,10 @@ func (s *orchestratorV2MarkerStore) MarkProjectOrchestratorV2(_ context.Context,
 }
 
 func (s *orchestratorV2MarkerStore) UnmarkProjectOrchestratorV2(_ context.Context, id string) (bool, error) {
+	if s.unmarkFails > 0 {
+		s.unmarkFails--
+		return false, errors.New("database is locked")
+	}
 	p := s.projects[id]
 	if p.Config.Identity != nil {
 		identity := *p.Config.Identity
@@ -511,15 +520,25 @@ func TestMarkOrchestratorsV1MarksEachStayInV2Once(t *testing.T) {
 	// An orchestrator that has ended keeps its conversation, so it is marked too.
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true}
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", V2Marked: true}}}
+	store.written = append(store.written, domain.ConversationActivity{ProviderItemID: domain.OrchestratorV2ProviderItemID + "@22"})
 	store.conversation.LatestSequence = 25
 	svc.MarkOrchestratorsV1(ctx)
-	if len(store.written) != 2 || store.written[1].ProviderItemID != domain.OrchestratorV1ProviderItemID+"@25" || st.projects["mer"].Config.Identity.V2Marked {
+	if len(store.written) != 3 || store.written[2].ProviderItemID != domain.OrchestratorV1ProviderItemID+"@25" || st.projects["mer"].Config.Identity.V2Marked {
 		t.Fatalf("written = %+v, want a V2 → V1 marker in the ended orchestrator's conversation", store.written)
 	}
 	store.conversation.LatestSequence = 26
 	svc.markOrchestratorV1(ctx, store, "mer")
-	if len(store.written) != 2 {
+	if len(store.written) != 3 {
 		t.Fatalf("written = %+v, want no second V2 → V1 marker from a save that read the project before the first one cleared it", store.written)
+	}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", V2Marked: true}}}
+	store.written = append(store.written, domain.ConversationActivity{ProviderItemID: domain.OrchestratorV2ProviderItemID + "@27"})
+	store.unmarkFails = 1
+	svc.MarkOrchestratorsV1(ctx)
+	store.conversation.LatestSequence = 29
+	svc.MarkOrchestratorsV1(ctx)
+	if len(store.written) != 5 || store.written[4].ProviderItemID != domain.OrchestratorV1ProviderItemID+"@26" || st.projects["mer"].Config.Identity.V2Marked {
+		t.Fatalf("written = %+v, want one V2 → V1 marker when clearing the project's mark failed once", store.written)
 	}
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 	store.written = store.written[:1]
