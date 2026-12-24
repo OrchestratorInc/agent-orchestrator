@@ -19,7 +19,7 @@ import {
 type ConfirmDialogProps = {
 	open: boolean;
 	title: string;
-	description: React.ReactNode;
+	description: Exclude<React.ReactNode, number | bigint>;
 	confirmLabel: string;
 	/** Screen-reader name for the confirm button when "Confirm" alone is vague. */
 	confirmAriaLabel?: string;
