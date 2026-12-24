@@ -1,12 +1,15 @@
+import { useMutation } from "@tanstack/react-query";
 import { Search } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
+import type { AgentId } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
-import type { HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { useUiStore, type HarnessDiagnosticsRequest } from "../../stores/ui-store";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
@@ -52,6 +55,8 @@ export function HarnessSettingsSection({
 	// An open harness page replaces the list, so its search and filters step aside.
 	const [detailOpen, setDetailOpen] = useState(false);
 	const showToolbar = !detailOpen;
+	const developerMode = useUiStore((state) => state.developerMode);
+	const [cloudAutoUpdateError, setCloudAutoUpdateError] = useState<string>();
 	// One picker for where the harnesses run: this computer, Cloud, or a
 	// connected remote machine.
 	const whereOptions = [
@@ -83,25 +88,54 @@ export function HarnessSettingsSection({
 				onChange={pickWhere}
 				triggerClassName="w-fit max-w-60 shrink-0"
 			/> : null}
-			{!cloudView && selectedHostId === LOCAL_HOST ? <HarnessAutoUpdateToggle /> : null}
+			{!cloudView && selectedHostId === LOCAL_HOST ? <LocalAutoUpdateToggle /> : null}
+			{cloudView && developerMode ? <CloudAutoUpdateToggle onError={setCloudAutoUpdateError} /> : null}
 		</div>) : null}
 	>
 		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
+		{cloudView && developerMode && cloudAutoUpdateError ? <p className="pb-3 text-xs text-error" role="alert">{cloudAutoUpdateError}</p> : null}
 		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
 }
 
-function HarnessAutoUpdateToggle() {
+function LocalAutoUpdateToggle() {
 	const { t } = useTranslation();
 	const enabled = useHarnessAutoUpdateStore((state) => state.enabled);
 	const setEnabled = useHarnessAutoUpdateStore((state) => state.setEnabled);
+	return <HarnessAutoUpdateToggle checked={enabled} help={t("settings.harness.autoUpdateHelp")} onCheckedChange={setEnabled} />;
+}
+
+function CloudAutoUpdateToggle({ onError }: { onError: (error: string | undefined) => void }) {
+	const { t } = useTranslation();
+	const versions = useCloudHarnessVersions();
+	const agents = versions.data?.agents.filter((entry) => entry.autoUpdate !== undefined) ?? [];
+	const save = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const results = await Promise.all(agents.filter((entry) => entry.autoUpdate !== enabled)
+				.map((entry) => versions.setAutoUpdate(entry.agentId as AgentId, enabled)));
+			onError(results.find((result) => result.error)?.error);
+		},
+	});
+	if (!versions.data || agents.length === 0) return null;
+	const { editable } = versions.data;
+	const hint = t("settings.harness.cloud.autoUpdateHint");
+	return <HarnessAutoUpdateToggle
+		checked={save.isPending ? save.variables : agents.every((entry) => entry.autoUpdate)}
+		disabled={!editable || save.isPending}
+		help={editable ? hint : `${hint} ${t("settings.harness.cloud.autoUpdateReadOnly")}`}
+		onCheckedChange={(enabled) => save.mutate(enabled)}
+	/>;
+}
+
+function HarnessAutoUpdateToggle({ checked, disabled, help, onCheckedChange }: { checked: boolean; disabled?: boolean; help: string; onCheckedChange: (enabled: boolean) => void }) {
+	const { t } = useTranslation();
 	return <Tooltip>
 		<TooltipTrigger asChild>
 			<label className="flex h-(--size-control-form) shrink-0 items-center gap-2 rounded-(--radius-control) border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 text-sm text-foreground">
 				<span aria-hidden="true">{t("settings.harness.autoUpdateShort")}</span>
-				<Switch aria-label={t("settings.harness.autoUpdate")} checked={enabled} onCheckedChange={setEnabled} />
+				<Switch aria-label={t("settings.harness.autoUpdate")} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
 			</label>
 		</TooltipTrigger>
-		<TooltipContent className="max-w-xs">{t("settings.harness.autoUpdateHelp")}</TooltipContent>
+		<TooltipContent className="max-w-xs">{help}</TooltipContent>
 	</Tooltip>;
 }

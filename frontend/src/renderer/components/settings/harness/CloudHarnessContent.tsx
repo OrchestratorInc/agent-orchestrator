@@ -13,6 +13,7 @@ import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cn } from "../../../lib/utils";
+import { useUiStore } from "../../../stores/ui-store";
 import { AgentAvatar } from "../../AgentAvatar";
 import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
@@ -131,6 +132,9 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
 	const selectedVersion = selected ? cloudHarnessVersion(versions.data, selected) : undefined;
+	const developerMode = useUiStore((state) => state.developerMode);
+	const selectedEntry = versions.data?.agents.find((entry) => entry.agentId === selected);
+	const selectedKeepsChosen = developerMode && selectedEntry?.autoUpdate === true && Boolean(selectedEntry.selectedVersion);
 	// Only a harness whose release Cloud manages has a version to report; others
 	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
 	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;
@@ -145,7 +149,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// card, then the account.
 	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
 		{selectedVersioned ? <HarnessDetailGroup title={t("settings.harness.installation")}>
-			<HarnessDetailRow label={t("settings.harness.installedVersion")}>
+			<HarnessDetailRow label={t("settings.harness.installedVersion")} description={selectedKeepsChosen ? t("settings.harness.cloud.autoUpdateChosen", { version: versionLabel(selectedVersion ?? "") }) : undefined}>
 				<span className="break-all font-mono text-xs text-settings-label">{selectedVersion ? versionLabel(selectedVersion) : versions.isPending ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>
 			</HarnessDetailRow>
 		</HarnessDetailGroup> : null}
