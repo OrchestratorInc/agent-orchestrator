@@ -27,6 +27,9 @@ export const MACHINE_SEARCH_TIMEOUT_MS = 6_000;
  */
 export const MACHINE_SEARCH_GATHER_MS = 400;
 
+/** Rows shown while a machine is still answering, so its rows land near the top. */
+export const MACHINE_SEARCH_WAITING_ROWS = 8;
+
 /**
  * The longest snippet a remote machine's row shows. A daemon's own snippets
  * are a dozen or so words; this bounds what a misbehaving machine can put in
