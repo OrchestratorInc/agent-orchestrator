@@ -142,7 +142,8 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// session_reads_cdc_* fire on inserts and on reply_at/read_at changes. Its
 	// rows only ever hold canonical timestamps (the table postdates the legacy
 	// encodings), and repair removes any emitted CDC rows transactionally.
-	const reviewed = "52918a7c139c9b853ce218a852d9493f7aacbb7e481ad22b04621019518431a8"
+	// conversation_messages_cdc_* fire only on inserts or revision changes, neither of which repair writes.
+	const reviewed = "537997a73be70273197337090ecd34e905e1c69b481ab8f51b07da55c2f594fe"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

@@ -94,6 +94,115 @@ describe("moveSession", () => {
 		expect(inTerminal.result.warnings).toEqual([{ kind: "interface", reason: "claude-code" }]);
 	});
 
+	describe("a session of several repositories", () => {
+		const repositories = [
+			{ repoKey: "github.com/acme/web", url: "https://github.com/acme/web", directory: "web", main: true, tip: "a".repeat(40), wip: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "api", tip: "b".repeat(40) },
+		];
+		const severalExport = ok({ ...exported, manifest: { ...exported.manifest, repositories } });
+		const input = { sessionId: "app-1", moveId: "m-several", target, repositories: true };
+		const daemonAnswers = (moved: Reply = severalExport) => ({
+			"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+			"/api/v1/sessions/{sessionId}/move/export": moved,
+			"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			"/api/v1/sessions/{sessionId}/resume-agent": ok(),
+		});
+		const complete = "/api/v1/sessions/{sessionId}/move/complete";
+		const resume = "/api/v1/sessions/{sessionId}/resume-agent";
+		const placing = (...states: unknown[]) => {
+			const getSessionStart = vi.fn(async () => {
+				const next = states.length > 1 ? states.shift() : states[0];
+				if (next instanceof Error) throw next;
+				return next;
+			});
+			const deleteSession = vi.fn(async () => ({}));
+			return Object.assign(cloud(), { getSessionStart, deleteSession });
+		};
+		const wait = async () => undefined;
+
+		it("starts in Cloud with every repository, and is archived here only once all are in place", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "starting" }, new CloudCpError("bad gateway", { status: 502 }), { state: "placed" });
+			cp.getSessionStart.mockImplementation(((start) => async () => {
+				expect(calls).not.toContain(complete);
+				return start();
+			})(cp.getSessionStart.getMockImplementation()!));
+			const source = fakeDaemon(daemonAnswers(), calls);
+			const result = await moveSession(input, { source, cloud: cp, wait });
+			expect(result).toMatchObject({ sessionId: "cloud-9" });
+			expect((source.POST as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toEqual({ moveId: "m-several", repositories: true });
+			expect(cp.createSession.mock.calls[0][1].repositories).toEqual([
+				{ url: "https://github.com/acme/web", commit: "a".repeat(40) },
+				{ url: "https://github.com/other/api", commit: "b".repeat(40) },
+			]);
+			expect(cp.getSessionStart).toHaveBeenCalledTimes(3);
+			expect(calls.at(-1)).toBe(complete);
+		});
+
+		it("drops the Cloud session and resumes the agent here when Cloud cannot place one of them", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "failed", error: { code: "repository_checkout_failed", message: "Orchestrator couldn't bring the work in other/api to this session." } });
+			const state = {};
+			const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [] }));
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait, cloudRequest: state, uploadArtifacts }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "import", code: "repository_checkout_failed", rolledBack: true, message: expect.stringContaining("other/api"), pushed: { wip: true, several: true } });
+			expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
+			expect(calls.at(-1)).toBe(resume);
+			expect(calls).not.toContain(complete);
+			const again = placing({ state: "placed" });
+			await moveSession(input, { source: fakeDaemon(daemonAnswers(), []), cloud: again, wait, cloudRequest: state, uploadArtifacts });
+			expect(again.createSession.mock.calls[0][2].idempotencyKey).not.toBe(cp.createSession.mock.calls[0][2].idempotencyKey);
+			const [used, fresh] = uploadArtifacts.mock.calls.map(([id]) => id);
+			expect(fresh).not.toBe(used);
+			expect(again.createSession.mock.calls[0][1]).toMatchObject({ artifactImportId: fresh });
+		});
+
+		it("keeps both copies, neither running twice, while Cloud has not said that all are in place", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "starting" });
+			let clock = 0;
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait: async (ms) => { clock += ms; }, now: () => clock }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "import", rolledBack: false });
+			const [, , options] = cp.getSessionStart.mock.calls[0] as unknown as [string, string, { signal: AbortSignal }];
+			expect(options.signal).toBeInstanceOf(AbortSignal);
+			expect(cp.deleteSession).not.toHaveBeenCalled();
+			expect(calls).not.toContain(complete);
+			expect(calls).not.toContain(resume);
+		});
+
+		it.each([
+			["leaves them out", ok(exported)],
+			["does not say where one is", ok({ ...exported, manifest: { ...exported.manifest, repositories: [repositories[0], { ...repositories[1], tip: undefined }] } })],
+		])("starts nothing in Cloud when the export %s", async (_, answer) => {
+			const calls: string[] = [];
+			const cp = placing({ state: "placed" });
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(answer), calls), cloud: cp, wait }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "export", rolledBack: true });
+			expect(cp.createSession).not.toHaveBeenCalled();
+			expect(calls.at(-1)).toBe(resume);
+		});
+
+		it("moves only into an existing Cloud project that has exactly the same repositories", async () => {
+			const exists = async () => {
+				throw new CloudCpError("exists", { status: 409, code: "project_repository_exists" });
+			};
+			const createProject: MoveNewProject = {
+				kind: "github", repositoryKey: "github.com/acme/web", workspaceKeys: repositories.map((repo) => repo.repoKey), request: { githubRepositoryId: "1", displayName: "shop" },
+			};
+			const web = { id: "web-only", repositoryUrl: "https://github.com/acme/web", config: {} };
+			const both = { id: "both", repositoryUrl: "https://github.com/other/api", config: { repos: [{ url: "https://github.com/Acme/web.git" }] } };
+			const run = async (items: unknown[]) => {
+				const cp = Object.assign(placing({ state: "placed" }), cloud(undefined, exists, exists, async () => ({ items, page: { hasMore: false } })));
+				const outcome = await moveSession({ ...input, target: { ...target, projectId: "" }, createProject }, { source: fakeDaemon(daemonAnswers(), []), cloud: cp, wait }).catch((e: unknown) => e);
+				return { cp, outcome };
+			};
+			expect((await run([web, both])).outcome).toMatchObject({ projectId: "both" });
+			const refused = await run([web]);
+			expect(refused.outcome).toMatchObject({ step: "project", rolledBack: true });
+			expect(refused.cp.createSession).not.toHaveBeenCalled();
+		});
+	});
+
 	describe("when Orchestrator Cloud has no project for the repository", () => {
 		const appProject: MoveNewProject = { kind: "github", repositoryKey: "github.com/acme/app", request: { githubRepositoryId: "1333499888", displayName: "app" } };
 		const tokenRequest = { displayName: "app", repositoryUrl: "https://github.com/acme/app", defaultBranch: "main" };
@@ -404,7 +513,7 @@ describe("moveSession", () => {
 		await moveSession({ sessionId: "app-1", moveId: "m-2", target }, { source, cloud: cp, onCreate });
 		expect(order).toEqual(["saved", "create"]);
 		expect(onCreate).toHaveBeenCalledWith({
-			request: cp.createSession.mock.calls[0][1], key: "m-2", pushed: { branch: "feat/move", tip: "abc", wip: true },
+			request: cp.createSession.mock.calls[0][1], key: "m-2", pushed: { branch: "feat/move", tip: "abc", wip: true }, agentWasRunning: true,
 		});
 	});
 
@@ -514,6 +623,84 @@ describe("moveSession", () => {
 			const input = { sessionId: "app-1", moveId: "m-32", target, artifacts: { files: 0, bytes: 0 } };
 			await expect(moveSession(input, { ...deps, cloud: lost })).rejects.toMatchObject({ followUp: "settle" });
 			expect((await moveSession(input, { ...deps, cloud: cloud() })).warnings).toEqual([{ kind: "artifacts", files: 4, bytes: 40 }]);
+		});
+
+		describe("when Cloud takes artifact files", () => {
+			const replied = { ...replies, "/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, artifacts: { files: 2, bytes: 30 } }) };
+			const artifacts = { files: 2, bytes: 30 };
+
+			it("uploads them before the Cloud session starts with them, and names the ones that did not arrive", async () => {
+				const cp = cloud();
+				const source = fakeDaemon(replied, []);
+				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [{ path: "clips/teaser.mp4", size: 20, reason: "too_large" }] }));
+				const steps: string[] = [];
+				const moved = await moveSession({ sessionId: "app-1", moveId: "m-40", target, artifacts }, { source, cloud: cp, uploadArtifacts, onStep: (step) => steps.push(step) });
+				expect(steps).toEqual(["stop", "export", "artifacts", "import", "complete"]);
+				expect(cp.createSession.mock.calls[0][1]).toMatchObject({ artifactImportId: uploadArtifacts.mock.calls[0][0] });
+				// The note the agent starts from says the files came along.
+				const exportCall = (source.POST as ReturnType<typeof vi.fn>).mock.calls.find(([route]) => route.endsWith("/move/export"));
+				expect(exportCall?.[1].body).toMatchObject({ artifactsCopied: true });
+				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 1, bytes: 20, paths: ["clips/teaser.mp4"] }]);
+			});
+
+			it("moves the session without them when none could be uploaded", async () => {
+				const cp = cloud();
+				const moved = await moveSession({ sessionId: "app-1", moveId: "m-41", target, artifacts }, { source: fakeDaemon(replied, []), cloud: cp, uploadArtifacts: async () => { throw new Error("offline"); } });
+				expect(cp.createSession.mock.calls[0][1]).not.toHaveProperty("artifactImportId");
+				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 2, bytes: 30 }]);
+			});
+
+			it("still looks for files this computer could not count, and says so when that fails too", async () => {
+				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [] }));
+				// The preview's count is from before the agent stopped.
+				const move = { sessionId: "app-1", moveId: "m-44", target, artifacts: { files: 0, bytes: 0 } };
+				expect((await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts })).warnings).toBeUndefined();
+				expect(uploadArtifacts).toHaveBeenCalled();
+				const failed = await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts: async () => { throw new Error("offline"); } });
+				expect(failed.warnings).toEqual([{ kind: "artifacts", files: 0, bytes: 0 }]);
+			});
+
+			it("uploads under the same id after a refused create, and under another when Cloud no longer has the import", async () => {
+				const idsAfter = async (code: string) => {
+					const cp = cloud();
+					cp.createSession.mockRejectedValueOnce(new CloudCpError("refused", { status: 422, code }));
+					const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [] }));
+					const deps = { source: fakeDaemon({ ...replied, "/api/v1/sessions/{sessionId}/resume-agent": ok() }, []), cloud: cp, uploadArtifacts, cloudRequest: {} };
+					const move = { sessionId: "app-1", moveId: "m-42", target, artifacts };
+					await expect(moveSession(move, deps)).rejects.toMatchObject({ rolledBack: true });
+					expect((await moveSession(move, deps)).warnings).toBeUndefined();
+					return uploadArtifacts.mock.calls.map(([id]) => id);
+				};
+				const [first, again] = await idsAfter("project_not_found");
+				expect(again).toBe(first);
+				const [expired, fresh] = await idsAfter("artifact_import_not_found");
+				expect(fresh).not.toBe(expired);
+			});
+
+			it("tries again under the id the upload ended with", async () => {
+				const cp = cloud();
+				cp.createSession.mockRejectedValueOnce(new CloudCpError("refused", { status: 422, code: "project_not_found" }));
+				const uploadArtifacts = vi.fn(async (_importId: string) => ({ importId: "import-2", left: [] }));
+				const deps = { source: fakeDaemon({ ...replied, "/api/v1/sessions/{sessionId}/resume-agent": ok() }, []), cloud: cp, uploadArtifacts, cloudRequest: {} };
+				const move = { sessionId: "app-1", moveId: "m-44", target, artifacts };
+				await expect(moveSession(move, deps)).rejects.toMatchObject({ rolledBack: true });
+				await moveSession(move, deps);
+				expect(uploadArtifacts.mock.calls.map(([id]) => id)).toEqual(["m-44", "import-2"]);
+			});
+
+			it("sends the same request again after a lost answer, without uploading again", async () => {
+				const lost = cloud();
+				lost.createSession.mockRejectedValue(new Error("offline"));
+				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [{ path: "b.mp4", size: 20, reason: "unreachable" }] }));
+				const deps = { source: fakeDaemon(replied, []), uploadArtifacts, cloudRequest: {} };
+				const move = { sessionId: "app-1", moveId: "m-43", target, artifacts };
+				await expect(moveSession(move, { ...deps, cloud: lost })).rejects.toMatchObject({ followUp: "settle" });
+				const cp = cloud();
+				const moved = await moveSession(move, { ...deps, cloud: cp });
+				expect(uploadArtifacts).toHaveBeenCalledTimes(1);
+				expect(cp.createSession.mock.calls[0][1]).toEqual(lost.createSession.mock.calls[0][1]);
+				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 1, bytes: 20, paths: ["b.mp4"] }]);
+			});
 		});
 
 		it("moves the handoff note alone when the upload fails", async () => {
@@ -644,7 +831,7 @@ describe("moveSessionHere", () => {
 		transcript: { agentSessionId: "conv-1", projectDir: "/p", transcriptGzip: "H4sI" },
 	};
 	const settings = { autoReview: true, terminateOnPrMerge: false, autoInjectReview: true, autoInjectCI: false };
-	const input = { orgId: "org-1", cloudSessionId: "cloud-1", projectId: "proj-1", moveId: "m-1", settings };
+	const input = { orgId: "org-1", cloudSessionId: "cloud-1", projectId: "proj-1", moveId: "m-1", settings, cloudKeepsArtifacts: false };
 	const cloudFake = (over: Partial<Record<"exportSessionMove" | "getSessionMoveExport" | "restartSessionAgent" | "deleteSession", () => Promise<unknown>>> = {}) => ({
 		exportSessionMove: vi.fn(over.exportSessionMove ?? (async () => cloudExport)),
 		getSessionMoveExport: vi.fn(over.getSessionMoveExport ?? (async () => cloudExport)),
@@ -694,6 +881,51 @@ describe("moveSessionHere", () => {
 		expect(cp.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-9", undefined);
 		expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toMatchObject({ projectId: "proj-1", moveId: "m-back", manifest: { branch: "feat/login", tip } });
 		expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
+	});
+
+	describe("with artifact files in Cloud", () => {
+		const files = [{ path: "report.html", size: 5, sha256: "a", registered: true }, { path: "clip.mp4", size: 20, sha256: "b" }];
+		const back = async (options: { complete?: boolean; left?: { path: string; size: number; reason: string }[]; missing?: string[] } = {}) => {
+			const left = options.left ?? [];
+			const cp = cloudFake({ exportSessionMove: async () => ({ ...cloudExport, artifacts: { complete: options.complete ?? true, files } }) });
+			const local = daemon(ok({ session: { id: "local-9" }, ...(options.missing ? { artifactsMissing: options.missing } : {}) }));
+			const arrived = files.filter((file) => !left.some((other) => other.path === file.path)).map(({ path, registered }) => ({ path, registered: registered === true }));
+			const downloadArtifacts = vi.fn(async () => ({ files: arrived, left }));
+			const result = await moveSessionHere(input, { daemon: local, cloud: cp, downloadArtifacts });
+			expect(downloadArtifacts).toHaveBeenCalledWith(files);
+			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body.artifacts).toEqual(arrived);
+			return { cp, result };
+		};
+
+		it("downloads them for the import here, then deletes the Cloud session", async () => {
+			const { cp, result } = await back();
+			expect(result).not.toHaveProperty("artifactsLeft");
+			expect(cp.deleteSession).toHaveBeenCalled();
+		});
+
+		it("keeps the Cloud session while it has files that are not here, or may have newer ones", async () => {
+			const failed = await back({ left: [{ path: "clip.mp4", size: 20, reason: "unreachable" }] });
+			expect(failed.result).toMatchObject({ artifactsLeft: { files: 1, bytes: 20, paths: ["clip.mp4"] } });
+			expect(failed.cp.deleteSession).not.toHaveBeenCalled();
+			const notPlaced = await back({ missing: ["report.html"] });
+			expect(notPlaced.result).toMatchObject({ artifactsLeft: { files: 1, bytes: 5, paths: ["report.html"] } });
+			expect(notPlaced.cp.deleteSession).not.toHaveBeenCalled();
+			const unconfirmed = await back({ complete: false });
+			expect(unconfirmed.result).toMatchObject({ artifactsUnconfirmed: true });
+			expect(unconfirmed.cp.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("keeps the Cloud session, and says so, when Cloud keeps artifacts but listed none", async () => {
+			const move = async (cloudKeepsArtifacts: boolean, artifacts?: { complete: boolean; files: [] }) => {
+				const cp = cloudFake({ exportSessionMove: async () => ({ ...cloudExport, ...(artifacts ? { artifacts } : {}) }) });
+				const result = await moveSessionHere({ ...input, cloudKeepsArtifacts }, { daemon: daemon(ok({ session: { id: "local-9" } })), cloud: cp });
+				return { unlisted: result.artifactsUnlisted, deleted: cp.deleteSession.mock.calls.length > 0 };
+			};
+			expect(await move(true)).toEqual({ unlisted: true, deleted: false });
+			// An empty list says there are none; so does a Cloud that keeps none.
+			expect(await move(true, { complete: true, files: [] })).toEqual({ unlisted: undefined, deleted: true });
+			expect(await move(false)).toEqual({ unlisted: undefined, deleted: true });
+		});
 	});
 
 	it("starts the session here in the interface it had in Cloud", async () => {

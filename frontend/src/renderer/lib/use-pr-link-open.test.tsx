@@ -18,29 +18,28 @@ const prFact = (url: string) => ({ url, number: Number(url.split("/").pop()), st
 const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
 	({ id, workspaceId: "proj", prs: prUrls.map(prFact), ...extra }) as unknown as WorkspaceSession;
 
-function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = []) {
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = [], panelSessions?: WorkspaceSession[]) {
 	const client = new QueryClient();
 	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
+	return renderHook(() => usePullRequestLinkOpen(current, undefined, panelSessions), { wrapper }).result.current;
 }
 
-// The PR tabs beside a session's chat, where the classic layout opens PRs.
-const centerTabs = (key: string) => renderHook(() => usePRTabs(key)).result.current;
+const prTabs = (key: string) => renderHook(() => usePRTabs(key)).result.current;
 
 describe("usePullRequestLinkOpen", () => {
 	beforeEach(() => {
 		resetPRTabs();
 		navigateToSession.mockClear();
-		useUiStore.setState({ developerMode: false, modularSidebar: false, prView: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {} });
 	});
 
-	it("opens the chat's own PR in its tab beside the chat", () => {
+	it("opens the chat's own PR in a sidebar tab", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.(own)).toBe(true);
-		expect(centerTabs("s1")).toMatchObject({ active: own, open: [own] });
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own }, open: [] });
 		expect(navigateToSession).not.toHaveBeenCalled();
 	});
 
@@ -48,7 +47,7 @@ describe("usePullRequestLinkOpen", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current, session("s2", [other])]);
 		expect(open?.(other)).toBe(true);
-		expect(centerTabs("s2")).toMatchObject({ active: other });
+		expect(prTabs("s2")).toMatchObject({ sidebar: { url: other } });
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
@@ -56,14 +55,14 @@ describe("usePullRequestLinkOpen", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.(`${own}#issuecomment-123`)).toBe(true);
-		expect(centerTabs("s1")).toMatchObject({ active: own });
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own } });
 	});
 
 	it("opens a PR the chat's session knows only from its SCM summary", () => {
 		const current = session("s1", []);
 		const open = renderOpen(current, [current], [other]);
 		expect(open?.(other)).toBe(true);
-		expect(centerTabs("s1")).toMatchObject({ active: other });
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: other } });
 	});
 
 	it("matches a summary PR stored under its API URL by its web URL", () => {
@@ -71,15 +70,29 @@ describe("usePullRequestLinkOpen", () => {
 		const api = "https://api.github.com/repos/org/repo/pulls/8";
 		const open = renderOpen(current, [current], [], [{ url: api, htmlUrl: other, number: 8, state: "open" }]);
 		expect(open?.(other)).toBe(true);
-		expect(centerTabs("s1")).toMatchObject({ active: api });
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: api } });
 	});
 
 	it("answers false for a PR no session owns", () => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
 		expect(open?.("https://github.com/org/repo/pull/99")).toBe(false);
-		expect(centerTabs("s1").open).toEqual([]);
+		expect(prTabs("s1").sidebar).toBeUndefined();
 		expect(useUiStore.getState().inspectorSessions).toEqual({});
+	});
+
+	it("opens a worker's PR in a bot chat's own sidebar, without leaving the chat", () => {
+		const bot = session("bot", []);
+		const worker = session("w1", [other]);
+		const open = renderOpen(bot, [bot, worker, session("s2", [own])], [], [], [worker]);
+		expect(open?.(other)).toBe(true);
+		expect(prTabs("bot")).toMatchObject({ sidebar: { url: other } });
+		expect(useUiStore.getState().inspectorSessions.bot).toMatchObject({ view: `pr:${other}`, isOpen: true });
+		expect(prTabs("w1").sidebar).toBeUndefined();
+		expect(navigateToSession).not.toHaveBeenCalled();
+		// A PR of a session that is not the bot's still opens in that session.
+		expect(open?.(own)).toBe(true);
+		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
 	it("offers nothing for a Cloud chat", () => {

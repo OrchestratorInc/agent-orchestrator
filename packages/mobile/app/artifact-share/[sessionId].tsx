@@ -29,7 +29,7 @@ import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { SettingsButtonRow, SettingsChoiceSection, SettingsForm, SettingsLinkRow, SettingsSection, SettingsStatusRow, SettingsValueRow } from "../../lib/SettingsForm";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { rowIconWidth } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
@@ -108,7 +108,9 @@ function ArtifactShareContent() {
 	const path = String(rawPath ?? "");
 	const router = useRouter();
 	const t = useTheme();
-	const { config, currentHostId, sessions } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const fallbackHarness = useAppSelector((state) => state.sessions.find((session) => session.id === sessionId)?.harness);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
 	const { client, status, account } = useCloud();
@@ -408,7 +410,6 @@ function ArtifactShareContent() {
 	// Current only once the newest kept version is the file on screen.
 	const currentVersion = currentVersionOf(versions, onScreenSha);
 	const versionList = shareVersionList(versions, publishedVersion, currentVersion, SHOWN_VERSIONS);
-	const fallbackHarness = sessions.find((session) => session.id === sessionId)?.harness;
 	const versionParams = { sessionId, path, ...(routeHostId ? { hostId: routeHostId } : {}), ...(publishedVersion !== undefined ? { published: String(publishedVersion) } : {}), ...(currentVersion !== undefined ? { current: String(currentVersion) } : {}) };
 	const openVersion = (version: number) => router.push({ pathname: "/artifact-version/[sessionId]", params: { ...versionParams, version: String(version), from: "share" } });
 	const openAllVersions = () => router.push({ pathname: "/sheets/artifact-history", params: { ...versionParams, name: artifact.name, origin: "share" } });

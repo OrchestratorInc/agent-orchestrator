@@ -9,7 +9,7 @@ const announce = vi.hoisted(() => vi.fn());
 vi.mock("react-native", () => ({
 	AccessibilityInfo: { announceForAccessibilityWithOptions: announce },
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -45,6 +45,7 @@ vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handle
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
@@ -230,5 +231,19 @@ describe("over a request card", () => {
 		expect(roundButton("Retry connection")).toHaveLength(0);
 		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={null} onRetryMachine={vi.fn()} />); });
 		expect(note()).toHaveLength(0);
+	});
+});
+
+describe("over a connector card", () => {
+	const actions = { approve: vi.fn(), decline: vi.fn(), openSignIn: vi.fn(), finishSignIn: vi.fn(), restart: vi.fn() };
+	const card = () => renderer.root.findAllByType("ConnectorRequestCard" as never);
+
+	it("follows the model from request to ready", async () => {
+		const request = { kind: "request", view: { id: "p1" } } as never;
+		const ready = { kind: "ready", key: "linear", name: "linear" } as never;
+		await act(async () => { renderer = create(<ChatComposer {...props("completed")} connector={{ model: request, actions, onDismiss: vi.fn() }} />); });
+		expect(card().map((node) => node.props.model)).toEqual([request]);
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} connector={{ model: ready, actions, onDismiss: vi.fn() }} />); });
+		expect(card().map((node) => node.props.model)).toEqual([ready]);
 	});
 });

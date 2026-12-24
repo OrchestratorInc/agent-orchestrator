@@ -124,6 +124,81 @@ describe("inlineArtifactPage", () => {
 		expect(page.skipped).toEqual(["big.mp4"]);
 	});
 
+	describe("reads attributes as the browser does", () => {
+		const files = { "a.css": "p{background:url(bg.png)}", "a.js": "run()" };
+		const images = { "a.png": 1, "b.png": 1, "bg.png": 1, "p.png": 1, "v.mp4": 1 };
+		const uri = (path: string) => `data:image/png;base64,${path}`;
+		const A = uri("a.png");
+
+		it.each([
+			["an image", "<img src=a.png>", `<img src="${A}">`],
+			["an image before other attributes", "<IMG SRC = a.png alt=x>", `<IMG SRC = "${A}" alt=x>`],
+			["a self-closed image", "<img src=a.png/>", `<img src="${A}">`],
+			["a self-closed image after a space", "<img src=a.png />", `<img src="${A}" />`],
+			["a query string", "<img src=a.png?v=1&w=2>", `<img src="${A}">`],
+			["a video's poster and source", "<video poster=p.png src=v.mp4><source src=v.mp4></video>", `<video poster="${uri("p.png")}" src="${uri("v.mp4")}"><source src="${uri("v.mp4")}"></video>`],
+			["a srcset", "<img src=a.png srcset=b.png>", `<img src="${A}">`],
+			["a srcset mixing remote and local files", `<img src="a.png" srcset="https://x.test/a.png 1x, b.png 2x"><img src="a.png" srcset="data:image/gif;base64,R0 1x,b.png 2x"><img src="a.png" srcset="https://x.test/a.png, b.png 2x">`, `<img src="${A}">`.repeat(3)],
+			["a stylesheet", "<link rel=stylesheet href=a.css>", `<style>p{background:url(${uri("bg.png")})}</style>`],
+			["a script", "<script src=a.js defer></script>", "<script  defer>run()</script>"],
+			["a style", "<p style=background:url(bg.png)>", `<p style="background:url(${uri("bg.png")})">`],
+			["a style holding quotes", `<p style=background:url("bg.png"),url("https://x.test/a.png")>`, `<p style="background:url(${uri("bg.png")}),url(&quot;https://x.test/a.png&quot;)">`],
+		])("inlines %s named without quotes", async (_name, html, expected) => {
+			const page = await inlineArtifactPage(html, "index.html", loader(files, images));
+			expect(page.html).toBe(expected);
+			expect(page.skipped).toEqual([]);
+		});
+
+		it.each([
+			["an apostrophe in an unquoted value", `<img alt=O'Reilly src=a.png><img alt='x' src="b.png">`, `<img alt=O'Reilly src="${A}"><img alt='x' src="${uri("b.png")}">`],
+			["a > inside a quoted value", `<img alt="it's a > b" src="a.png">`, `<img alt="it's a > b" src="${A}">`],
+			["a poster and a source, both quoted", `<video poster="p.png" src="v.mp4">`, `<video poster="${uri("p.png")}" src="${uri("v.mp4")}">`],
+			["data-src before src", `<img data-src="b.png" src="a.png">`, `<img data-src="${uri("b.png")}" src="${A}">`],
+			["an apostrophe in a comment", "<!-- don't --><img src=a.png>", `<!-- don't --><img src="${A}">`],
+		])("finds the image after %s", async (_name, html, expected) => {
+			expect((await inlineArtifactPage(html, "index.html", loader(files, images))).html).toBe(expected);
+		});
+
+		it.each([
+			"<img src=https://x.test/a.png><img src=//x.test/a.png><img src=data:image/gif;base64,R0==>",
+			`<img srcset="data:image/gif;base64,R0 1x, https://x.test/w_1,h_2/a.png 2x">`,
+			`<img srcset=https://x.test/a.png><img srcset="//x.test/a.png 1x, //x.test/b.png 2x">`,
+			`<img alt="src=a.png" title='<img src=a.png>'><p title="x srcset=a.png style=background:url(a.png)">src=a.png</p>`,
+			"<!-- <img src=a.png> --><textarea><img src=a.png></textarea><title><img src=a.png></title>",
+			"<script>const src=a.png; el.innerHTML = '<img src=a.png srcset=b.png>';</script>",
+			"<style>/* <img src=a.png> */</style>",
+			`<script data-src="a.js"></script><link rel=stylesheet data-href=a.css>`,
+			"<img src=><img src><img src=",
+			`<img src src="a.png"><img src='' src="a.png">`,
+			`<img alt="unterminated src=a.png><img src=a.png>`,
+		])("leaves %s as written", async (html) => {
+			const load = loader(files, images);
+			expect((await inlineArtifactPage(html, "index.html", load)).html).toBe(html);
+			expect(load.asset).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["an unclosed quote on every tag", `<img alt="`],
+			["unclosed tags", "<img "],
+			["unclosed comments", "<!-- "],
+			["unclosed style blocks", "<style>"],
+			["whitespace", " "],
+			["bare names", "<img a "],
+		])("stays linear on megabytes of %s", async (_name, piece) => {
+			const html = `<img ${piece.repeat(Math.ceil((2 << 20) / piece.length))}`;
+			const started = performance.now();
+			expect((await inlineArtifactPage(html, "index.html", loader({}))).html).toBe(html);
+			expect(performance.now() - started).toBeLessThan(3000);
+		});
+
+		it.each(["script", "style", "textarea", "title"])("stays linear on closing %s tags that never end", async (tag) => {
+			const html = `<${tag}>${`</${tag} `.repeat(32_000)}`;
+			const started = performance.now();
+			expect((await inlineArtifactPage(html, "index.html", loader({}))).html).toBe(html);
+			expect(performance.now() - started).toBeLessThan(1000);
+		});
+	});
+
 	it("lets the viewer's page take in a page of screenshots and a video, which the old limits cut", () => {
 		const screenshots = 4 * 8.2 * (1 << 20);
 		const video = 9 * (1 << 20);

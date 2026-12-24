@@ -125,6 +125,8 @@ func (s *Service) notifyChatDelta(c *Controller, delta domain.ChatDeltaEvent) {
 		select {
 		case ch <- delta:
 		default:
+			delete(s.deltaSubscribers, ch)
+			close(ch)
 		}
 	}
 }
