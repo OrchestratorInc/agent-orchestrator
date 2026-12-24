@@ -49,6 +49,7 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 	const replies = new Map<string, PreviewableMessage>();
 	const lead = new Map<string, boolean>();
 	const deleted = new Set<string>();
+	const tells = new Set<PreviewableMessage>();
 	for (const event of events) {
 		const payload = payloadOf(event);
 		const turnId = str(payload.turnId);
@@ -66,7 +67,10 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 		} else if (event.type === "chat.activity") {
 			const detail = ((payload.activity as Record<string, unknown> | undefined)?.detail ?? {}) as Record<string, unknown>;
 			const told = detail.event === "orchestrator_message" ? detail.orchestratorMessage as Record<string, unknown> | undefined : undefined;
-			if (told) messages.push({ role: "assistant", origin: "provider", text: str(told.text), ...at });
+			if (!told) continue;
+			const tell: PreviewableMessage = { role: "assistant", origin: "provider", text: str(told.text), ...at };
+			tells.add(tell);
+			messages.push(tell);
 		} else if (event.type === "chat.assistant_delta" && !(hideWakes && lead.get(turnId) !== false)) {
 			const key = `${turnId || event.sequence}:${str(payload.itemId)}`;
 			const reply = replies.get(key);
@@ -79,5 +83,5 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			messages.push(started);
 		}
 	}
-	return hideWakes ? messages.filter((message) => message.role !== "assistant" || !opensWithDigestMarker(message.text, true)) : messages;
+	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !opensWithDigestMarker(message.text, true)) : messages;
 }
