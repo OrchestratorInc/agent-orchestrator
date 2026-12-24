@@ -49,7 +49,7 @@
 		"@electron-forge/cli": "^7.8.0",
 		"@electron-forge/maker-base": "^7.8.0",
 		"@electron-forge/maker-deb": "^7.8.0",
-		"@electron-forge/maker-rpm": "^7.8.0",
+		"@electron-forge/maker-rpm": "^8.1.2",
 		"@electron-forge/maker-zip": "^7.8.0",
 		"@electron-forge/plugin-fuses": "^7.11.2",
 		"@electron-forge/plugin-vite": "^7.8.0",
