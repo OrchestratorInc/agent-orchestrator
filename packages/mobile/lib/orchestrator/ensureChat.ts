@@ -23,18 +23,22 @@ export function parseEnsureChat(data: unknown): EnsureChatAnswer {
 	return { state, ...(sessionId ? { sessionId } : {}), ...(reasonCode ? { reasonCode } : {}), ...(reason ? { reason } : {}) };
 }
 
+/** Set by the phone: a Cloud orchestrator with no connected agent to run on can't start. */
+export const CLOUD_AGENT_NEEDED = "CLOUD_AGENT_NEEDED";
+export const CLOUD_AGENT_NEEDED_TEXT = "Connect a coding agent to run this orchestrator in Orchestrator Cloud.";
+
 export type EnsureChatStep =
 	| { kind: "open"; sessionId: string }
 	| { kind: "wait" }
 	/** Its agent cannot chat: V2 shows it as a project, so it opens as one. */
 	| { kind: "project" }
-	| { kind: "fail"; message: string };
+	| { kind: "fail"; message: string; code: "ORCHESTRATOR_CHAT_OPEN_FAILED" | typeof CLOUD_AGENT_NEEDED };
 
 export function ensureChatStep(answer: EnsureChatAnswer): EnsureChatStep {
 	if (answer.state === "ready") return answer.sessionId ? { kind: "open", sessionId: answer.sessionId } : { kind: "wait" };
 	if (answer.state === "failed") {
 		if (answer.reasonCode?.toUpperCase() === "CHAT_UNSUPPORTED") return { kind: "project" };
-		return { kind: "fail", message: answer.reason ?? "The orchestrator couldn't open in Chat." };
+		return { kind: "fail", message: answer.reason ?? "The orchestrator couldn't open in Chat.", code: answer.reasonCode === CLOUD_AGENT_NEEDED ? CLOUD_AGENT_NEEDED : "ORCHESTRATOR_CHAT_OPEN_FAILED" };
 	}
 	return { kind: "wait" };
 }
@@ -56,7 +60,7 @@ export async function waitForOrchestratorChat(
 	for (;;) {
 		const step = ensureChatStep(await ask());
 		if (step.kind === "open" || step.kind === "project") return step;
-		if (step.kind === "fail") throw new AoError("ORCHESTRATOR_CHAT_OPEN_FAILED", step.message);
+		if (step.kind === "fail") throw new AoError(step.code, step.message);
 		if (now() > giveUpAt) throw new AoError("ORCHESTRATOR_CHAT_OPEN_TIMEOUT", "The orchestrator is taking a while to open in Chat. Try again in a moment.");
 		await sleep(pollMs);
 	}

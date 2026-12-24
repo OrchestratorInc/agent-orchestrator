@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
@@ -9,14 +10,16 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import { useSignInAction } from "../useSignInAction";
+import { CLOUD_AGENT_NEEDED_TEXT } from "./ensureChat";
 
 /** What Cloud still needs before an orchestrator can be made in it. */
-export type CloudReadiness = "ready" | "loading" | "signIn" | "failed" | "plan";
+export type CloudReadiness = "ready" | "loading" | "signIn" | "failed" | "plan" | "agent";
 
 /** In place of Cloud's repos until it can hold an orchestrator, as desktop's CloudGate. */
 export function CloudGate({ readiness }: { readiness: Exclude<CloudReadiness, "ready"> }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const router = useRouter();
 	const { signIn, refresh } = useCloud();
 	const signInAction = useSignInAction(signIn, "Sign in to Orchestrator");
 	const [retrying, setRetrying] = useState(false);
@@ -31,9 +34,11 @@ export function CloudGate({ readiness }: { readiness: Exclude<CloudReadiness, "r
 			<Text style={styles.text}>
 				{readiness === "signIn" ? "Sign in to Orchestrator Cloud to give each agent its own hosted sandbox."
 					: readiness === "plan" ? `Your Orchestrator Cloud plan doesn't include orchestrators. ${PLAN_DESKTOP_NOTE}`
-						: "Couldn't reach Orchestrator Cloud."}
+						: readiness === "agent" ? CLOUD_AGENT_NEEDED_TEXT
+							: "Couldn't reach Orchestrator Cloud."}
 			</Text>
-			{readiness === "signIn" ? <Button {...signInAction} /> : readiness === "plan" ? null : <Button title="Try again" variant="secondary" loading={retrying} onPress={retry} />}
+			{readiness === "signIn" ? <Button {...signInAction} /> : readiness === "plan" ? null : readiness === "agent" ? <Button title="Connect an agent" onPress={() => router.push("/settings/cloud")} />
+				: <Button title="Try again" variant="secondary" loading={retrying} onPress={retry} />}
 		</View>
 	);
 }

@@ -11,6 +11,7 @@ import { useApp } from "./store";
 import { isCloudHost } from "./cloud/mapping";
 import { machineOrchestrators, useCloudOrchestrators } from "./orchestrator/backend";
 import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
+import { alertOpenFailure } from "./orchestrator/openFailure";
 import { useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 
 function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
@@ -125,7 +126,7 @@ export function useOrchestratorLauncher() {
 				}
 				if (step.kind === "fail") {
 					haptics.error();
-					Alert.alert("Couldn't open the orchestrator", step.message);
+					alertOpenFailure(step.message, step.code, () => router.push("/settings/cloud"));
 					return;
 				}
 				if (Date.now() > giveUpAt) {
@@ -149,7 +150,7 @@ export function useOrchestratorLauncher() {
 			// Its agent cannot chat: it opens as the project's orchestrator always has.
 			if (fallBack) void runLaunch(row);
 		}
-	}, [cloudBackend, configForHost, openSession, refreshHost, runLaunch, setBusy]);
+	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy]);
 
 	/** Opens a running orchestrator, or starts or resumes one that is not. */
 	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {

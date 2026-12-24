@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import type { DashboardSession } from "../../lib/api";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
@@ -10,6 +11,7 @@ import { useOrchestratorModes } from "../../lib/orchestratorMode";
 import { canManageCloudOrchestrator, machineOrchestrators, useCloudOrchestrators } from "../../lib/orchestrator/backend";
 import { waitForOrchestratorChat } from "../../lib/orchestrator/ensureChat";
 import { orchestratorPresentation } from "../../lib/orchestrator/identity";
+import { alertOpenFailure } from "../../lib/orchestrator/openFailure";
 import { OrchestratorDetails } from "../../lib/orchestrator/OrchestratorDetails";
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { useApp } from "../../lib/store";
@@ -58,7 +60,7 @@ export default function OrchestratorDetailsScreen() {
 			// Left while it opened: whatever is showing now stays.
 			if (sessionId && navigation.isFocused()) router.push({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: host.hostId } });
 		} catch (cause) {
-			if (navigation.isFocused()) Alert.alert("Couldn't open the orchestrator", userFacingError(cause));
+			if (navigation.isFocused()) alertOpenFailure(userFacingError(cause), cause instanceof AoError ? cause.code : undefined, () => router.push("/settings/cloud"));
 		} finally {
 			setOpening(false);
 		}

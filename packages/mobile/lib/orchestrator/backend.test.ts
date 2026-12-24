@@ -4,10 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let n = 0; return { randomUUID: () => `key-${++n}` }; });
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: vi.fn() }));
-vi.mock("../cloud/agents", () => ({ defaultCloudAgent: () => "claude-code" }));
+vi.mock("../cloud/agents", () => ({ defaultCloudAgent: (connections: { provider: string }[]) => connections[0]?.provider }));
 vi.mock("../cloud/client", () => ({ collectPages: vi.fn() }));
 vi.mock("../cloud/mapping", async (original) => ({ ...(await original<typeof import("../cloud/mapping")>()), cloudProjectInfo: (project: unknown) => project }));
 
+import { CloudError } from "../cloud/errors";
+import { CLOUD_AGENT_NEEDED } from "./ensureChat";
 import { canManageCloudOrchestrator, cloudOrchestrators, sameTimeZone } from "./backend";
 
 const input = { name: "QA", color: "blue.drummer", objective: "Test it.", objectiveTemplate: "qa-engineer" };
@@ -23,6 +25,18 @@ describe("Cloud orchestrators", () => {
 		const keys = createOrchestrator.mock.calls.map((call) => call[2]);
 		expect(keys[1]).toBe(keys[0]);
 		expect(keys[2]).not.toBe(keys[0]);
+	});
+
+	it("says an agent is missing only when a refused start had none, and the list was read", async () => {
+		const getProject = async () => ({ project: { id: "p9", orchestratorMode: "v2" } });
+		const start = (connectionsLoaded: boolean, connections: object[], ensureChatOrchestrator: () => Promise<unknown>) =>
+			cloudOrchestrators({ client: { getProject, ensureChatOrchestrator } as never, orgId: "org", connections: connections as never, connectionsLoaded, features: [], onProject: vi.fn() }).ensureChat("p9");
+		const failed = async () => ({ state: "failed", reason: "Choose the agent this orchestrator runs on." });
+		const refused = async () => { throw new CloudError("Connect a credential.", { status: 409, code: "agent_provider_required" }); };
+		await expect(start(true, [], failed)).resolves.toMatchObject({ state: "failed", reasonCode: CLOUD_AGENT_NEEDED });
+		await expect(start(true, [], refused)).resolves.toMatchObject({ state: "failed", reasonCode: CLOUD_AGENT_NEEDED });
+		await expect(start(false, [], failed)).resolves.toMatchObject({ reason: "Choose the agent this orchestrator runs on." });
+		await expect(start(true, [{ provider: "codex" }], refused)).rejects.toThrow("Connect a credential.");
 	});
 
 	it("moves the caller's own orchestrator to V2 before its chat starts, once while it starts, and again if it went back", async () => {

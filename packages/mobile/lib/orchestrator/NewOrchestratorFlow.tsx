@@ -319,7 +319,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const picked = folderPicks.size + gitHubPicks.length;
 	const createLabel = madeId ? (picked ? "Try again" : `Open ${trimmedName}`) : picked ? `Create ${trimmedName}` : "Add repos later";
 	// Out of reach for a moment, Cloud keeps showing what was picked.
-	const cloudGate = cloud && cloudReadiness !== "ready" && !(cloudReadiness === "loading" && place) ? cloudReadiness : undefined;
+	const cloudGate = cloud && cloudReadiness !== "ready" && !(cloudReadiness === "loading" && place) && !(cloudReadiness === "agent" && madeId) ? cloudReadiness : undefined;
 	const offlineMachine = cloud || place?.connected ? undefined : (place ?? machines[0]);
 	return (
 		<View style={styles.screen}>

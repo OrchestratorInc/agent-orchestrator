@@ -11,7 +11,7 @@ import { CloudError } from "../cloud/errors";
 import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
 import type { CloudProject, CloudProviderConnection } from "../cloud/types";
 import type { ServerConfig } from "../config";
-import { parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
+import { CLOUD_AGENT_NEEDED, CLOUD_AGENT_NEEDED_TEXT, parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
 import { parseOrchestratorIdentity } from "./identity";
 
 /** The offering feature a control plane that makes orchestrators sends. */
@@ -61,6 +61,7 @@ export type CloudOrchestratorDeps = {
 	client: CloudClient;
 	orgId: string;
 	connections: readonly CloudProviderConnection[];
+	connectionsLoaded?: boolean;
 	features: readonly string[];
 	/** Shows a project the moment it is made or changed, before the list is read again. */
 	onProject(project: CloudProject): void;
@@ -72,7 +73,7 @@ const createKeys = new Map<string, string>();
 /** Orchestrators being opened that are known to run V2, until their chat answers. */
 const openingInV2 = new Set<string>();
 
-export function cloudOrchestrators({ client, orgId, connections, features, onProject }: CloudOrchestratorDeps): OrchestratorBackend {
+export function cloudOrchestrators({ client, orgId, connections, connectionsLoaded = false, features, onProject }: CloudOrchestratorDeps): OrchestratorBackend {
 	/** Cloud runs every project as V1 until its creator chooses V2, one made as an orchestrator too. */
 	const switchToV2 = async (projectId: string) => {
 		if (openingInV2.has(projectId)) return;
@@ -101,8 +102,13 @@ export function cloudOrchestrators({ client, orgId, connections, features, onPro
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.
 			const harness = defaultCloudAgent(connections);
+			const agentMissing = connectionsLoaded && !harness;
 			await switchToV2(projectId);
-			const answer = parseEnsureChat(await client.ensureChatOrchestrator(orgId, projectId, harness ? { harness } : {}));
+			const answer = await client.ensureChatOrchestrator(orgId, projectId, harness ? { harness } : {}).then(parseEnsureChat).catch((cause): EnsureChatAnswer => {
+				if (agentMissing && cause instanceof CloudError && wasRefused(cause.status)) return { state: "failed" };
+				throw cause;
+			});
+			if (agentMissing && answer.state === "failed") return { ...answer, reasonCode: CLOUD_AGENT_NEEDED, reason: CLOUD_AGENT_NEEDED_TEXT };
 			if (answer.state === "ready" || answer.state === "failed") openingInV2.delete(projectId);
 			return answer;
 		},
@@ -143,12 +149,12 @@ export function sameTimeZone(a: string, b: string): boolean {
 
 /** Orchestrator Cloud's orchestrators, once signed in. */
 export function useCloudOrchestrators(): OrchestratorBackend | undefined {
-	const { client, org, connections, status, upsertProject } = useCloud();
+	const { client, org, connections, connectionsLoaded, status, upsertProject } = useCloud();
 	const orgId = status === "ready" ? org?.id : undefined;
 	const features = org?.offering?.features;
 	return useMemo(
-		() => (orgId ? cloudOrchestrators({ client, orgId, connections, features: features ?? [], onProject: upsertProject }) : undefined),
-		[client, connections, features, orgId, upsertProject],
+		() => (orgId ? cloudOrchestrators({ client, orgId, connections, connectionsLoaded, features: features ?? [], onProject: upsertProject }) : undefined),
+		[client, connections, connectionsLoaded, features, orgId, upsertProject],
 	);
 }
 

@@ -13,6 +13,8 @@ vi.mock("../cloud/newProject", () => ({}));
 vi.mock("../localProject/api", () => ({ listDirectories: async () => ({ entries: [{ name: "docs", path: "/home/docs", gitRepo: true }] }) }));
 vi.mock("../localProject/useGitHubRepositories", () => ({ cloneUrlFor: (repo: { htmlUrl: string }) => `${repo.htmlUrl}.git` }));
 vi.mock("../localProject/recentFolders", () => ({ loadProjectPlaces: async () => ({ recent: [] }), parentFolder: (path: string) => path }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock("expo-router", () => ({ useRouter: () => ({ push }) }));
 const account = vi.hoisted(() => ({ signIn: vi.fn(), refresh: vi.fn(async () => {}) }));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => account }));
 vi.mock("../useSignInAction", () => ({ useSignInAction: (signIn: () => void, title: string) => ({ title, loading: false, onPress: signIn }) }));
@@ -150,6 +152,18 @@ describe("NewOrchestratorFlow", () => {
 		await act(async () => { tree.update(flow([places[0]], "failed")); });
 		await tap("Try again");
 		expect(account.refresh).toHaveBeenCalled();
+	});
+
+	it("asks for a coding agent before Cloud can make one that has none to run on, keeping what was picked", async () => {
+		await toRepos(places, "agent");
+		await pickPlace("cloud");
+		expect(texts().join(" ")).toContain("Connect a coding agent");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await tap("Connect an agent");
+		expect(push).toHaveBeenCalledWith("/settings/cloud");
+		await act(async () => { tree.update(flow(places, "ready")); });
+		await tap("Add repos later");
+		expect(cloud.create).toHaveBeenCalledTimes(1);
 	});
 
 	it("lists every machine under the switch, those out of reach disabled, and goes back to the one picked", async () => {
