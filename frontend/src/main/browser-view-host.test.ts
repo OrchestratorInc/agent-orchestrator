@@ -5824,7 +5824,7 @@ describe("agent browser runtime", () => {
 		};
 
 		it.each(["open", "toggle"])("%s reaches an existing inspector after the viewer becomes stale", async (operation) => {
-			const { host, invoke, views, viewId, agentDevTools } = await setupInspector();
+			const { host, invoke, views, viewId, agentDevTools, sent } = await setupInspector();
 			views[1].webContents.emitConsoleMessage(0, report());
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			await invoke("browser:devtools", { viewId, operation: "open" });
@@ -5838,6 +5838,7 @@ describe("agent browser runtime", () => {
 				await expect(invoke("browser:devtools", { viewId, operation })).resolves.toMatchObject({ open: true });
 				expect(agentDevTools.open).toHaveBeenCalledWith(viewer, "R1", expect.any(String));
 			}
+			expect(sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open")).toHaveLength(1);
 			expect(views[1].webContents.openDevTools).not.toHaveBeenCalled();
 			host.destroy(viewId);
 		});

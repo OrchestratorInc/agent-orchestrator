@@ -2618,9 +2618,9 @@ export function createBrowserViewHost(
     operation: InternalBrowserDevToolsOperation,
     placement?: BrowserDevToolsPlacement,
   ): Promise<BrowserDevToolsState> => {
-    const wasOpen = Boolean(session.devtools);
+    const wasOpen = Boolean(session.devtools) || agentDevToolsOpenFor(session.tabs.get(session.activeTabId));
     const state = await devtoolsAction(session, operation, placement);
-    if (!wasOpen && session.devtools)
+    if (!wasOpen && state.open)
       shellWebContents.send("browser:usage", "devtools_open");
     return state;
   };
