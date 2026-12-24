@@ -311,13 +311,13 @@ describe("BillingSection", () => {
 		expect(within(card("starter")).getByText("Unlimited devices, including mobile (bring your own)")).toBeInTheDocument();
 		// Plan limits only cap cloud agents, so they sit under their own label.
 		const starterCloud = within(card("starter")).getByRole("list", { name: "Cloud agents" });
-		expect(within(starterCloud).getByText("1 cloud project")).toBeInTheDocument();
 		expect(within(starterCloud).getByText("2 simultaneous cloud agents")).toBeInTheDocument();
-		expect(within(starterCloud).queryByText("8 sessions in total")).not.toBeInTheDocument();
+		expect(within(starterCloud).getByText("8 session hours per 6-hour window")).toBeInTheDocument();
+		expect(within(starterCloud).getByText("20 session hours a week")).toBeInTheDocument();
+		expect(within(starterCloud).queryByText(/cloud project|in total/)).not.toBeInTheDocument();
 		expect(within(starterCloud).queryByText("Agents keep working when your computer sleeps")).not.toBeInTheDocument();
 		expect(within(within(card("pro")).getByRole("list", { name: "Cloud agents" })).getByText("4 simultaneous cloud agents")).toBeInTheDocument();
 		const enterpriseCloud = within(card("enterprise")).getByRole("list", { name: "Cloud agents" });
-		expect(within(enterpriseCloud).getByText("Unlimited cloud projects")).toBeInTheDocument();
 		expect(within(enterpriseCloud).getByText("Unlimited simultaneous cloud agents")).toBeInTheDocument();
 		expect(within(card("enterprise")).getByText("Collaborate on cloud agents")).toBeInTheDocument();
 		// Bring-your-own Coder is a Pro feature.

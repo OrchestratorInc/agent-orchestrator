@@ -427,7 +427,6 @@ function EnterprisePlanCard({ t }: { t: TFunction }) {
 				t("settings.billing.enterpriseSupport"),
 			]}
 			cloudLimits={[
-				t("settings.billing.enterpriseProjects"),
 				t("settings.billing.enterpriseAgents"),
 				t("settings.billing.enterpriseHours"),
 			]}
@@ -651,8 +650,8 @@ function planName(plan: string): string {
  * What a paid plan includes, signed in or out: what cloud adds over local
  * (Starter lists it, Pro builds on Starter), then the limits and monthly usage
  * credits from its Stripe product. The control plane enforces those limits only
- * on cloud sessions, so they are listed apart. Session-hour windows and resets
- * are left to the Usage section.
+ * on cloud sessions, so they are listed apart. Resets are left to the Usage
+ * section.
  */
 function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "includedCredits">, t: TFunction): { intro?: string; features: string[]; cloudLimits: string[] } {
 	const { limits } = offer;
@@ -668,9 +667,10 @@ function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "include
 			: [];
 	const cloudLimits = [
 		...(limits ? [
-			t("settings.billing.featureProjects", { count: limits.orchestratorSlots }),
-			// Agents run in the plan's running slots; each cloud project's orchestrator is on top.
 			t("settings.billing.featureAgents", { count: runningSlots(limits) }),
+			...(limits.windowSessionHours < limits.weeklySessionHours
+				? [t("settings.billing.featureWindowHours", { count: limits.windowSessionHours, hours: limits.windowHours })] : []),
+			t("settings.billing.featureWeeklyHours", { count: limits.weeklySessionHours }),
 		] : []),
 		// A yearly plan grants them every month too.
 		...(offer.includedCredits && offer.includedCredits > 0 ? [t("settings.billing.featureCredits", { count: offer.includedCredits })] : []),

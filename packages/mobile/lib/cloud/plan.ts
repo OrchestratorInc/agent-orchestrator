@@ -71,7 +71,6 @@ export type CloudPlanView =
 		tone: "default" | "bad";
 		meters: PlanMeter[];
 		running?: { value: string; full: boolean };
-		total?: { value: string; full: boolean };
 	};
 
 /** Plans apply only to a self-serve organization on a deployment with Stripe. */
@@ -110,8 +109,6 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
 	const slots = runningSlots(limits);
 	const running = usage.runningOrchestrators + usage.runningWorkers;
 	view.running = { value: `${running} of ${slots}`, full: running >= slots };
-	const active = usage.activeOrchestrators + usage.activeWorkers;
-	view.total = { value: `${active} of ${limits.maxActiveSandboxes}`, full: active >= limits.maxActiveSandboxes };
 	return view;
 }
 

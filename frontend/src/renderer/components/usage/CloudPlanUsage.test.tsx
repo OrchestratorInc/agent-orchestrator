@@ -110,9 +110,10 @@ describe("CloudPlanUsage", () => {
 		expect(screen.getByText("24.3 h/day budget")).toBeInTheDocument();
 		expect(screen.getAllByTestId("plan-day").filter((day) => day.dataset.over === "true")).toHaveLength(2);
 		expect(screen.getByText("Today")).toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "Sessions at once" })).toHaveAttribute("aria-valuenow", "12");
 		expect(screen.getByText("12 / 50")).toBeInTheDocument();
-		expect(screen.getByText("Orchestrator 3/20 · Workers 9/30")).toBeInTheDocument();
-		expect(screen.getByText("Running + paused · 31 free")).toBeInTheDocument();
+		expect(screen.getByText("38 free · paused sessions don't count")).toBeInTheDocument();
+		expect(screen.queryByText(/Total sessions|Orchestrator|Workers/)).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Upgrade" }));
 		expect(mocks.openSettings).toHaveBeenCalledWith("billing");
 	});
@@ -153,7 +154,7 @@ describe("CloudPlanUsage", () => {
 		expect(screen.queryByRole("button", { name: /^Reset now/ })).not.toBeInTheDocument();
 	});
 
-	it("says sessions are paused at the weekly limit, offers a reset to admins, and greys the slots", async () => {
+	it("says sessions are paused at the weekly limit, and offers a reset to admins", async () => {
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 170 * 60, runningOrchestrators: 0, runningWorkers: 0 }) });
 		mocks.client.resetBillingUsage.mockResolvedValue(summary({ usage: usage({ weeklyUsedMinutes: 0, manualResetsUsed: 1 }) }));
 		const user = userEvent.setup();
@@ -163,7 +164,6 @@ describe("CloudPlanUsage", () => {
 		// One reset at a time: the banner's, not the header's too.
 		expect(screen.getAllByRole("button", { name: /^Reset now/ })).toHaveLength(1);
 		expect(within(banner).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
-		expect(screen.getByText("19 paused · resume after reset")).toBeInTheDocument();
 		await user.click(within(banner).getByRole("button", { name: "Reset now · 1 left" }));
 		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Reset" }));
@@ -189,12 +189,12 @@ describe("CloudPlanUsage", () => {
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/p"));
 	});
 
-	it("points to archiving when every session slot is taken", async () => {
-		mocks.summary = summary({ usage: usage({ activeWorkers: 47 }) });
+	it("points to archiving when the plan runs no more sessions at once", async () => {
+		mocks.summary = summary({ usage: usage({ runningWorkers: 47, activeWorkers: 80 }) });
 		const user = userEvent.setup();
 		renderUsage();
 		const banner = screen.getByRole("status");
-		expect(banner).toHaveTextContent("All 50 session slots are in use. Archive one to start another.");
+		expect(banner).toHaveTextContent("All 50 sessions your plan runs at once are in use. Pause or archive one to start another.");
 		await user.click(within(banner).getByRole("button", { name: "Archive" }));
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions" });
 	});
@@ -203,7 +203,7 @@ describe("CloudPlanUsage", () => {
 		mocks.summary = summary({ plan: "free", entitled: false, subscriptionStatus: undefined, limits: undefined, usage: undefined });
 		const view = renderUsage();
 		expect(screen.getByText("Free")).toBeInTheDocument();
-		expect(screen.getByText("AO Cloud sessions need a paid plan.")).toBeInTheDocument();
+		expect(screen.getByText("Cloud sessions need a paid plan.")).toBeInTheDocument();
 		expect(screen.queryByRole("meter")).not.toBeInTheDocument();
 		expect(mocks.dailyEnabled.every((enabled) => !enabled)).toBe(true);
 		view.unmount();
