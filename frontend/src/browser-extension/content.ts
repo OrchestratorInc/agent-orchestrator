@@ -13,7 +13,6 @@ import {
 	geometry,
 	highlight,
 	hoverSynthetic,
-	pageText,
 	pressSynthetic,
 	scrollPage,
 	selectOption,
@@ -23,6 +22,7 @@ import {
 	waitFor,
 	type WaitKind,
 } from "./dom-actions";
+import { pageText } from "../shared/browser-page-text";
 import { BridgeError, isRecord } from "./protocol";
 import { buildSnapshot, RefRegistry } from "./snapshot";
 

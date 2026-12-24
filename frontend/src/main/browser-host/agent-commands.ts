@@ -124,6 +124,23 @@ export type AgentCommandContext = {
   syncBackgroundThrottling: (session: BrowserSessionEntry) => void;
 };
 
+function restoreRejectedFrameScope(
+  session: BrowserSessionEntry,
+  previous: boolean | undefined,
+  error: unknown,
+) {
+  if (session.nativeFrameScoped !== true) return;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (
+    code === "INVALID_ARGUMENT" ||
+    code === "AGENT_BROWSER_COMMAND_BLOCKED" ||
+    isAgentBrowserCommandFailure(error) ||
+    isStaleReferenceError(error)
+  ) {
+    session.nativeFrameScoped = previous;
+  }
+}
+
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const {
     options,
@@ -257,11 +274,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.nativeActiveTabId = undefined;
             session.nativeFrameScoped = undefined;
             session.snapshotDeltaBaseline = undefined;
-          } else if (argv[0] === "frame") {
+          }
+          const frameScopedBefore = session.nativeFrameScoped;
+          if (argv[0] === "frame") {
             session.nativeFrameScoped = true;
             session.snapshotDeltaBaseline = undefined;
           }
-          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal).catch((error: unknown) => {
+            if (argv[0] === "frame") restoreRejectedFrameScope(session, frameScopedBefore, error);
+            throw error;
+          });
           if (argv[0] === "frame" && argv[1] === "main") {
             session.nativeFrameScoped = false;
           }
@@ -344,6 +366,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             // Require fresh synchronization before the next page action.
             session.nativeActiveTabId = undefined;
           }
+          const frameScopedBefore = session.nativeFrameScoped;
           if (nativeAction === "frame" && nativeArgs.target !== "main") {
             session.nativeFrameScoped = true;
           }
@@ -362,6 +385,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               nativeSignal,
             );
           } catch (error) {
+            if (nativeAction === "frame") restoreRejectedFrameScope(session, frameScopedBefore, error);
             if (
               nativeAction === "tab-select" &&
               isAgentBrowserCommandFailure(error)
@@ -904,8 +928,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         };
       }
       case "wait":
-        return runNative(action, args);
+        return runNative(action, args, signal, async () => {
+          if (session.nativeFrameScoped && (args.textGone || args.selectorGone)) {
+            throw browserError(
+              "INVALID_ARGUMENT",
+              "wait textGone and selectorGone only check the main page; run frame main first",
+            );
+          }
+        });
       case "frame":
+        return runNative(action, typeof args.target === "string" ? { ...args, target: args.target.trim() } : args);
       case "dialog":
         return runNative(action, args);
       case "devtools-open":
