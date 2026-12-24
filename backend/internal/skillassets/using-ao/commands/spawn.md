@@ -59,13 +59,17 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 ## Which browser a worker gets
 
 By default every session's browser uses the user's one signed-in profile, so
-workers share logins: signing in or out in one changes the others.
+workers share logins: signing in or out in one changes the others. If the
+project's "Sessions start in" setting is Temporary, every worker gets a temporary
+browser without the option.
 
 - Pass `--temporary-browser` (`browserTemporary: true` on the `session_spawn`
   tool) when a worker needs a clean or separate login, for example to test as a
   second customer or to test a signed-out page. Pass it for each such worker: two
   temporary browsers are also separate from each other.
-- Leave it out when the worker needs the user's sign-ins. A temporary browser has none.
+- Leave it out when the worker needs the user's sign-ins. A temporary browser has
+  none. In a project set to Temporary, ask the user to pick their profile for that
+  session in the Browser panel.
 - It cannot be added to a running session. The user can still pick another
   profile for that session, and their choice wins.
 - Tell the worker to run `ao browser status` before it relies on a separate

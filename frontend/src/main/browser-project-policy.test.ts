@@ -46,22 +46,25 @@ describe("createProjectBrowserTemporaryLookup", () => {
 	});
 
 	it("honours the session's own choice without reading its project, on the session's own computer", async () => {
-		const fetchMock = vi.fn(async (url: string) =>
+		const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
 			url.endsWith("/sessions/ao-7") ? jsonResponse({ session: { projectId: "p", browserTemporary: true } }) : jsonResponse({}, 404));
 		const lookup = createProjectBrowserTemporaryLookup({
 			daemonPort: () => 4321,
-			hostApiBase: (hostId) => (hostId === "h:1" ? "http://127.0.0.1:5000/token" : undefined),
+			hostApi: (hostId) => (hostId === "h:1" ? { url: "http://127.0.0.1:5000/token" } : { url: "studio.test:3011", headers: { authorization: "Bearer lent" } }),
 			fetch: fetchMock as unknown as typeof fetch,
 		});
 
 		expect(await lookup("ao-7")).toBe(true);
 		expect(await lookup(remoteBrowserSessionId("h:1", "ao-7"))).toBe(true);
 		expect(await lookup(remoteBrowserSessionId("h:1", "ao-8"))).toBe(false);
+		expect(await lookup(remoteBrowserSessionId("lent", "ao-7"))).toBe(true);
 		expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
 			"http://127.0.0.1:4321/api/v1/sessions/ao-7",
 			"http://127.0.0.1:5000/token/api/v1/sessions/ao-7",
 			"http://127.0.0.1:5000/token/api/v1/sessions/ao-8",
+			"http://studio.test:3011/api/v1/sessions/ao-7",
 		]);
+		expect(fetchMock.mock.calls.map(([, init]) => init?.headers)).toEqual([undefined, undefined, undefined, { authorization: "Bearer lent" }]);
 	});
 
 	it("waits briefly for a daemon that is still starting instead of failing open", async () => {

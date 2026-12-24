@@ -1,4 +1,5 @@
 import { remoteHostOfBrowserSession } from "./browser-host/utils";
+import { remoteUrl } from "./remote-request";
 
 // Reads whether a session was started with a Temporary browser, or its project
 // is always Temporary, from the session's own daemon. A failed lookup is
@@ -16,9 +17,11 @@ const RETRY_DELAY_MS = 250;
 
 class LookupFailed extends Error {}
 
+type DaemonApi = { url: string; headers?: Record<string, string> };
+
 export type ProjectBrowserTemporaryLookupOptions = {
 	daemonPort: () => number | undefined;
-	hostApiBase?: (hostId: string) => string | undefined;
+	hostApi?: (hostId: string) => DaemonApi | undefined;
 	fetch?: typeof fetch;
 	readyTimeoutMs?: number;
 	readyPollMs?: number;
@@ -36,10 +39,11 @@ export function createProjectBrowserTemporaryLookup(
 	const fetchImpl = options.fetch ?? fetch;
 	// A 404 is a definite answer (the daemon does not know this session or
 	// project); any other failure is worth one retry.
-	const getJSON = async (base: string, path: string): Promise<unknown> => {
+	const getJSON = async (api: DaemonApi, path: string): Promise<unknown> => {
 		let response: Response;
 		try {
-			response = await fetchImpl(`${base}${path}`, {
+			response = await fetchImpl(remoteUrl(api, path).href, {
+				headers: api.headers,
 				redirect: "error",
 				signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
 			});
@@ -58,42 +62,42 @@ export function createProjectBrowserTemporaryLookup(
 	const log = options.log ?? ((message: string) => console.warn(message));
 	const readyTimeoutMs = options.readyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS;
 	const readyPollMs = options.readyPollMs ?? DAEMON_READY_POLL_MS;
-	const daemonBase = (hostId?: string): string | undefined => {
-		if (hostId) return options.hostApiBase?.(hostId);
+	const daemonApi = (hostId?: string): DaemonApi | undefined => {
+		if (hostId) return options.hostApi?.(hostId);
 		const port = options.daemonPort();
-		return port ? `http://127.0.0.1:${port}` : undefined;
+		return port ? { url: `http://127.0.0.1:${port}` } : undefined;
 	};
-	const waitForBase = async (hostId?: string): Promise<string | undefined> => {
+	const waitForApi = async (hostId?: string): Promise<DaemonApi | undefined> => {
 		const deadline = Date.now() + readyTimeoutMs;
 		for (;;) {
-			const base = daemonBase(hostId);
-			if (base || Date.now() >= deadline) return base;
+			const api = daemonApi(hostId);
+			if (api || Date.now() >= deadline) return api;
 			await new Promise((resolve) => setTimeout(resolve, readyPollMs));
 		}
 	};
-	const read = async (base: string, sessionId: string, hostId?: string): Promise<boolean> => {
+	const read = async (api: DaemonApi, sessionId: string, hostId?: string): Promise<boolean> => {
 		const sessionPath = hostId ? sessionId.split(":")[2] : encodeURIComponent(sessionId);
-		const sessionBody = await getJSON(base, `/api/v1/sessions/${sessionPath}`);
+		const sessionBody = await getJSON(api, `/api/v1/sessions/${sessionPath}`);
 		const session = isRecord(sessionBody) ? sessionBody.session : undefined;
 		if (isRecord(session) && session.browserTemporary === true) return true;
 		if (hostId) return false;
 		const projectId = isRecord(session) ? session.projectId : undefined;
 		if (typeof projectId !== "string" || !projectId) return false;
-		const projectBody = await getJSON(base, `/api/v1/projects/${encodeURIComponent(projectId)}`);
+		const projectBody = await getJSON(api, `/api/v1/projects/${encodeURIComponent(projectId)}`);
 		const project = isRecord(projectBody) ? projectBody.project : undefined;
 		const config = isRecord(project) ? project.config : undefined;
 		return isRecord(config) && config.browserTemporary === true;
 	};
 	return async (sessionId) => {
 		const hostId = remoteHostOfBrowserSession(sessionId);
-		const base = await waitForBase(hostId);
-		if (!base) {
+		const api = await waitForApi(hostId);
+		if (!api) {
 			log(`AO: daemon not ready; opening session ${sessionId}'s browser without its project browser setting`);
 			return false;
 		}
 		for (let attempt = 1; ; attempt += 1) {
 			try {
-				return await read(base, sessionId, hostId);
+				return await read(api, sessionId, hostId);
 			} catch (error) {
 				if (attempt >= 2) {
 					log(`AO: could not read session ${sessionId}'s project browser setting (${(error as Error).message}); using the default profile`);
