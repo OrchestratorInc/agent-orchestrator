@@ -115,17 +115,16 @@ export function ReminderAskedForLabel() {
 
 /** The quiet lines under the reply that set reminders or watches up; the newest one teaches them once. */
 export function TurnFollowUpLines({ followUps, hinted }: { followUps: OrchestratorFollowUp[]; hinted: boolean }) {
+	const { t } = useTranslation();
 	const value = useContext(TurnFollowUps);
 	if (!value || followUps.length === 0) return null;
+	const undoFailed = followUps.some((f) => f.id === value.ops.cancelFailedId);
 	return (
 		<div className="flex flex-col gap-1" data-follow-up-lines="">
 			{followUps.map((f, index) => <FollowUpQuietLine key={f.id} followUp={f} value={value} hinted={hinted && index === followUps.length - 1} />)}
+			{undoFailed ? <p role="alert" className="text-caption text-error wrap-anywhere">{apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))}</p> : null}
 		</div>
 	);
-}
-
-function CancelFailed({ message }: { message: string }) {
-	return <span role="alert" className="min-w-0 truncate text-error" title={message}>{message}</span>;
 }
 
 function FollowUpQuietLine({ followUp, value, hinted }: { followUp: OrchestratorFollowUp; value: TurnFollowUpsValue; hinted: boolean }) {
@@ -145,7 +144,6 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 				<>
 					<span aria-hidden="true">·</span>
 					<Button type="button" variant="link" className="shrink-0" disabled={removing} onClick={() => value.ops.cancel?.(followUp.id)}>{t("followUps.undo")}</Button>
-					{value.ops.cancelFailedId === followUp.id ? <CancelFailed message={apiErrorMessage(value.ops.cancelError, t("followUps.settings.removeFailed"))} /> : null}
 				</>
 			) : !reminder && value.onManage ? (
 				<>
