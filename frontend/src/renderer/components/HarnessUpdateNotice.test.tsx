@@ -882,15 +882,13 @@ describe("harness updates while sessions run", () => {
 		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: true } } });
 		const { client } = mountNotice();
 		await waitFor(() => expect(installs).toHaveLength(1));
-		// The advisory cached before the refusal says nothing new: no retry against it.
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 		expect(installs).toHaveLength(1);
 		expect(autoAttemptedReleases.size).toBe(0);
-		// A later advisory that still reports the blocking session keeps it waiting.
 		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } }));
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 		expect(installs).toHaveLength(1);
-		// An advisory read before the refusal can land after it: the retry's own probe still sees the session.
+		// An advisory read before the refusal can land after it.
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
 		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
 		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ inUse: { level: "blocked" } }));

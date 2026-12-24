@@ -145,8 +145,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			if (!result.sent && reservation) autoAttemptedReleases.delete(reservation);
 			const sentKey = result.sent && result.advisory?.latestVersion ? harnessUpdateNoticeKey(agentId, result.advisory.latestVersion) : undefined;
 			if (result.inUse && reservation) {
-				// A session turned the automatic start away before any installer ran:
-				// wait for a later advisory instead of counting the release as tried.
+				// No installer ran, so the release does not count as tried.
 				const refusedAt = Date.now();
 				for (const key of [reservation, sentKey]) {
 					if (!key) continue;
@@ -219,7 +218,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			if (!installed.has(agentId) || query?.isError || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
 			const key = harnessUpdateNoticeKey(agentId, advisory!.latestVersion!);
 			if (autoAttemptedReleases.has(key)) return [];
-			// Turned away by a session: only an advisory checked since then can show it ended.
 			const refusedAt = autoDeferredReleases.get(key);
 			if (refusedAt !== undefined && (query?.dataUpdatedAt ?? 0) <= refusedAt) return [];
 			const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
@@ -230,8 +228,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		if (!target) return;
 		autoAttemptedReleases.add(target.key);
 		autoDeferredReleases.delete(target.key);
-		// The click-time probe is cached before this check runs: a session it
-		// still reports blocks the start without a request the daemon would refuse.
+		// startHarnessUpdate caches its click-time probe before it calls canStart.
 		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
 			&& !advisoryInUse(queryClient.getQueryData<AgentUpdateAdvisory>(updateAdvisoryQueryKey(target.agentId)))
 			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
