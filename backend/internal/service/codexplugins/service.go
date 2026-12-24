@@ -71,11 +71,10 @@ type Service struct {
 	plugins ports.CodexPluginClientFactory
 	now     func() time.Time
 
-	// readMu makes concurrent readers share one catalog read.
-	readMu    sync.Mutex
 	mu        sync.Mutex
 	catalog   *ports.CodexPluginCatalog
 	catalogAt time.Time
+	reading   chan struct{}
 	// generation counts finished changes, so a read that overlapped one does
 	// not cache what it read.
 	generation uint64
@@ -254,16 +253,39 @@ func (s *Service) UpgradeMarketplaces(ctx context.Context, name string) (ports.C
 // read returns the catalog, reading it again when it is older than catalogTTL
 // or refresh is set.
 func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCatalog, error) {
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
-	s.mu.Lock()
-	cached, at, generation := s.catalog, s.catalogAt, s.generation
-	s.mu.Unlock()
-	if cached != nil && !refresh && s.now().Sub(at) < catalogTTL {
-		return *cached, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
+	var generation uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return ports.CodexPluginCatalog{}, err
+		}
+		s.mu.Lock()
+		if s.catalog != nil && !refresh && s.now().Sub(s.catalogAt) < catalogTTL {
+			cached := *s.catalog
+			s.mu.Unlock()
+			return cached, nil
+		}
+		if s.reading == nil {
+			s.reading = make(chan struct{})
+			generation = s.generation
+			s.mu.Unlock()
+			break
+		}
+		reading := s.reading
+		s.mu.Unlock()
+		select {
+		case <-reading:
+		case <-ctx.Done():
+			return ports.CodexPluginCatalog{}, ctx.Err()
+		}
+	}
+	defer func() {
+		s.mu.Lock()
+		close(s.reading)
+		s.reading = nil
+		s.mu.Unlock()
+	}()
 	client, err := s.plugins.OpenPlugins(ctx)
 	if err != nil {
 		return ports.CodexPluginCatalog{}, err

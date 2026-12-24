@@ -47,8 +47,8 @@ function daemon() {
 	});
 }
 
-function renderTab() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderTab(retry: number | false = false) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 0 } } });
 	return render(
 		<QueryClientProvider client={client}>
 			<HarnessPluginsTab />
@@ -64,6 +64,23 @@ beforeEach(() => {
 });
 
 describe("Codex › Plugins", () => {
+	it("shows a catalog error before retrying and lets the user try again", async () => {
+		const get = apiMocks.get.getMockImplementation();
+		let fail = true;
+		apiMocks.get.mockImplementation(async (path: string, init?: unknown) =>
+			path === "/api/v1/agents/codex/plugins" && fail
+				? { error: { message: "Catalog request timed out" } }
+				: get?.(path, init));
+		const user = userEvent.setup();
+		renderTab(3);
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Catalog request timed out");
+		expect(apiMocks.get.mock.calls.filter(([path]) => path.startsWith("/api/v1/agents/codex/plugins"))).toHaveLength(1);
+		fail = false;
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("OpenAI")).toBeTruthy();
+	});
+
 	it("lists installed plugins and marketplaces, and only added marketplaces can be removed", async () => {
 		renderTab();
 
