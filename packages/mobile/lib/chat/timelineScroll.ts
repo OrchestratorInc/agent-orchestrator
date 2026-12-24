@@ -22,6 +22,65 @@ export function atTail({ contentOffset, contentSize, layoutMeasurement }: Scroll
 	return contentSize.height - layoutMeasurement.height + inset - contentOffset.y < slop;
 }
 
+/**
+ * How many screens from the top of what is loaded the timeline starts loading
+ * earlier history, so a person scrolling up meets it already there. A page
+ * takes a moment to come from the machine, and a fast fling crosses a screen
+ * in a fraction of one: at one screen, scrolling up at a steady pace reached
+ * "Loading history" at nearly every page.
+ */
+export const OLDER_PRELOAD_SCREENS = 4;
+
+/**
+ * Whether the list has come close enough to the oldest loaded message to load
+ * earlier history: within `OLDER_PRELOAD_SCREENS` of the top. The offset can
+ * be negative under iOS's clear header, which only brings the top nearer.
+ */
+export function nearsOlderHistory(offset: number, viewport: number): boolean {
+	return viewport > 0 && offset < viewport * OLDER_PRELOAD_SCREENS;
+}
+
+/**
+ * Where the list was when an older page landed, and when: the content heights
+ * the last scroll event and the content itself reported (the content can
+ * resize after the last scroll event), and the last offset.
+ */
+export type OlderLanding = { heights: readonly number[]; offset: number; at: number };
+
+/**
+ * How long after an older page lands a scroll event that still reports the
+ * content height from before counts as sent before its rows mounted.
+ */
+export const OLDER_LANDING_STALE_MS = 500;
+
+/**
+ * Whether a scroll event was sent before an older page's rows mounted. Its
+ * offset is from before the list held its place below them: still near the
+ * top, it would ask for the next page while the reader is a whole page away.
+ * Once the rows mount, the list moves the offset down by their height, so an
+ * event that has not moved a screen below the last offset is from before. So
+ * is one reporting a height from before the landing, should a fast fling have
+ * carried the old offset far up first: compared within a point, since Android
+ * lays out in whole pixels and reports in points. Rows still measuring can
+ * resize the content either side of the landing, so the offset decides first.
+ */
+export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: { height: number; offset: number }, viewport: number, now: number): boolean {
+	if (landing === undefined || now - landing.at >= OLDER_LANDING_STALE_MS) return false;
+	return event.offset < landing.offset + viewport || landing.heights.some((before) => Math.abs(event.height - before) <= 1);
+}
+
+/**
+ * Where a drag that let go before an older page's rows mounted is once that
+ * page's stale window ends, when no scroll event has come since: its offset,
+ * moved down by however much the content grew after the event, as the list
+ * holds its place below rows that mount above. An event that already counted
+ * the rows stays where it was, so a release at the top still loads the next
+ * page; one from before them is now a page below, and does not.
+ */
+export function releaseAfterLanding(event: { height: number; offset: number }, contentHeight: number): number {
+	return event.offset + Math.max(0, contentHeight - event.height);
+}
+
 /** Where a person's drag let go, and whether that was at the newest message. */
 export type Release = { offset: number; atEnd: boolean };
 
@@ -35,6 +94,31 @@ export type Release = { offset: number; atEnd: boolean };
  */
 export function followsAfterRest(release: Release | undefined, offset: number, atEndNow: boolean): boolean {
 	return release !== undefined && Math.abs(offset - release.offset) < 1 ? release.atEnd : atEndNow;
+}
+
+/** iOS ends every instant scrollTo with a momentum end; one after the jump forgot the release is the jump's. */
+export function personSettles(dragging: boolean, released: boolean, release: Release | undefined): boolean {
+	return dragging && (released || release !== undefined);
+}
+
+const ANCHOR_FIRST_VISIBLE = { minIndexForVisible: 0 } as const;
+
+/**
+ * What the list holds in place when content off screen resizes (its
+ * `maintainVisibleContentPosition`): the first row in view, except on iOS while
+ * it follows the newest message, where nothing needs holding because every
+ * size change scrolls it to the end anyway.
+ *
+ * React Native's iOS anchor is the first view in sight, and that can be the
+ * list's spacer for rows not drawn yet. A long chat opening scrolls to its end
+ * before the newest rows are drawn, so it landed in the spacer below the tall
+ * replies. Drawing those rows recycled the spacer as another view, and the
+ * anchor read the move as the content shifting by the spacer's whole offset and
+ * scrolled back by as much: up into the tall replies, where the spacer was drawn
+ * again, so each follow to the end bounced back to the same place.
+ */
+export function visibleContentAnchor(platform: string, following: boolean): typeof ANCHOR_FIRST_VISIBLE | undefined {
+	return platform === "ios" && following ? undefined : ANCHOR_FIRST_VISIBLE;
 }
 
 /**

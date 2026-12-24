@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createReplyPacer, receiveReplyText, stepReplyPacer } from "./replyPacer";
-import { glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom } from "./timelineScroll";
+import { glideStep, isSentItem, matchesSend, newestSequence, optimisticSentItem, SENT_ROOM_SHARE, sentTurnRoom, type SendAnchor } from "./timelineScroll";
 
 const FRAME_MS = 1000 / 60;
 
@@ -94,6 +94,16 @@ describe("the sent message", () => {
 		expect(steer && isSentItem(steer, anchor.after)).toBe(true);
 		// Without text (files, quotes, a queued send) nothing is drawn early.
 		expect(optimisticSentItem(anchor, 12)).toBeUndefined();
+	});
+
+	// A send made while the connection is checked again after a resume waits a
+	// moment before it goes. It used to say "Waiting to send…" in amber, which
+	// read as broken for what is usually a blink; it is drawn as any sent message.
+	it("draws a send waiting for the connection like any other sent message", () => {
+		const sent = optimisticSentItem({ ...anchor, kind: "send", text: "Fix the build" }, 12);
+		const waiting = optimisticSentItem({ ...anchor, kind: "send", text: "Fix the build", waiting: true } as SendAnchor, 12);
+		expect(waiting).toEqual(sent);
+		expect(waiting).not.toHaveProperty("delivery");
 	});
 });
 

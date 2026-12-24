@@ -6,6 +6,8 @@ import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { KeyboardShortcutsSettingsDialog } from "./KeyboardShortcutsSettingsDialog";
 
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
+
 const persistBindings = vi.fn(async (overrides: KeybindingOverrides) => overrides);
 const setRecording = vi.fn(async () => undefined);
 

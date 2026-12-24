@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
+import { humanVisibleText } from "./ChatTimelineItems";
 import {
 	isWorkerLead,
+	needsYouNow,
 	piggybackedUpdates,
 	placeBatchedReports,
 	renamedTitle,
@@ -92,6 +94,16 @@ describe("worker updates", () => {
 		expect(piggybackedUpdates(message({ origin: "human", text: "How is it going?" }))).toEqual([]);
 	});
 
+	it("hides a bot's settings from the user's message and reads no reports from them", () => {
+		const settings = "\n\n<ao-bot-context>\nYour settings changed since your last turn.\n</ao-bot-context>";
+		const human = message({ origin: "human", text: `Add the docs repo${settings}` });
+		expect(humanVisibleText(human.text)).toBe("Add the docs repo");
+		expect(piggybackedUpdates(human)).toEqual([]);
+		const withReports = message({ origin: "human", text: `How is it going?\n\n<ao-worker-reports>\n${batch}\n</ao-worker-reports>${settings}` });
+		expect(humanVisibleText(withReports.text)).toBe("How is it going?");
+		expect(piggybackedUpdates(withReports).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);
+	});
+
 	it("takes a short first line as the headline, else the first sentence", () => {
 		expect(splitHeadline("Fixed the menu\nIt now renders in a portal.")).toEqual({ headline: "Fixed the menu", detail: "It now renders in a portal." });
 		expect(splitHeadline("Rebased **#5051**; disk full during validation. Retrying.").headline).toBe("Rebased #5051");
@@ -104,6 +116,27 @@ describe("worker updates", () => {
 			command("ao status", "spawned session proj-1 (listing, not a spawn)"),
 		];
 		expect(spawnedSessionIds(items)).toEqual(["proj-288", "proj-285"]);
+	});
+
+	it("reads an AO Cloud worker's steered report as that worker's update, without its short-id prefix", () => {
+		const id = "7f3c2a10-5b1e-4c8d-9a2f-0e6b1d4c3a21";
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", sequence: 4, revision: 1, activityKind: "system", status: "completed", createdAt,
+			summary: 'Steered: [from worker 7f3c2a10 "Builder"] Menus fixed',
+			detail: { event: "steer", origin: "automation", text: '[from worker 7f3c2a10 "Builder"] Menus fixed', senderSessionId: id, senderProjectId: "proj-1", senderDisplayName: "Builder" },
+		};
+		expect(workerUpdatesOf(steer)).toEqual([{ key: "steer-1", name: "Builder", sessionId: id, projectId: "proj-1", body: "Menus fixed", createdAt }]);
+		const local = message({ text: '[from proj-7 "Docs"] Done', senderSessionId: "proj-7" });
+		expect(workerUpdatesOf(local)[0]?.body).toBe("Done");
+	});
+
+	it("reads spawned workers from what AO Cloud's `ao spawn` prints", () => {
+		const id = "7f3c2a10-5b1e-4c8d-9a2f-0e6b1d4c3a21";
+		const items: ConversationItem[] = [
+			command("ao spawn --agent codex --name Builder --prompt 'fix menus'", `spawned ${id} (starting)\nlink: ao://sessions/proj-1/${id}\n`),
+			command("ao spawn --name Docs --prompt docs", "spawned the docs worker"),
+		];
+		expect(spawnedSessionIds(items)).toEqual([id]);
 	});
 
 	it("reads the worker a recorded spawn started or termination ended, and nothing from a failed or other action", () => {
@@ -121,6 +154,15 @@ describe("worker updates", () => {
 		expect(terminatedBy(ended)).toBe("proj-288");
 		expect(terminatedBy(action)).toBeUndefined();
 		expect(spawnedSessionIds([{ ...command("ao spawn --prompt audit", 'spawned session proj-288 "Audit" (idle)'), status: "failed" }])).toEqual([]);
+	});
+});
+
+describe("needsYouNow", () => {
+	it("marks a blocked worker as needing the user, as a question did before", () => {
+		const text = "Reports since your previous turn:\n\n[blocked] [Migrate](ao://sessions/proj/proj-9)\nWhich database?";
+		const [update] = workerUpdatesOf(message({ text }));
+		expect(update?.state).toBe("blocked");
+		expect(needsYouNow(null, update!)).toBe(true);
 	});
 });
 

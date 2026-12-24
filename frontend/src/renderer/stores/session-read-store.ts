@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 
 const STORAGE_KEY = "ao.sidebar.session-read";
@@ -47,6 +48,16 @@ export const useSessionReadStore = create<SessionReadState>((set, get) => {
 });
 
 type ReadSession = { id: string; hostId?: string; updatedAt: string };
+
+export function useMarkBotChatRead(session: ReadSession | undefined, assistantMessageTimes?: readonly number[]) {
+	const markRead = useSessionReadStore((state) => state.markRead);
+	useEffect(() => {
+		if (!session) return;
+		const updated = Date.parse(session.updatedAt);
+		const through = Math.max(Number.isFinite(updated) ? updated : 0, ...(assistantMessageTimes ?? []));
+		if (through > 0) markRead(sessionReadKey(session), through);
+	}, [assistantMessageTimes, markRead, session]);
+}
 
 /** True when the session changed after the user last had it open. */
 export function isSessionUnread(session: ReadSession, state: Stored): boolean {

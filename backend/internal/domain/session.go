@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // These ID types are distinct string types so they can't be swapped at a call
@@ -17,6 +18,11 @@ type (
 	IssueID string
 )
 
+// StandaloneLinkProject matches the desktop scratchpad workspace id.
+// ao://sessions/{project}/{session} needs two segments, and a standalone
+// session has no project. The app routes this id to /sessions/{session}.
+const StandaloneLinkProject ProjectID = "__standalone__"
+
 // SessionKind distinguishes a worker session from an orchestrator session.
 type SessionKind string
 
@@ -24,6 +30,9 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
+	// KindSubagent is a helper another session started. It is a chat, is left
+	// out of session lists, and ends with its parent.
+	KindSubagent SessionKind = "subagent"
 )
 
 // ConversationCheckpointState records which main-turn boundaries AO has
@@ -94,6 +103,15 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
+
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
 	return k == "" || k == RequestedOutputArtifact
@@ -122,6 +140,12 @@ const (
 
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
+
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
 
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
@@ -166,9 +190,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -305,6 +332,14 @@ type SessionImportSource struct {
 	HistoryThrough int64 `json:"historyThrough,omitempty"`
 }
 
+// CloudOrigin names the Cloud session that started a session on this computer.
+type CloudOrigin struct {
+	SessionID   string `json:"sessionId"`
+	Name        string `json:"name"`
+	ProjectName string `json:"projectName"`
+	Walled      bool   `json:"walled"`
+}
+
 // SessionMetadata is the typed, off-status metadata for a session: operational
 // handles and seed inputs used by Session Manager and reaper.
 type SessionMetadata struct {
@@ -343,6 +378,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, had a manual desktop merge, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`
@@ -422,6 +459,16 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// PreviewSession carries only the fields used by the frequent preview scan.
+type PreviewSession struct {
+	ID              SessionID
+	Kind            SessionKind
+	IsTerminated    bool
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -435,6 +482,19 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
+	// ParentSessionID is the session that started this one.
+	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool `json:"-"`
+	// CloudOrigin is the Cloud session that started this one on this computer.
+	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
+	OwnerID     string       `json:"-"`
+	OwnerName   string       `json:"ownerName,omitempty"`
+	// WorkspaceLayout is the folder shape the session was created with.
+	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
+	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
+	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -494,7 +554,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
@@ -584,13 +644,20 @@ type SessionBranchState struct {
 	Branch string `json:"branch,omitempty"`
 	// Commits is how many commits the branch has on top of its base.
 	Commits int `json:"commits"`
-	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x".
+	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x". Its
+	// remote is the one git config pushes the branch to, or else a remote that
+	// has the branch, preferring one at the local tip, then origin.
 	// Empty means the branch has never been pushed.
 	RemoteBranch string `json:"remoteBranch,omitempty"`
 	RemoteHead   string `json:"remoteHead,omitempty"`
 	// Unpushed is how many branch commits are not on RemoteBranch. It equals
 	// Commits while RemoteBranch is empty.
 	Unpushed int `json:"unpushed"`
+	// RemoteAhead is how many commits RemoteBranch has that the branch does
+	// not, as of the last fetch: someone else pushed, or the remote branch was
+	// force-moved. While it is above zero a plain push would be refused (or,
+	// forced, would drop those commits). Zero while RemoteBranch is empty.
+	RemoteAhead int `json:"remoteAhead,omitempty"`
 	// Base is the short name of the branch Commits and Behind are counted
 	// against, such as "main". Empty when the base is known only as a commit,
 	// in which case Behind is not known.
@@ -643,11 +710,20 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
+		// Orchestrators stay awake: workers report to them.
 		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
+}
+
+// LiveSubagent is an unarchived subagent's parent and state.
+type LiveSubagent struct {
+	ID              SessionID
+	ParentSessionID SessionID
+	Activity        ActivityState
+	ProvisionState  SessionProvisionState
 }
 
 // SessionProvisionState is a session's start-up progress.
@@ -686,6 +762,12 @@ func (s SessionProvisionState) IsProvisioning() bool {
 
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
+
+// BorrowsWorkspace reports a subagent that works in its parent's folder. Its
+// own WorkspacePath stays empty, so no cleanup can reach that folder.
+func (s SessionRecord) BorrowsWorkspace() bool {
+	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose
 // and kept the session stopped. That launch's runtime is gone by design, so its
@@ -743,9 +825,14 @@ type Session struct {
 	StatusReadiness string `json:"statusReadiness" enum:"checking,ready,unavailable"`
 	// ChatProviderPreserved is a live-controller observation, never stored.
 	// False also covers recovery/unknown ownership; callers must not infer safety.
-	ChatProviderPreserved bool          `json:"chatProviderPreserved"`
-	Status                SessionStatus `json:"status" enum:"working,pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged,needs_input,exited,idle,terminated,no_signal"`
-	SCMStatus             SessionStatus `json:"scmStatus,omitempty" enum:"pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged"`
+	ChatProviderPreserved bool `json:"chatProviderPreserved"`
+	// LastTurnError is set while the session's latest Chat turn failed, such
+	// as a model the agent's account cannot use: the agent sits idle and the
+	// request was never answered. It is the provider's error, read from the
+	// turn at read time and cleared by any newer turn. Never persisted.
+	LastTurnError string        `json:"lastTurnError,omitempty" description:"Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded."`
+	Status        SessionStatus `json:"status" enum:"working,pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged,needs_input,exited,idle,terminated,no_signal"`
+	SCMStatus     SessionStatus `json:"scmStatus,omitempty" enum:"pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged"`
 	// KanbanColumn is where the session sits in its delivery lifecycle and
 	// which loop is turning it: an AO-driven one (validating) or the
 	// review-feedback loop whose next turn is a person's (needs_review). It is

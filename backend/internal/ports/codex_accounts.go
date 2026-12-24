@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -29,6 +30,8 @@ type CodexAccountObservation struct {
 	Authentication domain.AgentAuthenticationState
 	Method         domain.CodexAuthMethod
 	Email          *string
+	WorkspaceID    string
+	WorkspaceName  string
 }
 
 // CodexCapacityObservation is normalized provider data before cache freshness

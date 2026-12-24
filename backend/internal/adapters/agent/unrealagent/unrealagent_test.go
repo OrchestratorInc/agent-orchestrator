@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,4 +31,9 @@ func TestResolveBinaryHonorsCancellation(t *testing.T) {
 	if _, err := New().ResolveBinary(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ResolveBinary error = %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{}).GetLaunchCommand(context.Background(), ports.LaunchConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/unrealagent")
 }

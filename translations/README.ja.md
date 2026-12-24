@@ -137,6 +137,7 @@
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -155,7 +156,7 @@
 
 ### Cloud Agents
 
-ワーカーを自分のマシンではなく、ホストされたワークスペースで実行します。**Clone to the cloud** を選び、GitHub リポジトリを選択すれば始められます。
+ワーカーを自分のマシンではなく、ホストされたワークスペースで実行します。**New cloud project** を選び、GitHub リポジトリを選択すれば始められます。
 
 - **動き続ける**：ノート PC を閉じてもタスクは続きます。
 - **進捗を追う**：デスクトップアプリからチャット、ファイル、ターミナルを開けます。

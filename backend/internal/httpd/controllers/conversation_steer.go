@@ -2,12 +2,12 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -41,6 +41,9 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if text, token := relayed(r, req.Text); token {
+		req.Text, req.SenderSessionID = text, ""
+	}
 	content, attachmentErr := conversationContent(SendConversationMessageRequest{
 		Attachments: req.Attachments,
 	})
@@ -55,6 +58,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		ports.ChatUserMessage{
 			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		},
 		req.RecoverOnly,
 	)
@@ -123,11 +127,12 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text:            req.Text,
-			Content:         content,
-			ClientMessageID: req.ClientMessageID,
-			SenderSessionID: req.SenderSessionID,
-			Origin:          domain.MessageOriginHuman,
+			Text:              req.Text,
+			Content:           content,
+			ClientMessageID:   req.ClientMessageID,
+			SenderSessionID:   req.SenderSessionID,
+			Origin:            domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)
@@ -211,6 +216,13 @@ func writeSteerError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_UNSUPPORTED_STEER_CONTENT",
 			"this agent cannot steer every attachment in that message", nil)
+
+	case errors.Is(err, chatsvc.ErrMessageNotReceived):
+		// Definite, unlike CHAT_STEER_UNCERTAIN: the machine never received this
+		// message, so a client may send it again under the same handle.
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
+			"CHAT_MESSAGE_NOT_RECEIVED",
+			"this message never reached the machine; it is safe to send again", nil)
 
 	case errors.Is(err, chatsvc.ErrSteerDeliveryUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

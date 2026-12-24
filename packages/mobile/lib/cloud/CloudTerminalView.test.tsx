@@ -5,6 +5,7 @@ type Handlers = { onOutput: (bytes: Uint8Array) => void; onReset: () => void; on
 
 const fixtures = vi.hoisted(() => ({
 	handlers: undefined as Handlers | undefined,
+	send: vi.fn(),
 	xterm: { write: vi.fn(), resize: vi.fn(), injectJavaScript: vi.fn() },
 }));
 
@@ -35,7 +36,10 @@ vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), error:
 vi.mock("../AppSymbol", () => ({ AppSymbol: () => null }));
 vi.mock("../Spinner", () => ({ Spinner: () => null }));
 vi.mock("../ui", () => ({ Button: () => null, EmptyState: () => null }));
-vi.mock("../session/Composer", () => ({ Composer: () => null }));
+vi.mock("../session/Composer", async () => {
+	const React = await import("react");
+	return { Composer: (props: object) => React.createElement("Composer", props) };
+});
 vi.mock("../session/KeyRow", () => ({ KeyRow: () => null }));
 vi.mock("../session/RouteToggle", () => ({ RouteToggle: () => null }));
 vi.mock("../session/ScrollTopButton", () => ({ ScrollTopButton: () => null }));
@@ -44,7 +48,7 @@ vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle"
 vi.mock("./terminal", () => ({
 	connectCloudTerminal: ({ handlers }: { handlers: Handlers }) => {
 		fixtures.handlers = handlers;
-		return { close: vi.fn(), reconnect: vi.fn(), resize: vi.fn(), send: vi.fn() };
+		return { close: vi.fn(), reconnect: vi.fn(), resize: vi.fn(), send: fixtures.send };
 	},
 }));
 
@@ -114,4 +118,17 @@ describe("CloudTerminalView output shown", () => {
 		expect(onOutputShown).toHaveBeenCalledTimes(1);
 		expect(fixtures.xterm.write).toHaveBeenCalled();
 	});
+});
+
+// The composer waits for the field to settle before it calls the send it took at the tap.
+it("keeps the text for a terminal that closed while the field settled", async () => {
+	fixtures.send.mockClear();
+	await act(async () => fixtures.handlers!.onStatus("open"));
+	const composer = () => renderer!.root.findByType("Composer" as never).props as { onChangeText(text: string): void; onSend(text: string): void; value: string };
+	await act(async () => composer().onChangeText("ls"));
+	const send = composer().onSend;
+	await act(async () => fixtures.handlers!.onStatus("closed"));
+	await act(async () => send("ls"));
+	expect(fixtures.send).not.toHaveBeenCalled();
+	expect(composer().value).toBe("ls");
 });
