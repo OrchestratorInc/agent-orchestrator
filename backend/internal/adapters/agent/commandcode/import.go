@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +47,7 @@ func (*Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRef)
 		return "", false, err
 	}
 	defer func() { _ = projects.Close() }()
-	entries, err := os.ReadDir(filepath.Join(ref.ConfigDir, "projects"))
+	entries, err := fs.ReadDir(projects.FS(), ".")
 	if err != nil {
 		return "", false, err
 	}
