@@ -143,6 +143,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 		markRead: cloudMarkReadMock,
 		clearAll: cloudClearAllMock,
 		clearOne: cloudClearOneMock,
+		keepLatest: vi.fn(),
 	};
 }
 
