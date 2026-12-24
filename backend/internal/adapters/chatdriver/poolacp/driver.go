@@ -4,7 +4,6 @@ package poolacp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,14 +30,14 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func validateInitialize(init acpsdk.InitializeResponse) error {
 	if init.AgentInfo == nil || init.AgentInfo.Name != "pool-acp" || init.AgentInfo.Version != "1.0.16" || !init.AgentCapabilities.LoadSession {
-		return fmt.Errorf("pool Chat requires the qualified native pool-acp 1.0.16 with session/load")
+		return errors.Errorf("pool Chat requires the qualified native pool-acp 1.0.16 with session/load")
 	}
 	return nil
 }
 
 func hookDirectory(cfg acpdriver.LaunchConfig) (string, error) {
 	if !filepath.IsAbs(cfg.DataDir) || cfg.SessionID == "" || strings.ContainsAny(string(cfg.SessionID), "/\\") {
-		return "", fmt.Errorf("pool instructions require an absolute AO data directory and session identity")
+		return "", errors.Errorf("pool instructions require an absolute AO data directory and session identity")
 	}
 	return filepath.Join(cfg.DataDir, "prompts", string(cfg.SessionID), "pool"), nil
 }
@@ -90,7 +90,7 @@ func validateSessionReady(ctx context.Context, cfg acpdriver.LaunchConfig, nativ
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "started.json"))
 	if err != nil {
-		return fmt.Errorf("pool standing hook did not run: %w", err)
+		return errors.Errorf("pool standing hook did not run: %w", err)
 	}
 	var event struct {
 		Event   string `json:"hook_event_name"`
@@ -98,10 +98,10 @@ func validateSessionReady(ctx context.Context, cfg acpdriver.LaunchConfig, nativ
 		Cwd     string `json:"cwd"`
 	}
 	if err := json.Unmarshal(data, &event); err != nil {
-		return fmt.Errorf("pool standing hook witness: %w", err)
+		return errors.Errorf("pool standing hook witness: %w", err)
 	}
 	if event.Event != "SessionStart" || event.Session != nativeID || filepath.Clean(event.Cwd) != filepath.Clean(cfg.WorkspacePath) {
-		return fmt.Errorf("pool standing hook witness does not match the initialized native session/workspace")
+		return errors.Errorf("pool standing hook witness does not match the initialized native session/workspace")
 	}
 	return nil
 }
@@ -120,7 +120,7 @@ func sessionMode(mode ports.PermissionMode) string {
 }
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if sessionMode(settings.Approval) == "" {
-		return fmt.Errorf("%w: pool Chat does not support approval mode %q", ports.ErrChatPermissionModeUnsupported, settings.Approval)
+		return errors.Errorf("%w: pool Chat does not support approval mode %q", ports.ErrChatPermissionModeUnsupported, settings.Approval)
 	}
 	return nil
 }

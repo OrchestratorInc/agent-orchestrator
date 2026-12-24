@@ -6,8 +6,11 @@ import (
 	"reflect"
 	"testing"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -51,10 +54,10 @@ func TestConfigureLaunchArguments(t *testing.T) {
 		mode ports.PermissionMode
 		want []string
 	}{
-		{"", []string{"agent", "stdio"}},
-		{ports.PermissionModeDefault, []string{"agent", "stdio"}},
-		{ports.PermissionModeAuto, []string{"agent", "stdio"}},
-		{ports.PermissionModeBypassPermissions, []string{"agent", "--always-approve", "stdio"}},
+		{"", []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeDefault, []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeAuto, []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeBypassPermissions, []string{"--no-auto-update", "agent", "--always-approve", "stdio"}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			args, env, err := configure(context.Background(), acpdriver.LaunchConfig{
@@ -156,6 +159,41 @@ func TestSessionMetaPreservesNativeReviewAndSystemRules(t *testing.T) {
 			got := sessionMeta(acpdriver.LaunchConfig{Permissions: tc.mode, SystemPrompt: tc.prompt})
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("metadata = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, _, err := configure(t.Context(), acpdriver.LaunchConfig{DisableTools: true})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/grokacp")
+	errorstest.RequireStackless(t, errTaskMethodMissing)
+}
+
+func TestGrokHeadlessAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version string
+		key     bool
+		methods []string
+		want    []string
+	}{
+		{"legacy environment key", "1.0.116", true, []string{"grok.com"}, []string{"xai.api_key"}},
+		{"legacy browser only", "1.0.116", false, []string{"grok.com"}, nil},
+		{"unified model endpoint", "2.0.25", false, []string{"xai.api_key", "grok.com"}, []string{"xai.api_key"}},
+		{"unified browser only", "2.0.25", true, []string{"grok.com"}, nil},
+		{"preserve login", "2.0.25", true, []string{"xai.api_key", "cached_token"}, []string{"cached_token", "xai.api_key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var init acpsdk.InitializeResponse
+			for _, id := range tc.methods {
+				init.AuthMethods = append(init.AuthMethods, acpsdk.AuthMethod{Agent: &acpsdk.AuthMethodAgent{Id: id}})
+			}
+			if got := authMethods(init, tc.key, func() string { return tc.version }); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("method=%q want %q", got, tc.want)
 			}
 		})
 	}

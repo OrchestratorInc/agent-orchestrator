@@ -2,20 +2,26 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 const browserCapabilityHeader = "X-AO-Browser-Capability"
+
+func fromAgent(r *http.Request) bool {
+	return caller.From(r.Context()) != "" || r.Header.Get(caller.Header) != "" || r.Header.Get(browserCapabilityHeader) != ""
+}
 
 var browserTelemetryActions = map[string]struct{}{
 	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
@@ -23,13 +29,14 @@ var browserTelemetryActions = map[string]struct{}{
 	"tab-select": {}, "tab-close": {}, "scroll": {}, "select": {}, "check": {}, "uncheck": {}, "get": {}, "wait": {},
 	"screenshot": {}, "network-start": {}, "network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {}, "devtools-open": {}, "devtools-close": {},
-	"target": {},
+	"target": {}, "profile": {}, "fill-secret": {}, "login": {},
 }
 
 // BrowserService authorizes and executes session-scoped browser operations.
 type BrowserService interface {
 	Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error)
 	Execute(ctx context.Context, sessionID domain.SessionID, capability, action string, args map[string]interface{}) (browserruntime.Result, string, error)
+	ExecuteRemote(ctx context.Context, sessionID domain.SessionID, capability string, args []string, files map[string]string) (browsersvc.RemoteResponse, error)
 }
 
 // BrowserChromeService installs and reports Chrome mode: the native host
@@ -48,6 +55,7 @@ type BrowserController struct {
 
 // Register adds browser status, command, and Chrome-mode routes to the API router.
 func (c *BrowserController) Register(r chi.Router) {
+	r.Post("/browser/remote-commands", c.executeRemote)
 	r.Get("/browser/status", c.status)
 	r.Post("/browser/commands", c.execute)
 	r.Get("/browser/chrome", c.chromeStatus)
@@ -116,6 +124,7 @@ func (c *BrowserController) status(w http.ResponseWriter, r *http.Request) {
 		Target:        status.Target,
 		Client:        status.Client,
 		ClientVersion: status.ClientVersion,
+		RunsOn:        status.RunsOn,
 	})
 }
 
@@ -162,6 +171,28 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (c *BrowserController) executeRemote(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/browser/remote-commands")
+		return
+	}
+	var in BrowserRemoteCommandRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.SessionID == "" || len(in.Args) == 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ARGUMENT", "sessionId and args are required", nil)
+		return
+	}
+	out, err := c.Svc.ExecuteRemote(r.Context(), in.SessionID, r.Header.Get(browserCapabilityHeader), in.Args, in.Files)
+	if err != nil {
+		writeBrowserError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, BrowserRemoteCommandResponse{Output: out.Output, Error: out.Error, Files: out.Files})
+}
+
 func browserTelemetryAction(action string) string {
 	action = strings.ToLower(strings.TrimSpace(action))
 	if len(action) > 64 {
@@ -204,7 +235,8 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusGatewayTimeout
 			typeName = "timeout"
 		case "BROWSER_TARGET_UNAVAILABLE", "BROWSER_AUTOMATION_UNAVAILABLE", "AGENT_BROWSER_NOT_INSTALLED",
-			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR":
+			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR",
+			"LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED":
 			status = http.StatusServiceUnavailable
 			typeName = "unavailable"
 		}

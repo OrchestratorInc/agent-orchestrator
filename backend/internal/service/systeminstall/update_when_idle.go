@@ -2,11 +2,12 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -190,6 +191,11 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 		s.setHarnessChanging(target, false)
 		gate.Unlock()
 	}
+	if !s.recheckPlannedInstall(ctx, plan, baseline) {
+		release()
+		s.finishIdleUpdate(job, run, StatusFailed, fmt.Sprintf("Could not confirm the same %s installation after waiting for idle sessions; nothing was updated. Refresh and retry the update.", target))
+		return nil, true
+	}
 	stopped, err := coordinator.StopHarnessSessions(ctx, domain.AgentHarness(target))
 	if err == nil {
 		// Nothing may still run the binary the installer is about to replace.
@@ -249,6 +255,7 @@ func (s *Service) finishIdleUpdate(job *Job, run *idleUpdateRun, status Status, 
 	s.mu.Lock()
 	job.Status = status
 	job.Error = message
+	job.FailureCause = classifyFailure(status, message, job.Output)
 	job.WaitingOn = nil
 	job.FinishedAt = &now
 	job.UpdatedAt = &now
@@ -364,7 +371,7 @@ func (s *Service) holdOtherHarnesses(targets []Target) (release func(), err erro
 		if busy {
 			gate.Unlock()
 			release()
-			return func() {}, fmt.Errorf("%w: %s is being installed or updated; retry once it finishes", ErrInstallActive, target)
+			return func() {}, errors.Errorf("%w: %s is being installed or updated; retry once it finishes", ErrInstallActive, target)
 		}
 		releases = append(releases, func() {
 			s.setHarnessChanging(target, false)

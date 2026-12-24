@@ -3,7 +3,10 @@ import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
 import { cachedCloudBillingMode, cloudMeQueryKey } from "../cloud-offering";
 import { appI18n } from "../../i18n";
-import { instrumentCloudClient, reportPlanRefusal } from "../cloud-telemetry";
+import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cloud-free";
+import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
+import { openCloudUpgrade } from "../cloud-upgrade";
+import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
 
 type CloudCpBridgeRequest = (init: {
@@ -49,7 +52,7 @@ export const cloudCpFetch: typeof fetch = async (input, init) => {
 export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 	// Funnel telemetry (cloud-telemetry.ts) wraps the client; it passes results
 	// and errors through unchanged.
-	return instrumentCloudClient(createCloudCpClient({
+	const client = createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
 		fetchImpl: cloudCpFetch,
@@ -57,8 +60,32 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: ["cloud-org"] });
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
-		onPlanRefused: (code) => reportPlanRefusal(code, openUpgradeAfterPlanRefusal()),
-	}));
+		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
+	});
+	return instrumentCloudClient({
+		...client,
+		subscribeSideChatEvents: (orgId, sessionId, sideChatId, options) =>
+			subscribeSideChatEventsBridged({ baseUrl, orgId, sessionId, sideChatId, ...options }),
+	});
+}
+
+/**
+ * A plan refusal from any control-plane call. The free hour being used is its
+ * own case: Settings stays closed, and the session the refused call named
+ * shows the free-hour-used card instead (a create shows it in the composer).
+ * Every other refusal opens Upgrade, or the contact-your-admin notice.
+ */
+export function handlePlanRefusal(code: string, request: { method: string; path: string }, now = Date.now()): void {
+	if (code === FREE_CLOUD_USED_CODE) {
+		noteFreeCloudRefusal(refusalTarget(request.path), now);
+		// The allowance and the session's pause changed on the server: read both again.
+		void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
+		void queryClient.invalidateQueries({ queryKey: ["cloud-sessions"] });
+		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
+		reportPlanRefusal(code, false);
+		return;
+	}
+	reportPlanRefusal(code, openUpgradeAfterPlanRefusal(now, isCloudLimitCode(code) ? "limit_refusal" : "plan_refusal"));
 }
 
 /** How often a plan refusal may open the Upgrade page; retries must not keep reopening it. */
@@ -71,13 +98,13 @@ let lastUpgradePrompt = 0;
  * usage explain why. Any other org (contract, billing off, or not yet known)
  * has no plans to buy, so it gets a neutral notice to ask its admin instead.
  */
-export function openUpgradeAfterPlanRefusal(now = Date.now()): boolean {
+export function openUpgradeAfterPlanRefusal(now = Date.now(), source: "plan_refusal" | "limit_refusal" = "plan_refusal"): boolean {
 	const selfServe = cachedCloudBillingMode(queryClient) === "self_serve";
 	if (selfServe) void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 	if (now - lastUpgradePrompt < PLAN_REFUSAL_COOLDOWN_MS) return false;
 	lastUpgradePrompt = now;
 	if (selfServe) {
-		useUiStore.getState().openGlobalSettings("billing");
+		openCloudUpgrade(source, now);
 	} else {
 		useUiStore.getState().showGlobalToast(
 			appI18n.t("cloud.planLimit.title"),

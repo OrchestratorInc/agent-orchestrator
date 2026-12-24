@@ -1,11 +1,12 @@
 import { clearPreviousAccount, getAccountAccessToken, loadAccount, loadPreviousAccount, type Account } from "./account";
 import { ignoredAccountHosts, moveIgnoredAccountHosts, mutateAccountHosts } from "./accountHostPreferences";
-import { isTailscaleHost } from "./connectionError";
+import { endpointKindForHost } from "./connectionFields";
 import { forgetPairedHost } from "./disconnect";
 import { noteRequestAnswered } from "./answeredRequests";
 import { endpointBaseUrl, type Endpoint } from "./endpoints";
 import { loadHosts, saveHost, type Host } from "./hosts";
 import { isQuickTunnelHost } from "./staleTunnel";
+import { isAbortError, request } from "./request";
 
 export { ignoreAccountHost, unignoreAccountHost } from "./accountHostPreferences";
 
@@ -13,19 +14,14 @@ const CONTROL_PLANE = (process.env.EXPO_PUBLIC_AO_CLOUD_API_BASE_URL || "https:/
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 // Tunnels are a quick tunnel's name or AO Cloud's fixed address,
-// h-<20 hex>.<zone>, over https. Anything else, a custom domain included, is
-// kept beside the pairing's tunnel rather than in its place.
-function isTunnelAddress(url: URL): boolean {
-	const name = url.hostname.toLowerCase();
-	return url.protocol === "https:" && (isQuickTunnelHost(name) || /^h-[0-9a-f]{20}\.[^.]+\.[^.]+/.test(name));
-}
-
+// h-<20 hex>.<zone>, over https (see isTunnelHost). Anything else, a custom
+// domain included, is kept beside the pairing's tunnel rather than in its place.
 function endpoint(raw: string): Endpoint | null {
 	try {
 		const url = new URL(raw);
 		if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname || url.username || url.password) return null;
 		return {
-			kind: url.hostname.endsWith(".ts.net") || isTailscaleHost(url.hostname) ? "tailscale" : isTunnelAddress(url) ? "tunnel" : "lan",
+			kind: endpointKindForHost(url.hostname, url.protocol === "https:"),
 			host: url.hostname,
 			port: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
 			secure: url.protocol === "https:",
@@ -51,7 +47,11 @@ export function syncAccountHosts(account: Account): Promise<void> {
 	const current = async () => (await loadAccount())?.id === account.id && generation === syncGeneration;
 	const promise = (async () => {
 		if (await current()) await performSync(account, controller.signal, current);
-	})().finally(() => {
+	})().catch((error: unknown) => {
+		// Cancelled (sign-out, the app leaving the foreground): not a failure.
+		if (controller.signal.aborted && isAbortError(error)) return;
+		throw error;
+	}).finally(() => {
 		if (pendingSync?.promise === promise) pendingSync = undefined;
 	});
 	pendingSync = { accountId: account.id, controller, promise };
@@ -59,20 +59,13 @@ export function syncAccountHosts(account: Account): Promise<void> {
 }
 
 async function syncFetch(url: string, init: RequestInit, timeoutMs: number, signal: AbortSignal): Promise<{ ok: boolean; status: number; body: unknown }> {
-	const controller = new AbortController();
-	const abort = () => controller.abort();
-	signal.addEventListener("abort", abort);
-	if (signal.aborted) controller.abort();
-	const timer = setTimeout(abort, timeoutMs);
-	try {
-		const startedAt = Date.now();
-		const response = await fetch(url, { ...init, signal: controller.signal });
+	const startedAt = Date.now();
+	// Cancellation and the timeout cover reading the body too.
+	return request(url, { ...init, timeoutMs, signal }, async (response) => {
 		noteRequestAnswered(startedAt);
-		// Keep cancellation and the timeout alive until the body finishes too.
 		const body: unknown = response.ok && init.method !== "PUT" ? await response.json() : undefined;
 		return { ok: response.ok, status: response.status, body };
-	}
-	finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
+	});
 }
 
 // A session from the previous WorkOS environment tagged this phone's account

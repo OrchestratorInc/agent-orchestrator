@@ -1,5 +1,8 @@
 import type { AgentCatalog, AgentModelCatalog, ProjectDetail } from "../api";
+import { STANDALONE_PROJECT } from "../projectFilter";
+import type { SpawnComposerOption } from "../spawn-composer-controls.types";
 import { CLOUD_AGENT_LABELS, CLOUD_AGENTS, isAgentConnected } from "./agents";
+import { cloudCatalogModels, cloudModelLabel } from "./modelCatalog";
 import type { CloudChatModels, CloudProject, CloudProviderConnection } from "./types";
 
 // The spawn sheet's machine picker offers Orchestrator Cloud beside the paired machines.
@@ -29,7 +32,7 @@ export function cloudProjectDetail(project: CloudProject): ProjectDetail {
 		id: project.id,
 		name: project.displayName,
 		agent: worker?.agent,
-		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model } } },
+		config: { worker: { agent: worker?.agent, agentConfig: { model: worker?.agentConfig?.model, effort: worker?.agentConfig?.effort } } },
 	};
 }
 
@@ -40,9 +43,11 @@ export function cloudModelCatalog(agentId: string, catalog: CloudChatModels, now
 		selectionMode: "catalog",
 		allowCustom: false,
 		// Each model's effort levels, so New task's effort control works as on a machine.
-		models: catalog.models.map((model) => ({
+		models: cloudCatalogModels(catalog).map((model) => ({
+			...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
 			id: model.id,
-			label: model.displayName,
+			// "Opus 5.5", not Claude's bare alias name "Opus", as the desktop names it.
+			label: cloudModelLabel(agentId, model),
 			isDefault: model.default,
 			...(model.efforts?.length ? { efforts: model.efforts } : {}),
 			...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
@@ -53,5 +58,32 @@ export function cloudModelCatalog(agentId: string, catalog: CloudChatModels, now
 	};
 }
 
+/** cloudModelCatalog for New task: the default row is the model Cloud starts a session on when none is sent. */
+export function cloudNewTaskCatalog(agentId: string, catalog: CloudChatModels): AgentModelCatalog {
+	const listed = cloudModelCatalog(agentId, catalog);
+	const start = catalog.newSessionDefault;
+	if (!start || !listed.models.some((model) => model.id === start.model && !model.unavailableReason)) return listed;
+	return {
+		...listed,
+		cloudAppliesDefault: true,
+		models: listed.models.map((model) => model.id === start.model
+			? { ...model, isDefault: true, ...(start.reasoningEffort ? { defaultEffort: start.reasoningEffort } : {}) }
+			: { ...model, isDefault: false }),
+	};
+}
+
 /** Picker value for "create a cloud project", which leaves the sheet for the project form. */
 export const NEW_CLOUD_PROJECT = "__new_cloud_project__";
+
+/**
+ * The spawn sheet's project menu on Cloud: its projects, then a standalone
+ * agent where the control plane offers them (the same entry a machine's menu
+ * ends with), then a new cloud project.
+ */
+export function cloudSpawnProjectOptions(projects: readonly SpawnComposerOption[], standaloneOffered: boolean): SpawnComposerOption[] {
+	return [
+		...projects,
+		...(standaloneOffered ? [{ id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: projects.length > 0 }] : []),
+		{ id: NEW_CLOUD_PROJECT, label: "New cloud project", icon: "folder-plus" as const, sectionBreakBefore: !standaloneOffered && projects.length > 0 },
+	];
+}

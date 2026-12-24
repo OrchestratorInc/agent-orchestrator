@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { saveProjectDefaults } from "../lib/project-defaults";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 
 const { getMock, postMock } = vi.hoisted(() => ({
@@ -17,6 +18,8 @@ vi.mock("../lib/api-client", () => ({
 import {
 	agentReadinessQueryOptions,
 	agentReadinessQueryKey,
+	cacheAgentReadiness,
+	loadProjectAgentDefaults,
 	mergeAgentReadiness,
 	useAgentReadinessQuery,
 	useEnsureAgentReadiness,
@@ -115,5 +118,105 @@ describe("agent readiness query", () => {
 			expect(result.current).toBe(true);
 			unmount();
 		} finally { vi.useRealTimers(); }
+	});
+});
+
+describe("project agent defaults", () => {
+	it("checks the full host snapshot when a launch populated only one agent", async () => {
+		const client = new QueryClient();
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		const snapshot = Promise.withResolvers<{ data: unknown }>();
+		getMock.mockReturnValueOnce(snapshot.promise);
+		renderHook(() => useAgentReadinessQuery(), { wrapper: wrapper(client) });
+		cacheAgentReadiness(client, { agents: [openCode] });
+		postMock.mockResolvedValueOnce({ data: { agents: [openCode, agentReadiness("codex")] } });
+
+		const defaults = loadProjectAgentDefaults(client);
+		snapshot.resolve({ data: { agents: [openCode, agentReadiness("codex", "Codex", { authentication: "unknown" })] } });
+		await expect(defaults).resolves.toMatchObject({ workerAgent: "codex", orchestratorAgent: "codex" });
+		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2", "codex"], purpose: "display" },
+		});
+	});
+
+	it("checks unconfirmed agents before assigning both project roles", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+		const aider = agentReadiness("aider", "Aider", { authentication: "configured" });
+		getMock.mockResolvedValueOnce({ data: { agents: [openCode, aider] } });
+		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2"), aider] } });
+
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+			workerAgent: "opencode-v2", orchestratorAgent: "opencode-v2",
+		});
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/readiness/ensure", {
+			body: { agentIds: ["opencode-v2", "aider"], purpose: "display" },
+		});
+	});
+
+	it("skips OpenCode checks when Codex wins and no saved role needs OpenCode", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { freshness: "stale" });
+		getMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("codex"), openCode] } });
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+			workerAgent: "codex", orchestratorAgent: "codex",
+		});
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["authorized", "unknown", "codex"],
+		["unknown", "authorized", "opencode-v2"],
+	] as const)("rechecks saved OpenCode roles after a plugin changes from %s to %s", async (before, after, expected) => {
+		const codex = agentReadiness("codex");
+		const cached = agentReadiness("opencode-v2", "OpenCode 2", { authentication: before, freshness: "stale" });
+		getMock.mockResolvedValueOnce({ data: { agents: [codex, cached] } });
+		postMock.mockResolvedValueOnce({ data: { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: after })] } });
+
+		saveProjectDefaults({ workerAgent: "opencode-v2", orchestratorAgent: "opencode-v2" });
+		try {
+			await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({
+				workerAgent: expected, orchestratorAgent: expected,
+			});
+		} finally {
+			window.localStorage.clear();
+		}
+	});
+
+	it("forces a daemon refresh before falling back when cached agents are not installed", async () => {
+		const none = { data: { agents: [agentReadiness("codex", "Codex", { installation: "not_installed" })] }, error: undefined };
+		getMock.mockResolvedValue(none);
+		postMock.mockResolvedValue({ data: {}, error: undefined });
+
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({ workerAgent: "claude-code", orchestratorAgent: "claude-code" });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/refresh");
+	});
+
+	it("forces a daemon refresh on a cached not_installed snapshot and ranks a newly installed agent", async () => {
+		getMock
+			.mockResolvedValueOnce({ data: { agents: [agentReadiness("codex", "Codex", { installation: "not_installed" })] }, error: undefined })
+			.mockResolvedValueOnce({ data: { agents: [agentReadiness("codex", "Codex")] }, error: undefined });
+		postMock.mockResolvedValueOnce({ data: {}, error: undefined });
+
+		await expect(loadProjectAgentDefaults(new QueryClient())).resolves.toMatchObject({ workerAgent: "codex", orchestratorAgent: "codex" });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/agents/refresh");
+	});
+
+	it("ranks the daemon's latest snapshot when the checks outlast the limit", async () => {
+		vi.useFakeTimers();
+		try {
+			const unchecked = { installation: "unknown", authentication: "unknown" } as const;
+			getMock
+				.mockResolvedValueOnce({ data: { agents: [agentReadiness("claude-code", "Claude Code", unchecked), agentReadiness("codex", "Codex", unchecked)] }, error: undefined })
+				.mockResolvedValue({ data: { agents: [agentReadiness("claude-code", "Claude Code", unchecked), agentReadiness("codex", "Codex", { authentication: "unknown" })] }, error: undefined });
+			postMock.mockReturnValue(new Promise(() => {}));
+
+			const defaults = loadProjectAgentDefaults(new QueryClient());
+			await vi.advanceTimersByTimeAsync(5000);
+
+			// Claude Code was never checked; the daemon found Codex installed by now.
+			await expect(defaults).resolves.toMatchObject({ workerAgent: "codex", orchestratorAgent: "codex" });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

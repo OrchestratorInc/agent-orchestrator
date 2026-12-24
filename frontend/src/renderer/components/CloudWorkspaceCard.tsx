@@ -6,7 +6,7 @@
 // says layout "workspace": its first member authorizes it, the rest are
 // config.repos. See lib/cloud-folder-upload.ts for the folder half.
 
-import * as Dialog from "@radix-ui/react-dialog";
+import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Folder, FolderPlus, LoaderCircle, Plus, X, XCircle } from "@/components/app-icons";
 import { useRef, useState } from "react";
@@ -162,6 +162,7 @@ export function CloudWorkspaceCard({
 	// The account a new repository goes in has no usable AO GitHub App
 	// installation: connecting GitHub again is the way on.
 	const [installationNeeded, setInstallationNeeded] = useState(false);
+	const showGitHubConnectCard = !github.appConnected || github.noRepositoriesShared || github.authorizationBlocksPicker || installationNeeded;
 	const [addError, setAddError] = useState<{ message: string; detail?: string } | null>(null);
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [isCreating, setIsCreating] = useState(false);
@@ -175,17 +176,21 @@ export function CloudWorkspaceCard({
 	const nameInvalid = nameTrimmed === "" || [...nameTrimmed].length > 120;
 	const repositoryMembers = members.filter((member) => member.kind === "repository");
 	const folderMembers = members.filter((member) => member.kind === "folder");
-	// An installation covers one GitHub account, and every repository of a
-	// workspace comes through the same installation: the account of the
-	// repositories already chosen, else the one picked for new repositories.
-	const repositoryOwners = [...new Set(repositoryMembers.map((member) => repositoryOwner(member.fullName).toLowerCase()))];
 	const installationAccounts = github.activeInstallations.map((installation) => installation.accountLogin);
-	const owner = repositoryMembers[0]
-		? repositoryOwner(repositoryMembers[0].fullName)
-		: chosenOwner || (installationAccounts.length === 1 ? installationAccounts[0] : undefined);
-	const showOwnerPicker = folderMembers.some((member) => !member.created) && repositoryMembers.length === 0 && (installationAccounts.length > 1 || ownerRequired);
-	const ownerMissing = showOwnerPicker && !owner;
+	// The chosen repositories' GitHub accounts, the first repository's first, as their installations spell them.
+	const accountNamed = (login: string) => installationAccounts.find((account) => account.toLowerCase() === login.toLowerCase()) ?? login;
+	const repositoryOwners = repositoryMembers
+		.map((member) => accountNamed(repositoryOwner(member.fullName)))
+		.filter((account, index, all) => all.findIndex((other) => other.toLowerCase() === account.toLowerCase()) === index);
+	// Repositories from one account take a folder's new repository into it. Across
+	// accounts that is a choice, so it is asked, starting at the first repository's.
 	const mixedOwners = repositoryOwners.length > 1;
+	const owner = repositoryMembers[0] && !mixedOwners
+		? repositoryOwner(repositoryMembers[0].fullName)
+		: chosenOwner || repositoryOwners[0] || (installationAccounts.length === 1 ? installationAccounts[0] : undefined);
+	const ownerAccounts = [...installationAccounts, ...repositoryOwners.filter((account) => !installationAccounts.includes(account))];
+	const showOwnerPicker = folderMembers.some((member) => !member.created) && (mixedOwners || (repositoryMembers.length === 0 && (installationAccounts.length > 1 || ownerRequired)));
+	const ownerMissing = showOwnerPicker && !owner;
 	const urls = members.map((member) => workspaceMemberUrl(member, owner));
 	const problem = workspaceRepositoriesProblem(urls);
 	const problemMessage = problem?.kind === "limit"
@@ -197,7 +202,7 @@ export function CloudWorkspaceCard({
 	const memberRoleBlocks = org?.role !== undefined && !canManageBilling(org) && members.length > 1;
 	const atLimit = members.length >= MAX_WORKSPACE_REPOSITORIES;
 	// A folder still being picked or checked would be left out of a workspace created now.
-	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || mixedOwners || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
+	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
 
 	// Every change applies to the list as it is when it lands: a folder's
 	// checks can end after other members joined, left, or were renamed.
@@ -351,11 +356,11 @@ export function CloudWorkspaceCard({
 	const title = t("cloudWorkspace.title", { defaultValue: "Create cloud workspace" });
 	const showSetup = members.length > 0 && org !== undefined;
 	return (
-		<div className={onboardingPanelClass}>
+		<div className={onboardingPanelClass(dialog)}>
 			{dialog ? (
 				<>
-					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</Dialog.Description>
+					<DialogTitle className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</DialogTitle>
+					<DialogDescription className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</DialogDescription>
 				</>
 			) : (
 				<h2 className={onboardingPanelTitleClass}>{title}</h2>
@@ -379,10 +384,10 @@ export function CloudWorkspaceCard({
 					<p className={onboardingFieldHintClass}>
 						{t("cloudWorkspace.membersHint", { defaultValue: "Each session checks them all out side by side in one folder, on the same branch, and the agent starts in that folder. Each folder from this computer is uploaded to a new private GitHub repository." })}
 					</p>
-					{!github.appConnected || github.noRepositoriesShared || installationNeeded ? (
+					{showGitHubConnectCard ? (
 						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : null}
-					<CloudGitHubConnectionStatus connection={github} />
+					<CloudGitHubConnectionStatus connection={github} cardShown={showGitHubConnectCard} />
 
 					{members.length > 0 ? (
 						<ul className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/50 bg-[var(--color-bg-import-card)]">
@@ -394,7 +399,7 @@ export function CloudWorkspaceCard({
 					) : null}
 					{checking.map((path) => (
 						<p key={path} className={cn(onboardingFieldHintClass, "flex items-center gap-2")} role="status">
-							<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin" />
 							{t("cloudWorkspace.checkingFolder", { defaultValue: "Checking {{folder}}", folder: folderLabel(path) })}
 						</p>
 					))}
@@ -433,17 +438,12 @@ export function CloudWorkspaceCard({
 					</div>
 					{addError ? <div role="alert">
 						<p className={onboardingFieldErrorClass}>{addError.message}</p>
-						{addError.detail ? <p className="whitespace-pre-line text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{addError.detail}</p> : null}
+						{addError.detail ? <p className="whitespace-pre-line text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{addError.detail}</p> : null}
 					</div> : null}
 					{problemMessage ? <p className={onboardingFieldErrorClass} role="alert">{problemMessage}</p> : null}
 					{badName ? (
 						<p className={onboardingFieldErrorClass} role="alert">
 							{t("cloudWorkspace.invalidRepositoryName", { defaultValue: "{{name}} is not a valid repository name: use letters, digits, \".\", \"-\" and \"_\", up to 100 characters.", name: badName.name || folderLabel(badName.path) })}
-						</p>
-					) : null}
-					{mixedOwners ? (
-						<p className={onboardingFieldErrorClass} role="alert">
-							{t("cloudWorkspace.mixedOwners", { defaultValue: "A workspace's repositories must all belong to one GitHub account, connected through the same installation. These belong to {{owners}}.", owners: repositoryOwners.join(", ") })}
 						</p>
 					) : null}
 					{memberRoleBlocks ? (
@@ -463,7 +463,7 @@ export function CloudWorkspaceCard({
 								<SelectValue placeholder={t("cloudWorkspace.ownerPlaceholder", { defaultValue: "Choose a GitHub account" })} />
 							</SelectTrigger>
 							<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
-								{installationAccounts.map((account) => <SelectItem key={account} value={account}>{account}</SelectItem>)}
+								{ownerAccounts.map((account) => <SelectItem key={account} value={account}>{account}</SelectItem>)}
 							</SelectContent>
 						</Select>
 					</div>
@@ -517,35 +517,35 @@ function WorkspaceMemberRow({ member, owner, progress, disabled, onRename, onRem
 	return (
 		<li className="flex min-w-0 items-center gap-3 px-3 py-2">
 			<span className="grid size-6 shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-				{member.kind === "repository" ? <GitHubIcon className="size-4" /> : <Folder className="size-4" />}
+				{member.kind === "repository" ? <GitHubIcon className="size-icon-md" /> : <Folder className="size-icon-md" />}
 			</span>
 			<span className="min-w-0 flex-1">
-				<span className="block text-[13px] font-medium text-foreground [overflow-wrap:anywhere]" title={member.kind === "folder" ? member.path : undefined}>{label}</span>
-				{detail ? <span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
+				<span className="block text-control font-medium text-foreground [overflow-wrap:anywhere]" title={member.kind === "folder" ? member.path : undefined}>{label}</span>
+				{detail ? <span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
 				{member.kind === "folder" && member.leftOut?.length ? (
-					<span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{leftOutNotice(t, member.leftOut)}</span>
+					<span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{leftOutNotice(t, member.leftOut)}</span>
 				) : null}
 				{progress?.phase === "creating" || progress?.phase === "uploading" ? (
-					<span className="block text-[12px] leading-5 text-muted-foreground" role="status">
+					<span className="block text-label leading-5 text-muted-foreground" role="status">
 						{progress.phase === "creating"
 							? t("cloudWorkspace.creatingRepository", { defaultValue: "Creating repository" })
 							: t("cloudWorkspace.uploading", { defaultValue: "Uploading" })}
 					</span>
 				) : null}
 				{progress?.phase === "failed" && progress.message ? (
-					<span className="block text-pretty text-[12px] leading-5 text-destructive" role="alert">{progress.message}</span>
+					<span className="block text-pretty text-label leading-5 text-destructive" role="alert">{progress.message}</span>
 				) : null}
 				{progress?.phase === "failed" && progress.detail ? (
-					<span className="block whitespace-pre-line text-pretty text-[12px] leading-5 text-muted-foreground">{progress.detail}</span>
+					<span className="block whitespace-pre-line text-pretty text-label leading-5 text-muted-foreground">{progress.detail}</span>
 				) : null}
 				{progress?.phase === "failed" && member.kind === "folder" && member.created && !member.pushed ? (
-					<span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{emptyRepositoryNotice(t, member.created, member.path)}</span>
+					<span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{emptyRepositoryNotice(t, member.created, member.path)}</span>
 				) : null}
 			</span>
 			{member.kind === "folder" && !member.created ? (
 				<Input
 					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: label })}
-					className="h-7 w-40 shrink-0 font-mono text-[12px]"
+					className="h-7 w-40 shrink-0 font-mono text-label"
 					value={member.name}
 					maxLength={100}
 					spellCheck={false}
@@ -555,7 +555,7 @@ function WorkspaceMemberRow({ member, owner, progress, disabled, onRename, onRem
 					onChange={(event) => onRename(event.target.value)}
 				/>
 			) : (
-				<span className="hidden shrink-0 font-mono text-[12px] text-muted-foreground sm:inline" title={t("cloudWorkspace.folderHint", { defaultValue: "Its folder in the workspace" })}>
+				<span className="hidden shrink-0 font-mono text-label text-muted-foreground sm:inline" title={t("cloudWorkspace.folderHint", { defaultValue: "Its folder in the workspace" })}>
 					{`${folder}/`}
 				</span>
 			)}
@@ -576,10 +576,10 @@ function MemberProgressIcon({ progress }: { progress?: MemberProgress }) {
 		case "uploading":
 			// The words sit under the folder's name (WorkspaceMemberRow), so the
 			// name keeps its width while the folder uploads.
-			return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
+			return <LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-muted-foreground" />;
 		case "done":
-			return <CheckCircle2 aria-label={t("cloudWorkspace.uploaded", { defaultValue: "Uploaded" })} className="size-4 shrink-0 text-success" />;
+			return <CheckCircle2 aria-label={t("cloudWorkspace.uploaded", { defaultValue: "Uploaded" })} className="size-icon-md shrink-0 text-success" />;
 		case "failed":
-			return <XCircle aria-label={t("cloudWorkspace.uploadFailed", { defaultValue: "Upload failed" })} className="size-4 shrink-0 text-destructive" />;
+			return <XCircle aria-label={t("cloudWorkspace.uploadFailed", { defaultValue: "Upload failed" })} className="size-icon-md shrink-0 text-destructive" />;
 	}
 }

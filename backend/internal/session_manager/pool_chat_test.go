@@ -11,11 +11,11 @@ import (
 
 func TestPoolRejectsTerminalBeforeAllocation(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, rt := newChatManager(launcher)
+	m, st, rt := newChatManager(t, launcher)
 	cfg := asyncChatSpawnConfig("do work")
 	cfg.Harness = domain.HarnessPool
 	cfg.RequestedMode = domain.SessionModeTUI
-	if _, _, _, err := m.Spawn(context.Background(), cfg); !errors.Is(err, ports.ErrChatUnsupported) {
+	if _, _, _, err := m.Spawn(context.Background(), cfg); !errors.Is(err, ErrTerminalUnsupported) {
 		t.Fatalf("terminal request: %v", err)
 	}
 	if len(st.sessions) != 0 || rt.created != 0 || len(launcher.started) != 0 {
@@ -25,7 +25,7 @@ func TestPoolRejectsTerminalBeforeAllocation(t *testing.T) {
 func TestPoolDefaultChatNeverFallsBack(t *testing.T) {
 	for _, preflight := range []error{nil, ports.ErrChatDriverUnavailable, ports.ErrChatDriverIncompatible, ports.ErrChatAuthRequired} {
 		launcher := &recordingLauncher{preflightErr: preflight}
-		m, st, rt := newChatManager(launcher)
+		m, st, rt := newChatManager(t, launcher)
 		deferredBackground(m)
 		cfg := asyncChatSpawnConfig("do work")
 		cfg.Harness = domain.HarnessPool

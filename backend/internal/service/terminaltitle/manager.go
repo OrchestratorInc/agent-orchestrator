@@ -14,11 +14,12 @@ package terminaltitle
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -185,10 +186,11 @@ func (m *Manager) observeEvent(e cdc.Event) {
 		DeletedSessionID      string  `json:"deletedSessionId"`
 		TerminalTitle         *string `json:"terminalTitle"`
 		ShellTerminalHandleID *string `json:"shellTerminalHandleId"`
+		ReviewSurface         bool    `json:"reviewSurface"`
 	}
 	_ = json.Unmarshal(e.Payload, &payload)
 	// This manager's own title writes emit events; they change no terminal.
-	if payload.TerminalTitle != nil || payload.ShellTerminalHandleID != nil {
+	if payload.TerminalTitle != nil || payload.ShellTerminalHandleID != nil || payload.ReviewSurface {
 		return
 	}
 	id := domain.SessionID(e.SessionID)

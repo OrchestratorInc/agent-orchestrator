@@ -19,7 +19,7 @@ import (
 const failureStorePragmas = "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
 
 func TestBindSessionAgentAccountCancelsOnlyChangedProviderAutoResume(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(harness), func(t *testing.T) {
 			ctx := context.Background()
 			s := newTestStore(t)
@@ -59,7 +59,7 @@ func TestBindSessionAgentAccountCancelsOnlyChangedProviderAutoResume(t *testing.
 }
 
 func TestSetTurnAutoResumeRejectsChangedSourceAccount(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(harness), func(t *testing.T) {
 			ctx := context.Background()
 			s := newTestStore(t)
@@ -86,8 +86,43 @@ func TestSetTurnAutoResumeRejectsChangedSourceAccount(t *testing.T) {
 	}
 }
 
+func TestConversationSnapshotDropsResetAfterAccountMove(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
+		t.Run(string(harness), func(t *testing.T) {
+			ctx := context.Background()
+			s := newTestStore(t)
+			session, conversation := seedAccountAutoResume(t, s, harness)
+			provider, _ := domain.AgentAccountProviderFor(harness)
+			snapshotReset := func() *time.Time {
+				t.Helper()
+				snapshot, err := s.LoadConversationSnapshot(ctx, conversation.ID)
+				mustNoError(t, err)
+				for _, turn := range snapshot.Turns {
+					if turn.ID == "turn-"+string(session.ID) && turn.UsageLimit != nil {
+						return turn.UsageLimit.ResetsAt
+					}
+				}
+				t.Fatalf("limited turn missing from snapshot")
+				return nil
+			}
+			mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, provider, "account-a", testNow.Add(-time.Minute)))
+			if snapshotReset() == nil {
+				t.Fatal("reset dropped on the account that hit the limit")
+			}
+			mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, provider, "account-b", testNow.Add(30*time.Minute)))
+			if reset := snapshotReset(); reset != nil {
+				t.Fatalf("reset after account move = %v", reset)
+			}
+			mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, provider, "account-a", testNow.Add(40*time.Minute)))
+			if snapshotReset() == nil {
+				t.Fatal("reset dropped after moving back to the limited account")
+			}
+		})
+	}
+}
+
 func TestSetTurnAutoResumePreservesUnknownSourceAccount(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(harness), func(t *testing.T) {
 			ctx := context.Background()
 			s := newTestStore(t)
@@ -103,7 +138,7 @@ func TestSetTurnAutoResumePreservesUnknownSourceAccount(t *testing.T) {
 }
 
 func TestBindSessionAgentAccountRollsBackWithAutoResume(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		t.Run(string(harness), func(t *testing.T) {
 			ctx := context.Background()
 			dataDir := t.TempDir()
@@ -133,7 +168,7 @@ BEGIN SELECT RAISE(ABORT, 'injected consent cancellation failure'); END;`)
 }
 
 func TestBindSessionAgentAccountRacesWithAutoResumeIntent(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		for _, manualRetry := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/manual_retry=%v", harness, manualRetry), func(t *testing.T) {
 				ctx := context.Background()
@@ -183,7 +218,7 @@ func TestBindSessionAgentAccountRacesWithAutoResumeIntent(t *testing.T) {
 }
 
 func TestSetTurnAutoResumeCannotRearmRetriedSource(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy} {
 		for _, concurrent := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/concurrent=%v", harness, concurrent), func(t *testing.T) {
 				ctx := context.Background()

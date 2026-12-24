@@ -10,7 +10,9 @@ const fixtures = vi.hoisted(() => ({
 vi.mock("react-native", () => ({ Platform: fixtures.platform }));
 vi.mock("expo-haptics", async () => {
 	// The enums are plain data; only the calls that reach native are faked.
-	const types = await import("expo-haptics/src/Haptics.types");
+	// expo-haptics exports only its entry, which loads the native module, so
+	// the enums' own file is reached by path.
+	const types = await import("../node_modules/expo-haptics/build/Haptics.types");
 	return {
 		...types,
 		impactAsync: fixtures.impact,
