@@ -840,7 +840,7 @@ describe("Sessions and orchestrators", () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0"] });
-		renderSidebar({ workspaces: [botProject("Project One"), other, adhoc] });
+		renderSidebar({ workspaces: [other, botProject("Project One"), adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		// Neither has an orchestrator yet, so Recent keeps the order they were added in.
 		expect(rows()).toEqual(["proj-1", "proj-0"]);
