@@ -266,7 +266,7 @@ async function setInterface(page, daemon, mode) {
   await closeSettings(page);
 }
 
-async function runAudit({ cdp, repo, harness, label = "", model = "", out, interfaces = ["tui", "chat"], install = false, login = false, spawn = true, prompt }, context) {
+async function runAudit({ cdp, repo, harness, label = "", model = "", out, interfaces = ["tui", "chat"], install = false, login = false, spawn = true, reply = "READY", prompt = `AO UI audit: reply with the single word ${reply}, then stop.` }, context) {
   const { chromium } = loadPlaywright(repo);
   await mkdir(out, { recursive: true });
   let browser;
@@ -441,9 +441,10 @@ async function runAudit({ cdp, repo, harness, label = "", model = "", out, inter
         const answered = await visible(page.locator(`${SELECTORS.chat}:visible ${SELECTORS.chatMessages}`), 120_000);
         return answered ? { status: "PASS", reason: "Chat session answered" } : { status: "FAIL", reason: "Chat session opened but no assistant reply within 2 minutes" };
       }
-      // READY alone on a line: the prompt itself also contains the word.
-      const replied = await waitForTerminalText(page, /^[^\p{L}\p{N}\n]*READY[^\p{L}\p{N}\n]*$/mu, 90_000);
-      return replied === true ? { status: "PASS", reason: "terminal session answered READY" }
+      // The reply alone on a line: the prompt itself also contains the word.
+      const alone = new RegExp(`^[^\\p{L}\\p{N}\\n]*${reply.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}[^\\p{L}\\p{N}\\n]*$`, "mu");
+      const replied = await waitForTerminalText(page, alone, 90_000);
+      return replied === true ? { status: "PASS", reason: `terminal session answered ${reply}` }
         : replied === null ? { status: "BLOCKED", reason: "terminal session is running, but its text cannot be read, so the reply was not checked; see the screenshot" }
         : { status: "FAIL", reason: "terminal session opened but the agent did not answer within 90 s" };
     });
@@ -488,7 +489,6 @@ async function main(argv = process.argv.slice(2)) {
   const options = {
     cdp: "http://127.0.0.1:9222", repo: process.env.AO_REPO || join(homedir(), "Desktop", "agent-orchestrator"), harness: "", label: "", model: "",
     out: "", interfaces: ["tui", "chat"], install: false, login: false, spawn: true,
-    prompt: "AO UI audit: reply with the single word READY, then stop.",
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -497,11 +497,12 @@ async function main(argv = process.argv.slice(2)) {
     else if (argument === "--login") options.login = true;
     else if (argument === "--no-spawn") options.spawn = false;
     else if (argument === "--interfaces") options.interfaces = next().split(",").filter((item) => ["tui", "chat"].includes(item));
-    else if (["--cdp", "--repo", "--harness", "--label", "--model", "--out", "--prompt"].includes(argument)) options[argument.slice(2)] = next();
-    else if (argument === "-h" || argument === "--help") { console.log("Usage: node scripts/ui_audit.mjs --harness ID [--out DIR] [--cdp URL] [--repo AO_CHECKOUT] [--label NAME] [--model ID] [--interfaces tui,chat] [--install] [--login] [--no-spawn]"); return 0; }
+    else if (["--cdp", "--repo", "--harness", "--label", "--model", "--out", "--prompt", "--reply"].includes(argument)) options[argument.slice(2)] = next();
+    else if (argument === "-h" || argument === "--help") { console.log("Usage: node scripts/ui_audit.mjs --harness ID [--out DIR] [--cdp URL] [--repo AO_CHECKOUT] [--label NAME] [--model ID] [--interfaces tui,chat] [--install] [--login] [--no-spawn] [--prompt TEXT --reply WORD]"); return 0; }
     else throw new Error(`unknown option ${argument}`);
   }
   if (!options.harness) throw new Error("--harness is required");
+  if (options.prompt && !options.reply) throw new Error("--prompt needs --reply WORD, the answer the terminal check waits for");
   options.out = resolve(options.out || join(homedir(), "Desktop", "agents", "ao-audit-reports", `${new Date().toISOString().replace(/[:.]/g, "-")}-ui-${options.harness}`));
   const report = await uiAudit(options);
   console.log(`UI report: ${join(options.out, "ui-report.md")}`);

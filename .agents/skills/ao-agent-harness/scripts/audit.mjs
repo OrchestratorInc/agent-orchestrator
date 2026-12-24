@@ -21,8 +21,8 @@
 
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { constants as fsConstants, mkdtempSync } from "node:fs";
+import { access, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { Agent, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
@@ -822,13 +822,12 @@ async function main() {
   const out = resolve(expandHome(options.out || join(homedir(), "Desktop", "agents", "ao-audit-reports", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19))));
   await mkdir(out, { recursive: true });
   logFile = join(out, "run.log");
-  // Short root: Unix socket paths break past ~104 bytes (a long TMPDIR does that).
-  const root = await mkdtemp(process.platform === "win32" ? join(homedir(), "ao-audit-") : "/tmp/ao-audit-");
   const timeoutMs = options.timeoutSeconds * 1000;
   const commit = (await run("git", ["-C", repo, "log", "-1", "--format=%h %cs"], { timeoutMs: 10_000 })).stdout;
   const report = { startedAt: now(), repo, commit, out, agents: [] };
   log(`Report: ${join(out, "report.md")}`);
 
+  let root = "";
   let daemon = null;
   let cleaning;
   // Each step runs even if an earlier one failed; what could not be cleaned is reported.
@@ -854,7 +853,7 @@ async function main() {
       await step("could not save daemon.log", () => writeFile(join(out, "daemon.log"), redact(daemon.logs())));
     }
     for (const child of children) killGroup(child);
-    if (!options.keep) await step(`could not remove ${root}`, () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+    if (root && !options.keep) await step(`could not remove ${root}`, () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   })());
   const onSignal = (signal) => {
     if (stopping) return;
@@ -865,6 +864,9 @@ async function main() {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   try {
+    if (stopping) await never();
+    // Short root: Unix socket paths break past ~104 bytes (a long TMPDIR does that).
+    root = mkdtempSync(process.platform === "win32" ? join(homedir(), "ao-audit-") : "/tmp/ao-audit-");
     daemon = await startDaemon({ repo, root, aoBinary: options.ao, timeoutMs: 120_000 });
     report.acpRuntime = daemon.acpRuntime;
     const ao = api(daemon);
