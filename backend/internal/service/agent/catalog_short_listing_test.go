@@ -355,3 +355,31 @@ func TestAgyAccountChangeAcceptsShortListingAfterAFailure(t *testing.T) {
 		t.Fatalf("catalog = %v stale=%v, want the new account's first listing", modelIDs(got), got.Stale)
 	}
 }
+
+func TestAgyNewOmissionAfterSpentRetriesStillGetsConfirmed(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	failure := scriptedListing{err: errors.New("agy models: backend unavailable")}
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}}, failure, failure, scriptedListing{ids: []string{"gemini-flash"}})
+	refreshModels(t, svc, "agy")
+	revalidate := func(wait time.Duration) ports.AgentModelCatalog {
+		t.Helper()
+		clock.advance(wait)
+		got, err := svc.RevalidateModels(context.Background(), "agy", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	revalidate(modelCatalogRetryDelays[0])
+	revalidate(modelCatalogRetryDelays[1])
+	held := revalidate(modelCatalogRetryDelays[2])
+	if !slices.Equal(modelIDs(held), []string{"gemini-pro", "gemini-flash"}) || held.RetryAt == nil {
+		t.Fatalf("catalog = %v retryAt=%v, want the new omission held with a retry", modelIDs(held), held.RetryAt)
+	}
+	if wait := held.RetryAt.Sub(clock.Now()); wait != modelCatalogRetryDelays[2] {
+		t.Fatalf("retry in %s, want the longest delay", wait)
+	}
+	if got := revalidate(modelCatalogRetryDelays[2]); !slices.Equal(modelIDs(got), []string{"gemini-flash"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the omission confirmed", modelIDs(got), got.Stale)
+	}
+}

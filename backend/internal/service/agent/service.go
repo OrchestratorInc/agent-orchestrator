@@ -1172,6 +1172,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			if !held {
 				// Earlier discovery failures must not use up the confirming retry.
 				cached.RetryCount = 0
+			} else if slices.ContainsFunc(omitted, func(id string) bool { return !slices.Contains(pending, id) }) {
+				// One more retry, at the longest delay: a listing that keeps changing must not run agy every minute.
+				cached.RetryCount = min(cached.RetryCount, int64(modelCatalogMaxRetries)-1)
 			}
 			cached.Catalog.Metadata = withUnconfirmedOmissions(cached.Catalog.Metadata, omitted)
 		}
