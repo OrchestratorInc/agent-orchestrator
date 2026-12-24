@@ -234,8 +234,9 @@ describe("sent human message actions", () => {
 	});
 
 	it("keeps the bubble text unselectable so the long-press opens the menu", () => {
-		expect(human).toContain("<Text style={[styles.userText, tintedText]}>{body}</Text>");
+		expect(human).toContain("<SentText style={[styles.userText, tintedText]} text={body} />");
 		expect(human).not.toContain("<Text selectable");
+		expect(human).not.toContain("<SentText selectable");
 	});
 });
 

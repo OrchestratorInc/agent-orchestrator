@@ -556,6 +556,14 @@ export async function resolveWorkspacePath(cfg: ServerConfig, sessionId: string,
 }
 
 export async function getWorkspacePaths(cfg: ServerConfig, sessionId: string): Promise<{ paths: string[]; truncated: boolean }> {
+	try {
+		const listed = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/paths`);
+		const body = (await listed.json()) as { paths?: string[]; truncated?: boolean };
+		return { paths: body.paths ?? [], truncated: Boolean(body.truncated) };
+	} catch (cause) {
+		if ((cause as { status?: number })?.status !== 404) throw cause;
+	}
+	// A daemon from before the list of paths alone.
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/files`);
 	const body = (await res.json()) as { files?: Array<{ path: string; status?: string }>; truncated?: boolean };
 	return { paths: (body.files ?? []).filter((file) => file.status !== "deleted").map((file) => file.path), truncated: Boolean(body.truncated) };

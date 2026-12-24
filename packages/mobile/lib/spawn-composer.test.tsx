@@ -340,7 +340,7 @@ describe("SpawnComposer", () => {
 			const root = await render(props);
 			await act(async () => root.findByType("TextInput" as never).props.onFocus());
 			await typed(props, "/re");
-			await act(async () => panel(root).props.onSelect("review"));
+			await act(async () => panel(root).props.onSelect({ value: "review" }));
 			expect(onChangePrompt).toHaveBeenLastCalledWith("/review ");
 		});
 

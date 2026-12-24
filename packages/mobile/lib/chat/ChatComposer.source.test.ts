@@ -73,7 +73,7 @@ describe("chat composer pill", () => {
 
 	it("does not clear a newer draft when an earlier send completes", () => {
 		expect(composer).toContain('const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;');
-		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));');
+		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));');
 		expect(composer).toContain('if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {');
 	});
 

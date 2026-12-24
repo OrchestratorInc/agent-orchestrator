@@ -166,6 +166,7 @@ import { stepOutcome } from "./stepOutcome";
 import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
+import { SentText } from "./SentText";
 import { SentResponseQuotes } from "./SentResponseQuotes";
 import { forkableTurn, latestForkableTurnId } from "./forkTurns";
 import { TurnForkButton } from "./TurnForkButton";
@@ -1566,7 +1567,7 @@ const TimelineItem = memo(function TimelineItem({
 					}}>
 						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
 							<SentResponseQuotes content={item.content} />
-							{body ? <Text style={[styles.userText, tintedText]}>{body}</Text> : null}
+							{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
 							{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 							{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
 							{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
@@ -1631,7 +1632,7 @@ const TimelineItem = memo(function TimelineItem({
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={[styles.userText, tintedText]}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
+			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <SentText selectable style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
 			{/* Every message goes straight to an orchestrator, so "Steered" marks nothing there. */}
 			{inOrchestratorTurn ? null : <SteerNote detail={detail} />}
 		</View>;

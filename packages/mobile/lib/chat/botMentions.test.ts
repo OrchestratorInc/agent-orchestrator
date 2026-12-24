@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { mentionedBots, replacedBotNotices, type BotReply } from "./botMentions";
-import { findComposerSuggestion, rankMentions, replaceComposerSuggestion } from "./composerSuggestions";
+import { findComposerSuggestion, replaceComposerSuggestion } from "./composerSuggestions";
+import { rankMentions } from "./mentionMenu";
 import { sharedFrom } from "./automationMessages";
 import { readableConversationItems } from "./timelineModel";
 import type { ConversationItem, ConversationSnapshot } from "./types";
@@ -22,8 +23,8 @@ describe("who a message mentions", () => {
 
 	it("still mentions the one picked from the list", () => {
 		const trigger = findComposerSuggestion("ask @tw")!;
-		expect(rankMentions(bots, undefined, trigger.query)).toEqual([{ value: "QA Two", label: "QA Two", bot: { look: "red" } }]);
-		expect(named(replaceComposerSuggestion("ask @tw", trigger, "QA Two", true))).toEqual(["QA Two"]);
+		expect(rankMentions({ bots, files: undefined, query: trigger.query })).toEqual([{ value: "QA Two", label: "QA Two", bot: { look: "red" } }]);
+		expect(named(replaceComposerSuggestion("ask @tw", trigger, "@QA Two", true))).toEqual(["QA Two"]);
 	});
 });
 

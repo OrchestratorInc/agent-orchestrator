@@ -73,6 +73,7 @@ import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { onlyGreetingNote } from "./orchestratorChat";
 import { BOT_MENTION_SWITCH_COPY, mentionedBots } from "./botMentions";
+import { referenceCandidates } from "./composerReferences";
 import { useComposerBots } from "./useComposerBots";
 import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -801,7 +802,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		if (filePathsRequest.current) return filePathsRequest.current;
 		const request = getWorkspacePaths(config, session.id)
 			.then((result) => {
-				setFilePaths(result.paths);
+				// The same list keeps its identity: a new one draws the whole conversation again.
+				setFilePaths((current) => samePaths(current, result.paths) ? current : result.paths);
 				setFilePathsTruncated(result.truncated);
 				setFilePathsLoaded(true);
 				return result;
@@ -812,6 +814,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return request;
 	}, [config, conversation.snapshot, filePaths, filePathsTruncated, session.id]);
 	loadFilePaths.current = () => { void loadWorkspaceFiles(); };
+	const composerReferences = useCallback(
+		() => referenceCandidates(getAppState(), { id: session.id, projectId: session.projectId }, orchestratorV2 ? "v2" : "v1"),
+		[getAppState, orchestratorV2, session.id, session.projectId],
+	);
 
 	const openShell = useCallback(async () => {
 		if (!config || openingShell) return;
@@ -1560,6 +1566,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					machineState={machineState}
 					wakesOnSend={wakesOnSend}
 					bots={bots}
+					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
@@ -1622,6 +1629,10 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 }
 
 const MemoChatComposer = memo(ChatComposer);
+
+function samePaths(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((path, index) => path === b[index]);
+}
 
 /**
  * The composer, rendered again only when something it shows changes. Its

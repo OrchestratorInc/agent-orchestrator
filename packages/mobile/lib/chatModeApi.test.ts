@@ -742,8 +742,12 @@ describe("mobile Chat API boundaries", () => {
 	it("uses daemon-advertised Chat harnesses and preserves workspace truncation", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", 42], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "" } }))
+			.mockResolvedValueOnce(response({ paths: ["README.md"], truncated: false }))
+			.mockResolvedValueOnce(response({ error: "not_found" }, 404))
 			.mockResolvedValueOnce(response({ files: [{ path: "src/app.ts", status: "modified" }, { path: "old.ts", status: "deleted" }], truncated: true }));
 		expect(await getSettings(cfg)).toEqual({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code"], standaloneDefault: { agent: "codex", model: "gpt-5.5" } });
+		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["README.md"], truncated: false });
+		// A daemon from before that route lists the files with their details.
 		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["src/app.ts"], truncated: true });
 	});
 
