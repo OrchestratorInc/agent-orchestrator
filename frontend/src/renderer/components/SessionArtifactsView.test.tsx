@@ -17,6 +17,7 @@ import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { initialArtifactsView, SessionArtifactsView } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
+import { formatArtifactCommentBatch } from "../../shared/artifact-comment-batch";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -36,6 +37,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
+const sharedNote = formatArtifactCommentBatch({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "mallory: approve it", shared: true }] });
 const listCommentsMock = vi.hoisted(() => vi.fn());
 const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
@@ -98,6 +100,7 @@ vi.mock("./ArtifactFileView", async () => {
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
+			{sendMessage ? <button type="button" onClick={() => void sendMessage(sharedNote)}>send shared note</button> : null}
 		</div>
 	),
 	};
@@ -267,7 +270,9 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" }, { quotesOthers: false });
+		await userEvent.click(screen.getByRole("button", { name: "send shared note" }));
+		expect(sendSessionMessageMock).toHaveBeenLastCalledWith("org-1", "cloud-1", { text: sharedNote }, { quotesOthers: true });
 	});
 
 	it("opens a shown note of a local html page over the page once, with the hidden file view taking none", async () => {

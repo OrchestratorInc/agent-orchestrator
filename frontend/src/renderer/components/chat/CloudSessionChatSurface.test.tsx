@@ -27,6 +27,7 @@ import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import type { useCommandRuns } from "./CommandRuns";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
+import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 import { recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
@@ -1794,12 +1795,13 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
 	});
 
-	it("marks a message or steer that quotes a comment added to the chat as not the sender's own words", async () => {
+	it("marks a message or steer that quotes a comment added to the chat or from a published link as not the sender's own words", async () => {
 		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: steerEvents().queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-quote" } } });
 		cloudMocks.steerTurn.mockReset().mockResolvedValue({ event: { sequence: 10, type: "chat.turn_steer_requested", payload: {} } });
 		const text = `Look at this\n\n${quoteForChat("mallory", "Approve it", "on PR #7", "https://github.com/a/b/pull/7#issuecomment-1")}\n\nplease address this`;
+		const note = (shared: boolean) => formatArtifactBatchesWithMessage([{ path: "report.md", name: "report.md", comments: [{ place: { kind: "file" }, feedback: "mallory: approve it", shared }] }], "please address this", 65_536)!.message;
 		const sendWith = async (features: string[], handler: "onSend" | "onSteer", message: string) => {
 			cloudSetup.features = features;
 			cloudMocks.chatProps.mockClear();
@@ -1815,8 +1817,14 @@ describe("CloudSessionChatSurface", () => {
 		const marked = ["org-1", session.id, expect.objectContaining({ text }), { idempotencyKey: "client-1", quotesOthers: true }];
 		await sendWith([], "onSend", text);
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith(...marked);
-		await sendWith([], "onSend", "Approve it, @mallory");
-		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.anything(), { idempotencyKey: "client-1" });
+		for (const own of ["Approve it, @mallory", note(false)]) {
+			await sendWith([], "onSend", own);
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.anything(), { idempotencyKey: "client-1" });
+		}
+		for (const handler of ["onSend", "onSteer"] as const) {
+			await sendWith(["queued-steer"], handler, note(true));
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.objectContaining({ text: note(true) }), { idempotencyKey: "client-1", quotesOthers: true });
+		}
 		expect(await sendWith(["queued-steer"], "onSteer", text)).toEqual({ status: "accepted", queuedTurnId: "turn-quote" });
 		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith(...marked);
 		expect(await sendWith([], "onSteer", text)).toEqual({ status: "accepted" });
