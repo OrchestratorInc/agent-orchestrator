@@ -28,6 +28,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
+		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
@@ -44,7 +45,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if !ok {
 		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
 	}
-	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions)
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions, cfg.NoFileEdits)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -77,6 +78,25 @@ func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscover
 		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
 }
 
+// ProbeModelConfigOptions selects one advertised model in a disposable ACP
+// session and returns the configuration options that model advertises.
+func ProbeModelConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
+	if err != nil {
+		return nil, err
+	}
+	env := make(map[string]string, len(request.Env)+len(overrides))
+	for key, value := range request.Env {
+		env[key] = value
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
+	return acpdriver.ProbeModelConfigOptions(ctx, launch, request.WorkingDir, request.Model,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+}
+
 func deleteSessionArgs(sessionID string) []string {
 	return []string{"session", "delete", sessionID, "--standalone"}
 }
@@ -102,6 +122,15 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		return nil
 	}
 	return options
+}
+
+// splitModelVariant maps provider/model#high to the base model plus an effort option.
+func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
+	base, variant, found := strings.Cut(model, "#")
+	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {
+		return "", acpdriver.SessionOption{}, false
+	}
+	return base, acpdriver.SessionOption{ID: "effort", Value: variant}, true
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

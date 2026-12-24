@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, Loader2, MoreHorizontal, Reply } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -94,12 +94,18 @@ function replyQuote(author: string, body: string): string {
 	return `${quoted}\n\n@${author} `;
 }
 
+const githubAppIds = new Map([
+	["github-actions", 15368],
+	["github-advanced-security", 57789],
+	["orchestrator-inc", 4562411],
+]);
+
 /** A GitHub login's avatar, or its first letter when the picture can't load. */
 export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boolean; size?: "sm" | "md" | "lg" }) {
 	const [failed, setFailed] = useState(false);
 	const login = name.replace(/\[bot\]$/, "");
-	// GitHub Actions has no profile picture under its login.
-	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
+	const appId = githubAppIds.get(login);
+	const src = appId ? `https://avatars.githubusercontent.com/in/${appId}?s=40&v=4` : `https://github.com/${login}.png?size=40`;
 	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-caption" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
 		// oxlint-disable-next-line ao/no-uppercase-labels -- a single-letter avatar initial, not a label
@@ -121,15 +127,29 @@ const isLong = (body: string) => body.length > 360 || body.split("\n").length > 
 const clampClass = "line-clamp-6 max-h-[6lh] overflow-hidden";
 const roomyTextClass = "text-sm leading-[1.6]";
 
-/** A reply's text: rendered markdown, clamped to six lines until opened. */
+function useCommentFold(body: string) {
+	const [expanded, setExpanded] = useState<boolean>();
+	const open = expanded ?? /<details[\s>]/i.test(body);
+	const long = isLong(body);
+	const id = useId();
+	return {
+		long, open, id, setOpen: setExpanded,
+		contentProps: {
+			id,
+			className: cn("min-w-0", long && !open && clampClass),
+			onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => {
+				if (!open && event.target instanceof Element && event.target.closest("summary")) setExpanded(true);
+			},
+		},
+	};
+}
+
 export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = isLong(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{long ? (
@@ -192,17 +212,16 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	status?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const id = useId();
-	const long = isLong(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control)", roomy ? "gap-2.5 px-4 py-3.5 text-sm" : "gap-2 px-3 py-2.5 text-xs", muted ? "bg-(--color-bg-settings-input)" : "bg-card")}>
-			<div className="flex min-w-0 items-center gap-2">
+		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
+			<div className={cn("flex min-w-0 items-center gap-2 rounded-t-(--radius-control) border-b border-border bg-card py-2", roomy ? "-mx-4 px-4" : "-mx-3 px-3")}>
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
 				{bot ? <span className="shrink-0 rounded-sm border border-border px-1 text-caption font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
 				{status}
+				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-caption")} title={at}>{formatTimeCompact(at)}</span> : null}
 				<span className="ml-auto" />
 				{sent ? (
 					<span aria-label={t("pr.comments.sentToAgent")} className="inline-flex size-6 shrink-0 items-center justify-center text-success" role="status" title={t("pr.comments.sentToAgent")}>
@@ -223,7 +242,6 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}
-				{at ? <span className={cn("shrink-0 text-muted-foreground", roomy ? "text-control" : "text-caption")} title={at}>{formatTimeCompact(at)}</span> : null}
 			</div>
 			{location ? (
 				<span className="inline-flex min-w-0 max-w-full items-center gap-1 self-start rounded-sm bg-muted/70 px-1.5 py-0.5 font-mono text-caption text-foreground" title={location}>
@@ -231,7 +249,7 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 					<span className="truncate">{location}</span>
 				</span>
 			) : null}
-			<div className={cn("min-w-0", long && !open && clampClass)} id={id}>
+			<div {...contentProps}>
 				<PRMarkdown body={body} className={roomy ? roomyTextClass : undefined} />
 			</div>
 			{children}
@@ -239,8 +257,8 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 				// The buttons' own inset is pulled back, so their words line up with the text above.
 				<div className="-mx-2 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1">
 					{foot.map((action) => (
-						<Button disabled={action.disabled || action.busy} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
-							{action.busy ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : action.icon}
+						<Button loading={action.busy} disabled={action.disabled} key={action.label} onClick={action.onClick} size="xs" variant="quiet">
+							{action.icon}
 							{action.label}
 						</Button>
 					))}
@@ -325,9 +343,11 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
+	detailsUnsupported?: boolean;
 	hostId?: string;
 	/** Opens a review thread's file in the diff at its line. */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
@@ -335,7 +355,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
-	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
 	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
@@ -372,7 +392,10 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	const login = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite }).data?.login;
+	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
+	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
+	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? undefined : localLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({
@@ -394,7 +417,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 			if (error || !data) throw apiErrorException(error, t("pr.comments.postFailed"));
 			return data;
 		},
-		enabled: canWrite,
+		enabled: canWrite && !session.cloud,
 		staleTime: 10 * 60_000,
 	});
 	const repository = access.data?.location || pr.repo || "";
@@ -403,7 +426,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 			? t("pr.comments.attach.noWriteAccess", { repo: repository })
 			: t("pr.comments.attach.unsupported")
 		: undefined;
-	const attachments = canWrite ? { blockedReason: attachBlocked } : undefined;
+	const attachments = canWrite && !session.cloud ? { blockedReason: attachBlocked } : undefined;
 	const consent = useAttachmentConsent(repository);
 	// Files are stored in the repository: asked once per repository, before the first.
 	const postWithFiles = async (input: { body: string; threadId?: string; files: File[]; from?: string }) => {
@@ -411,7 +434,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 		return post.mutateAsync(input);
 	};
 	const resolve = useMutation({
-		mutationFn: (thread: Thread) => resolveThread(thread.comments[0]?.url ?? ""),
+		mutationFn: (thread: Thread) => resolveThread(thread.comments[0]?.url ?? "", thread.id),
 		onSuccess: async (_data, thread) => {
 			setResolvedHere((previous) => new Set(previous).add(thread.id));
 			await refresh();

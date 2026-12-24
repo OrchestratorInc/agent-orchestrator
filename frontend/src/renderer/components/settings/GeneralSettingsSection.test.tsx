@@ -33,7 +33,7 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 
 // The real rows read the cloud gate and the CLI link; this file covers retention.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
-vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
+vi.mock("./ProfileSettingsSection", () => ({ ProfileSettingsSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
@@ -86,6 +86,13 @@ describe("archived session retention", () => {
 		renderSection();
 
 		expect(screen.getByRole("button", { name: "Delete archived sessions" })).toHaveTextContent("After 14 days");
+	});
+
+	it("says kept artifacts stay on the Artifacts page, not editable, their comments not sent", () => {
+		settingsMock.mockReturnValue(settings({ sessionRetentionDays: 14 }));
+		renderSection();
+
+		expect(screen.getByText(/Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent\./)).toBeInTheDocument();
 	});
 
 	it("hides the control on a daemon that cannot apply it", () => {
@@ -167,7 +174,7 @@ describe("Share skills between agents switch", () => {
 });
 
 describe("Archive on merge switch", () => {
-	const name = "Archive sessions when their PRs merge";
+	const name = "Archive on merge";
 
 	it("is hidden on a daemon that predates the setting", () => {
 		settingsMock.mockReturnValue(settings({}));

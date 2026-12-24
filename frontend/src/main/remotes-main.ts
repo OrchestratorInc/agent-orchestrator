@@ -581,6 +581,9 @@ export function registerRemotesIpc(
 		try { return await hostUpdate.start(entry, typeof version === "string" && version ? version : undefined); }
 		catch (error) { throw new ExpectedIpcError(error instanceof Error ? error.message : String(error)); }
 	});
+	ipcMain.handle("remotes:logHarnessSync", async (_event, line: unknown) => {
+		if (typeof line === "string") console.log(line.slice(0, 500));
+	});
 	ipcMain.handle("remotes:disconnect", async (_event, url: string) => ordered(() => disconnect(url)));
 	ipcMain.handle("remotes:computerName", () => computerName());
 	ipcMain.handle("remotes:previewUrl", async (_event, hostId: string, sessionId: string, sourceUrl: string) => {

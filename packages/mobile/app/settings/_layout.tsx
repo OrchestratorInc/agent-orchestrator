@@ -6,7 +6,7 @@ import { useTheme } from "../../lib/ThemeProvider";
 // A link straight to a Settings page opens it over the Settings list, so its
 // back button returns to the list. Without this, the page would be the only
 // one in the stack and back would leave Settings.
-export const unstable_settings = { initialRouteName: "index" };
+export const unstable_settings = { anchor: "index" };
 
 // Settings is a page pushed over the board, like every other page, and its
 // own pages push and go back the same way, with the system's edge swipe.
@@ -20,10 +20,12 @@ export default function SettingsLayout() {
 		<Stack screenOptions={{ ...stackScreenOptions(t), ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} screenLayout={pillScreenLayout}>
 			<Stack.Screen name="index" options={{ title: "Settings" }} />
 			<Stack.Screen name="theme" options={{ title: "Theme" }} />
+			<Stack.Screen name="dictation" options={{ title: "Dictation" }} />
 			<Stack.Screen name="experimental" options={{ title: "Experimental" }} />
 			{/* A machine's page renames itself to the machine once it loads. */}
 			<Stack.Screen name="machine/[id]/index" options={{ title: "Machine" }} />
 			<Stack.Screen name="machine/[id]/edit" options={{ title: "Edit machine" }} />
+			<Stack.Screen name="machine/[id]/orchestrators" options={{ title: "Orchestrator notifications" }} />
 			{/* Orchestrator Cloud's machine row opens its page; a coding agent's
 			    page renames itself to the agent. */}
 			<Stack.Screen name="cloud/index" options={{ title: "Orchestrator Cloud" }} />

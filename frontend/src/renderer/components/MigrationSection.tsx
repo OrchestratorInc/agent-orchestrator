@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -166,12 +165,12 @@ export function MigrationSection() {
 
 				<div className="flex items-center gap-3">
 					<Button
+						loading={run.isPending}
 						type="button"
 						variant="primary"
 						onClick={() => run.mutate()}
-						disabled={run.isPending || (!available && !completed)}
+						disabled={!available && !completed}
 					>
-						{run.isPending && <Loader2 className="mr-2 size-icon-md animate-spin" />}
 						{buttonLabel}
 					</Button>
 					{!available && !query.isLoading && (

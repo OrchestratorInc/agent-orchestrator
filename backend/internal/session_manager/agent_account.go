@@ -48,9 +48,6 @@ func (m *Manager) StartAccountTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
-	if m.isBotSession(rec) {
-		return domain.SessionInterfaceTransition{}, errBotSession("switch account", id)
-	}
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated
 	}
@@ -119,7 +116,7 @@ func (m *Manager) preflightAccountTarget(
 	if !ok {
 		return ErrUnknownHarness
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

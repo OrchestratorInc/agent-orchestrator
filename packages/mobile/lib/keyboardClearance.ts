@@ -12,7 +12,7 @@ export const FORM_KEYBOARD_CLEARANCE = 44;
  * bottom of a form stood half under the keyboard with its footer hidden. While
  * the keyboard is up this insets the form's content by `height` more, and the
  * field lands that far above it; with the keyboard down it changes nothing.
- * A native modifier added to @expo/ui in patches/@expo+ui+57.0.26.patch; the
+ * A native modifier added to @expo/ui in patches/@expo+ui+58.1.2.patch; the
  * config is the one @expo/ui's createModifier builds.
  */
 export function keyboardClearance(height = FORM_KEYBOARD_CLEARANCE): ModifierConfig {

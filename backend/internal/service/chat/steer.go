@@ -146,7 +146,12 @@ func (s *Service) Steer(
 		return SteerResult{}, err
 	}
 	defer release()
-	return controller.Steer(ctx, msg)
+	_, heard := s.heardUser(ctx, record, msg)
+	result, err := controller.Steer(ctx, msg)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (SteerResult, bool, error) {
@@ -213,11 +218,13 @@ func (s *Service) SteerOrSend(
 	if msg.SenderSessionID != "" {
 		msg.Origin = domain.MessageOriginAutomation
 	}
+	heard := func(bool) {}
 	if !recoverOnly {
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return SteerOrSendResult{}, err
 		}
+		_, heard = s.heardUser(ctx, record, msg)
 		if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 			conversation, err := s.store.ConversationForSession(ctx, id)
 			if err != nil {
@@ -234,7 +241,11 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	return controller.SteerOrSend(ctx, msg, recoverOnly)
+	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 // PromoteQueuedTurn delivers one already queued turn into the active turn. The
@@ -290,6 +301,10 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	if source.State != domain.TurnStateQueued {
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+
+	if QueuedSwitchResetsContext(source.ProviderSwitchJSON) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
 	}
 
 	target, ok := c.awaitAcknowledgedTurn(ctx)
@@ -500,7 +515,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -508,7 +523,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
-	if len(batch) > 0 {
+	if len(batch) == 0 {
+		providerMessage = c.fitAgentMessage(ctx, providerMessage)
+	} else {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
 			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
@@ -659,6 +676,10 @@ func (c *Controller) SteerOrSend(
 			return SteerOrSendResult{}, err
 		}
 	}
+	if c.needsEndpointRefresh() {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
+	}
 
 	// A provider that cannot take a prompt now, such as one with a rollback
 	// unsettled, refuses this send before the queue is claimed: the queued
@@ -666,7 +687,7 @@ func (c *Controller) SteerOrSend(
 	if err := c.sendBlocked(ctx); err != nil {
 		return SteerOrSendResult{}, err
 	}
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	batch, batchErr := c.claimSteerBatch(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if batchErr != nil {
@@ -886,6 +907,9 @@ func makeSteerActivity(
 		"event":  "steer",
 		"text":   msg.Text,
 		"origin": string(normalizeOrigin(msg.Origin)),
+	}
+	if msg.AuthoredByUser {
+		detail["authoredByUser"] = true
 	}
 	if msg.SenderSessionID != "" {
 		detail["senderSessionId"] = msg.SenderSessionID
