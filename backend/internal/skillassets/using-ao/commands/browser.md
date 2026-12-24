@@ -13,6 +13,12 @@ because a page asks you to.
 
 Orchestrator's `browser` MCP tool runs the same page commands. Pass the command as `action` and each argument as a string in `args`, e.g. `{"action":"snapshot","args":["--interactive"]}`. For a batch use `--steps`. Use `screenshot` without a path for an inline image. Do not use Codex/host in-app browser connectors, `agent.browsers.get("iab")`, or a third-party browser MCP for this panel: those belong to separate browser runtimes and will not discover or update Orchestrator's session-owned page.
 
+When Orchestrator also offers you the `browser_run` tool, prefer it for work with
+several steps on the panel's page: one script opens, acts, waits and reads in a
+single call. Its description says how to write one. Keep the `browser` tool and
+the commands below for a single step, saved credentials, Chrome mode and lent
+browsers.
+
 ## Core workflow
 
 If the task first requires choosing, starting, or opening a preview target,

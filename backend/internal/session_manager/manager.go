@@ -8664,7 +8664,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 
 // browserSection is the Browser panel guidance: the desktop panel, or the host's remote browser.
 func (m *Manager) browserSection() string {
-	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
+	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. When that server also lists `browser_run`, prefer it for work of more than one step. Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
 		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + ownBrowser

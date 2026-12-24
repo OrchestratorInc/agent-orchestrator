@@ -22,7 +22,7 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {},
+	"fill-secret": {}, "login": {}, "run": {},
 }
 
 type sessionReader interface {
@@ -90,6 +90,10 @@ func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capabi
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return browserruntime.Status{}, err
 	}
+	return s.status(sessionID), nil
+}
+
+func (s *Service) status(sessionID domain.SessionID) browserruntime.Status {
 	target := s.targetFor(sessionID)
 	var status browserruntime.Status
 	if _, on := s.lent(); on {
@@ -98,7 +102,7 @@ func (s *Service) Status(ctx context.Context, sessionID domain.SessionID, capabi
 		status = s.runtimeFor(target).Status()
 	}
 	status.Target = target
-	return status, nil
+	return status
 }
 
 func (s *Service) targetFor(sessionID domain.SessionID) string {
@@ -139,6 +143,11 @@ func (s *Service) Execute(
 		result, err := s.target(sessionID, args)
 		return result, action, err
 	}
+	if action == "run" {
+		if args, err = s.scriptArgs(session, args); err != nil {
+			return browserruntime.Result{}, action, err
+		}
+	}
 	if mac, on := s.lent(); on {
 		if _, ok := credentialActions[action]; ok {
 			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
@@ -178,6 +187,40 @@ func (s *Service) Execute(
 	}
 	result, err := rt.Execute(ctx, sessionID, action, args)
 	return result, action, err
+}
+
+const (
+	maxScriptBytes     = 512 << 10
+	maxScriptTimeoutMS = 120_000
+)
+
+// scriptArgs checks a "run" command and stamps the only folder its script may
+// read files from and write them to.
+func (s *Service) scriptArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
+	if status := s.status(session.ID); status.Connected && status.ScriptGuide == "" {
+		return nil, apierr.Conflict(
+			"BROWSER_SCRIPTS_UNAVAILABLE",
+			"Browser scripts can't run here: they need the Orchestrator Browser panel on this computer, with scripts on in Settings > Browser. Use the browser tool instead",
+			nil,
+		)
+	}
+	code, _ := args["code"].(string)
+	reset, _ := args["reset"].(bool)
+	if len(code) > maxScriptBytes || (strings.TrimSpace(code) == "" && !reset) {
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code must be a script of up to 512 KiB", nil)
+	}
+	stamped := map[string]interface{}{"code": code, "reset": reset}
+	if raw, ok := args["timeoutMs"]; ok {
+		timeout, isNumber := raw.(float64)
+		if !isNumber || timeout < 1 || timeout > maxScriptTimeoutMS {
+			return nil, apierr.Invalid("INVALID_ARGUMENT", "timeoutMs must be from 1 to 120000", nil)
+		}
+		stamped["timeoutMs"] = timeout
+	}
+	if dir := strings.TrimSpace(session.Metadata.ArtifactDir); dir != "" {
+		stamped["_artifactDir"] = dir
+	}
+	return stamped, nil
 }
 
 // target reads or changes which browser the session's commands go to.

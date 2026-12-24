@@ -8942,6 +8942,7 @@ export interface components {
             /** Format: date-time */
             connectedAt?: string;
             runsOn?: string;
+            scriptGuide?: string;
             sessionId: string;
             /** @enum {string} */
             target: "panel" | "chrome";

@@ -54,6 +54,9 @@ type server struct {
 	cuaMu     sync.Mutex
 	cuaLoaded bool
 	cuaNames  map[string]bool
+
+	scriptMu    sync.Mutex
+	scriptGuide string
 }
 
 // Serve answers MCP messages from in on out until in ends.
@@ -112,6 +115,9 @@ func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
 			if needsCuaTools(method, req) {
 				s.loadCuaTools(ctx)
 			}
+			if needsBrowserRun(method, req) {
+				s.loadBrowserRun(ctx)
+			}
 			res, err := next(ctx, method, req)
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && s.toolCalled != nil {
 				result, _ := res.(*mcp.CallToolResult)
@@ -137,7 +143,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == browserTool.Name || name == browserRunName || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || name == askUserTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:

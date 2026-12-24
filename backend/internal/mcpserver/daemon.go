@@ -158,7 +158,11 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any) (
 		reader = bytes.NewReader(payload)
 		contentType = "application/json"
 	}
-	return d.sendReader(ctx, method, path, reader, contentType, d.http.Timeout)
+	timeout := d.http.Timeout
+	if path == browserCommandsPath {
+		timeout = browserRunCallTimeout
+	}
+	return d.sendReader(ctx, method, path, reader, contentType, timeout)
 }
 
 func (d daemonClient) sendReader(ctx context.Context, method, path string, body io.Reader, contentType string, timeout time.Duration) (*http.Response, error) {
@@ -205,6 +209,9 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 			return nil, errors.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if strings.HasPrefix(path, "/api/v1/browser/") {
+		req.Header.Set(HeaderBrowserCapability, strings.TrimSpace(sc.BrowserCapability))
 	}
 	if side := strings.TrimSpace(sc.SideConversationID); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)
