@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
@@ -6,7 +6,7 @@ import { CloudSkillUploadError, uploadCloudPersonalSkill } from "../lib/cloud-pe
 import { useCloudCp } from "./useCloudCp";
 
 const SYNC_INTERVAL_MS = 10 * 60_000;
-const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/;
+export const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/;
 
 export type SkillSyncSkipReason = "elsewhere" | "folder" | "unreadable" | "full" | "refused";
 
@@ -68,7 +68,8 @@ export async function syncPersonalSkillsToCloud(deps: SkillSyncDeps, signal?: Ab
 		});
 		const sha256 = bundle.response.headers.get("X-AO-Skill-SHA256");
 		if (bundle.error || !(bundle.data instanceof ArrayBuffer) || !sha256) {
-			skipped.push({ folder: skill.folder, reason: "unreadable" });
+			const message = bundle.error ? bundle.error.message || "the skill could not be packed" : "the skill was packed without its hash";
+			skipped.push({ folder: skill.folder, reason: "unreadable", message });
 			continue;
 		}
 		try {
@@ -92,6 +93,7 @@ export async function syncPersonalSkillsToCloud(deps: SkillSyncDeps, signal?: Ab
 }
 
 export const cloudSkillSyncQueryKey = ["cloud-skills-sync"] as const;
+export const cloudSkillLibraryQueryKey = ["cloud-skill-library"] as const;
 
 /**
  * Keeps the Cloud library in step with this computer while the person has
@@ -100,15 +102,24 @@ export const cloudSkillSyncQueryKey = ["cloud-skills-sync"] as const;
  */
 export function useSyncPersonalSkillsToCloud() {
 	const { client, ready, baseUrl, userId } = useCloudCp();
+	const queryClient = useQueryClient();
 	return useQuery({
 		queryKey: [...cloudSkillSyncQueryKey, baseUrl, userId],
 		enabled: ready,
 		refetchInterval: SYNC_INTERVAL_MS,
 		refetchOnWindowFocus: false,
 		retry: false,
-		queryFn: ({ signal }) => syncPersonalSkillsToCloud({
-			cloud: client,
-			upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, device, bundle, sha256, uploadSignal),
-		}, signal),
+		queryFn: async ({ signal }) => {
+			try {
+				return await syncPersonalSkillsToCloud({
+					cloud: client,
+					upload: (folder, device, bundle, sha256, uploadSignal) => uploadCloudPersonalSkill(baseUrl, folder, { source: "laptop", device }, bundle, sha256, uploadSignal, userId),
+				}, signal);
+			} finally {
+				const libraryKey = [...cloudSkillLibraryQueryKey, baseUrl, userId];
+				await queryClient.cancelQueries({ queryKey: libraryKey });
+				void queryClient.invalidateQueries({ queryKey: libraryKey });
+			}
+		},
 	});
 }

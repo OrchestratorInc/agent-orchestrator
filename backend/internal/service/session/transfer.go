@@ -44,7 +44,7 @@ func (s *Service) transfers() (transferCommander, error) {
 	return tc, nil
 }
 
-// PrepareTransfer stops the session's agent, pushes its branch and uncommitted
+// PrepareTransfer stops the session's agent, bundles its branch and uncommitted
 // work, exports its conversation, and returns what the destination needs.
 // sourceLabel names this machine as the user sees it; empty uses MachineName.
 // dest names the machine the session is moving to, for the pending marker.
@@ -69,13 +69,17 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if !ok {
 		return domain.SessionTransfer{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	t.Artifacts = s.artifactTotals(ctx, rec)
+	if t.Branch != "" {
+		rec.Metadata.Branch = t.Branch
+	}
 	if s.remoteHandoffNote != nil {
 		if t.HandoffNote, err = s.remoteHandoffNote(ctx, rec, t.Source.Label); err != nil {
 			s.logger.Warn("transfer: handoff note failed; using the task only", "sessionID", id, "error", err)
 		}
 	}
 	if t.HandoffNote == "" {
-		t.HandoffNote = minimalTransferNote(rec, t.Source.Label)
+		t.HandoffNote = minimalTransferNote(rec, t)
 	}
 	prs, err := s.ListPRs(ctx, id)
 	if err != nil {
@@ -89,10 +93,19 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	return t, nil
 }
 
-func minimalTransferNote(rec domain.SessionRecord, source string) string {
+// artifactsStayedNote tells the moved agent which files it no longer has, with
+// a space before it; empty when there are none.
+func artifactsStayedNote(t domain.SessionTransfer) string {
+	if t.Artifacts == nil || t.Artifacts.Files == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Its artifact files (%d) stayed on %s and cannot be opened here.", t.Artifacts.Files, t.Source.Label)
+}
+
+func minimalTransferNote(rec domain.SessionRecord, t domain.SessionTransfer) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This AO session moved here from %s. Its earlier conversation could not be resumed, so this is what is known.\n", source)
-	fmt.Fprintf(&b, "Git branch: %s. The branch and uncommitted changes came with it; check the workspace before continuing.\n", rec.Metadata.Branch)
+	fmt.Fprintf(&b, "This AO session moved here from %s. Its earlier conversation could not be resumed, so this is what is known.\n", t.Source.Label)
+	fmt.Fprintf(&b, "Git branch: %s. The branch and uncommitted changes came with it; check the workspace before continuing.%s\n", rec.Metadata.Branch, artifactsStayedNote(t))
 	if task := strings.TrimSpace(rec.Metadata.Prompt); task != "" {
 		fmt.Fprintf(&b, "\nOriginal task:\n%s\n", task)
 	}
@@ -188,6 +201,9 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 	}
+	if t.Artifacts != nil && t.Artifacts.Files > 0 {
+		warnings = append(warnings, fmt.Sprintf("Its artifact files (%d) stayed on %s. Open them there from the archived session.", t.Artifacts.Files, t.Source.Label))
+	}
 	sess, err = s.Get(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
@@ -199,7 +215,7 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 // orchestrator is this project's live orchestrator, empty when it has none.
 func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID) string {
 	if t.Kind == domain.KindOrchestrator {
-		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached. Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label)
+		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached.%s Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label, artifactsStayedNote(t))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "This session just moved to another computer from %s.", t.Source.Label)
@@ -209,6 +225,7 @@ func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID)
 		b.WriteString(" and your uncommitted changes")
 	}
 	b.WriteString(" came with it; check `git status` before relying on earlier output.")
+	b.WriteString(artifactsStayedNote(t))
 	if len(t.PullRequests) > 0 {
 		fmt.Fprintf(&b, " This session now owns %s.", strings.Join(t.PullRequests, ", "))
 	}
@@ -282,7 +299,7 @@ func transferError(err error) error {
 	case errors.Is(err, ports.ErrTransferFetch):
 		return apierr.Conflict("TRANSFER_FETCH_FAILED", "Could not bring in the moved work: "+transferDetail(err, ports.ErrTransferFetch), nil)
 	case errors.Is(err, ports.ErrDetachedHead):
-		return apierr.Conflict("TRANSFER_DETACHED_HEAD", fmt.Sprintf("The session's folder is not on its branch %s. Switch back to it, then move the session.", transferDetail(err, ports.ErrDetachedHead)), nil)
+		return apierr.Conflict("TRANSFER_DETACHED_HEAD", "The session's folder has no branch checked out. Check out a branch, then move the session.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost), errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", msg, nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):

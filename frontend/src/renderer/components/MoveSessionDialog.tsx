@@ -17,7 +17,7 @@ import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -64,7 +64,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, carriesTranscript } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -160,10 +160,12 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
 						) : ready && !saved ? (
 							<MoveNotes
+								host={hostLabel}
 								agentWorking={agentWorking}
 								changes={changes.length}
 								untracked={untracked.map((change) => change.path)}
 								withheld={withheld}
+								artifacts={artifacts}
 								tooLarge={transcript?.unavailable === "too_large"}
 								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
 							/>
@@ -202,7 +204,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 					{result?.completeError ? (
 						<p role="alert" className="text-settings-label">{t("move.completeFailed")}</p>
 					) : null}
-					<MoveWarnings warnings={result?.warnings} />
+					<MoveWarnings sessionId={session.id} host={hostLabel} warnings={result?.warnings} />
 				</div>
 				{/* The buttons sit at the text's 20px inset on the right and bottom too
 				    (Interface v2 sets confirm footers to 12px), so the dialog reads even. */}
@@ -217,8 +219,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								{t("confirm.cancel")}
 							</Button>
 							{signedOut && step === undefined && !loading ? (
-								<Button type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
-									{signIn.waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+								<Button loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
 									{t("move.signInShort")}
 								</Button>
 							) : needsPlan && step === undefined ? (
@@ -234,8 +235,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 											{t("move.choosePlan")}
 										</Button>
 									) : null}
-									<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
-										{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
+									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
+										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>
 							) : null}
@@ -250,15 +251,17 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 /**
  * What the person should know before a move, each line only when it applies:
  * a working agent stops, uncommitted files are pushed (untracked ones named,
- * to check for secrets), secret env files stay here, what of the
- * conversation can't upload, and that the worktree is removed with its
+ * to check for secrets), secret env files and artifacts stay here, what of
+ * the conversation can't upload, and that the worktree is removed with its
  * ignored files (unless secret env files keep it here).
  */
-function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidecarTooLarge }: {
+function MoveNotes({ host, agentWorking, changes, untracked, withheld, artifacts, tooLarge, sidecarTooLarge }: {
+	host?: string;
 	agentWorking: boolean;
 	changes: number;
 	untracked: string[];
 	withheld: string[];
+	artifacts?: MoveArtifacts;
 	tooLarge: boolean;
 	sidecarTooLarge: boolean;
 }) {
@@ -268,6 +271,7 @@ function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidec
 	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
 	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
+	if (artifacts?.files) notes.push({ key: "artifacts", text: t(host ? "move.noteArtifactsOnHost" : "move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes), host }), warning: true });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
 	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
@@ -716,8 +720,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button type="button" variant="primary" onClick={() => void start()} disabled={!ready || moving}>
-								{moving ? t("move.moving") : error ? t("move.retry") : t("moveHere.submit")}
+							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
+								{error ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>
 					)}

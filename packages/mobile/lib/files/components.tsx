@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
 	Pressable,
 	StyleSheet,
@@ -7,11 +7,13 @@ import {
 	View,
 	useWindowDimensions,
 	type AccessibilityActionEvent,
+	type TextInputInstance,
 } from "react-native";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import { SvgXml } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ComposerGlass, composerGlassSupported } from "../chat/composer-glass";
+import { useSettledField } from "../chat/useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_FIELD_MAX_HEIGHT, COMPOSER_HEIGHT, COMPOSER_RADIUS } from "../chat/composerStyles";
 import { dockRestingInset, KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { highlightCode, type SyntaxTokenKind } from "../chat/syntaxHighlight";
@@ -269,6 +271,10 @@ export function SelectionComposer({
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
 	// Extending the range keeps what was typed; a new selection remounts the composer.
 	const [text, setText] = useState(initialText ?? "");
+	const latestText = useRef(text);
+	const field = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field);
+	const act = (action: ComposerAction) => settle(() => onAction(action, latestText.current));
 	const trimmed = text.trim();
 	const ready = Boolean(trimmed) && !busy;
 	const restingInset = dockRestingInset(insets.bottom);
@@ -304,8 +310,10 @@ export function SelectionComposer({
 					<ComposerGlass radius={COMPOSER_RADIUS} />
 					<View style={styles.composerRow}>
 						<TextInput
+							ref={field}
 							value={text}
-							onChangeText={setText}
+							onChangeText={(next) => { latestText.current = next; setText(next); }}
+							onBlur={blurred}
 							multiline
 							editable={!busy}
 							placeholder="Comment for the agent…"
@@ -321,7 +329,7 @@ export function SelectionComposer({
 							accessibilityHint="Queues the comment so several can be sent together"
 							accessibilityState={{ disabled: !ready }}
 							disabled={!ready}
-							onPress={() => onAction("comment", text)}
+							onPress={() => act("comment")}
 							android_ripple={iconFeedback.android_ripple}
 							style={({ pressed }) => [styles.composerPlain, !ready && styles.disabled, pressed && iconFeedback.pressed]}
 						>
@@ -332,7 +340,7 @@ export function SelectionComposer({
 							accessibilityLabel="Send comment now"
 							accessibilityState={{ disabled: !ready, busy }}
 							disabled={!ready}
-							onPress={() => onAction("send", text)}
+							onPress={() => act("send")}
 							android_ripple={sendFeedback.android_ripple}
 							style={({ pressed }) => [styles.composerSend, !trimmed && !busy && styles.disabled, pressed && sendFeedback.pressed]}
 						>

@@ -185,7 +185,7 @@ function claimFromRadix(event: PointerEvent) {
 // Rows resolve under a still pointer while the list scrolls: the browser only
 // sends pointerenter once the mouse moves, so the scroll handler looks up the
 // row under the last pointer position itself.
-type RowController = { request: (immediate?: boolean) => void; leave: () => void };
+type RowController = { request: (immediate?: boolean) => boolean; leave: () => void };
 const rowControllers = new WeakMap<Element, RowController>();
 let hoveredRow: Element | undefined;
 let lastPointer: { x: number; y: number } | undefined;
@@ -266,6 +266,8 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		animation: "enter",
 	});
 	const openRef = useRef(false);
+	const suppressedRef = useRef(suppressed);
+	suppressedRef.current = suppressed;
 	const clickSuppressedRef = useRef(false);
 	const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const leaveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -287,7 +289,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const show = useCallback(
 		(animation: SessionPreviewAnimation) => {
 			clearTimeout(openTimerRef.current);
-			if (dragSuppressed) return;
+			if (dragSuppressed || suppressedRef.current) return;
 			if (activeHide && activeHide !== hide) activeHide();
 			activeHide = hide;
 			openRef.current = true;
@@ -298,17 +300,18 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		[hide],
 	);
 
-	const request = useCallback((immediate = false) => {
+	const request = useCallback((immediate = false): boolean => {
 		clearTimeout(leaveTimerRef.current);
 		clearTimeout(openTimerRef.current);
 		if (aim?.owner === hide) endAim();
-		if (dragSuppressed || clickSuppressedRef.current || openRef.current) return;
+		if (dragSuppressed || suppressedRef.current || clickSuppressedRef.current || openRef.current) return false;
 		if (immediate) {
 			show("none");
-			return;
+			return true;
 		}
 		const delay = warm || activeHide ? WARM_OPEN_DELAY_MS : OPEN_DELAY_MS;
 		openTimerRef.current = setTimeout(() => show("none"), delay);
+		return true;
 	}, [hide, show]);
 
 	// Off the row or off the card: cancel any pending open intent; a showing
@@ -339,8 +342,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 				endAim();
 				const next = hoveredRow ? rowControllers.get(hoveredRow) : undefined;
 				// Another row under the pointer takes over at once after aim release.
-				if (next && next.request !== request) next.request(true);
-				else leave();
+				if (!next || next.request === request || !next.request(true)) leave();
 			};
 			aim = {
 				owner: hide,

@@ -439,3 +439,24 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 		t.Fatalf("idle: turn = %q", got)
 	}
 }
+
+// A routine's hidden worker is marked on its spawn, so the chat hides it by that flag, never by its name.
+func TestSpawnMarksARoutineWorker(t *testing.T) {
+	for _, tc := range []struct {
+		output domain.RequestedOutput
+		want   bool
+	}{{domain.RequestedOutputRoutine, true}, {"", false}} {
+		svc, st, fc := actionFixture(t)
+		fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer", DisplayName: "Routine: dependency bump", Harness: "codex"}
+		cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: "codex", ParentSessionID: "parent", ClientRequestID: "req", RequestedOutput: tc.output}
+		if _, _, _, err := svc.Spawn(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.activities) != 1 {
+			t.Fatalf("output %q: activities = %d", tc.output, len(st.activities))
+		}
+		if got := decodeAction(t, st.activities[0]).Routine; got != tc.want {
+			t.Fatalf("output %q: routine = %v, want %v", tc.output, got, tc.want)
+		}
+	}
+}

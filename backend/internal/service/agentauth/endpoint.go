@@ -162,9 +162,22 @@ func (s *Service) requireEndpointTarget(agentID string) error {
 	return nil
 }
 
+// SetEndpointChanged registers a callback invoked after saving or clearing a custom endpoint.
+func (s *Service) SetEndpointChanged(changed func(agentID string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onEndpointChanged = changed
+}
+
 func (s *Service) invalidateEndpointAuthentication(agentID string) {
 	if invalidator, ok := s.agents.(authenticationInvalidator); ok {
 		invalidator.InvalidateAgentAuthentication(agentID)
+	}
+	s.mu.Lock()
+	changed := s.onEndpointChanged
+	s.mu.Unlock()
+	if changed != nil {
+		changed(agentID)
 	}
 }
 

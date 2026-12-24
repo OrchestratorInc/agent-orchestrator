@@ -51,6 +51,7 @@ vi.mock("./FileTree", () => ({
 		filterText,
 		onSelectPath,
 		onPrefetchPath,
+		onEmptyChange,
 	}: {
 		changedOnly: boolean;
 		changedOnlyData: TreeNode[];
@@ -58,6 +59,7 @@ vi.mock("./FileTree", () => ({
 		filterText: string;
 		onSelectPath: (node: { path: string; type: "file" }) => void;
 		onPrefetchPath?: (node: TreeNode) => void;
+		onEmptyChange?: (empty: boolean) => void;
 	}) => {
 		const [expanded, setExpanded] = useState(false);
 		const filePaths = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => node.children ? filePaths(node.children) : [node.path]);
@@ -67,6 +69,7 @@ vi.mock("./FileTree", () => ({
 			<span data-testid="tree-files">{filePaths(changedOnlyData).join(" ")}</span>
 			<span data-testid="tree-filter">{filterText}</span>
 			<button onClick={() => setExpanded((current) => !current)} type="button">expand src</button>
+			<button onClick={() => onEmptyChange?.(true)} type="button">report empty tree</button>
 			{expanded ? <span>src directory expanded</span> : null}
 			<button onPointerEnter={() => onPrefetchPath?.({ name: selectablePath.split("/").pop()!, path: selectablePath, type: "file" })} onClick={() => onSelectPath({ path: selectablePath, type: "file" })} type="button">
 				select {selectablePath}
@@ -238,6 +241,21 @@ describe("SessionFileExplorer", () => {
 		expect(screen.getByTestId("content-pane")).toHaveTextContent("src/App.tsx");
 		await userEvent.click(screen.getByRole("tab", { name: "Show file tree" }));
 		expect(screen.getByTestId("tree-changed-only")).toBeInTheDocument();
+		widthSpy.mockRestore();
+	});
+
+	it("makes the split inert under the full-view empty state", async () => {
+		const widthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+		useUiStore.getState().setFilesChangedOnly("sess-explorer-empty-max", false);
+		const { container } = renderWithQuery(<SessionFileExplorer isMaximized sessionId="sess-explorer-empty-max" />);
+		const split = () => container.querySelector('[data-slot="resizable-panel-group"]');
+		await waitFor(() => expect(split()).toBeInTheDocument());
+		expect(split()).not.toHaveAttribute("inert");
+
+		fireEvent.click(screen.getByRole("button", { name: "report empty tree" }));
+
+		expect(await screen.findByRole("heading", { name: "This folder is empty" })).toBeVisible();
+		expect(split()).toHaveAttribute("inert");
 		widthSpy.mockRestore();
 	});
 

@@ -356,6 +356,11 @@ func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-4", OpenRequest{Platform: ports.DevicePlatformIOS, DeviceID: "69101XEA33V537"}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
 		t.Fatalf("open as iOS err = %v, want NO_DEVICE_AVAILABLE", err)
 	}
+	// A phone that needs its user keeps its diagnostic even without emulator tools.
+	p.setProblem("69101XEA33V537", ports.DeviceProblemUnauthorized)
+	if _, err := svc.Open(ctx, "s-5", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "69101XEA33V537"}); apiCode(err) != "DEVICE_NOT_READY" || !strings.Contains(err.Error(), "Allow USB debugging") {
+		t.Fatalf("open unauthorized phone err = %v, want DEVICE_NOT_READY asking to allow USB debugging", err)
+	}
 }
 
 // An agent told there is no free emulator learns it can use the phone.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -264,7 +265,7 @@ func (c *DevicesController) open(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID)})
+	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID), Own: in.Own, Model: strings.TrimSpace(in.Model)})
 	writeLease(w, r, lease, err)
 }
 
@@ -484,6 +485,12 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Origin", browserCapabilityHeader} {
 				req.Out.Header.Del(name)
 			}
+			// The catalog is cut down on the way back, so the hub must send it
+			// whole and as plain JSON.
+			if tail == devices.HubCatalogRoute {
+				req.Out.Header.Del("If-None-Match")
+				req.Out.Header.Del("Accept-Encoding")
+			}
 			for name, value := range endpoint.Headers {
 				req.Out.Header.Set(name, value)
 			}
@@ -496,6 +503,9 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(tail, "/stream.mjpeg") && res.StatusCode == http.StatusOK && r.URL.Query().Get("repeat") != "0" {
 				res.Body = devices.StillFrameStream(res.Body, 0)
 			}
+			if tail == devices.HubCatalogRoute && res.StatusCode == http.StatusOK {
+				return ownCatalog(res, lease.Device.ID)
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -503,6 +513,26 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// ownCatalog swaps the hub's catalog of every simulator for one holding only
+// the session's own.
+func ownCatalog(res *http.Response, deviceID string) error {
+	body, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	_ = res.Body.Close()
+	if err != nil {
+		return err
+	}
+	own, err := devices.HubCatalogFor(body, deviceID)
+	if err != nil {
+		return err
+	}
+	res.Body = io.NopCloser(bytes.NewReader(own))
+	res.ContentLength = int64(len(own))
+	res.Header.Set("Content-Length", strconv.Itoa(len(own)))
+	res.Header.Del("ETag")
+	res.Header.Set("Cache-Control", "no-store")
+	return nil
 }
 
 // decodeOptionalJSON accepts an empty body as the zero value.
@@ -538,10 +568,12 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 		Leases:    make([]DeviceLease, 0, len(s.Leases)),
 	}
 	for _, p := range s.Platforms {
-		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones})
+		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones, CanCreate: p.CanCreate})
 	}
 	for _, d := range s.Devices {
-		out.Devices = append(out.Devices, deviceSummaryView(d))
+		view := deviceSummaryView(d)
+		view.MadeFor = string(s.MadeFor[d.ID])
+		out.Devices = append(out.Devices, view)
 	}
 	for _, l := range s.Leases {
 		out.Leases = append(out.Leases, deviceLeaseView(l))

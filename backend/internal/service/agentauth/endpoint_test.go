@@ -52,6 +52,8 @@ func claudePlan(t *testing.T, svc *Service) Plan {
 func TestEndpointSetAndClear(t *testing.T) {
 	t.Parallel()
 	svc, resolver := newEndpointService(t)
+	var changed []string
+	svc.SetEndpointChanged(func(agentID string) { changed = append(changed, agentID) })
 
 	plan := claudePlan(t, svc)
 	if plan.CustomEndpoint == nil || plan.CustomEndpoint.Configured {
@@ -87,6 +89,9 @@ func TestEndpointSetAndClear(t *testing.T) {
 	}
 	if got := strings.Join(resolver.invalidated, ","); got != "claude-code,claude-code" {
 		t.Fatalf("invalidated = %q, want both writes to refresh readiness", got)
+	}
+	if got := strings.Join(changed, ","); got != "claude-code,claude-code" {
+		t.Fatalf("changed = %q, want both writes to notify endpoint listeners", got)
 	}
 }
 
