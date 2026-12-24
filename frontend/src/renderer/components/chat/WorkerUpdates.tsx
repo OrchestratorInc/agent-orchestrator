@@ -24,6 +24,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
+import { CopyButton } from "./CopyButton";
 import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
@@ -757,7 +758,7 @@ function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolea
  * run's prompt, and what an outside tool relayed through AO's API (`[via Grok
  * Bot] …`), draw the same way in any chat. Any other message draws as `children`.
  */
-export function FromAgent({ item, queued, children }: { item: ConversationItem; queued?: boolean; children: ReactNode }) {
+export function FromAgent({ item, queued, status, children }: { item: ConversationItem; queued?: boolean; status?: ReactNode; children: ReactNode }) {
 	const { t } = useTranslation();
 	const updates = workerUpdatesOf(item);
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
@@ -765,17 +766,28 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const projectId = useContext(ChatProject);
 	const via = relayedVia(item);
 	if (via?.automation) {
+		const findable = item.kind === "message" && item.origin === "human" && !queued;
 		return (
-			<SenderBubble
-				avatar={<CalendarClock aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
-				name={via.name || t("composerMenu.automation")}
-				href="ao://automations"
-				kind={via.name ? t("composerMenu.automation") : undefined}
-				createdAt={item.createdAt}
-				queued={queued}
-			>
-				<Folded watch={via.body}><AgentProse text={via.body} /></Folded>
-			</SenderBubble>
+			<div className="group/message min-w-0" data-find-message-id={findable ? item.id : undefined}>
+				<SenderBubble
+					avatar={<CalendarClock aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
+					name={via.name || t("composerMenu.automation")}
+					href="ao://automations"
+					kind={via.name ? t("composerMenu.automation") : undefined}
+					createdAt={item.createdAt}
+					queued={queued}
+				>
+					<div data-chat-message-body="">
+						<Folded watch={via.body}><AgentProse text={via.body} /></Folded>
+					</div>
+				</SenderBubble>
+				<div className="mt-1 flex min-h-7 items-center gap-2">
+					{status}
+					<div className={cn("flex", !status && "-ml-1.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+						<CopyButton text={via.body} label={t("chat.bubbleMenu.copy")} copiedLabel={t("settings.connectors.signInDialog.copied")} compact />
+					</div>
+				</div>
+			</div>
 		);
 	}
 	if (via) {
@@ -797,6 +809,7 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 					imageAlt={(position) => `Steered attachment ${position}`}
 					className="mt-2"
 				/>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
 			</>
 		);
 	}
@@ -811,7 +824,7 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} createdAt={update.createdAt} fallback={row}>
+		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
 			<Folded watch={update.body}>
 				<AgentProse text={update.body} />
 			</Folded>
@@ -865,17 +878,18 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange, chil
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
+	const kind = senderKind(t, source, projectId);
 	const body = humanVisibleText(message.text);
 	const summary = <BriefSummary messageId={message.id} title={title} body={body} open={open} onOpenChange={onOpenChange} />;
 	const row = (
-		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={senderKind(t, source, projectId)} createdAt={message.createdAt} queued={queued}>
+		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}
 		</SenderBubble>
 	);
 	return (
 		<div className="min-w-0" data-chat-focus-id={message.id}>
 			{orchestrator && workspace.identity && href ? (
-				<OrchestratorSender workspace={workspace} href={href} createdAt={message.createdAt} fallback={row}>
+				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} fallback={row}>
 					{summary}
 				</OrchestratorSender>
 			) : row}
@@ -928,10 +942,10 @@ function BriefSummary({ messageId, title, body, open, onOpenChange }: {
 	);
 }
 
-function OrchestratorSender({ workspace, href, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
+function OrchestratorSender({ workspace, href, kind, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; kind: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
 	const bot = useProjectOrchestratorBot(workspace);
 	if (!bot) return <>{fallback}</>;
-	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} createdAt={createdAt}>{children}</SenderBubble>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
 }
 
 function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: boolean }) {

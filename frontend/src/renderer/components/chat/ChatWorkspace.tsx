@@ -8958,10 +8958,9 @@ const TimelineItem = memo(function TimelineItem({
 		// message (a PR event, a notice) lands on it like any other message.
 		return (
 			<div className="min-w-0" data-chat-focus-id={item.id}>
-				<FromAgent item={item} queued={queued}>
+				<FromAgent item={item} queued={queued} status={status}>
 					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} queued={queued} />} />
 				</FromAgent>
-				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
 			</div>
 		);
 	}

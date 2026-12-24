@@ -1639,6 +1639,8 @@ describe("messages an outside tool relayed", () => {
 		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
 		expect(named).toHaveTextContent(ask);
 		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();
+		expect(named!.closest("[data-find-message-id]")?.querySelector("[data-chat-message-body]")).toHaveTextContent(ask);
+		expect(older!.closest("[data-find-message-id]")).toBeNull();
 	});
 
 	it("leaves a named AO Cloud automation to its own row", () => {
