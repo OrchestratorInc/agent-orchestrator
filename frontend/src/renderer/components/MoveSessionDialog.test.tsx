@@ -1173,6 +1173,26 @@ describe("moving a Cloud session to this computer", () => {
 		expect(Object.values(useUnsettledMoveHereStore.getState().moves)).toEqual([expect.objectContaining({ importUnsettled: true })]);
 	});
 
+	it("tries an unanswered import again in the same project when the projects here changed since", async () => {
+		const imports: PostReply[] = [
+			() => {
+				daemon.localProjects = [{ id: "another" }];
+				return { error: { code: "INTERNAL", message: "lost" }, response: { status: 500 } } as Reply;
+			},
+			{ data: { session: { id: "local-9" } } },
+		];
+		daemon.posts["/api/v1/sessions/move/import"] = () => {
+			const reply = imports.shift()!;
+			return typeof reply === "function" ? reply() : reply;
+		};
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/move/import", "/api/v1/sessions/move/import"]);
+	});
+
 	it("saves the import as unsettled before it sends it", async () => {
 		const savedWhenSent: unknown[] = [];
 		daemon.posts = {

@@ -521,7 +521,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
-		const projectId = (chosen ? target?.projectId : undefined) ?? cloned.current ?? target?.projectId;
+		const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
+		const projectId = picked ?? cloned.current ?? target?.projectId;
 		if (!projectId && step === undefined) setSteps(["clone", ...STEPS]);
 		setError(undefined);
 		setResult(undefined);
@@ -567,6 +568,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					onImport: (projectId) => keep({ projectId, importUnsettled: true }),
 					onImportUnsettled: () => {
 						importUnsettled.current = true;
+						cloned.current = useUnsettledMoveHereStore.getState().moves[hereKey]?.projectId ?? cloned.current;
 						keep({ importUnsettled: true });
 					},
 					onExportMove: (id) => {
