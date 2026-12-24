@@ -81,10 +81,11 @@ type textSpan struct{ start, end int }
 func literalTextSpans(page string) []textSpan {
 	var spans []textSpan
 	tokens := nethtml.NewTokenizer(strings.NewReader(page))
-	at := 0
+	at, literalDepth := 0, 0
 	literal, code := false, false
-	// The open svg and foreignObject tags; HTML rules return inside foreignObject.
+	// HTML rules stop inside svg and math, and return inside an svg foreignObject.
 	var scopes []string
+	open := map[string]int{}
 	for {
 		kind := tokens.Next()
 		if kind == nethtml.ErrorToken {
@@ -99,25 +100,31 @@ func literalTextSpans(page string) []textSpan {
 			continue
 		}
 		name, _ := tokens.TagName()
-		inSVG := len(scopes) > 0 && scopes[len(scopes)-1] == "svg"
+		scope := ""
+		if len(scopes) > 0 {
+			scope = scopes[len(scopes)-1]
+		}
+		foreign := scope == "svg" || scope == "math"
 		switch tag := string(name); tag {
-		case "svg", "foreignobject":
-			literal = false
-			if kind == nethtml.StartTagToken {
+		case "svg", "math", "foreignobject":
+			if kind == nethtml.StartTagToken && (tag != "foreignobject" || scope == "svg") {
 				scopes = append(scopes, tag)
+				open[tag]++
 			}
-			for i := len(scopes) - 1; i >= 0 && kind == nethtml.EndTagToken; i-- {
-				if scopes[i] == tag {
-					scopes = scopes[:i]
-					break
-				}
+			for closing := kind == nethtml.EndTagToken && open[tag] > 0; closing; {
+				last := scopes[len(scopes)-1]
+				scopes = scopes[:len(scopes)-1]
+				open[last]--
+				closing = last != tag
 			}
+			literal = literal && len(scopes) >= literalDepth
 		case "script", "style":
 			code = kind != nethtml.EndTagToken
 		case "title", "textarea":
-			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && !inSVG
-			// In SVG these can be self-closing or hold elements that load images.
-			if inSVG {
+			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && !foreign
+			literalDepth = len(scopes)
+			// There these can be self-closing or hold elements that load images.
+			if foreign {
 				tokens.NextIsNotRawText()
 			}
 		}
