@@ -1769,8 +1769,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.ExpectedControllerOwner.ProviderConversationID = controller.ProviderConversationID()
 		cfg.ExpectedControllerOwner.ControllerGeneration = controller.Generation()
 	}
-	announcedAt := s.now()
-	questionOpen := !controller.busy() && controller.settleAskQuestionsAtTurnEnd()
+	if !controller.busy() && controller.settleAskQuestionsAtTurnEnd() {
+		controller.reportActivity(ctx, domain.ActivityWaitingInput, "chat.input.requested", s.now())
+	}
 	s.mu.Lock()
 	if !liveReconnect {
 		controller.started = startedAt
@@ -1791,9 +1792,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	s.startConfigs[owner] = cloneStartConfig(cfg)
 	controller.start()
 	s.mu.Unlock()
-	if questionOpen {
-		controller.reportActivity(ctx, domain.ActivityWaitingInput, "chat.input.requested", announcedAt)
-	}
 	if owner.Kind == domain.ConversationOwnerSession {
 		// A live reconnect can bring back tasks that kept running.
 		s.publishBackgroundTasksChanged(cfg.SessionID)
