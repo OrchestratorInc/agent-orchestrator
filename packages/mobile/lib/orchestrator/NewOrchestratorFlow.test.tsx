@@ -11,7 +11,7 @@ const machineAgents = vi.hoisted(() => ({
 		const agents = [{ id: "claude-code", label: "Claude Code" }, { id: "codex", label: "Codex" }];
 		return { supported: agents, installed: agents, authorized: agents };
 	}),
-	getSettings: vi.fn(async () => ({ chatHarnesses: ["claude-code", "codex"], standaloneDefault: { agent: "claude-code", model: "opus" } })),
+	getSettings: vi.fn(async () => ({ chatHarnesses: ["claude-code", "codex"] })),
 	getChatPermissionModes: vi.fn(async () => new Map()), getAgentModels: vi.fn(async () => ({ models: [] })),
 }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, ...machineAgents }));
@@ -112,7 +112,7 @@ describe("NewOrchestratorFlow", () => {
 		const menu = () => tree.root.find((node) => (node.type as unknown) === "MenuView").props;
 		await act(async () => { menu().onPressAction({ nativeEvent: { event: "mini" } }); });
 		await tap(/^Add repos later/);
-		expect(mini.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code", model: "opus" } }));
+		expect(mini.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code" } }));
 
 		await toRepos();
 		await press("orchestrator-agent");

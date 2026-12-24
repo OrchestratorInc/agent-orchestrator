@@ -1133,9 +1133,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// when no launchable agent is found, empty roles stay empty so the next
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
-	sessionSvc.SetStandaloneDefaultAgent(func(ctx context.Context) domain.AgentHarness {
-		return settingsSvc.StandaloneDefault(ctx).Agent
-	})
 	backgroundForgeCtx := forgecli.NewLookupCache(time.Now).WithContext(ctx)
 	go projectSvc.WarmCanonicalRepos(backgroundForgeCtx)
 	projectSvc.RemoveAbandonedClones(ctx)

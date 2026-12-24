@@ -2,12 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
-import { useAgentReadinessQuery } from "../../../hooks/useAgentReadinessQuery";
-import { useSettings, useUpdateHarnessDefault, useUpdateStandaloneDefault } from "../../../hooks/useSettings";
+import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings";
 import { agentLabel } from "../../../lib/agent-options";
-import { isLaunchableAgent } from "../../../lib/agent-select-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
-import { RequiredAgentField } from "../../CreateProjectAgentSheet";
 import { AgentModelField } from "../ProjectAgentRoleControls";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness-ui";
 
@@ -82,36 +79,6 @@ export function HarnessDefaultModelRow({ agentId, hostId }: { agentId: string; h
 			<HarnessDetailRow label={agentLabel(agentId)}>
 				<DefaultModelPicker agentId={agentId} hostId={hostId} value={value} onChange={setValue} />
 			</HarnessDetailRow>
-		</HarnessDetailGroup>
-		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
-	</div>;
-}
-
-/** Settings → Agents: the agent and model a session without a project starts on. */
-export function StandaloneDefaultSettings({ hostId }: { hostId?: string }) {
-	const { t } = useTranslation();
-	const { settings } = useSettings(hostId);
-	const agents = useAgentReadinessQuery(true, hostId);
-	const { update, error } = useUpdateStandaloneDefault(hostId);
-	const saved = settings?.standaloneDefault;
-	const [value, setValue] = useQueuedDefault(hostId ?? LOCAL_HOST,
-		{ agent: saved?.agent ?? "", model: saved?.model ?? "", effort: saved?.effort ?? "" },
-		(next) => update(next));
-	const label = t("settings.harness.standalone.agent");
-	return <div className="flex shrink-0 flex-col gap-1 pb-3">
-		<HarnessDetailGroup title={t("settings.harness.standalone.title")}>
-			<HarnessDetailRow label={label}>
-				<RequiredAgentField id="standalone-default-agent" variant="settings-control" label={label}
-					placeholder={t("settings.harness.standalone.lastUsed")} noneLabel={t("settings.harness.standalone.lastUsed")}
-					agents={hostId ? agents.data?.agents.filter(isLaunchableAgent) : agents.data?.agents} hostId={hostId}
-					disabled={!settings} value={value.agent}
-					// A new agent starts on its own default model until one is picked.
-					onChange={(agent) => setValue(agent === value.agent ? value : { agent, model: "", effort: "" })} />
-			</HarnessDetailRow>
-			{value.agent ? <HarnessDetailRow label={t("settings.harness.standalone.model")}>
-				<DefaultModelPicker agentId={value.agent} hostId={hostId} value={value}
-					onChange={(next) => setValue({ agent: value.agent, ...next })} />
-			</HarnessDetailRow> : null}
 		</HarnessDetailGroup>
 		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 	</div>;

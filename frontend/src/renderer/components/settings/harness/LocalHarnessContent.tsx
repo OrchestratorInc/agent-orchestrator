@@ -62,7 +62,6 @@ import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
 import { HarnessStatusDot, type HarnessDetailTab } from "./harness-ui";
 import { HarnessPages, useHarnessPages } from "./HarnessPages";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
-import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 import { SessionImportPanel } from "./SessionImportPanel";
@@ -1081,8 +1080,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				</div>
 			) : null}
 
-			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
-			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<HarnessPages
 				pages={pages}
 				agentIds={rows}

@@ -20,12 +20,3 @@ type HarnessDefault struct {
 func (d HarnessDefault) IsZero() bool {
 	return len(d.DisabledModels) == 0 && d.Permissions == "" && d.DefaultModel == "" && d.DefaultEffort == ""
 }
-
-// StandaloneDefault is the agent, model, and effort a session without a
-// project starts with when its spawn names none. An empty Agent leaves the
-// client's own choice (the last agent used) in place.
-type StandaloneDefault struct {
-	Agent  AgentHarness `json:"agent,omitempty"`
-	Model  string       `json:"model,omitempty" maxLength:"256"`
-	Effort string       `json:"effort,omitempty" maxLength:"64"`
-}

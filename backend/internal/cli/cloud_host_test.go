@@ -883,7 +883,7 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 		t.Fatalf("restore reached Cloud: %+v", f.requests)
 	}
 	f.requests = nil
-	if _, err := f.run(t, "agent", "default", "standalone", "--agent", "codex", "--model", "example"); err == nil || !strings.Contains(err.Error(), "not available on Orchestrator Cloud") {
+	if _, err := f.run(t, "agent", "default", "set", "codex", "--model", "example"); err == nil || !strings.Contains(err.Error(), "not available on Orchestrator Cloud") {
 		t.Fatalf("agent default: %v", err)
 	}
 	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--agent", "codex", "--account", "work", "--model", "example", "--effort", "high", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "--account is not available on Orchestrator Cloud") {

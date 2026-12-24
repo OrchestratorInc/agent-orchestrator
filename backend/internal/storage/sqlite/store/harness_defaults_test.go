@@ -50,20 +50,12 @@ func TestHarnessDefaultsPersistIndependentlyAndReset(t *testing.T) {
 	}
 }
 
-func TestDefaultModelAndStandaloneDefaultPersist(t *testing.T) {
+func TestDefaultModelPersists(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	s := sqlitetest.MustOpenAt(t, dataDir)
-	initial, err := s.GetAppSettings(ctx)
-	if err != nil || initial.StandaloneDefault != (domain.StandaloneDefault{}) {
-		t.Fatalf("initial standalone default = %+v, %v", initial.StandaloneDefault, err)
-	}
 	value := domain.HarnessDefault{DefaultModel: "gpt-5", DefaultEffort: "high"}
 	if err := s.SetHarnessDefault(ctx, domain.HarnessCodex, value, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	standalone := domain.StandaloneDefault{Agent: domain.HarnessClaudeCode, Model: "opus", Effort: "max"}
-	if err := s.SetStandaloneDefault(ctx, standalone, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := s.GetAppSettings(ctx)
@@ -73,9 +65,6 @@ func TestDefaultModelAndStandaloneDefaultPersist(t *testing.T) {
 	if got := saved.HarnessDefaults["codex"]; got.DefaultModel != "gpt-5" || got.DefaultEffort != "high" {
 		t.Fatalf("harness default = %+v", got)
 	}
-	if saved.StandaloneDefault != standalone {
-		t.Fatalf("standalone default = %+v", saved.StandaloneDefault)
-	}
 	// Keys written by builds before defaultModel existed never become defaults.
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
 	if err != nil {
@@ -83,6 +72,10 @@ func TestDefaultModelAndStandaloneDefaultPersist(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = raw.Close() })
 	if _, err := raw.ExecContext(ctx, `UPDATE app_settings SET harness_defaults = json('{"aider":{"model":"old","effort":"low"}}') WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	// The standalone default is no longer read; a saved value, even a broken one, changes nothing.
+	if _, err := raw.ExecContext(ctx, `UPDATE app_settings SET standalone_default = '{"agent":"claude-code"' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 	legacy, err := s.GetAppSettings(ctx)
