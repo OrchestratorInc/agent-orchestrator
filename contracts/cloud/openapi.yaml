@@ -7875,7 +7875,8 @@ paths:
         (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and
         settings and, like every queued message, runs within the access its
         author holds when the agent starts on it; a display it recorded
-        (displayText, content) is dropped. 409 TURN_NOT_QUEUED once the agent
+        (displayText, content) is dropped. A message sent with quotesOthers or
+        quotedCommandRunId still counts as one. 409 TURN_NOT_QUEUED once the agent
         took the turn or it was stopped, and 409 SESSION_TERMINATED once the
         session ended. Offered when offering.features lists queued-edit.
       requestBody:
