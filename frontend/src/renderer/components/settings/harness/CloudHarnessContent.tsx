@@ -40,11 +40,11 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const focusHandledRef = useRef(false);
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
-	if (cloudAgents.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(cloudAgents.error)}</p>;
 	// Pages mount only once both answers are in, so rows keep their order and the layout measures its width on mount.
 	if (connections.isPending || !cloudAgents.agents) return <p className="px-3 py-6 text-center text-sm text-settings-muted" role="status">{t("settings.harness.cloud.loading")}</p>;
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
+		{cloudAgents.error ? <p className="shrink-0 px-3 pb-3 text-sm text-error" role="alert">{t("settings.harness.cloud.listFailed")}</p> : null}
 		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
@@ -61,7 +61,6 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 }) {
 	const { t } = useTranslation();
 	const versions = useCloudHarnessVersions();
-	// The harnesses Cloud offers, listed by the control plane.
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
@@ -109,8 +108,10 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 	const layoutRef = useRef<HTMLDivElement>(null);
 	const split = useWideLayout(layoutRef);
 	// The open page always belongs to a listed harness: when a search leaves it
-	// out, the first match opens instead, or none when nothing matches.
+	// out, the first match opens instead, or none when nothing matches. A narrow
+	// layout goes back to the list only when Cloud stops listing the harness.
 	useEffect(() => {
+		if (!split && selectedAgentId !== null && !listed.includes(selectedAgentId)) closeDetail();
 		if (!split || (selectedAgentId !== null && rows.includes(selectedAgentId))) return;
 		if (rows.length > 0) openDetail(rows[0]);
 		else if (selectedAgentId !== null) closeDetail();

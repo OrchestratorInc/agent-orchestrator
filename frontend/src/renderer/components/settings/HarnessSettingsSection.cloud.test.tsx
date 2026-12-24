@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
@@ -32,10 +32,14 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 // The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
-const cloudAgentsState = vi.hoisted(() => ({ pending: false }));
+const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, error: null as Error | null, changed: () => {} }));
 vi.mock("../../hooks/useCloudAgents", async () => {
 	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
-	return { useCloudAgents: () => ({ agents: cloudAgentsState.pending ? undefined : CLOUD_AGENT_PROVIDERS, error: null }) };
+	const { useSyncExternalStore } = await import("react");
+	return { useCloudAgents: () => {
+		const agents = useSyncExternalStore((changed) => { cloudAgentsState.changed = changed; return () => {}; }, () => cloudAgentsState.agents);
+		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, error: cloudAgentsState.error };
+	} };
 });
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
@@ -157,6 +161,8 @@ describe("Cloud harness tab", () => {
 		cp.ready = false;
 		layout.wide = false;
 		cloudAgentsState.pending = false;
+		cloudAgentsState.agents = undefined;
+		cloudAgentsState.error = null;
 	});
 	afterEach(() => cleanup());
 
@@ -165,6 +171,25 @@ describe("Cloud harness tab", () => {
 		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
 		expect(await screen.findByRole("status")).toHaveTextContent("Checking…");
 		expect(document.querySelector("button[data-agent]")).toBeNull();
+	});
+
+	it("keeps the harnesses usable when Cloud's agent list fails to load", async () => {
+		cloudAgentsState.error = new Error("unavailable");
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load Cloud's agent list");
+		expect(document.querySelector('button[data-agent="codex"]')).not.toBeNull();
+	});
+
+	it("leaves an open harness on a narrow page when Cloud stops listing it", async () => {
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		fireEvent.click(await screen.findByRole("button", { name: /Codex/ }));
+		expect(document.querySelector("#harness-agent-codex")).not.toBeNull();
+		act(() => {
+			cloudAgentsState.agents = ["claude-code"];
+			cloudAgentsState.changed();
+		});
+		await waitFor(() => expect(document.querySelector("#harness-agent-codex")).toBeNull());
+		expect(document.querySelector('button[data-agent="claude-code"]')).not.toBeNull();
 	});
 
 	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {
