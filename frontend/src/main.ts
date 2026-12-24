@@ -152,6 +152,7 @@ import {
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
+import { createLinuxTrayCloseGate, hasLinuxTrayHost } from "./main/linux-tray-close";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
@@ -525,6 +526,11 @@ const trayLifecycle = createTrayLifecycle({
 	getContents: () => getShellWebContents(),
 	getTrayController: () => trayController,
 	focusWindow: () => focusMainWindow(),
+});
+const linuxTrayCloseGate = createLinuxTrayCloseGate({
+	hasTrayHost: hasLinuxTrayHost,
+	close: () => mainWindow?.close(),
+	minimize: () => mainWindow?.minimize(),
 });
 // Icon/taskbar-shortcut folder drop, mirroring VS Code: relayed to the
 // renderer's global drop handling so it opens the same create-project flow.
@@ -1098,6 +1104,7 @@ function showWhenRendererLoaded(
 
 /** Shows a window, through its pending first show when it has one, so the saved maximize/fullscreen still applies. */
 function showWindow(window: BaseWindow): void {
+	linuxTrayCloseGate.reset();
 	const firstShow = windowsAwaitingFirstShow.get(window);
 	if (firstShow) firstShow();
 	else window.show();
@@ -1290,7 +1297,7 @@ function buildLinuxAppMenu(): Menu {
 	return Menu.buildFromTemplate(
 		buildLinuxAppMenuTemplate(() => {
 			void toggleAppDevTools(browserViewHost, getShellWebContents, isDev);
-		}, appMenuOptions()),
+		}, { ...appMenuOptions(), onQuit: menuQuitWithTelemetry }),
 	);
 }
 
@@ -1642,8 +1649,19 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		};
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
-		// A close leaves the app on Linux; on macOS and Windows it only hides
-		// to the tray when the tray is up.
+		if (
+			process.platform === "linux" &&
+			trayController &&
+			!quitTeardownActive &&
+			!systemSessionEnding &&
+			!shellWebContents.isCrashed() &&
+			linuxTrayCloseGate.intercept()
+		) {
+			event.preventDefault();
+			return;
+		}
+		// A close only hides to the tray when the tray is up; without it, a close
+		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
 			!shouldBypassChatDraftWindowCloseGate({
@@ -1682,6 +1700,8 @@ async function createWindowInternal(): Promise<void> {
 			writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 		}
 	});
+	mainWindow.on("focus", linuxTrayCloseGate.reset);
+	mainWindow.on("restore", linuxTrayCloseGate.reset);
 	// Windows shutdown or log off: never hold it.
 	mainWindow.on("query-session-end", () => {
 		systemSessionEnding = true;
@@ -1918,6 +1938,7 @@ async function createWindowInternal(): Promise<void> {
 
 	mainWindow.on("closed", () => {
 		lifecycleLog("main_window_closed");
+		linuxTrayCloseGate.reset();
 		// The snapshot window is a BaseWindow too: left open it would count as the app's last window,
 		// and the requests still queued must not open another one.
 		artifactSnapshotStore.cancel();
@@ -5541,8 +5562,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows with the tray stays alive the same way;
-	// Linux quits on the last window closing.
+	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5941,16 +5961,21 @@ void app.whenReady().then(async () => {
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
 	if (isTrayEnabled(process.platform)) {
-		trayController = createTrayController({
-			focusWindow: focusMainWindow,
-			openSession: trayLifecycle.openSession,
-			quitCompletely: () => {
-				quitTelemetry.begin("tray_quit_completely");
-				desktopQuit.quitCompletely();
-			},
-			locale: initialUiSettings.locale,
-			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
-		});
+		try {
+			trayController = createTrayController({
+				focusWindow: focusMainWindow,
+				openSession: trayLifecycle.openSession,
+				quitCompletely: () => {
+					quitTelemetry.begin("tray_quit_completely");
+					desktopQuit.quitCompletely();
+				},
+				locale: initialUiSettings.locale,
+				iconPath: process.platform === "darwin" ? undefined : windowIconPath(),
+			});
+		} catch (error) {
+			if (process.platform !== "linux") throw error;
+			console.warn("AO: Linux tray creation failed:", error);
+		}
 	}
 	if (trayController) {
 		const awakeTray = createAwakeTrayMonitor({
@@ -6137,6 +6162,7 @@ app.on("before-quit", (event) => {
 	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
 	// passed; hide visible windows now so quitting feels immediate while async
 	// daemon, browser, and side-chat teardown runs in the background.
+	linuxTrayCloseGate.reset();
 	hideWindowsForQuit(BaseWindow.getAllWindows());
 	if (!agentQuitCleanupComplete) {
 		event.preventDefault();

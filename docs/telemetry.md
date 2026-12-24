@@ -706,7 +706,7 @@ One event per quit attempt, built and posted by the desktop's main process
 | Property | Values |
 | --- | --- |
 | `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
-| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `result` | `quit`, `hidden_to_tray` (the app stays in the tray or menu bar: the close button, or ⌘Q on macOS), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
 | `confirm_shown` | Whether "Quit AO?" was shown |
 | `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
 | `open_ms` | Time since this launch |

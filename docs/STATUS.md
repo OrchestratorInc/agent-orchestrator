@@ -208,7 +208,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   history and worktrees available for resume. Unexpected desktop exit also stops
   those agents after the supervisor grace period. Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app; Windows/Linux quit behavior is unchanged.
+  shutdown still exit the app. On Windows and Linux, closing the window also
+  leaves the app in the tray; on Linux without a tray host it minimizes instead.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.
