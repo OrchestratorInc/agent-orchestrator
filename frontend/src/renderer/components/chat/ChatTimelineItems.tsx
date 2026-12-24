@@ -2633,7 +2633,7 @@ const LIVE_RECONNECT_CHIP =
  * this row fades out where it is and "Worked for" opens at the top of the turn, with
  * the turn's total, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, call, stepStartedAt, blocked = false, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, call, planStep, stepStartedAt, blocked = false, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2650,6 +2650,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	stepStartedAt?: string;
 	/** The tool call a bot's row follows in a bubbles chat (useBotCall): under way, or just finished. */
 	call?: ConversationActivity;
+	/** The plan step under way, which a bot's row in a bubbles chat says in place of its phrase. */
+	planStep?: string;
 	/** The turn waits on the reader (a question or an approval); a bot's row says so. */
 	blocked?: boolean;
 	/**
@@ -2731,7 +2733,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "you" || (phrase === "waiting" && !stepSettled)} />
+				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={phrase === "you" || (phrase === "waiting" && !stepSettled)} />
 			</div>
 		);
 	}

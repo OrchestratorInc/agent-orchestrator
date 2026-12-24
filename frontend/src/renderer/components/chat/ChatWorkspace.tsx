@@ -8565,6 +8565,7 @@ const TurnGroup = memo(function TurnGroup({
 				task={liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked && !tailIsReply ? "Thinking" : undefined}
 				step={liveStep}
 				call={botCall}
+				planStep={group.live ? group.plan?.steps.find((step) => step.status === "in_progress")?.text : undefined}
 				stepStartedAt={stepStartedAt}
 				blocked={group.live && group.blocked}
 				compaction={liveCompaction}
@@ -8714,7 +8715,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live} stateKey={group.turnId} /> : null}
 			</TurnResults>
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
@@ -8996,6 +8997,7 @@ const TimelineItem = memo(function TimelineItem({
 	// provider turn AO never correlated. The turn-level checklist cannot show it, so
 	// the row carries it. AO cannot tell when such work stops, so its step never spins.
 	if (item.activityKind === "plan") {
+		if (bubbleChat) return null;
 		const plan = activityPlan(item);
 		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
 	}
