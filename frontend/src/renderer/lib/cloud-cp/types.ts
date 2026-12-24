@@ -1665,25 +1665,10 @@ export type CloudCpWorkspaceReviewScope = "combined" | "committed" | "staged" | 
 export type CloudCpWorkspaceReviewStatus = "unmodified" | "modified" | "added" | "deleted" | "renamed" | "copied" | "untracked";
 export type CloudCpWorkspaceReviewSide = "before" | "after";
 
-export interface CloudCpWorkspaceReviewFileSummary {
-	path: string;
-	previousPath?: string;
-	status: CloudCpWorkspaceReviewStatus;
-	additions: number;
-	deletions: number;
-	size: number;
-	binary: boolean;
-	editable: boolean;
-	fileFingerprint: string;
-}
-
 export interface CloudCpWorkspaceReviewRevisionQuery {
 	path: string;
 	scope?: CloudCpWorkspaceReviewScope;
 	side?: CloudCpWorkspaceReviewSide;
-	workspaceVersion?: string;
-	expectedRevision?: string;
-	commitSha?: string;
 }
 
 export interface CloudCpWorkspaceReviewRevisionResponse {
@@ -1724,7 +1709,12 @@ export interface CloudCpWorkspaceReviewSearchQuery {
 
 export interface CloudCpWorkspaceReviewSearchResponse {
 	query: string;
-	results: Array<Pick<CloudCpWorkspaceReviewFileSummary, "path" | "status" | "size" | "binary" | "fileFingerprint"> & {
+	results: Array<{
+		path: string;
+		status: CloudCpWorkspaceReviewStatus;
+		size: number;
+		binary: boolean;
+		fileFingerprint: string;
 		/** With mode "content": the matching lines, 1-based. */
 		matches?: Array<{ line: number; text: string }>;
 	}>;

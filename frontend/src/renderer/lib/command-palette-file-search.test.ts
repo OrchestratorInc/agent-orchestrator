@@ -42,14 +42,6 @@ describe("command palette file search", () => {
 		expect(remoteGet).toHaveBeenCalledTimes(1);
 	});
 
-	it("searches a Cloud session's files through its organization's host", async () => {
-		remoteGet.mockResolvedValue({ data: { results: [{ path: "cloud.ts", status: "added", binary: false }], truncated: false } });
-		const options = commandPaletteFileSearchQueryOptions({ target: { projectId: "p", sessionId: "s", cloudOrgId: "org-1" }, query: "cloud", errorMessage: "failed" });
-		expect(options.queryKey).toEqual(["session-workspace-search", "cloud:org-1", "s", "cloud", COMMAND_PALETTE_FILE_SEARCH_LIMIT]);
-		expect((await options.queryFn()).results[0]?.path).toBe("cloud.ts");
-		expect(localGet).not.toHaveBeenCalled();
-	});
-
 	it("requires Cloud readiness only for Cloud targets", () => {
 		expect(commandPaletteFileSearchAvailable({ projectId: "p", sessionId: "s" }, false)).toBe(true);
 		expect(commandPaletteFileSearchAvailable({ projectId: "p", sessionId: "s", cloudOrgId: "org" }, false)).toBe(false);

@@ -45,7 +45,6 @@ export function SessionFileWorkspace({
 	initialMode?: FileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (path: string, dirty: boolean) => void;
-	/** Hands out the open edit's save, for a host that asks before dropping it. */
 	onSaveReady?: (path: string, save: SaveFileEdit | null) => void;
 	onInitialEditingConsumed?: (path: string, requestKey: number) => void;
 	onInitialLineConsumed?: (path: string, requestKey: number) => void;

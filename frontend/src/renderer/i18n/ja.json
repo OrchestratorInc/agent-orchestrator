@@ -4039,8 +4039,6 @@
 	"settings.back": "戻る",
 	"files.closeTab": "Close {{name}}",
 	"files.closeSearch": "Close search",
-	"files.count_one": "{{count}} file",
-	"files.count_other": "{{count}} files",
 	"settings.project.dialogDescription": "Manage this project's settings.",
 	"settings.orchestrator.dialogDescription": "このオーケストレーターの設定を管理します。",
 	"shell.memoryPanelTitle": "診断",

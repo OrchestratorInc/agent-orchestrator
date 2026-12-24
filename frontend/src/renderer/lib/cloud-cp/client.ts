@@ -1703,10 +1703,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
 			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
-				query: {
-					path: query.path, scope: query.scope, side: query.side, workspaceVersion: query.workspaceVersion,
-					expectedRevision: query.expectedRevision, commitSha: query.commitSha,
-				}, signal: o?.signal,
+				query: { path: query.path, scope: query.scope, side: query.side }, signal: o?.signal,
 			}),
 		resolveFileReference: (orgId, sessionId, body, o) =>
 			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {

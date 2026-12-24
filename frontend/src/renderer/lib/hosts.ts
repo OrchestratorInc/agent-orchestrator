@@ -25,7 +25,6 @@ export function refKey(ref: Ref): string {
 
 const CLOUD_HOST_PREFIX = "cloud:";
 
-/** A Cloud organization, addressed as the host of its sessions. */
 export function cloudHostId(orgId: string): HostId {
 	return `${CLOUD_HOST_PREFIX}${orgId}`;
 }

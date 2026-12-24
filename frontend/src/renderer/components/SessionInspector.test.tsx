@@ -54,7 +54,6 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
       getSessionReviewState: vi.fn(),
-      // Pending unless a test answers: most suites never read a Cloud files count.
       inspectSessionReviewerHarnesses: vi.fn(),
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),

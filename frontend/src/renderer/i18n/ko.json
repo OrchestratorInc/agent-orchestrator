@@ -4039,8 +4039,6 @@
 	"settings.back": "뒤로",
 	"files.closeTab": "Close {{name}}",
 	"files.closeSearch": "Close search",
-	"files.count_one": "{{count}} file",
-	"files.count_other": "{{count}} files",
 	"settings.project.dialogDescription": "Manage this project's settings.",
 	"settings.orchestrator.dialogDescription": "이 오케스트레이터의 설정을 관리합니다.",
 	"shell.memoryPanelTitle": "진단",

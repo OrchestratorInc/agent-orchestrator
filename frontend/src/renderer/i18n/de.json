@@ -4039,8 +4039,6 @@
 	"settings.back": "Zurück",
 	"files.closeTab": "Close {{name}}",
 	"files.closeSearch": "Close search",
-	"files.count_one": "{{count}} file",
-	"files.count_other": "{{count}} files",
 	"settings.project.dialogDescription": "Manage this project's settings.",
 	"settings.orchestrator.dialogDescription": "Die Einstellungen dieses Orchestrators verwalten.",
 	"shell.memoryPanelTitle": "Diagnose",

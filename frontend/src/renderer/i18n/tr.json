@@ -3831,8 +3831,6 @@
 	"settings.orchestrator.dialogDescription": "Bu orkestratörün ayarlarını yönetin.",
 	"files.closeTab": "{{name}} öğesini kapat",
 	"files.closeSearch": "Aramayı kapat",
-	"files.count_one": "{{count}} dosya",
-	"files.count_other": "{{count}} dosya",
 	"files.sessionFiles": "Oturum dosyaları",
 	"files.error.loadWorkspace": "Çalışma alanı dosyaları yüklenemiyor",
 	"files.error.workspaceMissing": "Bu çalışma alanı artık yok. Klasörünü geri yükleyip yeniden deneyin.",

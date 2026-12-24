@@ -24,7 +24,6 @@ export async function loadMarkdownPreviewText(source: MarkdownFilePreviewSource,
 		if (resolved?.kind !== "workspace") throw new AoError("MARKDOWN_PREVIEW_LOAD_FAILED", "Unable to load this file.");
 		workspacePath = resolved.path;
 	}
-	// A Cloud session addresses a sibling repository as ../<repository>/<path>.
 	if (hasParentTraversal(cloudHostOrg(source.hostId) ? splitWorkspaceRepositoryPath(workspacePath).path : workspacePath)) throw new AoError("MARKDOWN_PREVIEW_LOAD_FAILED", "Unable to load this file.");
 	const { data, error } = await clientForSessionHost(source.hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
 		params: { path: { sessionId: source.sessionId }, query: { path: workspacePath } },

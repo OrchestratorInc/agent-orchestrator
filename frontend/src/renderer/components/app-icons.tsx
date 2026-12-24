@@ -109,7 +109,6 @@ import {
 	BellOff as LucideBellOff,
 	CaseSensitive as LucideCaseSensitive,
 	CheckCheck as LucideCheckCheck,
-	ChevronsDownUp as LucideChevronsDownUp,
 	ClipboardCheck as LucideClipboardCheck,
 	Eraser as LucideEraser,
 	FileCode2 as LucideFileCode2,
@@ -266,7 +265,6 @@ export const ChevronRight = fromEditorial(editorialIcons.ChevronRight, "chevron-
 export const ChevronRightIcon = fromMyna(MynaChevronRight, "chevron-right", "full");
 export const ChevronUp = fromMyna(MynaChevronUp, "chevron-up", "full");
 export const ChevronUpIcon = fromMyna(MynaChevronUp, "chevron-up", "full");
-export const ChevronsDownUp = fromLucide(LucideChevronsDownUp, "chevrons-down-up");
 export const ChevronsUpDown = fromMyna(MynaChevronsUpDown, "chevrons-up-down", "full");
 export const Circle = fromMyna(MynaCircle, "circle");
 export const CircleAlert = fromEditorial(editorialIcons.CircleAlert, "circle-alert");

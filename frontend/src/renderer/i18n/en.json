@@ -3934,8 +3934,6 @@
 	"settings.orchestrator.dialogDescription": "Manage this orchestrator's settings.",
 	"files.closeTab": "Close {{name}}",
 	"files.closeSearch": "Close search",
-	"files.count_one": "{{count}} file",
-	"files.count_other": "{{count}} files",
 	"files.sessionFiles": "Session files",
 	"files.error.loadWorkspace": "Unable to load workspace files",
 	"files.error.workspaceMissing": "This workspace no longer exists. Restore its folder, then retry.",
