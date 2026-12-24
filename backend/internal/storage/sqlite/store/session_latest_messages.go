@@ -9,7 +9,7 @@ import (
 )
 
 // digestLeadSQL is the first 8 characters of m.text after any whitespace and Markdown marks, lowercased.
-const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45)), 1, 8))`
+const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45)), 1, 8))`
 
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
 // hides: one that opens with the digest marker (inside any Markdown marks), or
