@@ -1,11 +1,5 @@
 const SYMBOL_BULLETS: Record<string, string> = {
-	"\uF06C": "●",
-	"\uF06E": "■",
-	"\uF075": "◆",
-	"\uF0A7": "▪",
 	"\uF0B7": "•",
-	"\uF0D8": "➢",
-	"\uF0FC": "✓",
 };
 
 const SYMBOL_FONT_PATTERN = /(^|,)\s*['"]?symbol['"]?\s*(,|$)/i;
@@ -38,11 +32,13 @@ export function normalizeBulletGlyphs(parsed: unknown): void {
 		}).join("");
 		if (!replaced) continue;
 		level.levelText = nextText;
+		const nextStyle = { ...level.rStyle };
 		const remainingFonts = fontFamily
 			.split(",")
 			.map((part) => part.trim())
 			.filter((part) => part && part.replaceAll(/^['"]|['"]$/g, "").toLowerCase() !== "symbol");
-		if (remainingFonts.length > 0) level.rStyle!["font-family"] = remainingFonts.join(", ");
-		else delete level.rStyle!["font-family"];
+		if (remainingFonts.length > 0) nextStyle["font-family"] = remainingFonts.join(", ");
+		else delete nextStyle["font-family"];
+		level.rStyle = nextStyle;
 	}
 }
