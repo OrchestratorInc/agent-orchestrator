@@ -135,15 +135,15 @@ const DICTATION_INSET = space.md;
  * back into whichever composer is open.
  */
 const sendsInFlight = new Map<string, string>();
-const failedSendListeners = new Map<string, Set<(text: string) => void>>();
+const failedSendListeners = new Map<string, Set<(text: string, references: ComposerReference[]) => void>>();
 /** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
 const SEND_AGAIN_COPY = "Send again to retry.";
 
 function deliveryUncertain(cause: unknown): boolean {
 	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
 }
-function sendFailed(draftKey: string, text: string) {
-	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text);
+function sendFailed(draftKey: string, text: string, references: ComposerReference[]) {
+	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text, references);
 }
 
 /** The chat's composer, sharing the screen's keyboard handler when there is one (see KeyboardMotionScope). */
@@ -407,6 +407,8 @@ function Composer({
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
 	// Every one picked here; the draft links those whose words are still in the field, so a restored draft links them again.
 	const pickedReferences = useRef<ComposerReference[]>([]);
+	// The last send's, which leave the field with its text and come back only with it.
+	const sentReferences = useRef<ComposerReference[]>([]);
 	const inputRef = useRef<TextInputInstance>(null);
 	const pillRef = useRef<ViewInstance>(null);
 	const chatFocused = useIsFocused();
@@ -571,11 +573,12 @@ function Composer({
 				if (!mounted) return;
 				const draft = decodeResponseDraft(value);
 				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
-				const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;
+				const sending = draft.text === sendsInFlight.get(draftKey);
+				const text = sending ? "" : draft.text;
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) {
 					setCursor(undefined);
-					pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
+					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}
 				setText((current) => current || text);
 				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
@@ -587,8 +590,9 @@ function Composer({
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
-		const restore = (sent: string) => {
+		const restore = (sent: string, references: ComposerReference[]) => {
 			if (latestText.current) return;
+			pickedReferences.current = references;
 			latestText.current = sent;
 			setText(sent);
 		};
@@ -628,6 +632,7 @@ function Composer({
 		const currentQuotes = latestQuotes.current;
 		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
+			pickedReferences.current = [];
 			latestText.current = "";
 			setText("");
 			latestQuotes.current = [];
@@ -648,6 +653,7 @@ function Composer({
 		if (!discardedSend || restoredDiscard.current === discardedSend.id) return;
 		restoredDiscard.current = discardedSend.id;
 		if (latestText.current || latestQuotes.current.length) return;
+		pickedReferences.current = sentReferences.current;
 		latestText.current = discardedSend.text;
 		setText(discardedSend.text);
 	}, [discardedSend]);
@@ -676,7 +682,8 @@ function Composer({
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
-		const outgoing = withReferenceLinks(trimmed, pickedReferences.current);
+		const references = pickedReferences.current;
+		const outgoing = withReferenceLinks(trimmed, references);
 		const mentions = mentionedBots(outgoing, bots).length > 0;
 		if (mentions && (attachments.length > 0 || quotes.length > 0)) {
 			setLocalError(BOT_MENTION_FILES_COPY);
@@ -706,8 +713,10 @@ function Composer({
 		// that fails puts it back. One with files or quotes stays until it lands,
 		// and so does one that waits in the queue, which nothing shows until then.
 		const clearedAtSend = attachments.length === 0 && quotes.length === 0 && (route === "steer" || !sendWaits);
+		sentReferences.current = references;
 		if (clearedAtSend) {
 			if (draftKey) sendsInFlight.set(draftKey, text);
+			pickedReferences.current = [];
 			heldSinceSend.current = false;
 			latestText.current = "";
 			setText("");
@@ -716,7 +725,7 @@ function Composer({
 		try {
 			// Submission cancels the debounce; persist before a preflight can reject.
 			if (draftKey) {
-				await afterDraftWrites(draftKey, () => AsyncStorage.setItem(draftKey, encodeResponseDraft(text, quotes, pickedReferences.current)));
+				await afterDraftWrites(draftKey, () => AsyncStorage.setItem(draftKey, encodeResponseDraft(text, quotes, references)));
 			}
 			const excerpts = responseExcerpts(quotes);
 			const images = attachments.filter((item): item is Extract<Attachment, { kind: "image" }> => item.kind === "image").map((item) => item.image);
@@ -745,7 +754,7 @@ function Composer({
 				const current = latestText.current;
 				const currentQuotes = latestQuotes.current;
 				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
-				const sentDraft = encodeResponseDraft(text, quotes, pickedReferences.current);
+				const sentDraft = encodeResponseDraft(text, quotes, references);
 				await afterDraftWrites(draftKey, async () => {
 					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));
 					// Only the sent copy: a composer opened since may have saved a new draft.
@@ -754,6 +763,7 @@ function Composer({
 			}
 			await onAcknowledgeSend(id);
 			if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {
+				pickedReferences.current = [];
 				latestText.current = "";
 				setText("");
 				latestQuotes.current = [];
@@ -768,7 +778,7 @@ function Composer({
 			// sent from the field after a Discard could arrive twice.
 			if (clearedAtSend && deliveryUncertain(cause)) {
 				if (draftKey) {
-					const sentDraft = encodeResponseDraft(text, quotes, pickedReferences.current);
+					const sentDraft = encodeResponseDraft(text, quotes, references);
 					await afterDraftWrites(draftKey, async () => {
 						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
 					}).catch(() => {});
@@ -777,8 +787,9 @@ function Composer({
 				// Unless something new was typed meanwhile; a composer opened since gets it instead.
 				// Only this send's entry: a composer opened since may have one in flight.
 				if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
-				sendFailed(draftKey, text);
+				sendFailed(draftKey, text, references);
 			} else if (clearedAtSend && latestText.current === "") {
+				pickedReferences.current = references;
 				latestText.current = text;
 				setText(text);
 			}

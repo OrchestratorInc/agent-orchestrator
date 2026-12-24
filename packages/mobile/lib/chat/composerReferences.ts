@@ -49,12 +49,14 @@ function isOpen(pr: DashboardPR): boolean {
 	return pr.state !== "merged" && pr.state !== "closed";
 }
 
-export function sessionReference(session: SessionCandidate, picked: readonly ComposerReference[]): ComposerReference {
+/** `botNames` are the orchestrators `@` can name: a session never takes words that name one. */
+export function sessionReference(session: SessionCandidate, picked: readonly ComposerReference[], botNames: readonly string[] = []): ComposerReference {
 	const short = session.title.length > TOKEN_TITLE_LENGTH ? `${session.title.slice(0, TOKEN_TITLE_LENGTH).trimEnd()}…` : session.title;
 	const taken = new Set(picked.filter((other) => other.href !== session.href).map((other) => other.token.toLowerCase()));
 	const id = decodeURIComponent(session.href.slice(session.href.lastIndexOf("/") + 1));
+	const namesBot = (token: string) => botNames.some((name) => `@${name}`.toLowerCase().startsWith(token.toLowerCase()) && !joinsWord(name[token.length - 1]));
 	let token = `@${short}`;
-	while (taken.has(token.toLowerCase())) token += ` (${id})`;
+	while (taken.has(token.toLowerCase()) || namesBot(token)) token += ` (${id})`;
 	return { kind: "session", token, title: session.title, href: session.href, harness: session.harness, look: session.look };
 }
 

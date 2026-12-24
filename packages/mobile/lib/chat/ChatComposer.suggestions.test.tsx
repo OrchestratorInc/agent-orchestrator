@@ -276,3 +276,31 @@ it("links a picked session again in a restored draft", async () => {
 	await send();
 	expect(vi.mocked(p.onSend).mock.calls[0]![0]).toBe("ask [Login page](ao://sessions/web/web-3)");
 });
+
+it("lets a picked session's words go with the message that sent them, and brings them back with one that failed", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Login page" };
+	const p = { ...props(), onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	vi.mocked(p.onSend).mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	await pick("Sessions");
+	await pick("Login page");
+	await send();
+	expect(renderer.root.findByType(TextInput).props.value).toBe("ask @Login page ");
+	await send();
+	await type("ask @Login page");
+	await send();
+	const link = "ask [Login page](ao://sessions/web/web-3)";
+	expect(vi.mocked(p.onSend).mock.calls.map(([text]) => text)).toEqual([link, link, "ask @Login page"]);
+});
+
+it("still mentions an orchestrator beside a picked session of the same name", async () => {
+	const session = { href: "ao://sessions/web/web-3", title: "Bo" };
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }], onReferences: () => ({ sessions: [session], pullRequests: [] }) } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("@Bo look at @");
+	await pick("Sessions");
+	await act(async () => panels()[0].props.onSelect((panels()[0].props.items as { value: string }[]).find((item) => item.value === session.href)));
+	await send();
+	expect(vi.mocked(p.onSend).mock.calls[0]![0]).toBe("@Bo look at [Bo](ao://sessions/web/web-3)");
+});

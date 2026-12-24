@@ -8,12 +8,12 @@ export type MentionLevel = { group: "files"; folder: string } | { group: "sessio
 /** Rows of each kind a typed query shows before the rest of the files. */
 const TYPED_ROWS = { files: 5, references: 3 };
 
-const sessionRow = (session: SessionCandidate): RankedSuggestion => ({
+const sessionRow = (session: SessionCandidate, bots: readonly ComposerBot[]): RankedSuggestion => ({
 	value: session.href,
 	label: session.title,
 	detail: session.detail,
 	icon: { kind: "session", harness: session.harness, look: session.look },
-	reference: (picked: readonly ComposerReference[]) => sessionReference(session, picked),
+	reference: (picked: readonly ComposerReference[]) => sessionReference(session, picked, bots.map((bot) => bot.name)),
 });
 
 const pullRequestRow = (pr: PullRequestCandidate): RankedSuggestion => ({
@@ -31,7 +31,7 @@ const backRow = (label: string, to?: MentionLevel, detail?: string): RankedSugge
 /** A bare `@`: the orchestrators, then a row for each group that has something in it. `files` is undefined until they are asked for. */
 export function mentionMenu({ bots = [], candidates, files, partial, level }: { bots?: readonly ComposerBot[]; candidates: ReferenceCandidates; files: readonly string[] | undefined; partial?: boolean; level?: MentionLevel }): RankedSuggestion[] | undefined {
 	if (level?.group === "files") return files && folderRows(files, level.folder, partial);
-	if (level?.group === "sessions") return [backRow("Sessions"), ...candidates.sessions.map(sessionRow)];
+	if (level?.group === "sessions") return [backRow("Sessions"), ...candidates.sessions.map((session) => sessionRow(session, bots))];
 	if (level?.group === "pullRequests") return [backRow("Pull requests"), ...candidates.pullRequests.map(pullRequestRow)];
 	const group = (to: MentionLevel, label: string, detail?: string): RankedSuggestion => ({ value: `\u0000${to.group}`, label, detail, icon: { kind: to.group }, moves: { to } });
 	return [
@@ -50,7 +50,7 @@ export function rankMentions({ bots = [], candidates, files, filesLate = false, 
 		const filesFirst = filesLate ? 0 : TYPED_ROWS.files;
 		rows.push(
 			...(files ?? []).slice(0, filesFirst),
-			...best(candidates.sessions, (session) => matchScore(session.title, needle) ?? matchScore(joined(session.title), joined(needle))).map(sessionRow),
+			...best(candidates.sessions, (session) => matchScore(session.title, needle) ?? matchScore(joined(session.title), joined(needle))).map((session) => sessionRow(session, bots)),
 			...best(candidates.pullRequests, (pr) => pullRequestScore(pr, needle)).map(pullRequestRow),
 			...(files ?? []).slice(filesFirst),
 		);

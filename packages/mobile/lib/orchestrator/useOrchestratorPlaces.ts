@@ -19,7 +19,7 @@ export function useCloudOrchestratorOffer(): boolean {
 
 /** Whether Orchestrator Cloud can hold a new orchestrator now, or what it needs first. */
 function useCloudReadiness(): CloudReadiness {
-	const { status, error, connections, connectionsLoaded } = useCloud();
+	const { status, connections, connectionsLoaded, connectionsError } = useCloud();
 	const project = useCloudProjectOffer();
 	const offered = useCloudOrchestratorOffer();
 	if (status === "signed-out") return "signIn";
@@ -27,7 +27,7 @@ function useCloudReadiness(): CloudReadiness {
 	if (status !== "ready" || project === "pending") return "loading";
 	if (!offered) return "plan";
 	// A list that never loaded is not a missing agent.
-	if (!connectionsLoaded) return error ? "failed" : "loading";
+	if (!connectionsLoaded) return connectionsError ? "failed" : "loading";
 	return defaultCloudAgent(connections) ? "ready" : "agent";
 }
 
