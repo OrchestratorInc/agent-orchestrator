@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -173,8 +175,8 @@ func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
 
 	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err == nil || exists {
-		t.Fatalf("inconclusive scan: exists=%v err=%v", exists, err)
+	if exists || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("inconclusive scan: exists=%v err=%v; want permission error", exists, err)
 	}
 
 	readable := filepath.Join(sessions, "2026", "08", "08")
@@ -213,8 +215,8 @@ func TestNativeConversationExistsLinkedSessionsWithUnreadableSubfolder(t *testin
 	env := map[string]string{"CODEX_HOME": account}
 
 	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
-	if err == nil || exists {
-		t.Fatalf("no match past unreadable folder: exists=%v err=%v; want inconclusive error", exists, err)
+	if exists || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("no match past unreadable folder: exists=%v err=%v; want permission error", exists, err)
 	}
 
 	readable := filepath.Join(shared, "sessions", "2026", "10", "17")
