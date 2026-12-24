@@ -29,8 +29,6 @@ package pax
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -206,7 +205,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 func (p *Plugin) freshNativeID(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
 	if id := strings.TrimSpace(cfg.NativeSessionID); id != "" {
 		if !validSessionID(id) {
-			return "", fmt.Errorf("%s: native session id %q is not a UUID", adapterID, id)
+			return "", errors.Errorf("%s: native session id %q is not a UUID", adapterID, id)
 		}
 		return id, nil
 	}
@@ -245,7 +244,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 	if !validSessionID(nativeID) {
-		return nil, false, fmt.Errorf("%s: native session id %q is not a UUID", adapterID, nativeID)
+		return nil, false, errors.Errorf("%s: native session id %q is not a UUID", adapterID, nativeID)
 	}
 	saved, err := p.savedConversation(ctx, nativeID, cfg.Env)
 	if err != nil {
@@ -327,7 +326,7 @@ func validateLaunch(cfg ports.AgentConfig, allowed, disallowed []string) error {
 		return errors.New("pax: per-launch tool restrictions are not supported")
 	}
 	if model := strings.TrimSpace(cfg.Model); model != "" && strings.HasPrefix(model, "-") {
-		return fmt.Errorf("pax: model %q is not a provider-qualified model name", model)
+		return errors.Errorf("pax: model %q is not a provider-qualified model name", model)
 	}
 	return nil
 }

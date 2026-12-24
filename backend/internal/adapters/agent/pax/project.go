@@ -2,13 +2,12 @@ package pax
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -67,24 +66,24 @@ func writeProjectSettings(workspace, instructions string, mode ports.PermissionM
 	_, statErr := os.Stat(path)
 	exists := statErr == nil
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("pax: stat %s: %w", path, statErr)
+		return errors.Errorf("pax: stat %s: %w", path, statErr)
 	}
 	if exists && !owned {
 		if empty {
 			return nil
 		}
-		return fmt.Errorf("pax: this repository has its own %s/%s, so AO cannot give Pax its session instructions there", projectDir, projectSettings)
+		return errors.Errorf("pax: this repository has its own %s/%s, so AO cannot give Pax its session instructions there", projectDir, projectSettings)
 	}
 	if empty {
 		if exists {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("pax: remove %s: %w", path, err)
+				return errors.Errorf("pax: remove %s: %w", path, err)
 			}
 		}
 		return nil
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(dir, projectSettings); err != nil {
-		return fmt.Errorf("pax: %w", err)
+		return errors.Errorf("pax: %w", err)
 	}
 	if owned, err = aoOwnsProjectSettings(dir); err != nil {
 		return err
@@ -92,14 +91,14 @@ func writeProjectSettings(workspace, instructions string, mode ports.PermissionM
 	if !owned {
 		// The repository's own .clai/.gitignore is left alone, and an
 		// unmarked settings file would read as the repository's next time.
-		return fmt.Errorf("pax: this repository has its own %s/.gitignore, so AO cannot keep a session %s/%s there", projectDir, projectDir, projectSettings)
+		return errors.Errorf("pax: this repository has its own %s/.gitignore, so AO cannot keep a session %s/%s there", projectDir, projectDir, projectSettings)
 	}
 	data, err := json.MarshalIndent(content, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := hookutil.AtomicWriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("pax: write %s: %w", path, err)
+		return errors.Errorf("pax: write %s: %w", path, err)
 	}
 	return nil
 }
@@ -112,7 +111,7 @@ func aoOwnsProjectSettings(dir string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("pax: read %s/.gitignore: %w", projectDir, err)
+		return false, errors.Errorf("pax: read %s/.gitignore: %w", projectDir, err)
 	}
 	text := string(data)
 	if !strings.Contains(text, hookutil.GitignoreSentinel) {
@@ -137,7 +136,7 @@ func standingInstructions(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // AO-owned launch config path
 	if err != nil {
-		return "", fmt.Errorf("pax: read system prompt file: %w", err)
+		return "", errors.Errorf("pax: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }

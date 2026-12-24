@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,7 +32,7 @@ const (
 func configDir(env map[string]string) (string, error) {
 	parent, err := nativeconfig.Resolve(env, "XDG_CONFIG_HOME", ".config")
 	if err != nil {
-		return "", fmt.Errorf("%s: resolve config dir: %w", adapterID, err)
+		return "", errors.Errorf("%s: resolve config dir: %w", adapterID, err)
 	}
 	current := filepath.Join(parent, configDirName)
 	if _, err := os.Stat(current); err == nil {
@@ -75,11 +74,11 @@ func (*Plugin) savedConversation(ctx context.Context, nativeID string, env map[s
 		if errors.Is(err, os.ErrNotExist) {
 			return savedConversation{}, nil
 		}
-		return savedConversation{}, fmt.Errorf("%s: stat sessions database: %w", adapterID, err)
+		return savedConversation{}, errors.Errorf("%s: stat sessions database: %w", adapterID, err)
 	}
 	db, err := sql.Open("sqlite", nativeconfig.KiloReadOnlyDatabaseURI(path))
 	if err != nil {
-		return savedConversation{}, fmt.Errorf("%s: open sessions database: %w", adapterID, err)
+		return savedConversation{}, errors.Errorf("%s: open sessions database: %w", adapterID, err)
 	}
 	defer func() { _ = db.Close() }()
 	var workspace sql.NullString
@@ -91,7 +90,7 @@ func (*Plugin) savedConversation(ctx context.Context, nativeID string, env map[s
 	case err != nil && strings.Contains(err.Error(), "no such table"):
 		return savedConversation{}, nil
 	case err != nil:
-		return savedConversation{}, fmt.Errorf("%s: read sessions database: %w", adapterID, err)
+		return savedConversation{}, errors.Errorf("%s: read sessions database: %w", adapterID, err)
 	}
 	return savedConversation{found: true, workspace: workspace.String}, nil
 }
@@ -142,7 +141,7 @@ func readLaunchRecord(dataDir, sessionID string) (launchRecord, bool, error) {
 	}
 	var record launchRecord
 	if err := json.Unmarshal(data, &record); err != nil {
-		return launchRecord{}, false, fmt.Errorf("%s: read launch record: %w", adapterID, err)
+		return launchRecord{}, false, errors.Errorf("%s: read launch record: %w", adapterID, err)
 	}
 	return record, true, nil
 }
@@ -155,7 +154,7 @@ func (p *Plugin) saveLaunchRecord(dataDir, sessionID string, record launchRecord
 	defer p.recordMu.Unlock()
 	path := launchRecordPath(dataDir, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("%s: create session dir: %w", adapterID, err)
+		return errors.Errorf("%s: create session dir: %w", adapterID, err)
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
