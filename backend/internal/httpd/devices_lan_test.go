@@ -114,6 +114,10 @@ func TestDevicesReachablePairedPhoneOnly(t *testing.T) {
 		}
 	}
 
+	if isLANControlBlockedPath("/api/v1/sessions/ao-1/preview/app/api/device/install") {
+		t.Fatal("blocked a request to the previewed app")
+	}
+
 	wsURL := "ws" + strings.TrimPrefix(lan.URL, "http") + "/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1"
 	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer pairing-secret"}, "Origin": {"http://localhost"}},

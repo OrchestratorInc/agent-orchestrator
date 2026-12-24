@@ -58,10 +58,12 @@ func loadDevServers(dataDir string) map[string][]devServer {
 	return map[string][]devServer{}
 }
 
-func (s *Service) saveDevServersLocked() {
-	if err := writeFileAtomic(devServersPath(s.cfg.DataDir), s.devServers); err != nil {
+func (s *Service) saveDevServersLocked() error {
+	err := writeFileAtomic(devServersPath(s.cfg.DataDir), s.devServers)
+	if err != nil {
 		s.log.Warn("save dev server addresses", "err", err)
 	}
+	return err
 }
 
 // forgetDevServersLocked drops the device's records that match. Callers hold
@@ -74,54 +76,71 @@ func (s *Service) forgetDevServersLocked(key string, match func(devServer) bool)
 	if s.devServers[key] = left; len(left) == 0 {
 		delete(s.devServers, key)
 	}
-	s.saveDevServersLocked()
+	_ = s.saveDevServersLocked()
 }
 
-// setDevServer points the app at the session's dev server. No other session
-// can take the device meanwhile, so an address that lands after this one gave
-// the device back is cleared again before anyone else has it.
-func (s *Service) setDevServer(ctx context.Context, l Lease, req LaunchRequest) error {
+// launchOnDevServer points the app at the session's dev server and starts it;
+// silent reports that nothing answered there. No other session can take the
+// device meanwhile, so an address that lands after this one gave the device
+// back is cleared again before anyone else has it.
+func (s *Service) launchOnDevServer(ctx context.Context, l Lease, req LaunchRequest) (silent bool, err error) {
 	setter, ok := s.cfg.Provider.(ports.DeviceDevServer)
 	if !ok {
-		return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", "This device cannot be pointed at a dev server.")
+		return false, apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", "This device cannot be pointed at a dev server.")
 	}
 	key := deviceKey(l.Device)
 	server := devServer{Session: l.SessionID, AppID: req.AppID, Port: req.DevServerPort}
-	s.mu.Lock()
-	if !s.holdsLocked(l) {
-		s.mu.Unlock()
-		return errNoLease(l.Device.Platform)
+	if err := s.beginDevServer(l, server); err != nil {
+		return false, err
 	}
-	if s.settingServer[key] != "" {
-		s.mu.Unlock()
-		return apierr.Conflict("DEVICE_DEV_SERVER_BUSY", "Another launch is setting a dev server on "+l.Device.Name+". Try again in a moment.", nil)
-	}
-	if s.settingServer == nil {
-		s.settingServer = map[string]domain.SessionID{}
-	}
-	s.settingServer[key] = l.SessionID
-	s.recordDevServerLocked(key, server)
-	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.settingServer, key)
 		s.mu.Unlock()
 	}()
-	err := s.moveDevServer(ctx, setter, l.Device, server)
+	err = s.moveDevServer(ctx, setter, l.Device, server)
 	s.mu.Lock()
 	held := s.holdsLocked(l)
-	if !held {
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		err = apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", err.Error())
+	case held:
+		silent = !devServerAnswers(ctx, req.DevServerPort)
+		err = s.launchApp(ctx, l, req.AppID)
+	}
+	s.mu.Lock()
+	if held = s.holdsLocked(l); !held {
 		// Even a failed one may have forwarded the port.
-		s.recordDevServerLocked(key, server)
+		_ = s.recordDevServerLocked(key, server)
 	}
 	s.mu.Unlock()
 	if !held {
 		s.clearDevServers(ctx, l.Device, "")
+		return false, errNoLease(l.Device.Platform)
+	}
+	return silent, err
+}
+
+// beginDevServer keeps the device for the launch and records the address
+// before it is set: one nobody has a record of would never be cleared.
+func (s *Service) beginDevServer(l Lease, server devServer) error {
+	key := deviceKey(l.Device)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.holdsLocked(l) {
 		return errNoLease(l.Device.Platform)
 	}
-	if err != nil {
-		return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", err.Error())
+	if s.settingServer[key] != "" {
+		return apierr.Conflict("DEVICE_DEV_SERVER_BUSY", "Another launch is setting a dev server on "+l.Device.Name+". Try again in a moment.", nil)
 	}
+	if err := s.recordDevServerLocked(key, server); err != nil {
+		return apierr.Unavailable("DEVICE_DEV_SERVER_FAILED", "The dev server address could not be recorded: "+err.Error())
+	}
+	if s.settingServer == nil {
+		s.settingServer = map[string]domain.SessionID{}
+	}
+	s.settingServer[key] = l.SessionID
 	return nil
 }
 
@@ -154,11 +173,11 @@ func (s *Service) holdsLocked(l Lease) bool {
 	return ok && now.OpenedAt.Equal(l.OpenedAt) && deviceKey(now.Device) == deviceKey(l.Device)
 }
 
-func (s *Service) recordDevServerLocked(key string, server devServer) {
+func (s *Service) recordDevServerLocked(key string, server devServer) error {
 	if !slices.Contains(s.devServers[key], server) {
 		s.devServers[key] = append(s.devServers[key], server)
-		s.saveDevServersLocked()
 	}
+	return s.saveDevServersLocked()
 }
 
 // clearDevServers clears the addresses sessions other than keep left on a
@@ -225,13 +244,19 @@ func (s *Service) Launch(ctx context.Context, id domain.SessionID, platform port
 	}
 	out := Launched{Lease: l, DevServerPort: req.DevServerPort}
 	if req.DevServerPort != 0 {
-		if err := s.setDevServer(ctx, l, req); err != nil {
-			return Launched{}, err
-		}
-		out.DevServerSilent = !devServerAnswers(ctx, req.DevServerPort)
+		out.DevServerSilent, err = s.launchOnDevServer(ctx, l, req)
+	} else {
+		err = s.launchApp(ctx, l, req.AppID)
 	}
-	if err := s.cfg.Provider.Launch(ctx, l.Device, req.AppID); err != nil {
-		return Launched{}, apierr.Unavailable("DEVICE_LAUNCH_FAILED", err.Error())
+	if err != nil {
+		return Launched{}, err
 	}
 	return out, nil
+}
+
+func (s *Service) launchApp(ctx context.Context, l Lease, appID string) error {
+	if err := s.cfg.Provider.Launch(ctx, l.Device, appID); err != nil {
+		return apierr.Unavailable("DEVICE_LAUNCH_FAILED", err.Error())
+	}
+	return nil
 }
