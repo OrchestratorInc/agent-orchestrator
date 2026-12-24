@@ -96,6 +96,7 @@ func (r OrchestratorRoutine) Cron() (CronSchedule, error) {
 	return ParseCron(r.Schedule)
 }
 
+// ValidateRoutineTimezone checks that name is an IANA time zone.
 func ValidateRoutineTimezone(name string) error {
 	if _, err := time.LoadLocation(name); err != nil || name == "Local" {
 		return errors.Errorf("%q is not a time zone name, such as Asia/Kolkata", name)
