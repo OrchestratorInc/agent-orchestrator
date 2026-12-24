@@ -1334,7 +1334,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			accountSwitch.clearError,
 			accountSwitch.account,
 			warnNearLimit,
-			currentHarness,
 			liveModel,
 			choosePendingSwitch,
 			t,
