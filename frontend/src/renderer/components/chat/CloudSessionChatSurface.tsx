@@ -2739,8 +2739,9 @@ export function CloudSessionChatSurface({
 		heldShareRef.current = undefined;
 		if (chosenElsewhere || held.key !== settingsKey) return;
 		seededSettingsRef.current = settingsKey;
+		seededSwitchesRef.current.set(settingsKey, lastSwitch?.sequence ?? 0);
 		shareSettingsNow(settingsRef.current.settings);
-	}, [agentLeft, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
+	}, [agentLeft, lastSwitch, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	useEffect(() => {
 		if (!liveCanConfigure || !historyRead || agentLeft || seededSettingsRef.current === settingsKey) return;
 		if (!liveSettingsEmpty && lastSettingsRef.current?.before.includes(liveSettings)) return;
@@ -3087,9 +3088,9 @@ export function CloudSessionChatSurface({
 			// A message sent with an agent switch goes to the new agent, which
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
-			const ownSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? sendSettings() : {};
+			const pickedSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? sendSettings() : {};
 			const selectedSettings: CloudTurnSettings = (cloudSwitch.running && cloudSwitch.running.targetHarness !== session.provider) || agentLeftRef.current
-				? { ...ownSettings, model: undefined, reasoningEffort: undefined, fastMode: undefined } : ownSettings;
+				? { ...pickedSettings, model: undefined, reasoningEffort: undefined, fastMode: undefined } : pickedSettings;
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.

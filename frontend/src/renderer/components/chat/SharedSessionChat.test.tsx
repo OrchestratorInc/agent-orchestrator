@@ -392,6 +392,27 @@ describe("shared session chat", () => {
 		]));
 	});
 
+	it("does not share an agent's choice again from a stale session list after a held choice for it was saved", async () => {
+		const switched = (sequence: number, sourceHarness: string, targetHarness: string): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-12-24T00:00:00Z" });
+		const events = [switched(1, "claude-code", "agy"), switched(2, "agy", "claude-code"), switched(3, "claude-code", "agy")];
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: events.slice(0, 1), hasMore: false, nextAfter: 1 });
+		mocks.live = liveState({}, [me], true, "user-me", {}, true);
+		const { queryClient, rerender } = renderSurface({ ...session, provider: "claude-code" });
+		const show = (provider: WorkspaceSession["provider"]) => rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider }} /></QueryClientProvider>);
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		mocks.listChatEvents.mockResolvedValue({ events: events.slice(1, 2), hasMore: false, nextAfter: 2 });
+		await act(async () => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings({ model: "opus" }, "model"));
+		await waitFor(() => expect(mocks.setSessionChatSettings.mock.calls).toEqual([["org-1", session.id, { model: "opus" }]]));
+		act(() => { queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], events); });
+		show("agy");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		show("claude-code");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
 	it("neither sends nor shares the old agent's model while cached history already says it was left", async () => {
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:agy`, JSON.stringify({ model: "gemini-4-neon-high", executionMode: "plan" }));
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });

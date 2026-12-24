@@ -940,7 +940,8 @@ export function useCloudConversation(input: {
 			if (clearing.current === wanted) return;
 			clearing.current = wanted;
 			void loadSession().then((read) => {
-				clearing.current = "";
+				if (clearing.current === wanted) clearing.current = "";
+				if (sessionKeyRef.current !== sessionKey) return;
 				if (read) setCleared(wanted);
 				else seeded.current = sessionKey;
 			});
