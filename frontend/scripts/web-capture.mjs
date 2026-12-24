@@ -108,10 +108,14 @@ function parsePreviewUrl(raw) {
 	if (parsed.protocol !== "http:" || parsed.username || parsed.password) {
 		throw new Error(`--url must be a plain http:// loopback URL without credentials, got "${raw}".`);
 	}
-	if (!["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname) || !parsed.port) {
+	if (!["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
 		throw new Error(`--url must target loopback with an explicit port, got "${raw}".`);
 	}
-	return `http://${parsed.hostname}:${parsed.port}`;
+	const explicitPort = parsed.port || (/:80(?:\/|$)/.test(raw.trim()) ? "80" : "");
+	if (!explicitPort) {
+		throw new Error(`--url must target loopback with an explicit port, got "${raw}".`);
+	}
+	return `http://${parsed.hostname}:${explicitPort}`;
 }
 
 function parseNumberOption(raw, flag, { min, max, integer = false }) {
@@ -235,7 +239,13 @@ export function parseCliArgs(argv) {
 			const filePath = path.resolve(nextValue(i, arg));
 			const parsed = JSON.parse(readFileSync(filePath, "utf8"));
 			if (!Array.isArray(parsed)) throw new Error(`--steps file must contain a JSON array`);
-			options.steps.push(...parsed);
+			options.steps.push(
+				...parsed.map((step) =>
+					step && step.type === "screenshot" && typeof step.path === "string"
+						? { ...step, path: path.resolve(step.path) }
+						: step,
+				),
+			);
 			i += 1;
 		} else if (arg === "--goto") {
 			options.steps.push({ type: "route", route: normalizeRoute(nextValue(i, arg)) });

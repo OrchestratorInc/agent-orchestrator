@@ -34,10 +34,11 @@ export function parseDaemonUrl(raw) {
 	if ((parsed.pathname && parsed.pathname !== "/") || parsed.search || parsed.hash) {
 		throw new Error(`--daemon URL must be a bare origin (http://127.0.0.1:<port>), got "${raw}".`);
 	}
-	if (!parsed.port) {
+	const explicitPort = parsed.port || (/:80(?:\/|$)/.test(raw.trim()) ? "80" : "");
+	if (!explicitPort) {
 		throw new Error(`--daemon requires an explicit port, got "${raw}".`);
 	}
-	const port = Number(parsed.port);
+	const port = Number(explicitPort);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error(`--daemon requires a valid port (1-65535), got "${raw}".`);
 	}
@@ -398,7 +399,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 		"/api/v1/usage/prices": { overrides: [], defaults: [] },
 		"/api/v1/usage/sessions": { sessions: [] },
 		"/api/v1/usage/sessions/memory": { sessions: [], sampledAt: nowIso },
-		"/api/v1/usage/memory/pressure": { level: "normal", usedPct: 38, sampledAt: nowIso },
+		"/api/v1/usage/memory/pressure": { pressureRaw: 38, pressureSource: "available_pct" },
 		"/api/v1/agents/accounts": { accounts: [] },
 		"/api/v1/agents/accounts/usage": { accounts: [] },
 		"/api/v1/sessions/background-tasks": { sessions: [] },
@@ -446,7 +447,7 @@ function sampleWorkspaceManifest(sessionId) {
 	};
 }
 
-function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, workspaces = null } = {}) {
+function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false } = {}) {
 	const parsed = new URL(req.url, "http://127.0.0.1");
 	const pathname = parsed.pathname;
 	const method = (req.method || "GET").toUpperCase();
@@ -479,42 +480,18 @@ function answerApiFixture(req, apiFixtures, { isDaemonSnapshot = false, workspac
 		return { status: 200, body: { status: "ok", service: "agent-orchestrator-web-preview" } };
 	}
 
-	const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(pathname);
-	if (projectMatch) {
-		const id = decodeURIComponent(projectMatch[1]);
-		if (isDaemonSnapshot) {
-			const found = Array.isArray(workspaces) ? workspaces.find((workspace) => workspace.id === id) : null;
-			if (!found) {
-				return {
-					status: 404,
-					body: { error: "Not found", code: "PROJECT_NOT_FOUND", message: `Project ${id} is not in the daemon snapshot.` },
-				};
-			}
+	if (!isDaemonSnapshot) {
+		const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(pathname);
+		if (projectMatch) {
+			const id = decodeURIComponent(projectMatch[1]);
 			return {
 				status: 200,
 				body: {
 					status: "ok",
-					project: {
-						id: found.id,
-						name: found.name,
-						path: found.path,
-						kind: found.kind || "single_repo",
-						repo: found.repo || "",
-						defaultBranch: "main",
-					},
+					project: { id, name: id, path: `/demo/${id}`, kind: "single_repo", defaultBranch: "main" },
 				},
 			};
 		}
-		return {
-			status: 200,
-			body: {
-				status: "ok",
-				project: { id, name: id, path: `/demo/${id}`, kind: "single_repo", defaultBranch: "main" },
-			},
-		};
-	}
-
-	if (!isDaemonSnapshot) {
 		const manifestMatch = /^\/api\/v1\/sessions\/([^/]+)\/workspace\/(manifest|files)$/.exec(pathname);
 		if (manifestMatch) {
 			return { status: 200, body: sampleWorkspaceManifest(decodeURIComponent(manifestMatch[1])) };
@@ -662,7 +639,6 @@ export function createPreviewVitePlugin({
 				}
 				const reply = answerApiFixture(req, apiFixtures, {
 					isDaemonSnapshot: Array.isArray(workspaces),
-					workspaces,
 				});
 				res.writeHead(reply.status, { "Content-Type": "application/json; charset=utf-8" });
 				res.end(JSON.stringify(reply.body));
