@@ -3780,18 +3780,20 @@ type TimelineRun =
  * and a failed turn's provider failure shows once, as its outcome.
  */
 function turnFlowItems(group: TimelineGroup): ConversationItem[] {
+	return group.items.filter((item) => inTurnFlow(group, item));
+}
+
+function inTurnFlow(group: TimelineGroup, item: ConversationItem): boolean {
 	const hasTerminalFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error);
-	return group.items.filter((item) => {
-		if (group.subagents?.stepIds.has(item.id)) return false;
-		if (item.id === group.liveProviderFailure?.id) return false;
-		if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
-		return !(
-			hasTerminalFailure &&
-			item.kind === "activity" &&
-			item.detail?.event === "provider.failure" &&
-			item.status === "failed"
-		);
-	});
+	if (group.subagents?.stepIds.has(item.id)) return false;
+	if (item.id === group.liveProviderFailure?.id) return false;
+	if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
+	return !(
+		hasTerminalFailure &&
+		item.kind === "activity" &&
+		item.detail?.event === "provider.failure" &&
+		item.status === "failed"
+	);
 }
 
 /**
@@ -9623,9 +9625,12 @@ function stampable(item: ConversationItem): boolean {
 function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>, firstNewMessageId: string | undefined, hideSubagents: boolean): { gap: number; joined?: "user" | "bot" } {
 	if (!above) return { gap: 0 };
 	const firstMessage = group.items.find(stampable);
-	const opener = group.items.find((item) => !group.subagents?.stepIds.has(item.id) &&
-		(stampable(item) || Boolean(bubbleSide(item)) || isNoticeItem(item, true) || (!hideSubagents && isSubagentLaunch(item))));
-	if (bubbles && firstNewMessageId && opener?.id === firstNewMessageId) return { gap: 12 };
+	const opensOnFirstNew = bubbles && firstNewMessageId !== undefined && group.items.find((item) => {
+		if (!inTurnFlow(group, item)) return false;
+		if (item.kind === "message") return drawnAsMessage(item);
+		return Boolean(bubbleSide(item)) || drawnAsMessage(item) || isNoticeItem(item, true) || (!hideSubagents && isSubagentLaunch(item));
+	})?.id === firstNewMessageId;
+	if (opensOnFirstNew) return { gap: 12 };
 	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
 	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
