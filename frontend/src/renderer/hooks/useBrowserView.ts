@@ -34,6 +34,8 @@ export type ClosedBrowserTab = {
 };
 
 const MAX_CLOSED_TABS = 5;
+// Between lookups while a cloud session's worker is reconnecting, normally back within seconds.
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000];
 
 // Mirrors the main process's isBlankBrowserEntry (browser-view-host.ts):
 // a freshly-opened tab reports its URL as the literal string "about:blank"
@@ -1592,12 +1594,14 @@ export function useBrowserView({
 		let retry = 0;
 		// ponytail: polls every 15 s at most while nothing shows; main could
 		// instead say when the agent browser comes up.
-		const again = (attempt: number) => {
-			if (!cancelled) retry = window.setTimeout(() => ask(attempt + 1), Math.min(2_000 * 2 ** attempt, 15_000));
+		const later = (delay: number, next: () => void) => {
+			if (!cancelled) retry = window.setTimeout(next, delay);
 		};
-		const ask = (attempt: number) => {
+		const again = (attempt: number) => later(Math.min(2_000 * 2 ** attempt, 15_000), () => ask(attempt + 1));
+		const ask = (attempt: number, reconnects = 0) => {
 			void agentBrowserUrl().then(async (url) => {
 				if (cancelled || viewIdRef.current !== viewId) return;
+				if (url === "reconnecting") return later(RECONNECT_DELAYS_MS[Math.min(reconnects, RECONNECT_DELAYS_MS.length - 1)], () => ask(attempt, reconnects + 1));
 				if (!url) return again(attempt);
 				const state = await window.ao!.browser.openTab({ viewId, url });
 				if (viewIdRef.current === viewId) setTabsState(state);

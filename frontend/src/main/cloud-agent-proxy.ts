@@ -25,7 +25,7 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. */
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. Without it, "reconnecting" while the session's worker is coming back: ask again within seconds. */
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
@@ -78,17 +78,6 @@ export function retryAfterMs(header: string | null): number {
 	return Math.min(Math.max(seconds, 5), 300) * 1_000;
 }
 
-// While the CP says the session's worker is reconnecting (its socket moving
-// between CP servers, or dialing again), ask again soon: after 1, 2, then
-// every 5 seconds.
-const RECONNECT_BACKOFF_MS = [1_000, 2_000, 5_000];
-// How long a session's backoff is remembered after its wait ends.
-const NOT_CONNECTED_MEMORY_MS = 60_000;
-
-export function reconnectBackoffMs(attempt: number): number {
-	return RECONNECT_BACKOFF_MS[Math.min(Math.max(attempt, 0), RECONNECT_BACKOFF_MS.length - 1)];
-}
-
 // Whether a 409 says the worker is reconnecting rather than that the sandbox
 // has no agent browser (older CPs never say so).
 async function workerReconnecting(response: Response): Promise<boolean> {
@@ -110,10 +99,9 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 		}));
 	let current: Promise<Running> | undefined;
 	let live: Running | undefined;
-	// Sessions whose agent browser the CP said is not connected: until when
-	// not to ask it again (its Retry-After, or the reconnect backoff), and how
-	// many reconnecting answers came in a row.
-	const notConnected = new Map<string, { until: number; reconnects: number }>();
+	// Sessions whose agent browser the CP said is not connected, until when
+	// not to ask it again (its Retry-After).
+	const notConnectedUntil = new Map<string, number>();
 
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
@@ -282,24 +270,22 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			// running. A CP this cannot reach gets none either.
 			const sessionKey = `${base.href}\n${orgId}\n${sessionId}`;
 			const now = Date.now();
-			// Forget sessions whose wait is long over, so closed ones do not pile up.
-			for (const [key, entry] of notConnected) if (entry.until + NOT_CONNECTED_MEMORY_MS <= now) notConnected.delete(key);
-			const waiting = notConnected.get(sessionKey);
-			if (startBrowser !== true && waiting && waiting.until > now) return "";
+			// Forget sessions whose wait is over, so closed ones do not pile up.
+			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
+			if (startBrowser !== true && notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
 				if (await workerReconnecting(probe)) {
-					const reconnects = notConnected.get(sessionKey)?.reconnects ?? 0;
-					notConnected.set(sessionKey, { until: Date.now() + reconnectBackoffMs(reconnects), reconnects: reconnects + 1 });
-				} else {
-					notConnected.set(sessionKey, { until: Date.now() + retryAfterMs(probe.headers.get("retry-after")), reconnects: 0 });
+					notConnectedUntil.delete(sessionKey);
+					return startBrowser === true ? "" : "reconnecting";
 				}
-				return "";
+				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
+			} else {
+				notConnectedUntil.delete(sessionKey);
 			}
-			notConnected.delete(sessionKey);
 			if (startBrowser === true && probe?.status === 403) {
 				await probe.body?.cancel().catch(() => undefined);
 				return "forbidden";

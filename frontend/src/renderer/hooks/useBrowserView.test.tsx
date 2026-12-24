@@ -2017,6 +2017,30 @@ describe("useBrowserView", () => {
 			}
 		});
 
+		it("asks again after 1, 2, then every 5 seconds while a cloud session's worker is reconnecting", async () => {
+			vi.useFakeTimers();
+			try {
+				const browser = setupBridge();
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("reconnecting");
+				renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				let asked = 1;
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				for (const wait of [1_000, 2_000, 5_000, 5_000]) {
+					await act(() => vi.advanceTimersByTimeAsync(wait - 1));
+					expect(lookup).toHaveBeenCalledTimes(asked);
+					await act(() => vi.advanceTimersByTimeAsync(1));
+					expect(lookup).toHaveBeenCalledTimes(++asked);
+				}
+				expect(browser.openTab).not.toHaveBeenCalled();
+				lookup.mockResolvedValue(agentUrl);
+				await act(() => vi.advanceTimersByTimeAsync(5_000));
+				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		describe("an address typed in a Cloud session", () => {
 			const cloud = { sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false };
 			const cloudViewId = "42:ses-1";
