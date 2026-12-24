@@ -621,6 +621,24 @@ func TestAccountPreflightEnvLeavesOtherLaunchesOnTheBoundAccount(t *testing.T) {
 	}
 }
 
+func TestAccountPreflightKeepsConfiguredCodexSQLiteHome(t *testing.T) {
+	manager, store, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	record, _, err := store.GetSession(context.Background(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Harness = domain.HarnessCodex
+	accounts.homeKey = "CODEX_SQLITE_HOME"
+	projectSQLiteHome := t.TempDir()
+	env, err := manager.runtimeEnvOnAccount(record, map[string]string{"CODEX_SQLITE_HOME": projectSQLiteHome}, "acct-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := env["CODEX_SQLITE_HOME"]; got != projectSQLiteHome {
+		t.Fatalf("CODEX_SQLITE_HOME = %q, want project directory %q", got, projectSQLiteHome)
+	}
+}
+
 // TestAccountMoveFailuresSpeakOfTheAccount pins the wording an account move
 // shows: never "interface", and never an action the account switch hides.
 func TestAccountMoveFailuresSpeakOfTheAccount(t *testing.T) {

@@ -380,6 +380,11 @@ prints the action's JSON answer, or `{"action", "done"}` when it has none.
 - `ao session delete`, `ao session cleanup`, `ao project rm` and
   `ao automation delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `ao session delete --delete-artifacts` also unpublishes the files' links. It
+  exits `5` and deletes nothing when it can't: signed out, Orchestrator Cloud out
+  of reach, or a link from another account. `--json` adds `closedLinks`, and
+  `liveLinks` with exit `1` for links that failed to close after the delete.
+  `--dry-run` doesn't check the links.
 - `--dry-run --json` prints the verdict as one object:
   `{action, level, grant, target, allowed, message}`.
 
@@ -644,8 +649,9 @@ its traffic.
 `--host cloud` runs a command on Orchestrator Cloud with the account `ao
 login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
-`ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
-`--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
+`ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
+`--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
+start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
@@ -714,7 +720,7 @@ the report. Re-running skips rows that already exist.
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
 | `ao session rename <id> <name>`     | `PATCH /api/v1/sessions/{id}`                  |
 | `ao session cleanup`                | `POST /api/v1/sessions/cleanup`                |
-| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay, view only, on the Artifacts page. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
+| `ao session delete <id>`            | `DELETE /api/v1/sessions/{id}?keepArtifacts=true`; artifact files stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent. `--delete-artifacts` drops `keepArtifacts` so they are deleted too. |
 | `ao session history [<id>]`        | `GET /api/v1/sessions/{id}/history`; turns newest first, defaulting to the current session. |
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
@@ -915,6 +921,11 @@ ao pr merge 42 --url https://github.com/acme/widgets/pull/42 --expected-head-sha
 Both flags are required. The URL identifies the repository, and the daemon
 rejects the request if the tracked or provider head has changed. A rejected
 head must be reviewed again before retrying with a new SHA.
+
+Add `--admin` only for an explicitly authorized direct squash merge. The CLI
+first checks the signed-in account's merge access for that PR. If it cannot
+confirm access, it stops. Otherwise it skips the readiness check and merge
+queue. The head check and provider enforcement still apply.
 
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -181,10 +182,11 @@ func (s *Store) EnsureProjectOrchestratorID(ctx context.Context, id string) (str
 	return orchestratorID, err
 }
 
-// SetProjectIdentity replaces only a project's orchestrator identity, against
+// SetProjectIdentity updates the identity and its objective schedules, against
 // the config stored at the time of the write, and bumps its identity revision
-// when the name or objective changed.
-func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity) (bool, error) {
+// when the name, objective, its rules or PR watch changed. Turning PR Watch off or changing the objective cancels the
+// orchestrator's open PR watches.
+func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -205,13 +207,23 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 			before = *config.Identity
 		}
 		config.Identity = &identity
+		now := time.Now()
+		if !before.SetUp && identity.SetUp {
+			config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
+		}
+		config.UpdateObjectiveRoutines(before.Objective != identity.Objective, morningBrief, now)
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {
 			return err
 		}
 		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
 		updated = rows > 0
-		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective) {
+		if err == nil && updated && before.PRWatch && (!identity.PRWatch || before.Objective != identity.Objective) {
+			// Without PR Watch nothing may keep polling or waking it for a PR, and a new objective starts with no watches
+			// of the old one.
+			_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
+		}
+		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
 			return err
 		}
 		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))

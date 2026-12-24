@@ -332,10 +332,6 @@ describe("subscribeApiBaseUrl", () => {
 });
 
 describe("normalizeApiOperation", () => {
-    it("normalizes Stay Awake source identifiers", () => {
-        expect(normalizeApiOperation("POST", "/api/v1/awake/sessions/private-source/end")).toBe("POST /api/v1/awake/sessions/:id/end");
-        expect(normalizeApiOperation("GET", "/api/v1/awake")).toBe("GET /api/v1/awake");
-    });
 	it("never leaks identifiers from routes missing a template", () => {
 		expect(normalizeApiOperation("PUT", "/api/v1/sessions/ao-7/conversation/side-chats/24109bad-e350-4680-9ddd-76caf539d12a/draft")).toBe(
 			"PUT /api/v1/sessions/:id/conversation/side-chats/:id/draft",

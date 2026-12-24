@@ -4,10 +4,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
-import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudSessions } from "../../lib/account-remote-hosts";
+import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
 import { linkThisComputer } from "../../lib/link-this-computer";
+import { Badge } from "../ui/badge";
+import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
 import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileStatusRefetchInterval, tunnelUrl, waitForTunnel } from "./ConnectMobileContent";
 import { InstallCloudflared } from "./InstallCloudflared";
@@ -16,6 +18,8 @@ import { SettingsSection } from "./SettingsSection";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
+
+const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
 
 async function disableRemoteAccess() {
 	const stopped = await apiClient.POST("/api/v1/mobile/disable");
@@ -52,8 +56,8 @@ export function ThisComputerAccess() {
 	const [pending, setPending] = useState<boolean | null>(null);
 	const [needsConnector, setNeedsConnector] = useState(false);
 	const [error, setError] = useState("");
-	const [cloudSessionsPending, setCloudSessionsPending] = useState<boolean | null>(null);
-	const [cloudSessionsError, setCloudSessionsError] = useState("");
+	const [cloudAccessPending, setCloudAccessPending] = useState<CloudAccessLevel | null>(null);
+	const [cloudAccessError, setCloudAccessError] = useState("");
 
 	const usable = Boolean(cloudBaseUrl && accountId);
 	const status = useQuery({
@@ -65,7 +69,7 @@ export function ThisComputerAccess() {
 	const accountHosts = useQuery({
 		queryKey: accountHostsKey,
 		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudSessions }) => ({ hostId, label, cloudSessions })),
+		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
 		enabled: usable,
 	});
 
@@ -138,7 +142,7 @@ export function ThisComputerAccess() {
 		setPending(next);
 		setNeedsConnector(false);
 		setError("");
-		setCloudSessionsError("");
+		setCloudAccessError("");
 		void (next ? turnOn() : turnOff(current.hostId ?? ""))
 			.catch((cause: unknown) => setError(cause instanceof Error && cause.message ? cause.message : t("remote.shareThisComputerFailed")))
 			.finally(async () => {
@@ -151,14 +155,14 @@ export function ThisComputerAccess() {
 			});
 	};
 
-	const changeCloudSessions = (hostId: string, next: boolean) => {
-		setCloudSessionsPending(next);
-		setCloudSessionsError("");
-		void setAccountHostCloudSessions(cloudBaseUrl, hostId, next)
-			.catch(() => setCloudSessionsError(t("remote.cloudSessionsFailed")))
+	const changeCloudAccess = (hostId: string, next: CloudAccessLevel) => {
+		setCloudAccessPending(next);
+		setCloudAccessError("");
+		void setAccountHostCloudAccess(cloudBaseUrl, hostId, next)
+			.catch(() => setCloudAccessError(t("remote.cloudAgentsFailed")))
 			.finally(async () => {
 				await queryClient.invalidateQueries({ queryKey: accountHostsKey });
-				setCloudSessionsPending(null);
+				setCloudAccessPending(null);
 			});
 	};
 
@@ -196,23 +200,36 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
-			{on && record && typeof record.cloudSessions === "boolean" ? (
+			{on && record?.cloudAccess ? (
 				<SettingsRow
-					label={t("remote.cloudSessions")}
+					label={<span id="cloud-agents-label">{t("remote.cloudAgents")}</span>}
 					description={
 						<>
-							<span className="block">{t("remote.cloudSessionsDescription")}</span>
-							{cloudSessionsError ? <span className="mt-1 block text-error" role="alert">{cloudSessionsError}</span> : null}
+							<RadioGroup
+								aria-labelledby="cloud-agents-label"
+								className="mt-2"
+								value={cloudAccessPending ?? record.cloudAccess}
+								disabled={cloudAccessPending !== null || pending !== null}
+								onValueChange={(next) => changeCloudAccess(record.hostId, next as CloudAccessLevel)}
+							>
+								{CLOUD_ACCESS_LEVELS.map((level) => (
+									<label key={level} className="flex items-start gap-2.5">
+										<RadioGroupItem value={level} className="mt-0.5" />
+										<span className="min-w-0">
+											<span className="flex items-center gap-2 text-sm leading-5 text-settings-label">
+												{t(`remote.cloudAgents.${level}`)}
+												{level === "start" ? <Badge variant="outline">{t("remote.cloudAgents.recommended")}</Badge> : null}
+											</span>
+											<span className="block">{t(`remote.cloudAgents.${level}Description`)}</span>
+											{level === "full" ? <span className="mt-0.5 block text-warning">{t("remote.cloudAgents.fullWarning")}</span> : null}
+										</span>
+									</label>
+								))}
+							</RadioGroup>
+							{cloudAccessError ? <span className="mt-1 block text-error" role="alert">{cloudAccessError}</span> : null}
 						</>
 					}
-				>
-					<Switch
-						aria-label={t("remote.cloudSessions")}
-						checked={cloudSessionsPending ?? record.cloudSessions}
-						disabled={cloudSessionsPending !== null || pending !== null}
-						onCheckedChange={(next) => changeCloudSessions(record.hostId, next)}
-					/>
-				</SettingsRow>
+				/>
 			) : null}
 			<UseTailscaleRow />
 		</SettingsSection>

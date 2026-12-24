@@ -141,6 +141,12 @@ const (
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
 
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
 	// ID is the artifact's identity, kept across renames. It is empty for a
@@ -165,15 +171,17 @@ type SessionArtifactFile struct {
 
 // FileIdentity names a file on disk independently of its path: a rename keeps
 // it, while a copy or a newly written file gets another. Birth is the file's
-// creation time in nanoseconds, zero where the platform does not report it; a
-// file without one is never taken for a renamed file, because an inode number
-// alone is reused once its file is deleted.
+// creation time in nanoseconds, zero where the platform does not report it or
+// a rename can change it; a file with neither it nor a Generation is never taken
+// for a renamed file, because an inode number alone is reused once its file is
+// deleted.
 //
 // Linux birth times come from a coarse clock, so a file written right after
 // another is deleted can get both its inode and its birth time. There
 // Generation, the inode's generation number, tells them apart; where the file
 // system has none, ModTime does instead, and a file renamed and then modified
-// before AO next looks counts as a new file.
+// before AO next looks counts as a new file. On Windows Ino is the NTFS file
+// index, and Generation the part of it that counts its reuse.
 type FileIdentity struct {
 	Dev        uint64
 	Ino        uint64
@@ -195,7 +203,7 @@ type SessionArtifactRegistration struct {
 // SameFile reports whether f and other name the same file, and both are
 // complete enough to tell.
 func (f FileIdentity) SameFile(other FileIdentity) bool {
-	return f.Ino != 0 && f.Birth != 0 && f == other
+	return f.Ino != 0 && (f.Birth != 0 || f.Generation != 0) && f == other
 }
 
 // SessionArtifactRecord is the stored identity of one tracked file or bundle
@@ -326,6 +334,14 @@ type SessionImportSource struct {
 	HistoryThrough int64 `json:"historyThrough,omitempty"`
 }
 
+// CloudOrigin names the Cloud session that started a session on this computer.
+type CloudOrigin struct {
+	SessionID   string `json:"sessionId"`
+	Name        string `json:"name"`
+	ProjectName string `json:"projectName"`
+	Walled      bool   `json:"walled"`
+}
+
 // SessionMetadata is the typed, off-status metadata for a session: operational
 // handles and seed inputs used by Session Manager and reaper.
 type SessionMetadata struct {
@@ -364,7 +380,7 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
-	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	// EngagedAt is when the session was last restored, had a manual desktop merge, or last took a person's steer, queued message, answer, or side-chat question.
 	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
@@ -470,8 +486,13 @@ type SessionRecord struct {
 	AutomationLaunchCompleted bool `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool `json:"-"`
+	// CloudOrigin is the Cloud session that started this one on this computer.
+	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
+	OwnerID     string       `json:"-"`
+	OwnerName   string       `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
