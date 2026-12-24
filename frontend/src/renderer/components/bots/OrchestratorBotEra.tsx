@@ -14,7 +14,7 @@ import { BotMascot } from "./BotMascot";
 export function OrchestratorBotEra({ session, children }: { session: WorkspaceSession; children: ReactNode }) {
 	// A remote host's chat reads that host's projects, never this machine's.
 	const local = useWorkspaceQuery({ enabled: !session.hostId });
-	const remote = useRemoteHostWorkspacesQuery(session.hostId ?? "", { enabled: Boolean(session.hostId) });
+	const remote = useRemoteHostWorkspacesQuery(session.hostId ?? "", { enabled: Boolean(session.hostId) && isOrchestratorSession(session) });
 	const workspaces = (session.hostId ? remote.data : local.data) ?? [];
 	const bot = isOrchestratorSession(session) ? workspaces.find((workspace) => workspace.id === session.workspaceId)?.identity : undefined;
 	const style = useBotChatStyle(session.workspaceId);
