@@ -86,6 +86,7 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 	it.each([
 		["a preview loaded after an --import hook", ["--import", "./hook.mjs", "./scripts/web-capture.mjs"]],
 		["eval code that imports the preview module", ["--import", "./scripts/web-capture.mjs", "-e", "setInterval(() => {}, 1000)"]],
+		["eval code that names the preview script", ["-e", 'import("./scripts/web-capture.mjs")']],
 	])("keeps the record and never signals %s", async (_label, args) => {
 		mkdirSync(path.join(ownerDir, "scripts"), { recursive: true });
 		writeFileSync(path.join(ownerDir, "scripts", "web-capture.mjs"), "setInterval(() => {}, 1000);\n");
@@ -98,6 +99,14 @@ describe.skipIf(process.platform === "win32")("web preview ownership", () => {
 		expect(result.unverified.map((entry) => entry.pid)).toEqual([child.pid]);
 		expect(isAlive(child)).toBe(true);
 		expect(existsSync(path.join(stateDir, "server.json"))).toBe(true);
+	});
+
+	it("treats a script path split at a space as unverified", async () => {
+		const child = await startProcess(ownerDir, ["-e", "setInterval(() => {}, 1000)"]);
+		const record = { kind: "serve", pid: child.pid, frontendDir: ownerDir };
+		const splitAtSpace = () => ({ argv: ["node", ownerDir, "dir/scripts/web-capture.mjs", "--serve"], cwd: ownerDir });
+
+		expect(inspectStateRecord(record, ownerDir, splitAtSpace)).toBe("unverified");
 	});
 
 	it("stops a preview launched from the repo root after it moves into frontend/", async () => {

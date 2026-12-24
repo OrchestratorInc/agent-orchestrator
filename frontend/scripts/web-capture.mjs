@@ -619,7 +619,6 @@ export function readProcessInfo(pid) {
 			return {
 				argv: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean),
 				cwd: readlinkSync(`/proc/${pid}/cwd`),
-				exactArgv: true,
 			};
 		}
 		if (process.platform === "darwin") {
@@ -627,7 +626,7 @@ export function readProcessInfo(pid) {
 			const cwdLine = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" })
 				.split("\n")
 				.find((line) => line.startsWith("n"));
-			return { argv: command.split(/\s+/), cwd: cwdLine ? cwdLine.slice(1) : "", exactArgv: false };
+			return { argv: command.split(/\s+/), cwd: cwdLine ? cwdLine.slice(1) : "" };
 		}
 		return null;
 	} catch {
@@ -648,10 +647,13 @@ export function inspectStateRecord(record, ownerDir, inspect = readProcessInfo) 
 	const bases = [info.cwd, ...(runsHere && typeof record.launchCwd === "string" ? [record.launchCwd] : [])].filter(Boolean);
 	const isOwnScript = (arg) => bases.some((base) => realpathOrSelf(path.resolve(base, arg)) === ownScript);
 	if (isNode && args[0] && isOwnScript(args[0])) return "owned";
-	if (isNode && args.some(isOwnScript)) return "unverified";
-	const parsedCleanly =
-		info.exactArgv || (isNode && Boolean(args[0] && info.cwd) && existsSync(path.resolve(info.cwd, args[0])));
-	return !parsedCleanly && info.argv.join(" ").includes("web-capture.mjs") ? "unverified" : "stale";
+	if (!info.argv.join(" ").includes("web-capture.mjs")) return "stale";
+	const runsForeignScript =
+		isNode &&
+		path.basename(args[0] ?? "") === "web-capture.mjs" &&
+		Boolean(info.cwd) &&
+		existsSync(path.resolve(info.cwd, args[0]));
+	return runsForeignScript ? "stale" : "unverified";
 }
 
 async function waitForProcessExit(pid, timeoutMs) {
