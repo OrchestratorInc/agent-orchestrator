@@ -516,6 +516,11 @@ func TestMarkOrchestratorsV1MarksEachStayInV2Once(t *testing.T) {
 	if len(store.written) != 2 || store.written[1].ProviderItemID != domain.OrchestratorV1ProviderItemID+"@25" || st.projects["mer"].Config.Identity.V2Marked {
 		t.Fatalf("written = %+v, want a V2 → V1 marker in the ended orchestrator's conversation", store.written)
 	}
+	store.conversation.LatestSequence = 26
+	svc.markOrchestratorV1(ctx, store, "mer")
+	if len(store.written) != 2 {
+		t.Fatalf("written = %+v, want no second V2 → V1 marker from a save that read the project before the first one cleared it", store.written)
+	}
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
 	store.written = store.written[:1]
 

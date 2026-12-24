@@ -201,6 +201,9 @@ func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
 func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1Marker, projectID domain.ProjectID) {
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
+	if project, err := s.requireProject(ctx, projectID); err != nil || project.Config.Identity == nil || !project.Config.Identity.V2Marked {
+		return
+	}
 	existing, err := s.activeOrchestrators(ctx, projectID)
 	if err != nil {
 		return
