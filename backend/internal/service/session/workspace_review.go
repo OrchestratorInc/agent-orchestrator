@@ -669,8 +669,7 @@ func gitlinkRevision(ctx context.Context, root, spec string) ([]byte, bool) {
 // git diff prints it. A submodule with no diff, or that is not checked out, is
 // at its index entry. A directory that only contains submodules is not one.
 func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, bool) {
-	index, ok := gitlinkRevision(ctx, root, ":"+rel)
-	if !ok {
+	if _, ok := gitlinkRevision(ctx, root, ":"+rel); !ok {
 		return nil, false
 	}
 	// Git's default for untracked files, whatever ignore setting is configured.
@@ -683,7 +682,8 @@ func worktreeGitlinkRevision(ctx context.Context, root, rel string) ([]byte, boo
 			return []byte(line[1:] + "\n"), true
 		}
 	}
-	return index, true
+	// Read again: staging since the check above also leaves the diff empty.
+	return gitlinkRevision(ctx, root, ":"+rel)
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over
