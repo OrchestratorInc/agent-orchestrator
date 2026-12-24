@@ -716,7 +716,7 @@ func (p *process) launchedConfig(cfg LaunchConfig) LaunchConfig {
 	if p.sandbox == "" {
 		return cfg
 	}
-	env := make(map[string]string, len(cfg.Env)+1)
+	env := map[string]string{}
 	maps.Copy(env, cfg.Env)
 	env["IS_SANDBOX"] = p.sandbox
 	cfg.Env = env
