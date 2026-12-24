@@ -5,9 +5,10 @@ import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { CloudCpClient, CloudCpProject } from "../lib/cloud-cp";
 import { clientForHost } from "../lib/host-clients";
-import { LOCAL_HOST, refKey } from "../lib/hosts";
+import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import {
@@ -233,7 +234,8 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		}
 		showGlobalToast(isCloud ? t("shell.cloudProjectDeleted", { name }) : t("shell.projectRemoved", { name }), undefined, { tone: "success", dedupeKey: toastKey });
 
-		const unpin = () => {
+		const clearSidebarPreferences = () => {
+			useSidebarViewStore.getState().setWorkersExpanded(sessionUiKey(projectId, hostId), undefined);
 			// Project ids come from the folder name, so a stale pin would come back
 			// if the same folder is added again. Remote rows are not pinnable.
 			if (!hostId) useSidebarOrderStore.getState().setProjectPinned(projectId, false);
@@ -256,7 +258,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			const read = await refetchLists(queryClient, target);
 			if (read && !serverStillLists(queryClient, target)) {
 				refreshKept();
-				unpin();
+				clearSidebarPreferences();
 				return;
 			}
 			if (snapshot) {
@@ -277,7 +279,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		// next poll, so their rows say Paused at once.
 		if (isCloud) void queryClient.invalidateQueries({ queryKey: cloudAutomationsQueryKey });
 		refreshKept();
-		unpin();
+		clearSidebarPreferences();
 		const read = await refetchLists(queryClient, target);
 		// A cloud archive finishes after the request returns and its ids are never
 		// reused, so its tombstone stays. A local or remote one ends once a read

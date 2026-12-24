@@ -404,12 +404,15 @@ func TestSendReachesASessionInAnotherPlace(t *testing.T) {
 		{"--session c1", delivered, `"senderName":"ao send"`, "Sent to c1 in Cloud."},
 		{"--session web-3 --place Studio", waiting, `"place":"Studio"`, "Message to web-3 waits for Studio, for up to 24 hours. It arrives once, or not at all if that session's agent is not running then."},
 		{"--session web-3 --place Studio --json", waiting, `"place":"Studio"`, `"state": "waiting"`},
-		{"--session web-1", `{"ok":true,"sessionId":"web-1"}`, `"senderName":"ao send"`, ""},
+		{"web-3 --place Studio", waiting, `"place":"Studio"`, "Message to web-3 waits for Studio, for up to 24 hours."},
+		{"--session web-1", `{"ok":true,"sessionId":"web-1"}`, `"senderName":"ao send"`, "Orchestrator accepted the message for web-1; delivery to the agent is not confirmed.\n"},
+		{"--session web-1", `{"ok":true,"sessionId":"web-1","delivery":"queued"}`, `"senderName":"ao send"`, "Orchestrator queued the message for web-1; delivery to the agent is not confirmed.\n"},
 	} {
 		d := startLinkDaemon(t, setConfigEnv(t), linkedWeb)
 		d.sent = tc.answer
 		out, err := d.run(t, append(strings.Fields("send --message hi "), strings.Fields(tc.args)...)...)
-		if err != nil || !strings.Contains(out, tc.want) || (tc.want == "" && out != "") {
+		elsewhere := strings.Contains(tc.answer, `"place"`)
+		if err != nil || !strings.Contains(out, tc.want) || (elsewhere && strings.Contains(out, "Orchestrator accepted")) {
 			t.Errorf("%s: out = %q, err = %v, want %q", tc.args, out, err, tc.want)
 		}
 		if !slices.ContainsFunc(d.calls, func(call string) bool { return strings.Contains(call, "/send ") && strings.Contains(call, tc.place) }) {
