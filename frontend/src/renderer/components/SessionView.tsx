@@ -147,6 +147,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
+	shellTabIdentity,
 	useCloseShellTerminal,
 	useOpenShellTerminal,
 	useRenameShellTerminal,
@@ -1936,7 +1937,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// that isn't shown here.
 	useEffect(() => {
 		setTerminalTarget((current) =>
-			current.kind === "shell" && !shellTerminals.some((s) => s.handleId === current.handleId)
+			current.kind === "shell" &&
+				!shellTerminals.some((s) => s.handleId === (adoptedShellHandle(current.handleId) ?? current.handleId))
 				? { kind: "worker" }
 				: current,
 		);
@@ -4015,6 +4017,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									workspaceTabs={mainWorkspaceTabs}
 									workspaceActiveTabKey={activeWorkspaceTabKey}
 									workspaceFileActive={Boolean(mainActiveFilePath)}
+									filesMaximized={filesPoppedOut}
 									auxiliaryTabOrder={mainAuxiliaryTabOrder}
 									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
 									reviewerChat={reviewerChat}
@@ -4142,7 +4145,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											<div
 												className="min-h-0 min-w-0 overflow-hidden bg-background"
 												data-split-pane={key}
-												key={key}
+												key={shellTabIdentity(key)}
 												style={paneStyle(key)}
 											>
 												{target ? (

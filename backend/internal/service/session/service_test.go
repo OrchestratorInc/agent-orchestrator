@@ -531,6 +531,11 @@ func (f *fakeStore) ListAllSessions(_ context.Context) ([]domain.SessionRecord, 
 	return out, nil
 }
 
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
+}
+
 func (f *fakeStore) RenameSession(_ context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -4131,9 +4136,7 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"not fetched", fmt.Errorf("spawn mer-1: workspace: %w: \"x\" has no local head", ports.ErrWorkspaceBranchNotFetched), apierr.KindInvalid, "BRANCH_NOT_FETCHED"},
 		{"invalid branch", fmt.Errorf("spawn mer-1: workspace: %w: \"bad!!\" (exit 1)", ports.ErrWorkspaceBranchInvalid), apierr.KindInvalid, "INVALID_BRANCH"},
 		{"agent binary not found", fmt.Errorf("spawn mer-1: %w", ports.ErrAgentBinaryNotFound), apierr.KindInvalid, "AGENT_BINARY_NOT_FOUND"},
-		{"runtime prerequisite missing", fmt.Errorf("spawn: %w: tmux required on macOS/Linux but not in PATH", ports.ErrRuntimePrerequisite), apierr.KindInvalid, "RUNTIME_PREREQUISITE_MISSING"},
 		{"Windows command line too long", fmt.Errorf("spawn: %w: escaped command line is 32769 UTF-16 code units", ports.ErrRuntimeCommandLineTooLong), apierr.KindInvalid, "WINDOWS_COMMAND_LINE_TOO_LONG"},
-		{"runtime workspace cwd mismatch", fmt.Errorf("spawn mer-1: runtime: %w: session mer-1 started in \"/deleted/shipit\", want \"/tmp/ws\"", ports.ErrRuntimeWorkspaceCwdMismatch), apierr.KindConflict, "WORKSPACE_CWD_MISMATCH"},
 		{"workspace locked", fmt.Errorf("restore mer-1: %w: \"/tmp/ws\" (branch \"ao/mer-1\") is registered but its directory is missing", ports.ErrWorkspaceLocked), apierr.KindConflict, "WORKSPACE_LOCKED"},
 		{"workspace path occupied", fmt.Errorf("spawn todo-app-orchestrator: %w: \"/tmp/ws\" exists but is not a worktree of \"/tmp/repo\"", ports.ErrWorkspacePathOccupied), apierr.KindConflict, "WORKSPACE_PATH_OCCUPIED"},
 		{"project not a repo", fmt.Errorf("spawn mer-1: workspace: gitworktree: worktree list: %w", ports.ErrWorkspaceNotARepo), apierr.KindInvalid, "PROJECT_NOT_A_REPO"},
@@ -4179,6 +4182,11 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"native conversation unverified", fmt.Errorf("switch interface: %w", sessionmanager.ErrNativeConversationUnverified), apierr.KindConflict, "NATIVE_SESSION_UNVERIFIED"},
 		{"unsupported effort", fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort), apierr.KindInvalid, "UNSUPPORTED_EFFORT"},
 		{"model capabilities unavailable", fmt.Errorf("spawn: %w", ports.ErrModelCapabilitiesUnavailable), apierr.KindInvalid, "MODEL_CAPABILITIES_UNAVAILABLE"},
+		{"standing instructions unsupported on spawn", fmt.Errorf("spawn mer-1: %w: freebuff: %w", sessionmanager.ErrSpawnPromptDelivery, ports.ErrStandingInstructionsUnsupported),
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
+		{"standing instructions unsupported on restore", &sessionmanager.RelaunchError{Step: "launch command", Err: fmt.Errorf(
+			"restore mer-1: restore command: freebuff: %w", ports.ErrStandingInstructionsUnsupported)},
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4252,7 +4260,7 @@ func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 		},
 		{
 			"runtime create",
-			fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: context deadline exceeded", sessionmanager.ErrRuntimeCreate),
+			fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: context deadline exceeded", sessionmanager.ErrRuntimeCreate),
 			apierr.KindInternal,
 			"RUNTIME_CREATE_FAILED",
 		},
@@ -4314,7 +4322,7 @@ func TestSpawnEmitsTypedErrorCodeForRuntimeFailure(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	fc := &fakeCommander{
-		spawnErr: fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate),
+		spawnErr: fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate),
 	}
 	ts := &fakeTelemetrySink{}
 	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
@@ -4349,7 +4357,7 @@ func TestEmitSpawnFailedClassifiesRawStageSentinel(t *testing.T) {
 		Clock:     func() time.Time { return time.Unix(1700000000, 0).UTC() },
 	})
 
-	raw := fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
+	raw := fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
 	svc.emitSpawnFailed(spawnFailure{
 		projectID: "mer",
 		kind:      domain.KindWorker,
@@ -4368,7 +4376,7 @@ func TestEmitSpawnFailedClassifiesRawStageSentinel(t *testing.T) {
 }
 
 func TestToSpawnAPIErrorIsIdempotentForMappedErrors(t *testing.T) {
-	raw := fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
+	raw := fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
 	first := toSpawnAPIError(raw)
 	second := toSpawnAPIError(first)
 
@@ -6370,7 +6378,7 @@ func TestSpawnTelemetryCarriesRequestID(t *testing.T) {
 			name: "spawn failure",
 			ctx:  requestCtx,
 			spawnErr: fmt.Errorf(
-				"spawn mer-1: %w: tmux runtime: create session mer-1: boom",
+				"spawn mer-1: %w: runtime: create session mer-1: boom",
 				sessionmanager.ErrRuntimeCreate,
 			),
 			want: "req-1",
@@ -6640,7 +6648,7 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 		sentryTags = append(sentryTags, tags)
 	}
 	t.Cleanup(func() { captureRelaunchError = originalCapture })
-	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("tmux: secret-token failed")}
+	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("runtime: secret-token failed")}
 	fc := &fakeCommander{restoreErr: fmt.Errorf("resume agent mer-1: %w", &cause)}
 	sink := &fakeTelemetrySink{}
 	svc := NewWithDeps(Deps{Manager: fc, Store: newFakeStore(), Telemetry: sink})
