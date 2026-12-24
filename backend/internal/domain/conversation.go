@@ -694,6 +694,8 @@ type ConversationQueueEnd string
 const (
 	// ConversationQueueEndNeverSent is a turn that ended with its controller, not by the user's choice.
 	ConversationQueueEndNeverSent ConversationQueueEnd = "never_sent"
+	// ConversationQueueEndUnconfirmed is a turn with a provider id whose prompt may not have gone out yet.
+	ConversationQueueEndUnconfirmed ConversationQueueEnd = "start_unconfirmed"
 	// ConversationQueueEndWithdrawn is a queue the user stopped.
 	ConversationQueueEndWithdrawn ConversationQueueEnd = "withdrawn"
 )

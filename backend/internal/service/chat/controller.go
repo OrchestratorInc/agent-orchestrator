@@ -85,6 +85,7 @@ type Store interface {
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
+	SetTurnStartUnconfirmed(ctx context.Context, turnID string, unconfirmed bool) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2552,6 +2553,12 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
 	}
+	if hasDeferredStart {
+		// A crash before the prompt goes out would otherwise look like a turn the provider took.
+		if err := c.store.SetTurnStartUnconfirmed(context.WithoutCancel(ctx), turnID, true); err != nil {
+			c.log.Error("failed to record a pending turn start", "error", err)
+		}
+	}
 	if err := c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
@@ -2598,6 +2605,9 @@ func (c *Controller) dispatch(
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
+		}
+		if err := c.store.SetTurnStartUnconfirmed(context.WithoutCancel(ctx), turnID, false); err != nil {
+			c.log.Error("failed to record a turn start", "error", err)
 		}
 		c.keepRunningSnapshot()
 		// ACP reports no separate acceptance, so its pickup ends at this start.

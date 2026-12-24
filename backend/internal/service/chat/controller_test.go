@@ -3933,6 +3933,28 @@ func TestDeferredTurnThatNeverStartedIsRecordedAsNotSent(t *testing.T) {
 	}
 }
 
+func TestDeferredTurnShowsWhetherItsStartWasConfirmed(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash %v", crash), func(t *testing.T) {
+			deferred := &deferredConversation{fakeConversation: newFakeConversation()}
+			h := newHarnessWithConversation(t, deferred)
+			deferred.start = func(string) error {
+				if crash {
+					return h.st.SettleOrphanedTurns(context.Background(), testSession, "", h.now())
+				}
+				return nil
+			}
+			if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"}); err != nil {
+				t.Fatal(err)
+			}
+			turn, _, err := h.svc.TurnByClientMessageID(context.Background(), testSession, "wake")
+			if err != nil || turn.ProviderTurnID == "" || (turn.QueueEnd == domain.ConversationQueueEndUnconfirmed) != crash {
+				t.Fatalf("turn = %+v, err = %v", turn, err)
+			}
+		})
+	}
+}
+
 // An approval must be stored pending, carry the provider's own decision list, and
 // only resolve through a typed action.
 func TestApprovalIsStoredPendingWithProviderDecisions(t *testing.T) {

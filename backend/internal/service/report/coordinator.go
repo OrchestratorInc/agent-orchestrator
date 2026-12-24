@@ -1037,7 +1037,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
 	n, failErr := c.store.FailReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), cause.Error())
 	if failErr != nil {
-		return errors.Join(cause, failErr)
+		return errors.Errorf("record failed delivery (%s): %w", cause.Error(), failErr)
 	}
 	c.recordFailedBatch(ctx, batch, cause, n)
 	return cause

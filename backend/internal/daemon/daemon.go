@@ -2362,6 +2362,8 @@ func wakeOutcome(turn domain.ConversationTurn) error {
 	switch {
 	case turn.QueueEnd == domain.ConversationQueueEndNeverSent:
 		return errWakeNeverSent
+	case turn.QueueEnd == domain.ConversationQueueEndUnconfirmed && turn.State != domain.TurnStateRunning:
+		return reportsvc.ErrDeliveryUnclear
 	case turn.ProviderTurnID != "":
 		return nil
 	case turn.QueueEnd == domain.ConversationQueueEndWithdrawn, turn.State == domain.TurnStateCancelled:

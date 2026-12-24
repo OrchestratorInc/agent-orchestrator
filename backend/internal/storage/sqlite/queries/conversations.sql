@@ -792,6 +792,11 @@ UPDATE conversation_turns
 SET provider_turn_id = ?, started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- name: SetConversationTurnStartUnconfirmed :exec
+UPDATE conversation_turns
+SET failure_code = CASE WHEN CAST(sqlc.arg(unconfirmed) AS BOOLEAN) THEN 'start_unconfirmed' ELSE '' END
+WHERE id = sqlc.arg(id) AND state IN ('queued', 'running');
+
 -- name: MarkConversationTurnStarted :execrows
 UPDATE conversation_turns
 SET state = 'running', started_at = COALESCE(started_at, ?)
@@ -1723,7 +1728,7 @@ WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ? AND promoti
 -- name: CancelAllQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = sqlc.arg(completed_at),
-    failure_code = CASE WHEN promotion_started_at IS NULL THEN CAST(sqlc.arg(queue_end) AS TEXT) ELSE failure_code END
+    failure_code = CASE WHEN promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END
 WHERE conversation_id = sqlc.arg(conversation_id) AND state = 'queued';
 
 -- Remove one queued turn without disturbing the running turn or later queue items.

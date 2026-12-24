@@ -179,7 +179,15 @@ func (*rewordingComposer) SubagentNote(context.Context) string { return "" }
 
 type lostAcknowledgementStore struct {
 	*sqlite.Store
-	lost bool
+	lost    bool
+	failErr error
+}
+
+func (s *lostAcknowledgementStore) FailReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time, reason string) (int, error) {
+	if s.failErr != nil {
+		return 0, s.failErr
+	}
+	return s.Store.FailReportBatch(ctx, project, token, at, reason)
 }
 
 func (s *lostAcknowledgementStore) AcknowledgeReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
@@ -200,6 +208,7 @@ type rewordedDelivery struct {
 	health      *orchestratorevent.HealthLoop
 	worker      domain.SessionID
 	recipient   domain.SessionID
+	answers     string
 	acks        *lostAcknowledgementStore
 	now         time.Time
 }
@@ -258,7 +267,7 @@ func (d *rewordedDelivery) report(id string, state domain.ReportState, reason st
 	d.now = d.now.Add(time.Second)
 	rec := domain.ReportRecord{
 		ID: id, SessionID: d.worker, ProjectID: "proj", State: state, Note: "note of " + id,
-		CreatedAt: d.now, AvailableAt: d.now, DeliveryState: domain.ReportPending, RepeatCount: 1,
+		CreatedAt: d.now, AvailableAt: d.now, DeliveryState: domain.ReportPending, RepeatCount: 1, FollowUpID: d.answers,
 	}
 	if state == domain.ReportDone {
 		rec.SettlementDeadline = d.now
@@ -271,6 +280,16 @@ func (d *rewordedDelivery) report(id string, state domain.ReportState, reason st
 	}
 	if ok, err := d.st.SetReportFilterDecision(d.ctx, id, domain.ReportFilterRideAlong, reason, domain.ReportHeldUntil); err != nil || !ok {
 		d.t.Fatalf("hold %s = %v, err = %v", id, ok, err)
+	}
+}
+
+func (d *rewordedDelivery) watch(state domain.ReportState) {
+	d.t.Helper()
+	if _, err := d.st.CreateOrchestratorFollowUp(d.ctx, domain.OrchestratorFollowUp{
+		ID: "watch", ProjectID: "proj", Kind: domain.FollowUpEventWatch, TargetSessionID: d.worker, MatchState: string(state),
+		Instruction: "look at it", CreatedAt: d.now, DueAt: d.now.Add(24 * time.Hour),
+	}); err != nil {
+		d.t.Fatal(err)
 	}
 }
 
@@ -486,6 +505,7 @@ func TestReportDeliverySendsAWakeAgainWhenItsQueueEndedWithoutTheUser(t *testing
 func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 	d := newRewordedDelivery(t)
 	tick := func() error { return d.health.Tick(d.ctx) }
+	d.watch(domain.ReportNeedsInput)
 	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
 	first := d.loseFirstAcknowledgement(tick)
 	if err := d.st.MarkTurnDispatching(d.ctx, first); err != nil {
@@ -499,10 +519,43 @@ func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 		}
 		d.now = d.now.Add(time.Minute)
 	}
+	if watch, _, err := d.st.GetOrchestratorFollowUp(d.ctx, "watch"); err != nil || watch.FiredReportID != "R2" {
+		t.Fatalf("watch fired on %q, err = %v, want R2: the wake with R1 may never have arrived", watch.FiredReportID, err)
+	}
 	if got := d.get("R1"); got.DeliveryState != domain.ReportFailed {
 		t.Fatalf("R1 = %s, want failed: nobody knows whether the agent got it", got.DeliveryState)
 	}
 	d.wantDelivered("R2", d.turns(2)[1].ID)
+}
+
+func TestReportDeliveryReportsAnUnclearWakeItCouldNotRecordAsFailed(t *testing.T) {
+	d := newRewordedDelivery(t)
+	tick := func() error { return d.health.Tick(d.ctx) }
+	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	first := d.loseFirstAcknowledgement(tick)
+	if err := d.st.MarkTurnDispatching(d.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	d.endQueue("daemon died")
+	d.acks.failErr = errors.New("disk full")
+	if err := tick(); !errors.Is(err, d.acks.failErr) {
+		t.Fatalf("tick = %v, want the write failure", err)
+	}
+}
+
+func TestReportDeliveryUnpauseReachesAWatchedCheckpointBehindAnUnclearBatch(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.report("R1", domain.ReportCheckpoint, "")
+	d.loseFirstAcknowledgement(d.runDue)
+	d.watch(domain.ReportCheckpoint)
+	d.answers = "watch"
+	d.report("R2", domain.ReportCheckpoint, domain.ReportHeldPaused)
+	for i, id := range []string{"R1", "R2"} {
+		if err := d.health.Tick(d.ctx); err != nil {
+			t.Fatalf("unpause = %v", err)
+		}
+		d.wantDelivered(id, d.turns(i + 2)[i+1].ID)
+	}
 }
 
 func TestReportDeliveryChecksTheTurnOfAWakeTheChatAlreadyHolds(t *testing.T) {
@@ -578,6 +631,8 @@ func TestWakeOutcomeCountsOnlyWhatStoredStateProves(t *testing.T) {
 		"stopped in the queue":           {domain.ConversationTurn{State: domain.TurnStateInterrupted, QueueEnd: domain.ConversationQueueEndWithdrawn}, reportsvc.ErrDeliveryWithdrawn},
 		"cancelled by a quit":            {domain.ConversationTurn{State: domain.TurnStateCancelled, QueueEnd: domain.ConversationQueueEndNeverSent}, errWakeNeverSent},
 		"never handed to the provider":   {domain.ConversationTurn{State: domain.TurnStateFailed, ProviderTurnID: "p", QueueEnd: domain.ConversationQueueEndNeverSent}, errWakeNeverSent},
+		"crashed before the start":       {domain.ConversationTurn{State: domain.TurnStateFailed, ProviderTurnID: "p", QueueEnd: domain.ConversationQueueEndUnconfirmed}, reportsvc.ErrDeliveryUnclear},
+		"about to start":                 {domain.ConversationTurn{State: domain.TurnStateRunning, ProviderTurnID: "p", QueueEnd: domain.ConversationQueueEndUnconfirmed}, nil},
 		"stopped while being sent":       {domain.ConversationTurn{State: domain.TurnStateInterrupted}, reportsvc.ErrDeliveryUnclear},
 		"stopped after it started":       {domain.ConversationTurn{State: domain.TurnStateInterrupted, StartedAt: &at}, nil},
 		"failed while being sent":        {domain.ConversationTurn{State: domain.TurnStateFailed}, reportsvc.ErrDeliveryUnclear},

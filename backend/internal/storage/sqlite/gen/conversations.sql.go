@@ -501,13 +501,12 @@ func (q *Queries) BumpConversationConfigOptionsRevision(ctx context.Context, arg
 const cancelAllQueuedConversationTurns = `-- name: CancelAllQueuedConversationTurns :execrows
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?1,
-    failure_code = CASE WHEN promotion_started_at IS NULL THEN CAST(?2 AS TEXT) ELSE failure_code END
-WHERE conversation_id = ?3 AND state = 'queued'
+    failure_code = CASE WHEN promotion_started_at IS NULL THEN 'never_sent' ELSE failure_code END
+WHERE conversation_id = ?2 AND state = 'queued'
 `
 
 type CancelAllQueuedConversationTurnsParams struct {
 	CompletedAt    sql.NullTime
-	QueueEnd       string
 	ConversationID string
 }
 
@@ -516,7 +515,7 @@ type CancelAllQueuedConversationTurnsParams struct {
 // correct operation is independent of wall-clock ordering and cancels the whole
 // durable queue.
 func (q *Queries) CancelAllQueuedConversationTurns(ctx context.Context, arg CancelAllQueuedConversationTurnsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, cancelAllQueuedConversationTurns, arg.CompletedAt, arg.QueueEnd, arg.ConversationID)
+	result, err := q.db.ExecContext(ctx, cancelAllQueuedConversationTurns, arg.CompletedAt, arg.ConversationID)
 	if err != nil {
 		return 0, err
 	}
@@ -6174,6 +6173,22 @@ type SetConversationTurnPlanSupersededParams struct {
 
 func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg SetConversationTurnPlanSupersededParams) error {
 	_, err := q.db.ExecContext(ctx, setConversationTurnPlanSuperseded, arg.Superseded, arg.ID)
+	return err
+}
+
+const setConversationTurnStartUnconfirmed = `-- name: SetConversationTurnStartUnconfirmed :exec
+UPDATE conversation_turns
+SET failure_code = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'start_unconfirmed' ELSE '' END
+WHERE id = ?2 AND state IN ('queued', 'running')
+`
+
+type SetConversationTurnStartUnconfirmedParams struct {
+	Unconfirmed bool
+	ID          string
+}
+
+func (q *Queries) SetConversationTurnStartUnconfirmed(ctx context.Context, arg SetConversationTurnStartUnconfirmedParams) error {
+	_, err := q.db.ExecContext(ctx, setConversationTurnStartUnconfirmed, arg.Unconfirmed, arg.ID)
 	return err
 }
 

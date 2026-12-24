@@ -82,9 +82,6 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	batch := slices.DeleteFunc(slices.Clone(held), func(rec domain.ReportRecord) bool { return rec.DeliveryBatchID != held[0].DeliveryBatchID })
 	var payload domain.UnpausedPayload
 	payload.Reports = summarizeHeld(batch, false)
-	if len(payload.Reports) == 0 {
-		payload.Reports = summarizeHeld(batch, len(summarizeHeld(held, false)) > 0)
-	}
 	followUps, err := h.store.ListOrchestratorFollowUps(ctx, projectID)
 	if err != nil {
 		return err
@@ -93,6 +90,10 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	matched := map[string]bool{}
 	for _, w := range matchedWatches(followUps, held) {
 		matched[w.FollowUpID] = true
+	}
+	// Checkpoints alone need no wake, but a batch of them must not keep back a later one that does.
+	if payload.Empty() && (len(matched) > 0 || len(summarizeHeld(held, false)) > 0) {
+		payload.Reports = summarizeHeld(batch, true)
 	}
 	due, err := h.dueFollowUps(ctx, t.now)
 	if err != nil {
@@ -136,8 +137,12 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 		delete(h.wasPaused, projectID)
 		return workerErr
 	}
-	// An unclear wake can never be repeated, so holding the project for it would hold it for good.
-	if err := h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now)); err != nil && !errors.Is(err, reportsvc.ErrDeliveryUnclear) {
+	err = h.handle(ctx, domain.UnpausedEvent(projectID, payload, t.now))
+	switch {
+	case errors.Is(err, reportsvc.ErrDeliveryUnclear):
+		// It can never be repeated, so holding the project for it would hold it for good. Its watches stay open.
+		payload.Watches = nil
+	case err != nil:
 		return errors.Join(err, workerErr)
 	}
 	delete(h.wasPaused, projectID)

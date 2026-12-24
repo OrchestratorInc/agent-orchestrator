@@ -423,7 +423,6 @@ func adoptProvisioningQueue(
 		// Only a turn whose prompt already reached the target stays behind. Settle
 		// it so nothing queued is left where no lookup can find it.
 		if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
-			QueueEnd:    string(domain.ConversationQueueEndNeverSent),
 			CompletedAt: timeToNullTime(now), ConversationID: source.ID,
 		}); err != nil {
 			return 0, errors.Errorf("settle duplicate turns in %s: %w", source.ID, err)
@@ -649,7 +648,6 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		// itself queued has already reached the front and starts the new session.
 		if request.ResetContext && request.QueuedTurnID == "" {
 			if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
-				QueueEnd:       string(domain.ConversationQueueEndWithdrawn),
 				ConversationID: branch.ConversationID, CompletedAt: timeToNullTime(rec.UpdatedAt),
 			}); err != nil {
 				return errors.Errorf("interrupt queue before fresh session: %w", err)
@@ -1886,6 +1884,16 @@ func (s *Store) BindTurnToProvider(ctx context.Context, turnID, providerTurnID s
 		ID:        turnID,
 	}); err != nil {
 		return errors.Errorf("mark turn %s started: %w", turnID, err)
+	}
+	return nil
+}
+
+// SetTurnStartUnconfirmed records that a turn may get its provider id before its prompt goes out, or clears that once it went out.
+func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string, unconfirmed bool) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetConversationTurnStartUnconfirmed(ctx, gen.SetConversationTurnStartUnconfirmedParams{Unconfirmed: unconfirmed, ID: turnID}); err != nil {
+		return errors.Errorf("record start of turn %s: %w", turnID, err)
 	}
 	return nil
 }
@@ -3469,7 +3477,6 @@ func (s *Store) CancelAllQueuedTurns(
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
-		QueueEnd:       string(domain.ConversationQueueEndNeverSent),
 		CompletedAt:    sql.NullTime{Time: now, Valid: true},
 		ConversationID: conversationID,
 	})
@@ -5575,7 +5582,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		started := row.StartedAt.Time
 		turn.StartedAt = &started
 	}
-	if end := domain.ConversationQueueEnd(row.FailureCode); end == domain.ConversationQueueEndNeverSent || end == domain.ConversationQueueEndWithdrawn {
+	switch end := domain.ConversationQueueEnd(row.FailureCode); end {
+	case domain.ConversationQueueEndNeverSent, domain.ConversationQueueEndWithdrawn, domain.ConversationQueueEndUnconfirmed:
 		turn.QueueEnd, turn.FailureCode = end, ""
 	}
 	if row.CompletedAt.Valid {
