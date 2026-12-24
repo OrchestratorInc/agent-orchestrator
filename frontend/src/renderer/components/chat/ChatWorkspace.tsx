@@ -2725,8 +2725,9 @@ function ChatWorkspaceContent({
 	// send until the agent picks the brief up, on that page and on the session's.
 	const openingStarting = Boolean(openingStartedAt) && startupState !== "failed" && !openingTurnSettled(snapshot, controllerStopped) &&
 		!(turn?.state === "running" && snapshot.controller.state !== "connecting");
+	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
-		!terminated && !startupReconnecting && (!resumingAgent || session?.provisionState === "failed");
+		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
 	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||
@@ -5776,11 +5777,8 @@ export function Timeline({
 		);
 		seenHumanMessageIds.current = humanMessageKeys;
 		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) {
-			if (followsBubbles && pinnedRef.current && initialLayoutDone.current) glideRequested.current = true;
-			setNewHumanMessageIds(added);
-		}
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
+		if (added.size > 0) setNewHumanMessageIds(added);
+	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
 	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
@@ -5858,6 +5856,10 @@ export function Timeline({
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
+				: group)
+			// A bot is working from the moment its message is sent, before the daemon has the turn or the agent is up.
+			.map((group) => collapseEmptyTurns && !group.live && !group.outcome && group.turnId?.startsWith("local:") && group.items.some(sentEcho)
+				? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt }
 				: group));
 		// A bubbles chat draws no card for a routine's hidden worker, so the record of its
 		// start would leave a turn with nothing in it. Dropped here, with any turn it empties.
@@ -5966,11 +5968,6 @@ export function Timeline({
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
 	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
-	const latestPromptKey = groups[lastHumanPromptIndex]?.key;
-	const laidOutPromptKey = useRef(latestPromptKey);
-	useLayoutEffect(() => {
-		laidOutPromptKey.current = latestPromptKey;
-	}, [latestPromptKey]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6724,7 +6721,6 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
-			if (followsBubbles && latestPromptKey && latestPromptKey !== laidOutPromptKey.current) return;
 			syncStreamedGrowth();
 			return;
 		}
@@ -9996,6 +9992,9 @@ function collapseEmptyModeSwitches(groups: TimelineGroup[]) {
 	});
 	return { visibleGroups, tailBot: mode === "v2" };
 }
+
+const sentEcho = (item: ConversationItem) =>
+	item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted" || item.delivery === "held");
 
 /**
  * Group items by the turn that produced them, so a completed turn can be closed
