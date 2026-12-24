@@ -432,6 +432,23 @@ func TestOfficialInstallsOfferTheirManagedRecipe(t *testing.T) {
 
 // Reinstall repairs the Codex copy sessions run: AO's release, installed by
 // Codex's own installer at the recorded release, never brew's cask.
+func TestManagedQwenReinstallDoesNotNeedTheGlobalNPMPrefix(t *testing.T) {
+	s := newTestService("darwin", "npm")
+	s.managedRoot = t.TempDir()
+	s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error { return nil })
+	planner := requestPlanner{Service: s}
+	plan := Plan{Target: TargetQwen, Method: "npm", Package: "@qwen-code/qwen-code", Unsupported: true, daemonPrefixRejected: true}
+	if got := planner.planForOperation(plan, AgentOperationReinstall); !got.Unsupported {
+		t.Fatal("global reinstall must require a writable prefix")
+	}
+	record := managedRecord{Method: "npm", Package: plan.Package, CLI: "qwen", Version: "0.30.0", Dir: "v1"}
+	writeFileAt(t, filepath.Join(s.managedRoot, "qwen", "managed.json"), string(mustJSON(record)))
+	got := planner.planForOperation(plan, AgentOperationReinstall)
+	if got.Unsupported || !got.managed || got.managedPin != record.Version {
+		t.Fatalf("managed reinstall = %+v, want managed Qwen %s", got, record.Version)
+	}
+}
+
 func TestCodexCaskReinstallRepairsTheManagedRelease(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
