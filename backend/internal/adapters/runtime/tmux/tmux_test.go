@@ -2340,6 +2340,10 @@ func TestSendMessageCancelWhileStagingStrandsNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("SendMessage error = %v, want context.Canceled", err)
 	}
+	var effect ports.RuntimeEffectError
+	if !errors.As(err, &effect) || effect.EffectOutcome() != ports.RuntimeEffectNone {
+		t.Fatalf("SendMessage error = %#v, want a no-effect failure", err)
+	}
 	if countCalls(fr, "paste-buffer") != 0 || countCalls(fr, "send-keys") != 0 {
 		t.Fatalf("calls = %#v, want no paste and no Enter after a staging cancel", fr.calls)
 	}
@@ -2364,6 +2368,10 @@ func TestSendMessagePasteFailureDeletesBufferAndSkipsEnter(t *testing.T) {
 	err := r.SendMessage(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, "hello")
 	if !errors.Is(err, pasteErr) {
 		t.Fatalf("SendMessage error = %v, want %v", err, pasteErr)
+	}
+	var effect ports.RuntimeEffectError
+	if errors.As(err, &effect) && effect.EffectOutcome() == ports.RuntimeEffectNone {
+		t.Fatalf("paste failure %v reported no effect, but the text may be in the pane", err)
 	}
 	if countCalls(fr, "send-keys") != 0 {
 		t.Fatalf("calls = %#v, want no Enter after a failed paste", fr.calls)

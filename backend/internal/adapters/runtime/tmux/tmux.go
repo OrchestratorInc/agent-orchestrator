@@ -1002,7 +1002,11 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 		for i, chunk := range chunks(message, r.chunkSize) {
 			if _, err := r.runForSession(ctx, id, setBufferArgs(buffer, chunk, i > 0)...); err != nil {
 				r.deleteSendBuffer(context.WithoutCancel(ctx), id, buffer)
-				return errors.Errorf("tmux runtime: send message %s: %w", id, err)
+				return runtimeEffectFailure{
+					err:     errors.Errorf("tmux runtime: send message %s: %w", id, err),
+					effect:  ports.RuntimeEffectNone,
+					cleanup: ports.RuntimeCleanupNotAttempted,
+				}
 			}
 		}
 		// From the paste on, the text is in the pane, so the paste, the pause

@@ -622,6 +622,11 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 			admission.handleID = rec.Metadata.RuntimeHandleID
 			admission.launchID = rec.Metadata.RuntimeLaunchID
 			if err := m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, message); err != nil {
+				var effect ports.RuntimeEffectError
+				if errors.As(err, &effect) && effect.EffectOutcome() == ports.RuntimeEffectNone {
+					admission.pending = ""
+					return errors.Errorf("session %s: terminal submission was not written: %w", id, err)
+				}
 				// A runtime may report an error after applying input, so a failed write
 				// stays pending until a native witness or a new runtime generation.
 				return errors.Errorf("session %s: terminal submission may have been written: %w", id, err)

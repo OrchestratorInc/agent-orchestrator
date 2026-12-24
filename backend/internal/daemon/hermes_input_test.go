@@ -14,6 +14,14 @@ import (
 	sqlitetest "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
+type notWrittenError struct{ error }
+
+func (notWrittenError) PossibleHandle() ports.RuntimeHandle       { return ports.RuntimeHandle{} }
+func (notWrittenError) EffectOutcome() ports.RuntimeEffectOutcome { return ports.RuntimeEffectNone }
+func (notWrittenError) CleanupOutcome() ports.RuntimeCleanupOutcome {
+	return ports.RuntimeCleanupNotAttempted
+}
+
 type lineAgentResolver struct{}
 
 func (lineAgentResolver) Agent(domain.AgentHarness) (ports.Agent, bool) {
@@ -133,10 +141,14 @@ func TestHermesAdmissionKeepsPendingAfterAmbiguousSendError(t *testing.T) {
 	}
 	rule := strings.Repeat("─", 40)
 	idle := rule + "\n❯ \n" + rule
-	runtime := &lineInputRuntime{screen: idle, sendErr: errors.New("tmux acknowledged after applying input")}
+	runtime := &lineInputRuntime{screen: idle, sendErr: notWrittenError{errors.New("staging failed")}}
 	messenger := newSessionMessenger(store, runtime, nil, lineAgentResolver{})
-	if err := messenger.Send(ctx, rec.ID, "first"); err == nil {
-		t.Fatal("write failure ignored")
+	if err := messenger.Send(ctx, rec.ID, "first"); err == nil || !strings.Contains(err.Error(), "was not written") {
+		t.Fatalf("unwritten send error = %v", err)
+	}
+	runtime.sendErr = errors.New("tmux acknowledged after applying input")
+	if err := messenger.Send(ctx, rec.ID, "first"); !errors.Is(err, runtime.sendErr) {
+		t.Fatalf("unwritten send kept admission closed: %v", err)
 	}
 	// The write may have landed: an unchanged frame must not admit a retry.
 	runtime.sendErr = nil
