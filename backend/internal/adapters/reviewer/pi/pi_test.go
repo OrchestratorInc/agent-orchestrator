@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -726,5 +728,109 @@ func TestReviewCommandCleansInheritedCredentialWithEscapedCharacters(t *testing.
 	}
 	if _, err := os.Stat(filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")); !os.IsNotExist(err) {
 		t.Fatalf("inherited credential with escaped characters survived host logout: %v", err)
+	}
+}
+
+func TestReviewCommandKeepsReviewerSignInOverInheritedProvider(t *testing.T) {
+	const oauth = `{"p":{"type":"oauth","access":"own","refresh":"own"}}`
+	for name, tc := range map[string]struct {
+		seeded, hostRotated string
+		recorded            bool
+	}{
+		"API key, unrecorded": {seeded: `{"p":{"type":"api_key","key":"k"}}`},
+		"API key, recorded":   {seeded: `{"p":{"type":"api_key","key":"k"}}`, hostRotated: `{"p":{"type":"api_key","key":"k2"}}`, recorded: true},
+		"OAuth, recorded": {
+			seeded:      `{"p":{"type":"oauth","access":"a1","refresh":"r1"}}`,
+			hostRotated: `{"p":{"type":"oauth","access":"a2","refresh":"r2"}}`, recorded: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := piHost(t, map[string]string{"auth.json": tc.seeded})
+			t.Setenv("PI_CODING_AGENT_DIR", host)
+			inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+			spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], "auth.json")
+			reseed := func(hostAuth string) string {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(host, "auth.json"), []byte(hostAuth), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+					t.Fatal(err)
+				}
+				got, _ := os.ReadFile(dst)
+				return string(got)
+			}
+			if err := os.WriteFile(dst, []byte(oauth), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recorded {
+				if err := os.WriteFile(spec.Env["AO_PI_REVIEW_SIGN_INS"], []byte(`{"p":true}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, hostAuth := range []string{tc.seeded, tc.hostRotated, `{}`} {
+				if hostAuth == "" {
+					continue
+				}
+				if got := reseed(hostAuth); got != oauth {
+					t.Fatalf("host %s replaced the reviewer's own login: %s", hostAuth, got)
+				}
+			}
+			if err := os.WriteFile(dst, []byte(`{}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := reseed(tc.seeded); got != tc.seeded {
+				t.Fatalf("host login not inherited after reviewer sign-out: %s", got)
+			}
+			if got := reseed(`{}`); got != "" {
+				t.Fatalf("inherited login survived host logout: %s", got)
+			}
+		})
+	}
+}
+
+func TestSeedHostConfigKeepsProvenanceWhenAnyWriteFails(t *testing.T) {
+	seededHost := map[string]string{
+		"auth.json":     `{"p":{"type":"oauth","access":"a2","refresh":"r2"},"k":{"type":"api_key","key":"new"}}`,
+		"models.json":   `{"providers":{"new":{}}}`,
+		"settings.json": `{"defaultModel":"new"}`,
+	}
+	const writes = 5
+	for failAt := 1; failAt <= writes+1; failAt++ {
+		root := t.TempDir()
+		agent := filepath.Join(root, ".pi", "agent")
+		old := piHost(t, map[string]string{
+			"auth.json":     `{"p":{"type":"oauth","access":"a1","refresh":"r1"},"k":{"type":"api_key","key":"old"}}`,
+			"models.json":   `{"providers":{"old":{}}}`,
+			"settings.json": `{"defaultModel":"old"}`,
+		})
+		if err := seedHostConfig(context.Background(), root, old, hookutil.AtomicWriteFile); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		err := seedHostConfig(context.Background(), root, piHost(t, seededHost), func(path string, data []byte, perm os.FileMode) error {
+			if calls++; calls == failAt {
+				return errors.New("disk full")
+			}
+			return hookutil.AtomicWriteFile(path, data, perm)
+		})
+		if (err != nil) != (failAt <= writes) {
+			t.Fatalf("write %d of %d: err = %v", failAt, calls, err)
+		}
+		if err := seedHostConfig(context.Background(), root, piHost(t, nil), hookutil.AtomicWriteFile); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"auth.json", "models.json"} {
+			if got, err := os.ReadFile(filepath.Join(agent, name)); !os.IsNotExist(err) {
+				t.Fatalf("write %d failed: inherited %s survived host logout: %s", failAt, name, got)
+			}
+		}
+		if got, _ := os.ReadFile(filepath.Join(agent, "settings.json")); string(got) != `{}` {
+			t.Fatalf("write %d failed: inherited default survived: %s", failAt, got)
+		}
 	}
 }
