@@ -118,10 +118,10 @@ describe("CloudAgentAccountsPanel", () => {
 	it("lists the agent's accounts as the local Account tab does", async () => {
 		renderPanel();
 		await screen.findByText("work@example.com");
-		expect(within(row("a-1")).getByText("Pro plan · Signed in")).toBeInTheDocument();
+		expect(row("a-1")).toHaveTextContent("Pro plan · Signed in");
 		expect(within(row("a-1")).getByText("Default for new tasks")).toBeInTheDocument();
 		expect(within(row("a-2")).getByText("Personal")).toBeInTheDocument();
-		expect(within(row("a-2")).getByText("me@example.com · Signed in")).toBeInTheDocument();
+		expect(row("a-2")).toHaveTextContent("me@example.com · Signed in");
 		expect(within(row("a-3")).getByText("Codex API key")).toBeInTheDocument();
 		expect(within(row("a-3")).getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(within(row("a-4")).getByText("old@example.com")).toBeInTheDocument();

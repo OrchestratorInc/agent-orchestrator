@@ -152,8 +152,10 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		// A name the user gave hides the login's email; keep it findable.
 		account.name && account.email ? account.email : null,
-		invalid ? t("settings.agentAccounts.signedOut") : isCloudSubscriptionAccount(account) ? t("settings.agentAccounts.signedIn") : t("settings.agentAccounts.noSubscription"),
 	].filter(Boolean).join(" · ");
+	const status = invalid ? t("settings.agentAccounts.signedOut")
+		: !isCloudSubscriptionAccount(account) ? t("settings.agentAccounts.noSubscription")
+		: account.validationState === "valid" ? t("settings.agentAccounts.signedIn") : null;
 	return <div className="px-3 py-2.5" data-agent-account={account.id}>
 		<div className="flex items-start justify-between gap-3">
 			<div className="min-w-0">
@@ -161,7 +163,10 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 					{letters ? <AccountBadge provider={account.agent} name={account.name} email={account.email} color={accountColor(account)} letters={letters} /> : null}
 					<span className="truncate">{cloudAgentAccountName(account, t)}</span>
 				</p>
-				{meta ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p> : null}
+				{meta || status ? <p className="mt-0.5 flex min-w-0 text-xs text-muted-foreground">
+					{meta ? <span className="truncate">{meta}</span> : null}
+					{status ? <span className="shrink-0 whitespace-pre">{meta ? ` · ${status}` : status}</span> : null}
+				</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
