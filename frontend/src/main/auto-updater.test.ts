@@ -88,10 +88,14 @@ function createAutoUpdaterMock(): AutoUpdaterMock {
 let stateDir = "";
 const hostPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 beforeEach(() => {
+  // A pilot machine sets these. The feed tests must not depend on it.
+  vi.stubEnv("AO_QUEUE_WORKER_CONFIG", "");
+  vi.stubEnv("AO_PILOT_HOST_ID", "");
   Object.defineProperty(process, "platform", { value: "linux" });
   stateDir = mkdtempSync(nodePath.join(os.tmpdir(), "ao-updater-state-"));
 });
 afterEach(() => {
+  vi.doUnmock("./pilot-updater");
   Object.defineProperty(process, "platform", hostPlatform);
   rmSync(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
 });
@@ -386,6 +390,7 @@ async function importAutoUpdater(
     app: {
       isPackaged: options.isPackaged ?? true,
       getVersion: () => options.version ?? "1.0.0",
+      quit: vi.fn(),
     },
     BrowserWindow,
     dialog,
@@ -713,6 +718,57 @@ describe("startAutoUpdates", () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  describe("pilot mode", () => {
+    const mockPilot = (over: Record<string, unknown> = {}) => {
+      const fns = {
+        isPilotMode: () => true,
+        runProgram: vi.fn(),
+        shortCommit: (sha: string) => sha.slice(0, 12),
+        checkPilotUpdate: vi.fn(async () => ({ current: "aaa", target: "b".repeat(40), newer: true, message: "" })),
+        buildPilotUpdate: vi.fn(async () => ({ target: "b".repeat(40), alreadyCurrent: false })),
+        startPilotInstall: vi.fn(async () => undefined),
+        ...over,
+      };
+      vi.doMock("./pilot-updater", () => fns);
+      return fns;
+    };
+    const states = (m: { statusMessages: () => { payload: unknown }[] }) =>
+      m.statusMessages().map((s) => (s.payload as { state: string }).state);
+
+    it("checks, builds and installs without electron-updater", async () => {
+      const pilot = mockPilot();
+      const m = await importAutoUpdater();
+      await m.module.checkForUpdatesNow(stateDir);
+      await m.module.downloadUpdateNow();
+      await m.module.quitAndInstallUpdate("b".repeat(12));
+      expect(states(m)).toEqual(["checking", "available", "downloading", "downloaded"]);
+      expect(pilot.startPilotInstall).toHaveBeenCalledTimes(1);
+      expect(m.autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+      expect(m.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    });
+
+    it("reports an up to date build and a failed build", async () => {
+      const pilot = mockPilot({ checkPilotUpdate: vi.fn(async () => ({ current: "a", target: "a", newer: false, message: "Up to date" })) });
+      const m = await importAutoUpdater();
+      await m.module.checkForUpdatesNow(stateDir);
+      expect(states(m)).toEqual(["checking", "not-available"]);
+      pilot.buildPilotUpdate.mockRejectedValueOnce(new Error("Go is too old"));
+      await m.module.downloadUpdateNow();
+      expect((m.statusMessages().at(-1)!.payload as { state: string; message: string })).toMatchObject({ state: "error", message: "Go is too old" });
+    });
+
+    it("does not install a build that is not staged, and keeps the app open when the helper fails", async () => {
+      const pilot = mockPilot();
+      const m = await importAutoUpdater();
+      await expect(m.module.quitAndInstallUpdate()).rejects.toThrow("not ready");
+      await m.module.checkForUpdatesNow(stateDir);
+      await m.module.downloadUpdateNow();
+      pilot.startPilotInstall.mockRejectedValueOnce(new Error("no helper"));
+      await expect(m.module.quitAndInstallUpdate()).rejects.toThrow("no helper");
+      expect(m.module.isUpdateRestartRequested()).toBe(false);
+    });
   });
 
   it("uses the fork feed for a native pilot", async () => {

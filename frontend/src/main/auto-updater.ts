@@ -6,6 +6,15 @@ import macDifferentialRollout from "../../scripts/mac-differential-rollout.json"
 import { CancellationToken } from "builder-util-runtime";
 import { app, dialog, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { startMacUpdateProgress } from "./mac-update-progress";
+import {
+  buildPilotUpdate,
+  checkPilotUpdate,
+  isPilotMode,
+  runProgram,
+  shortCommit,
+  startPilotInstall,
+  type PilotUpdateDeps,
+} from "./pilot-updater";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
@@ -2649,11 +2658,101 @@ async function requestAutomaticUpdateCheck(
   }
 }
 
+// --- Pilot mode. The app follows `main` of the fork through `ao-pilot update`.
+// check = git ls-remote, download = build in staging, install = a detached
+// helper swaps the files after this app and its daemon exit.
+
+let pilotTarget: string | undefined;
+let pilotStagedAtMs: number | undefined;
+let pilotBusy = false;
+
+function pilotDeps(): PilotUpdateDeps {
+  return { env: process.env, platform: process.platform, execPath: process.execPath, pid: process.pid, run: runProgram };
+}
+
+function pilotFailure(err: unknown, requestId?: string): void {
+  const text = err instanceof Error ? err.message : String(err);
+  console.error("pilot update failed:", text);
+  broadcast({ state: "error", message: text, ...(requestId === undefined ? {} : { requestId }) });
+}
+
+async function pilotCheck(requestId?: string): Promise<void> {
+  if (pilotBusy) return;
+  pilotBusy = true;
+  try {
+    broadcast({ state: "checking", requestId });
+    const result = await checkPilotUpdate(pilotDeps());
+    if (pilotStagedAtMs !== undefined && pilotTarget === result.target) {
+      broadcast(pilotDownloadedStatus(requestId));
+    } else if (result.newer) {
+      pilotTarget = result.target;
+      broadcast({ state: "available", version: shortCommit(result.target), message: result.message, requestId });
+    } else {
+      broadcast({ state: "not-available", message: result.message, requestId });
+    }
+    lastCheckedAtMs = Date.now();
+  } catch (err) {
+    pilotFailure(err, requestId);
+  } finally {
+    pilotBusy = false;
+  }
+}
+
+function pilotDownloadedStatus(requestId?: string): UpdateStatus {
+  return {
+    state: "downloaded",
+    version: pilotTarget === undefined ? undefined : shortCommit(pilotTarget),
+    staged: { version: pilotTarget === undefined ? undefined : shortCommit(pilotTarget), stagedAt: pilotStagedAtMs ?? Date.now(), escalated: false, ready: true },
+    requestId,
+  };
+}
+
+async function pilotBuild(requestId?: string): Promise<void> {
+  if (pilotBusy) return;
+  pilotBusy = true;
+  try {
+    broadcast({ state: "downloading", version: pilotTarget === undefined ? undefined : shortCommit(pilotTarget), requestId });
+    const built = await buildPilotUpdate(pilotDeps());
+    if (built.alreadyCurrent) {
+      broadcast({ state: "not-available", requestId });
+      return;
+    }
+    pilotTarget = built.target;
+    pilotStagedAtMs = Date.now();
+    broadcast(pilotDownloadedStatus(requestId));
+  } catch (err) {
+    pilotFailure(err, requestId);
+  } finally {
+    pilotBusy = false;
+  }
+}
+
+async function pilotInstall(confirmedVersion?: string): Promise<UpdateInstallResult> {
+  if (pilotStagedAtMs === undefined || pilotTarget === undefined) {
+    throw new Error("The update is not ready to install. Check for updates again.");
+  }
+  if (confirmedVersion !== undefined && confirmedVersion !== shortCommit(pilotTarget)) {
+    return { state: "confirmation-required", version: shortCommit(pilotTarget) };
+  }
+  // The helper starts first. If it cannot start, the app stays open.
+  await startPilotInstall(pilotDeps());
+  // An update restart keeps the agent sessions alive across the quit.
+  updateRestartRequested = true;
+  app.quit();
+}
+
 // startAutoUpdates configures electron-updater from the user's ~/.ao settings.
 // Channel controls discovery; enabled controls whether a discovered build is
 // downloaded automatically. Both preferences come from update-settings.
 // Caller guards on app.isPackaged.
 export async function startAutoUpdates(stateDir: string): Promise<void> {
+  if (isPilotMode(process.env)) {
+    // The pilot builds from the fork source. It has no release feed, so one
+    // check at start is enough. A person starts the build from Settings.
+    escalationStateDir = stateDir;
+    await pilotCheck();
+    return;
+  }
   if (process.env.AO_QUEUE_WORKER_CONFIG && process.env.AO_PILOT_HOST_ID && autoUpdater instanceof NsisUpdater) {
     autoUpdater.installDirectory = path.dirname(process.execPath);
   }
@@ -2713,6 +2812,7 @@ export async function checkForUpdatesNow(
   options: UpdateCheckOptions = {},
 ): Promise<void> {
   escalationStateDir = stateDir;
+  if (isPilotMode(process.env) && app.isPackaged) return pilotCheck(options.requestId);
   wireUpdaterEvents();
   // Asking again IS the explicit retry the exhausted message points at.
   forgetInstallRejections();
@@ -2884,6 +2984,7 @@ export async function returnToHome(
 
 // downloadUpdateNow starts downloading the update found by checkForUpdatesNow.
 export async function downloadUpdateNow(requestId?: string): Promise<void> {
+  if (isPilotMode(process.env) && app.isPackaged) return pilotBuild(requestId);
   if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing") return;
   const version = lastStatus.version;
   wireUpdaterEvents();
@@ -3053,6 +3154,7 @@ export function clearUpdateRestartRequest(): void {
 
 export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
   recordUpdateDiagnostic("install-requested", { confirmedVersion });
+  if (isPilotMode(process.env) && app.isPackaged) return pilotInstall(confirmedVersion);
   if (confirmedVersion !== undefined && (typeof confirmedVersion !== "string" || !confirmedVersion.trim())) {
     throw new Error("A valid confirmed update version is required.");
   }
