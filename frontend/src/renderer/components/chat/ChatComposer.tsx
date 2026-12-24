@@ -1753,7 +1753,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.target instanceof Node && formRef.current?.contains(event.target)) return;
 			editor.current?.flushPendingSnapshot();
-			dismissTrigger(triggerRef.current?.key ?? null);
+			dismissTrigger(triggerRef.current?.key ?? shownTriggerKey);
 		};
 		document.addEventListener("pointerdown", onPointerDown, true);
 		return () => document.removeEventListener("pointerdown", onPointerDown, true);
@@ -2851,7 +2851,7 @@ export const ChatComposer = memo(function ChatComposer({
 			previousTrigger.current = next;
 			setTrigger(next);
 		}
-		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current && (next || snapshot.text !== previousText)) {
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
