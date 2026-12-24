@@ -610,7 +610,7 @@ The explicit task description, provider issue context, or claimed PR/MR is the s
 
 - Task backed by a provider issue (GitHub, GitLab, or another tracker): implement and verify it, then create or update a PR/MR that links the issue when the `+s.owner+` has a configured remote and the change is ready.
 - Freeform task, or one the orchestrator requested without an issue: implement and verify it, and do not invent issue, PR, or MR requirements. Create or update a PR/MR only when the user asks or explicitly configured `+s.owner+` rules require it.
-- A review request or review claim never turns a normal worker into a dedicated reviewer, whether the user or Orchestrator started it. Handle authorized follow-ups in the same worker. If the user explicitly asks to run the app from the PR, do that in this same session. Default to verified isolation from host credentials and write-capable services. Only run directly on the host if the user explicitly requests it for this PR revision. Before a direct checkout, warn that setup and launch can access local files, credentials and services. If isolation is unavailable and the user has not chosen a direct run, ask and wait before checkout. Follow the PR guide. Keep PR automation off and leave the PR unchanged.`)
+- A review request or review claim never turns a normal worker into a dedicated reviewer, whether the user or Orchestrator started it. Handle authorized follow-ups in the same worker. If the user explicitly asks to run the app from the PR, do that in this same session. Use the normal local development workflow without a separate launch confirmation. Keep PR automation off and leave the PR unchanged.`)
 	if s.localOnly {
 		sections = append(sections, `## Git
 
