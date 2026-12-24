@@ -505,7 +505,8 @@ func TestRoutineRunsInItsOwnTimeZoneAcrossADaylightSavingChange(t *testing.T) {
 		t.Fatalf("wakes at 9:00 am EST = %d, want 1", n)
 	}
 	statuses, err := NewRoutineStatuses(f.store, func() time.Time { return f.now }, time.UTC).List(f.ctx, "proj")
-	if err != nil || len(statuses) != 1 || !statuses[0].NextRunAt.Equal(time.Date(2026, 3, 8, 13, 0, 0, 0, time.UTC)) {
+	if err != nil || len(statuses) != 1 || !statuses[0].NextRunAt.Equal(time.Date(2026, 3, 8, 13, 0, 0, 0, time.UTC)) ||
+		statuses[0].ScheduleText != "Every day at 9:00 am (America/New_York)" {
 		t.Fatalf("statuses = %+v, %v; want the next run at 9:00 am EDT", statuses, err)
 	}
 	if n := tickAt(8, 13, 0); n != 2 {

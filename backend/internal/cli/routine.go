@@ -29,7 +29,7 @@ type routineListResult struct {
 
 func newRoutineCommand(ctx *commandContext) *cobra.Command {
 	return newRoutineCommandFor(ctx, "ao routine", "project", "Wake a project's orchestrator on a schedule (Orchestrator V2)",
-		"A routine wakes the project's orchestrator on a 5-field cron schedule in this machine's local time zone,\n"+
+		"A routine wakes the project's orchestrator on a 5-field cron schedule in its --timezone (default: this machine's),\n"+
 			"at most once every 15 minutes. By default a run is skipped when nothing in the project changed since the last one.")
 }
 
@@ -67,6 +67,9 @@ func newRoutineCommandFor(ctx *commandContext, path, noun, short, long string) *
 			}
 			if err := domain.ValidateRoutineSchedule(r.Schedule); err != nil {
 				return usageError{err}
+			}
+			if err := domain.ValidateRoutineTimezone(r.Timezone); err != nil {
+				return usageError{fmt.Errorf("--timezone: %w", err)}
 			}
 			id, err := newRoutineID()
 			if err != nil {

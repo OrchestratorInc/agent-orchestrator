@@ -96,6 +96,14 @@ func (r OrchestratorRoutine) Cron() (CronSchedule, error) {
 	return ParseCron(r.Schedule)
 }
 
+// ValidateRoutineTimezone checks that name is an IANA time zone.
+func ValidateRoutineTimezone(name string) error {
+	if _, err := time.LoadLocation(name); err != nil || name == "Local" {
+		return errors.Errorf("%q is not a time zone name, such as Asia/Kolkata", name)
+	}
+	return nil
+}
+
 // ValidateRoutineSchedule checks a cron expression and that it runs at most once every MinRoutineInterval.
 func ValidateRoutineSchedule(expr string) error {
 	schedule, err := ParseCron(expr)
@@ -132,8 +140,8 @@ func ValidateRoutines(routines []OrchestratorRoutine) error {
 		if runAs := r.RunAs; runAs != "" && runAs != RoutineRunAsWorker && runAs != RoutineRunAsOrchestrator {
 			return errors.Errorf("routines[%d].runAs: must be %q or %q, not %q", i, RoutineRunAsWorker, RoutineRunAsOrchestrator, runAs)
 		}
-		if _, err := time.LoadLocation(r.Timezone); err != nil || r.Timezone == "Local" {
-			return errors.Errorf("routines[%d].timezone: %q is not a time zone name, such as Asia/Kolkata", i, r.Timezone)
+		if err := ValidateRoutineTimezone(r.Timezone); err != nil {
+			return errors.Errorf("routines[%d].timezone: %w", i, err)
 		}
 		if err := ValidateRoutineSchedule(r.Schedule); err != nil {
 			return errors.Errorf("routines[%d].schedule: %w", i, err)
