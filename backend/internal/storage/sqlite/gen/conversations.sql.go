@@ -657,6 +657,22 @@ func (q *Queries) CompleteQueuedConversationTurnPromotion(ctx context.Context, a
 	return result.RowsAffected()
 }
 
+const confirmConversationTurnStart = `-- name: ConfirmConversationTurnStart :exec
+UPDATE conversation_turns
+SET failure_code = ''
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running' AND failure_code = 'start_unconfirmed'
+`
+
+type ConfirmConversationTurnStartParams struct {
+	ConversationID string
+	ProviderTurnID string
+}
+
+func (q *Queries) ConfirmConversationTurnStart(ctx context.Context, arg ConfirmConversationTurnStartParams) error {
+	_, err := q.db.ExecContext(ctx, confirmConversationTurnStart, arg.ConversationID, arg.ProviderTurnID)
+	return err
+}
+
 const consumeConversationTurnAutoResume = `-- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns
 SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
@@ -6178,17 +6194,12 @@ func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg Set
 
 const setConversationTurnStartUnconfirmed = `-- name: SetConversationTurnStartUnconfirmed :exec
 UPDATE conversation_turns
-SET failure_code = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'start_unconfirmed' ELSE '' END
-WHERE id = ?2 AND state IN ('queued', 'running')
+SET failure_code = 'start_unconfirmed'
+WHERE id = ? AND state IN ('queued', 'running')
 `
 
-type SetConversationTurnStartUnconfirmedParams struct {
-	Unconfirmed bool
-	ID          string
-}
-
-func (q *Queries) SetConversationTurnStartUnconfirmed(ctx context.Context, arg SetConversationTurnStartUnconfirmedParams) error {
-	_, err := q.db.ExecContext(ctx, setConversationTurnStartUnconfirmed, arg.Unconfirmed, arg.ID)
+func (q *Queries) SetConversationTurnStartUnconfirmed(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setConversationTurnStartUnconfirmed, id)
 	return err
 }
 

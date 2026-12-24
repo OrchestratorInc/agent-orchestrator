@@ -794,8 +794,13 @@ WHERE id = ? AND state IN ('queued', 'running');
 
 -- name: SetConversationTurnStartUnconfirmed :exec
 UPDATE conversation_turns
-SET failure_code = CASE WHEN CAST(sqlc.arg(unconfirmed) AS BOOLEAN) THEN 'start_unconfirmed' ELSE '' END
-WHERE id = sqlc.arg(id) AND state IN ('queued', 'running');
+SET failure_code = 'start_unconfirmed'
+WHERE id = ? AND state IN ('queued', 'running');
+
+-- name: ConfirmConversationTurnStart :exec
+UPDATE conversation_turns
+SET failure_code = ''
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running' AND failure_code = 'start_unconfirmed';
 
 -- name: MarkConversationTurnStarted :execrows
 UPDATE conversation_turns

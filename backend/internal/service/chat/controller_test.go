@@ -3934,25 +3934,49 @@ func TestDeferredTurnThatNeverStartedIsRecordedAsNotSent(t *testing.T) {
 	}
 }
 
-func TestDeferredTurnShowsWhetherItsStartWasConfirmed(t *testing.T) {
-	for _, crash := range []bool{false, true} {
-		t.Run(fmt.Sprintf("crash %v", crash), func(t *testing.T) {
-			deferred := &deferredConversation{fakeConversation: newFakeConversation()}
-			h := newHarnessWithConversation(t, deferred)
-			deferred.start = func(string) error {
-				if crash {
-					return h.st.SettleOrphanedTurns(context.Background(), testSession, "", h.now())
-				}
-				return nil
-			}
-			if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"}); err != nil {
+func TestDeferredTurnIsUnconfirmedUntilItsPromptWentOut(t *testing.T) {
+	for _, submitted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("submitted %v", submitted), func(t *testing.T) {
+			ctx := context.Background()
+			conv := newFakeConversation()
+			h := newHarnessWithConversation(t, &deferredConversation{fakeConversation: conv, start: func(string) error { return nil }})
+			sent, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"})
+			if err != nil {
 				t.Fatal(err)
 			}
-			turn, _, err := h.svc.TurnByClientMessageID(context.Background(), testSession, "wake")
-			if err != nil || turn.ProviderTurnID == "" || (turn.QueueEnd == domain.ConversationQueueEndUnconfirmed) != crash {
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: sent.ProviderTurnID})
+			if submitted {
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSubmitted, ProviderTurnID: sent.ProviderTurnID})
+			}
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: sent.ProviderTurnID, ProviderItemID: "m", Text: "hi"})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+			if err := h.st.SettleOrphanedTurns(ctx, testSession, "", h.now()); err != nil {
+				t.Fatal(err)
+			}
+			turn, _, err := h.svc.TurnByClientMessageID(ctx, testSession, "wake")
+			if err != nil || turn.ProviderTurnID == "" || (turn.QueueEnd == domain.ConversationQueueEndUnconfirmed) == submitted {
 				t.Fatalf("turn = %+v, err = %v", turn, err)
 			}
 		})
+	}
+}
+
+type unmarkedStartStore struct{ chatsvc.Store }
+
+func (unmarkedStartStore) SetTurnStartUnconfirmed(context.Context, string) error {
+	return errors.New("disk full")
+}
+
+func TestDeferredTurnDoesNotStartWhenItsMarkerCannotBeSaved(t *testing.T) {
+	started := false
+	h := newHarnessWithConversationAndStore(t, &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+		started = true
+		return nil
+	}}, func(st *sqlite.Store) chatsvc.Store { return unmarkedStartStore{st} })
+	_, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "report", ClientMessageID: "wake"})
+	turn, _, lookupErr := h.svc.TurnByClientMessageID(context.Background(), testSession, "wake")
+	if err == nil || started || lookupErr != nil || turn.ProviderTurnID != "" {
+		t.Fatalf("send = %v, started = %v, turn = %+v, err = %v, want no start", err, started, turn, lookupErr)
 	}
 }
 

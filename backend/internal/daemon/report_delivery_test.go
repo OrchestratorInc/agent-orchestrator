@@ -528,6 +528,27 @@ func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 	d.wantDelivered("R2", d.turns(2)[1].ID)
 }
 
+func TestReportDeliveryACancelledUnpauseWakeKeepsItsWatchInstruction(t *testing.T) {
+	d := newRewordedDelivery(t)
+	tick := func() error { return d.health.Tick(d.ctx) }
+	d.watch(domain.ReportNeedsInput)
+	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	first := d.loseFirstAcknowledgement(tick)
+	if err := d.st.CancelQueuedTurnByID(d.ctx, "conversation", first, d.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tick(); err != nil {
+		t.Fatalf("tick = %v", err)
+	}
+	batch, err := d.coordinator.PreparePiggyback(d.ctx, d.recipient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fired := batch.FollowUps["R1"]; len(batch.Reports) != 1 || len(fired) != 1 || fired[0].Instruction != "look at it" {
+		t.Fatalf("next message carries %+v with %+v, want R1 with its instruction", batch.Reports, fired)
+	}
+}
+
 func TestReportDeliveryReportsAnUnclearWakeItCouldNotRecordAsFailed(t *testing.T) {
 	d := newRewordedDelivery(t)
 	tick := func() error { return d.health.Tick(d.ctx) }

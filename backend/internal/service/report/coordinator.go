@@ -709,6 +709,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			return setAsideErr
 		}
 		if errors.Is(err, ErrDeliveryWithdrawn) || errors.Is(err, ErrDeliveryUnclear) {
+			commitDueEvents(ctx, events)
 			return c.fail(ctx, batch, err)
 		}
 		return c.retryLater(ctx, batch, err)
@@ -894,6 +895,10 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		}
 		_, setAsideErr := c.store.SetAsideReportBatch(ctx, batch.ProjectID, batch.Token, err.Error())
 		return setAsideErr
+	}
+	if errors.Is(err, ErrDeliveryUnclear) {
+		// The wake is not sent again, so neither are the events it carried.
+		commitDueEvents(ctx, events)
 	}
 	if err != nil {
 		if len(batch.Reports) == 0 {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"regexp"
@@ -330,6 +331,7 @@ type conversation struct {
 	fixedAgentMode     bool
 	emptyTurnNotice    string
 	turnHadOutput      bool
+	unsentPrompt       atomic.Pointer[unsentPrompt]
 	liveState          *persistenthost.ACPState
 	hasDurableTurns    bool
 	detaching          bool
@@ -521,7 +523,7 @@ func newConversation(
 	legacyWire, sdkWriter, sdkReader := newLegacyACPTransport(proc.stdin)
 	c.legacyWire = legacyWire
 	c.conn = acpsdk.NewClientSideConnection(
-		c, sdkWriter, newExtensionMethodReader(sdkReader, extensionAliases),
+		c, &promptWriter{inner: sdkWriter, sent: c.promptSent}, newExtensionMethodReader(sdkReader, extensionAliases),
 	)
 	c.conn.SetLogger(log)
 	go legacyWire.forward(proc.stdout, c.handleNotification)
@@ -1425,16 +1427,51 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 	if messageID == "" {
 		messageID = uuid.NewString()
 	}
+	unsent := &unsentPrompt{turnID: turn.id, reported: make(chan struct{})}
+	c.unsentPrompt.Store(unsent)
 	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
 		MessageId: &messageID,
 		Prompt:    turn.prompt,
 	})
+	if !c.unsentPrompt.CompareAndSwap(unsent, nil) {
+		<-unsent.reported
+	}
 
 	if c.promptReturned != nil {
 		c.promptReturned(0)
 	}
 	c.finishTurnPrompt(turn.id, 0, resp, err)
+}
+
+// unsentPrompt is a started turn whose prompt has not been written to the agent yet.
+type unsentPrompt struct {
+	turnID   string
+	reported chan struct{}
+}
+
+// promptWriter calls sent after a prompt request was written to the agent.
+type promptWriter struct {
+	inner io.WriteCloser
+	sent  func()
+}
+
+func (w *promptWriter) Write(data []byte) (int, error) {
+	n, err := w.inner.Write(data)
+	if err == nil && bytes.Contains(data, []byte(`"method":"session/prompt"`)) {
+		w.sent()
+	}
+	return n, err
+}
+
+// promptSent runs under the connection's write lock, so it must not wait for the event consumer.
+func (c *conversation) promptSent() {
+	if prompt := c.unsentPrompt.Swap(nil); prompt != nil {
+		go func() {
+			defer close(prompt.reported)
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSubmitted, ProviderTurnID: prompt.turnID})
+		}()
+	}
 }
 
 // reportServedModel tells the client which model actually answered when the

@@ -1888,12 +1888,22 @@ func (s *Store) BindTurnToProvider(ctx context.Context, turnID, providerTurnID s
 	return nil
 }
 
-// SetTurnStartUnconfirmed records that a turn may get its provider id before its prompt goes out, or clears that once it went out.
-func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string, unconfirmed bool) error {
+// SetTurnStartUnconfirmed records that a turn may get its provider id before its prompt goes out.
+func (s *Store) SetTurnStartUnconfirmed(ctx context.Context, turnID string) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	if err := q.SetConversationTurnStartUnconfirmed(ctx, gen.SetConversationTurnStartUnconfirmedParams{Unconfirmed: unconfirmed, ID: turnID}); err != nil {
-		return errors.Errorf("record start of turn %s: %w", turnID, err)
+	if err := q.SetConversationTurnStartUnconfirmed(ctx, turnID); err != nil {
+		return errors.Errorf("record pending start of turn %s: %w", turnID, err)
+	}
+	return nil
+}
+
+// ConfirmTurnStart records that a running turn's prompt went out.
+func (s *Store) ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.ConfirmConversationTurnStart(ctx, gen.ConfirmConversationTurnStartParams{ConversationID: conversationID, ProviderTurnID: providerTurnID}); err != nil {
+		return errors.Errorf("confirm start of provider turn %s: %w", providerTurnID, err)
 	}
 	return nil
 }
