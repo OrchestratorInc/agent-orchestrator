@@ -698,27 +698,25 @@ describe("open orchestrator on project click", () => {
 		try {
 			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
 			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(() => store.getState().markArchiveOnMergeNoticeSeen()).not.toThrow();
 			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
 			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+			expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 		} finally {
 			setItemSpy.mockRestore();
 		}
 	});
-});
 
-describe("left sidebar v2 switch", () => {
-	it("still switches when localStorage.setItem throws", () => {
-		useUiStore.setState({ leftSidebarV2: false });
-		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-			throw new DOMException("QuotaExceededError");
-		});
-		try {
-			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
-			expect(useUiStore.getState().leftSidebarV2).toBe(true);
-		} finally {
-			setItemSpy.mockRestore();
-			useUiStore.setState({ leftSidebarV2: false });
-		}
+	it("persists archive-on-merge notice acknowledgement across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(false);
+
+		store.getState().markArchiveOnMergeNoticeSeen();
+		expect(window.localStorage.getItem("ao.archiveOnMergeNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 	});
 });
 
@@ -902,33 +900,6 @@ describe("palette search requests", () => {
 		expect(useUiStore.getState().chatMessageFocusRequest).not.toBeNull();
 		useUiStore.getState().clearChatMessageFocusRequest(request!.nonce);
 		expect(useUiStore.getState().chatMessageFocusRequest).toBeNull();
-	});
-});
-
-describe("Interface v2 default", () => {
-	beforeEach(() => {
-		window.localStorage.clear();
-		vi.resetModules();
-	});
-
-	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
-
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
-		expect(readStoredNewDesktopUi()).toBe(true);
-	});
-
-	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		window.localStorage.setItem("ao.newDesktopUi", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
-
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
-		expect(readStoredNewDesktopUi()).toBe(false);
-
-		window.localStorage.setItem("ao.developerMode", "true");
-		expect(readStoredNewDesktopUi()).toBe(false);
 	});
 });
 

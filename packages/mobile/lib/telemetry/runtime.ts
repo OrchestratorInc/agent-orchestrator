@@ -25,9 +25,11 @@ import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
 import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, type StartupMarks } from "./launchTiming";
-import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
+import { inJourneySample } from "./journeys";
+import { createUiUsageTracker, UI_EVENTS, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { setConnectionWaitSink } from "./connectionWaits";
+import { setMessageSentSink } from "./messagesSent";
 
 // The one file that touches the SDK and the native runtime. Everything else in
 // telemetry/ is pure and unit-tested; this wires the real PostHog client and is
@@ -133,6 +135,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
 		firstAppVersion: cachedFirstAppVersion,
+		experiments: () => experimentsSource(),
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.
@@ -158,12 +161,14 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	const live = telemetry;
 	uiUsageTracker = createUiUsageTracker({
 		now: Date.now,
-		capture: (event, properties) => live.capture(event, properties),
+		capture: (event, properties, at) => (event !== UI_EVENTS.journeyStep || inJourneySample(cachedInstallId()))
+			&& live.capture(event, properties, at),
 		save: (state) => void AsyncStorage.setItem(UI_USAGE_STORAGE_KEY, JSON.stringify(state)).catch(() => {}),
 		clear: () => void AsyncStorage.removeItem(UI_USAGE_STORAGE_KEY).catch(() => {}),
 	});
 	setUiUsageTracker(uiUsageTracker);
 	setConnectionWaitSink((event, properties) => live.capture(event, properties));
+	setMessageSentSink((event, properties) => live.capture(event, properties));
 	launchTimer = setTimeout(() => void sendLaunch("timeout"), LAUNCH_TIMEOUT_MS);
 	return telemetry;
 }
@@ -270,6 +275,21 @@ export async function trackFeature<T>(
 export function trackAccountEvent(event: AccountEvent): void {
 	const { name, properties } = accountTelemetry(event);
 	telemetry?.capture(name, properties);
+}
+
+// The experiments running now, handed in by TelemetryManager so this module
+// stays clear of the experiments store and its native lookups.
+let experimentsSource: () => readonly string[] = () => [];
+
+export function setTelemetryExperiments(source: () => readonly string[]): void {
+	experimentsSource = source;
+}
+
+/** A switch on Settings › Experimental: the master switch, or one experiment's own. */
+export function trackExperimentToggled(change: { experiment?: string; enabled: boolean }): void {
+	telemetry?.capture(MOBILE_EVENTS.experimentToggled, change.experiment === undefined
+		? { toggle: "master", enabled: change.enabled }
+		: { toggle: "experiment", experiment: change.experiment, enabled: change.enabled });
 }
 
 // ---- Launch timing ----------------------------------------------------------

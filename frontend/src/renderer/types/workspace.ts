@@ -14,6 +14,7 @@ import {
 	type SessionStatus,
 } from "@aoagents/product-ui";
 
+import type { CloudCpSessionAgentUsageLimit } from "../lib/cloud-cp/types";
 import type { ReviewerHarnessId } from "../lib/reviewer-harnesses";
 
 export { toKanbanColumn, toSessionActivity, toSessionStatus };
@@ -147,6 +148,7 @@ export type WorkspaceSession = {
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;
 	id: string;
+	url?: string;
 	/** Installation ID of the daemon that owns this session; absent for local and Cloud. */
 	hostId?: string;
 	terminalHandleId?: string;
@@ -154,16 +156,6 @@ export type WorkspaceSession = {
 	terminalGeneration?: string;
 	workspaceId: string;
 	workspaceName: string;
-	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
-	botId?: string;
-	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
-	botHome?: boolean;
-	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
-	botWorker?: boolean;
-	/** The outside bot that drives this session through its Cloud key. */
-	ownerName?: string;
-	/** The session that started this one, if any. */
-	parentSessionId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
@@ -265,6 +257,12 @@ export type WorkspaceSession = {
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
 	moveStarted?: string;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
+	/** The Cloud session that started this one on this computer. */
+	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */
@@ -273,6 +271,10 @@ export type WorkspaceSession = {
 	lastUserMessageAt?: string;
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
+	replyAt?: string;
+	unread?: boolean;
+	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
+	latestMessage?: string;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
@@ -320,14 +322,16 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
-		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
-		sharedOnItsOwn?: boolean;
+		/** Set on the orchestrator of a Cloud project in Orchestrator V2: its chat shows a wake's message to the user, not the wake itself. */
+		orchestratorV2?: true;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
 		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
 		automationRunId?: string;
+		/** The turn its coding agent stopped on at its own usage limit, while it is held with the queue behind it. */
+		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -338,8 +342,15 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		/**
+		 * Why the control plane paused the sandbox other than idling: "free_cloud_used",
+		 * or "window_limit" / "weekly_limit" for the plan's usage window or week; absent otherwise.
+		 */
 		pausedReason?: string;
+		/** With window_limit / weekly_limit, when that window or week resets. */
+		pausedResetsAt?: string;
+		/** With window_limit / weekly_limit and work in flight: whether it resumes on its own. */
+		pausedAutoResume?: boolean;
 		/**
 		 * Why the worker has not started; cleared once it connects. failureOwner
 		 * says whose failure it was (the compute provider, AO's worker or AO
@@ -352,6 +363,8 @@ export type WorkspaceSession = {
 		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
+		/** Whether this person can open side chats in the session; absent from an older control plane, so none are offered. */
+		sideChats?: { available: boolean; reason?: string };
 	};
 };
 
@@ -677,16 +690,23 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
-	/**
-	 * A Cloud project's main repository URL. Local projects leave it unset:
-	 * their origin comes from the daemon's project details.
-	 */
-	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
+	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
+	repoKey?: string;
+	currentRepoKey?: string;
+	intakeMovePending?: boolean;
+	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
+	repo?: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
+	/** How Orchestrator V2 shows the project; absent from daemons that predate V2. */
+	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
+	/** A Cloud project's own mode, the same for everyone in it; absent from control planes without one. */
+	cloudOrchestratorMode?: "v1" | "v2";
+	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
+	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
 	type?: "main" | "worktree";
 	orchestratorAgent?: AgentProvider;
@@ -705,6 +725,39 @@ export type WorkspaceSummary = {
  */
 export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" | "standaloneAgent"> | undefined): boolean {
 	return workspace?.kind === STANDALONE_PROJECT_KIND || workspace?.standaloneAgent === true;
+}
+
+/**
+ * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
+ * bots, or a cloud one whose control plane offers orchestrators, as long as
+ * its orchestrator agent can run in Chat. A project on an agent with no Chat
+ * UI, a standalone agent and a project shared from another organization stay
+ * as they are.
+ */
+export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
+		&& (!workspace.shared || isGuestOrchestrator(workspace));
+}
+
+export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
+	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
+	const sameSource = (project: WorkspaceSummary) =>
+		(project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
+	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(candidate));
+	if (isScratchpadWorkspace(project)) return false;
+	if (project && isProjectBotWorkspace(project)) return true;
+	return Boolean(session.parentSessionId && projects.some((candidate) =>
+		sameSource(candidate) && isProjectBotWorkspace(candidate) &&
+		candidate.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent))));
+}
+
+/**
+ * A whole Cloud project shared from another organization that its creator
+ * switched to V2: the guest sees that orchestrator and talks to it, but can't
+ * start or change it. Single shared sessions stay in their project's list.
+ */
+export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
+	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
 }
 
 /**

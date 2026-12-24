@@ -29,6 +29,7 @@ import {
 	updateAdvisoryQueryKey,
 	upsertInstallJob,
 	useHarnessUpdates,
+	trackInstallRequest,
 	useStartHarnessUpdate,
 	versionLabel,
 	type AgentUpdateAdvisory,
@@ -55,6 +56,8 @@ import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { describeHarness, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
+import { HarnessAbilitiesTab } from "./HarnessAbilitiesTab";
+import { HarnessPluginsTab } from "./HarnessPluginsTab";
 import { cloudNeedsAttention, type HarnessCloudState } from "./HarnessCloudLine";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 import { HarnessSavedKeys } from "./HarnessSavedKeys";
@@ -64,6 +67,7 @@ import { HarnessHealthTab } from "./HarnessHealthTab";
 import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessStatusDot, useWideLayout, type HarnessDetailTab } from "./harness-ui";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
+import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 import { SessionImportPanel } from "./SessionImportPanel";
@@ -560,10 +564,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!result.job) return false;
 				data = result.job;
 			} else {
-				const response = await client.POST("/api/v1/agents/{agent}/install", {
+				const response = await trackInstallRequest(client.POST("/api/v1/agents/{agent}/install", {
 					params: { path: { agent: agentId } },
 					body: { method, operation },
-				});
+				}));
 				if (response.error || !response.data) return fail(apiErrorMessage(response.error, t("settings.harness.startFailed")));
 				data = response.data;
 			}
@@ -878,9 +882,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const authPlan = agentAuthPlans.get(agentId);
+		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
 		// too, as adding an account does: it is the harness's, not an account's.
-		const customEndpoint = details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
+		const customEndpoint = details.isInstalled ? authPlan?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
@@ -890,14 +896,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
 				agentId={agentId}
-				methods={agentAuthPlans.get(agentId)?.methods ?? []}
+				methods={authPlan?.methods ?? []}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
-				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
 					onChanged: async () => {
@@ -969,6 +976,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const selectedDetails = selectedAgentId ? describe(selectedAgentId) : null;
 	// Import reads this computer's chat files, so other hosts have no Import tab.
 	const importable = !hostId && selectedDetails !== null && IMPORTABLE_AGENTS.has(selectedDetails.agentId);
+	// Abilities are settings of this computer's Claude Code chats, so other hosts have no Abilities tab.
+	const hasAbilities = !hostId && selectedDetails?.agentId === "claude-code";
+	// Codex plugins are managed through this computer's own Codex install.
+	const hasPlugins = !hostId && selectedDetails?.agentId === "codex" && Boolean(selectedDetails?.isInstalled);
 	const hasOwnServers = developerMode && Boolean(selectedDetails?.isInstalled) &&(selectedDetails?.agentId === "claude-code" || selectedDetails?.agentId === "codex");
 	const detailsOpen = Boolean(selectedDetails);
 	// The list and the open page each scroll on their own, so the layout always
@@ -995,6 +1006,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				</div>
 			) : null}
 
+			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
+			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
 				{split || !selectedDetails ? (
 					<div className={cn("flex w-full flex-col", split
@@ -1064,11 +1077,13 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
 							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
 						</div>
-						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={(detailTab === "import" && !importable) || (detailTab === "connectors" && !hasOwnServers) ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
+						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={(detailTab === "import" && !importable) || (detailTab === "connectors" && !hasOwnServers) || (detailTab === "abilities" && !hasAbilities) || (detailTab === "plugins" && !hasPlugins) ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
 							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId) })}>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="account">{t("settings.harness.tabAccount")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="models">{t("settings.harness.tabModels")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="health">{t("settings.harness.tabHealth")}</TabsTrigger>
+								{hasAbilities ? <TabsTrigger className={HARNESS_TAB_CLASS} value="abilities">{t("settings.harness.tabAbilities")}</TabsTrigger> : null}
+								{hasPlugins ? <TabsTrigger className={HARNESS_TAB_CLASS} value="plugins">{t("settings.harness.tabPlugins")}</TabsTrigger> : null}
 								{hasOwnServers ? <TabsTrigger className={HARNESS_TAB_CLASS} value="connectors">{t("settings.harness.tabConnectors")}</TabsTrigger> : null}
 								{importable ? <TabsTrigger className={HARNESS_TAB_CLASS} value="import">{t("settings.harness.tabImport")}</TabsTrigger> : null}
 							</TabsList>
@@ -1099,6 +1114,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 									})()}
 								/>
 							</TabsContent>
+							{hasAbilities ? <TabsContent value="abilities" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
+								<HarnessAbilitiesTab />
+							</TabsContent> : null}
+							{hasPlugins ? <TabsContent value="plugins" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
+								<HarnessPluginsTab />
+							</TabsContent> : null}
 							{hasOwnServers ? <TabsContent value="connectors" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
 								<HarnessConnectorsPanel agentId={selectedDetails.agentId} hostId={hostId} />
 							</TabsContent> : null}

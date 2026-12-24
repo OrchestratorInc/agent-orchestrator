@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+
 // Pierre derives its canvas from the selected Shiki theme and injects that
 // value inside its shadow root. Keep the theme's syntax colors, but use AO's
 // own workspace canvas for the visible file and diff surfaces.
@@ -58,7 +60,8 @@ export const CALM_SEPARATOR_HEIGHT_PX = 26;
 // green and red blocks with +/− marks, so the changed words and the code's own
 // colours stand out. Pierre draws a deletion's edge dashed, so the two sides
 // don't rest on colour alone.
-export const AO_PIERRE_CALM_CSS = `
+export function pierreCalmCSS(t: TFunction): string {
+	return `
 :host {
 	--diffs-dark-addition-color: #46c374;
 	--diffs-dark-deletion-color: #dc4633;
@@ -86,6 +89,12 @@ export const AO_PIERRE_CALM_CSS = `
 [data-indicators="bars"] [data-line-type][data-column-number]::before {
 	width: 3px;
 }
+[data-indicators="bars"] [data-line][data-line-type="change-deletion"]::before {
+	content: "" / ${JSON.stringify(t("files.diff.removed"))};
+}
+[data-indicators="bars"] [data-line][data-line-type="change-addition"]::before {
+	content: "" / ${JSON.stringify(t("files.status.added"))};
+}
 [data-separator][data-separator] {
 	height: ${CALM_SEPARATOR_HEIGHT_PX}px;
 	font-size: 11px;
@@ -98,6 +107,7 @@ export const AO_PIERRE_CALM_CSS = `
 	background-color: transparent;
 }
 `;
+}
 
 // Local Files diffs (the review list, the Files preview and centre file tabs):
 // an inset line-number column, and the empty side of a split hunk keeps its
@@ -118,5 +128,28 @@ export const AO_PIERRE_FILES_REVIEW_CSS = `
 
 [data-gutter-buffer="buffer"][data-gutter-buffer] {
 	--diffs-line-bg: var(--diffs-bg);
+}
+`;
+
+// The Files review draws each file as a card: a hairline edge and rounded
+// corners around the header and its diff. The edge is an overlay, not a border,
+// so the card keeps the height the virtualized list worked out for it, and it
+// sits above the sticky header, which would paint over an outline. clip, not
+// hidden, so that header still sticks to the list's scroller.
+export const AO_PIERRE_FILE_CARD_CSS = `
+:host {
+	position: relative;
+	border-radius: var(--radius-lg);
+	overflow: clip;
+}
+:host::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	/* A shadow: the page's own reset zeroes a border on this pseudo-element. */
+	box-shadow: inset 0 0 0 1px var(--color-border);
+	border-radius: inherit;
+	pointer-events: none;
 }
 `;

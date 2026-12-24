@@ -81,7 +81,7 @@ func rendererOriginMiddleware(allowedOrigins []string) func(http.Handler) http.H
 			origin := r.Header.Get("Origin")
 			if area := rendererOnlyArea(r.URL.Path); origin != "" && area != "" {
 				w.Header().Add("Vary", "Origin")
-				if _, ok := allowed[origin]; !ok && !mobileAgentAccountsRequest(r, area) {
+				if _, ok := allowed[origin]; !ok && !mobileAgentAccountsRequest(r, area) && !mobileDictationRequest(r, area) {
 					envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "ORIGIN_FORBIDDEN",
 						"Origin is not allowed to access "+area, nil)
 					return
@@ -93,9 +93,14 @@ func rendererOriginMiddleware(allowedOrigins []string) func(http.Handler) http.H
 }
 
 const agentAccountsArea = "agent accounts"
+const dictationArea = "dictation"
 
 func mobileAgentAccountsRequest(r *http.Request, area string) bool {
 	return area == agentAccountsArea && r.Header.Get("Origin") == "http://localhost" && authenticatedLANBearer(r)
+}
+
+func mobileDictationRequest(r *http.Request, area string) bool {
+	return area == dictationArea && r.Header.Get("Origin") == "http://localhost" && authenticatedLANBearer(r)
 }
 
 func exactAllowedOrigins(origins []string) map[string]struct{} {
@@ -115,6 +120,9 @@ func exactAllowedOrigins(origins []string) map[string]struct{} {
 // rendererOnlyArea names the area a path belongs to when only the configured
 // renderer origins may reach it from a browser, or "" for ordinary routes.
 func rendererOnlyArea(path string) string {
+	if path == "/api/v1/dictation" || strings.HasPrefix(path, "/api/v1/dictation/") {
+		return dictationArea
+	}
 	// Generic harness login operations can write native credentials.
 	if rest, ok := strings.CutPrefix(path, "/api/v1/agents/"); ok {
 		parts := strings.Split(rest, "/")
@@ -149,6 +157,14 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/computer-use",
 			"/api/v1/settings/computer-use",
 			"/api/v1/remote-computer-use",
+		}},
+		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
+		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
+		// Installing a Codex plugin or adding a marketplace puts code from the
+		// internet into the user's Codex: the desktop app's Plugins tab only.
+		{"Codex plugin management", []string{
+			"/api/v1/agents/codex/plugins",
+			"/api/v1/agents/codex/marketplaces",
 		}},
 	} {
 		for _, prefix := range area.prefixes {

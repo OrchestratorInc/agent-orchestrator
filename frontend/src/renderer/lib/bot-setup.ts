@@ -1,5 +1,4 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { Bot } from "../hooks/useBots";
 
 /**
  * A new bot's setup on its page: questions asked one at a time, each answer
@@ -20,6 +19,10 @@ export type BotSetupReposAnswer = BotSetupLater | { names: string[]; paths?: str
 export type BotSetupRecord = {
 	repos?: BotSetupReposAnswer;
 	done?: boolean;
+	/** Its repos were asked in the New orchestrator pop-up: the chat opens on a plain hello, with no record of the answer. */
+	page?: boolean;
+	/** Just made in that pop-up: a loader covers its chat until there is something to read. */
+	starting?: boolean;
 };
 
 export function isLater(answer: object | undefined): answer is BotSetupLater {
@@ -128,17 +131,16 @@ function baseName(path: string) {
 }
 
 /**
- * The repos the repo question offers: those bots worked in, most recently
+ * The repos the repo question offers: those the user worked in, most recently
  * added first (the first marked last used), then local projects.
  */
 export function botRepoCandidates(
-	bots: readonly Pick<Bot, "repos">[],
+	recent: readonly { path: string; name: string; addedAt?: string }[],
 	projects: readonly { path: string; name: string }[],
 	limit = 3,
 ): BotRepoCandidate[] {
-	const used = bots
-		.flatMap((bot) => bot.repos)
-		.map((repo) => ({ path: repo.path, name: repo.name || baseName(repo.path), at: Date.parse(repo.addedAt) || 0 }))
+	const used = recent
+		.map((repo) => ({ path: repo.path, name: repo.name || baseName(repo.path), at: Date.parse(repo.addedAt ?? "") || 0 }))
 		.sort((left, right) => right.at - left.at);
 	const out: BotRepoCandidate[] = [];
 	const seen = new Set<string>();

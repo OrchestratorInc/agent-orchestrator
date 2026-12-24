@@ -7,8 +7,8 @@ name: Host packages
 #
 # macOS output is UNSIGNED here, like the desktop build: the release conductor
 # signs every Mach-O in it, notarizes them, repacks the archive and publishes
-# it with a .sha256 file. Pull requests that touch its inputs build it too, so
-# a break shows before a release.
+# it with a .sha256 file. Release and nightly builds include it; pull requests
+# build it only when they change how it is packaged or installed.
 
 on:
   workflow_call:
@@ -22,15 +22,14 @@ on:
   pull_request:
     paths:
       - ".github/workflows/host-packages.yml"
-      - "backend/**"
-      - "!backend/**/*_test.go"
-      - "frontend/package.json"
       - "frontend/acp-runtime/**"
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"
       - "frontend/scripts/build-host-bundle.mjs"
       - "frontend/scripts/build-tmux.mjs"
+      - "frontend/scripts/check-linux-abi.mjs"
       - "frontend/scripts/go-version.mjs"
+      - "frontend/scripts/prepare-package.mjs"
       - "frontend/scripts/tmux-version.mjs"
       - "scripts/install.sh"
       - "scripts/install.test.sh"
@@ -57,8 +56,9 @@ jobs:
             target: darwin-x64
             file: "Mach-O 64-bit executable x86_64"
           # Native, not cross-built: tmux compiles from source and Node is
-          # per-arch. 22.04 is the desktop build's glibc baseline.
-          - os: ubuntu-22.04
+          # per-arch. Runs on ubuntu-24.04 and builds inside a pinned
+          # ubuntu:22.04 container to hold the glibc 2.34 baseline.
+          - os: ubuntu-24.04
             target: linux-x64
             file: "x86-64"
     runs-on: ${{ matrix.os }}
@@ -82,6 +82,21 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Check bundled tmux cache support
+        id: tmux-cache-support
+        run: |
+          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache bundled tmux
+        if: steps.tmux-cache-support.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bundled-tmux/*/tmux
+            .cache/bundled-tmux/*/complete.json
+            .cache/bundled-tmux/*/licenses
+          key: bundled-tmux-v1-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -95,18 +110,82 @@ jobs:
           BUILD_VERSION: ${{ inputs.version }}
         run: |
           node -e "const v=process.env.BUILD_VERSION.split('+')[0]; const fs=require('fs'); const p=require('./package.json'); p.version=v; fs.writeFileSync('./package.json', JSON.stringify(p,null,'\t')+'\n');"
-      - name: Install build tools
+      - name: Build Ubuntu 22.04 baseline container
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential file pkg-config
+          set -euo pipefail
+          docker build \
+            --build-arg UID="$(id -u)" \
+            --build-arg GID="$(id -g)" \
+            --build-arg HOME="$HOME" \
+            -t ao-ubuntu-2204-host - <<'EOF'
+          FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          ARG UID
+          ARG GID
+          ARG HOME
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+            build-essential bison ca-certificates file git pkg-config \
+            && rm -rf /var/lib/apt/lists/*
+          RUN groupadd -g "${GID}" -o builder && useradd -u "${UID}" -g "${GID}" -o -M -d "${HOME}" builder
+          EOF
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
-          npm run build:daemon
-          npm run build:tmux
-          npm run build:acp-runtime
-          npm run build:host
+          set -euo pipefail
+          build_cmd='
+            if [ -f ./scripts/prepare-package.mjs ]; then
+              node ./scripts/prepare-package.mjs --host
+            else
+              npm run build:daemon
+              npm run build:tmux
+              npm run build:acp-runtime
+            fi
+            npm run build:host
+          '
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            node_root="$(dirname "$(dirname "$(command -v node)")")"
+            go_root="$(go env GOROOT)"
+            case "$node_root" in /|/usr|/usr/local) echo "::error::unexpected node_root $node_root" >&2; exit 1 ;; esac
+            case "$go_root" in /|/usr|/usr/local) echo "::error::unexpected go_root $go_root" >&2; exit 1 ;; esac
+            go_path="$(go env GOPATH)"
+            go_cache="$(go env GOCACHE)"
+            mkdir -p "$go_path" "$go_cache"
+            mounts=(
+              -v "$HOME:$HOME"
+              -v "$node_root:$node_root:ro"
+              -v "$go_root:$go_root:ro"
+            )
+            for extra in "$GITHUB_WORKSPACE" "$go_path" "$go_cache" "${RUNNER_TEMP:-}"; do
+              [ -n "$extra" ] || continue
+              case "$extra" in "$HOME"/*|"$HOME") ;; *) mounts+=(-v "$extra:$extra") ;; esac
+            done
+            docker run --rm --user "$(id -u):$(id -g)" \
+              "${mounts[@]}" \
+              -w "$GITHUB_WORKSPACE/frontend" \
+              -e HOME="$HOME" \
+              -e PATH="$node_root/bin:$go_root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+              -e GOPATH="$go_path" \
+              -e GOCACHE="$go_cache" \
+              -e GIT_CONFIG_COUNT=1 \
+              -e GIT_CONFIG_KEY_0=safe.directory \
+              -e GIT_CONFIG_VALUE_0="*" \
+              -e VITE_WORKOS_CLIENT_ID \
+              ao-ubuntu-2204-host \
+              bash -euo pipefail -c "$build_cmd"
+          else
+            bash -euo pipefail -c "$build_cmd"
+          fi
+      # From this workflow's own commit: inputs.ref may predate the checker.
+      - name: Check out ABI checker
+        if: matrix.target == 'linux-x64'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: abi-tools
+          sparse-checkout: frontend/scripts/check-linux-abi.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Smoke-test host package
         env:
           TARGET: ${{ matrix.target }}
@@ -130,6 +209,9 @@ jobs:
           fi
           "$resources/acp-runtime/node/bin/node" --version
           "$resources/tmux/bin/tmux" -V
+          if [ "$TARGET" = "linux-x64" ]; then
+            node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
+          fi
       # The one-line installer against the package just built: fresh install,
       # re-run (upgrade path), daemon start and stop, all in a throwaway HOME.
       - name: Test install.sh with this package

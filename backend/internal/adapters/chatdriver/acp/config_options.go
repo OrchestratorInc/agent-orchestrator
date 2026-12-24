@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -24,7 +25,24 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	if c.closed {
 		return nil, errConversationClosed
 	}
-	return cloneConfigOptions(c.configOptions), nil
+	options := cloneConfigOptions(c.configOptions)
+	for i := range options {
+		for j := range options[i].Choices {
+			if options[i].ID == "mode" && options[i].Choices[j].Value == "auto" {
+				options[i].Choices[j].UnavailableReason = c.autoModeRefusal
+			}
+		}
+	}
+	if c.fixedAgentMode {
+		for i := range options {
+			if options[i].ID == "mode" {
+				// The composer already hides provider agent selectors. In
+				// particular, this must not replace AO's Approvals control.
+				options[i].Category = "agent"
+			}
+		}
+	}
+	return options, nil
 }
 
 // SetConfigOption applies exactly the type the provider advertised and replaces
@@ -46,6 +64,7 @@ func (c *conversation) SetConfigOption(
 	// new model's settings, such as Cursor's thinking and fast mode.
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	legacyMode := c.legacyMode
+	fixedAgentMode := c.fixedAgentMode
 	var option *ports.ChatConfigOption
 	for i := range c.configOptions {
 		if c.configOptions[i].ID == id {
@@ -69,6 +88,12 @@ func (c *conversation) SetConfigOption(
 		if err := c.checkModelSwitch(ctx, value.Select); err != nil {
 			return nil, err
 		}
+	}
+	if id == "mode" && fixedAgentMode {
+		if value.Boolean == nil && value.Select == option.Current.Select {
+			return c.ListConfigOptions(ctx)
+		}
+		return nil, errors.Errorf("%w: changing the provider agent would discard AO's standing instructions; keep the launch-selected agent", ports.ErrChatConfigOptionInvalid)
 	}
 	if id == "model" && legacyModel {
 		if value.Boolean != nil || !choiceOffered(option.Choices, value.Select) {
@@ -152,26 +177,29 @@ func (c *conversation) SetConfigOption(
 // replaceConfigOptions installs an authoritative catalog. Callers reach this
 // with a replacement the agent stated outright — the session/update
 // notification and session setup — so an empty list means the session really
-// has no options and is applied as given.
-func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) {
+// has no options and is applied as given. It reports whether the catalog
+// differs from the one it replaced.
+func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) bool {
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
 	normalized := normalizeConfigOptions(options)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.restoredFrom = nil // the provider has stated every current value
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
+	return changed
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo
 // a catalog for. Only the selected option moves; anything the change should have
 // rebuilt stays as it was until the agent says otherwise, which is the most this
 // can honestly claim from a response that carried no catalog.
-func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) {
+func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.restoredFrom, id)
@@ -181,15 +209,24 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 		}
 		switch c.configOptions[i].Type {
 		case ports.ChatConfigOptionSelect:
+			if c.configOptions[i].Current.Select == value.Select && c.configOptions[i].Current.Boolean == nil {
+				return false
+			}
 			c.configOptions[i].Current = ports.ChatConfigOptionValue{Select: value.Select}
+			return true
 		case ports.ChatConfigOptionBoolean:
 			if value.Boolean != nil {
 				accepted := *value.Boolean
+				if c.configOptions[i].Current.Boolean != nil && *c.configOptions[i].Current.Boolean == accepted && c.configOptions[i].Current.Select == "" {
+					return false
+				}
 				c.configOptions[i].Current = ports.ChatConfigOptionValue{Boolean: &accepted}
+				return true
 			}
 		}
-		return
+		return false
 	}
+	return false
 }
 
 // configOptionOffers reports whether the live provider-owned catalog offers a

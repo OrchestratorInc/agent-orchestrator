@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { EventEmitter } from "node:events";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -85,6 +86,10 @@ vi.mock("electron", () => ({
 import {
   AuthStoreUnreadableError,
   beginCloudSignIn,
+  cloudSignInLinkFromText,
+  completeCloudSignInFromPaste,
+  setCloudSignInStateListener,
+  signInFailureReason,
   getCloudAccessToken,
   getCloudSession,
   handleCloudDeepLink,
@@ -94,7 +99,9 @@ import {
   resolveCloudAuthRedirect,
   showCloudSignInFailure,
   signOutCloud,
+  signOutDeletedCloudAccount,
   writeAuthStore,
+  type StoredSession,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
@@ -173,7 +180,7 @@ describe("native WorkOS authentication", () => {
     const first = await handleCloudDeepLink(callback, dataDir);
 
     // The repeat returns the same account, and no completed sign-in to report again.
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account: first?.account });
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account: first?.account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
     expect(mocks.showMessageBox).not.toHaveBeenCalled();
   });
@@ -197,10 +204,10 @@ describe("native WorkOS authentication", () => {
     const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
     await expect(handleCloudDeepLink(
       "ao-app://callback?code=different_code&state=state_123", dataDir,
-    )).resolves.toEqual({ account });
+    )).resolves.toEqual({ account, exchanged: false, pendingKept: false });
     await expect(handleCloudDeepLink(
       "ao-app://callback?code=code_123&state=unverified_state", dataDir,
-    )).resolves.toEqual({ account });
+    )).resolves.toEqual({ account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
@@ -212,7 +219,7 @@ describe("native WorkOS authentication", () => {
     delete store.completedCallback;
     await writeAuthStore(dataDir, store);
 
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account });
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
@@ -227,6 +234,32 @@ describe("native WorkOS authentication", () => {
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
+  it("signs out only the named account, keeping one signed in since", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
+    await expect(getCloudSession(dataDir)).resolves.toBeNull();
+  });
+
+  it("keeps a sign-in it cannot check when signing out one account", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    mocks.storeReadFailures = ["EACCES"];
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("could not be read");
+    mocks.encryptionAvailable = false;
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("can't be checked right now");
+    mocks.encryptionAvailable = true;
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
+  });
+
   it("keeps a newer pending login when an already completed callback repeats", async () => {
     await beginCloudSignIn(dataDir);
     const callback = "ao-app://callback?code=code_123&state=state_123";
@@ -236,7 +269,7 @@ describe("native WorkOS authentication", () => {
     });
     await beginCloudSignIn(dataDir);
 
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account });
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account, exchanged: false, pendingKept: true });
     await handleCloudDeepLink("ao-app://callback?code=code_456&state=state_456", dataDir);
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(2);
     expect(mocks.authenticateWithCode).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -279,8 +312,8 @@ describe("native WorkOS authentication", () => {
       expect(withVisitor.exchange).toEqual([[{ clientId: "client_test", code: "code_123", codeVerifier: "verifier_123" }]]);
       expect(withVisitor.store).toEqual(without.store);
       expect(withVisitor.account).toEqual(without.account);
-      expect(without.result).toEqual({ account: without.result?.account, signIn: {} });
-      expect(withVisitor.result).toEqual({ account: withVisitor.result?.account, signIn: { webDistinctId: VISITOR } });
+      expect(without.result).toEqual({ account: without.result?.account, exchanged: true, pendingKept: false, signIn: {} });
+      expect(withVisitor.result).toEqual({ account: withVisitor.result?.account, exchanged: true, pendingKept: false, signIn: { webDistinctId: VISITOR } });
     });
 
     it("decodes the id the website percent-encodes", async () => {
@@ -303,7 +336,7 @@ describe("native WorkOS authentication", () => {
       mocks.authenticateWithCode.mockClear();
       const invalid = await signInWith(`&web_distinct_id=${value}`);
 
-      expect(invalid.result).toEqual({ account: invalid.result?.account, signIn: {} });
+      expect(invalid.result).toEqual({ account: invalid.result?.account, exchanged: true, pendingKept: false, signIn: {} });
       expect(invalid.exchange).toEqual(without.exchange);
       expect(invalid.store).toEqual(without.store);
       expect(invalid.account).toEqual(without.account);
@@ -323,8 +356,8 @@ describe("native WorkOS authentication", () => {
       const otherVisitor = await handleCloudDeepLink(callback("&web_distinct_id=someone-else"), dataDir);
 
       expect(first?.signIn?.webDistinctId).toBe(VISITOR);
-      expect(again).toEqual({ account: first?.account });
-      expect(otherVisitor).toEqual({ account: first?.account });
+      expect(again).toEqual({ account: first?.account, exchanged: false, pendingKept: false });
+      expect(otherVisitor).toEqual({ account: first?.account, exchanged: false, pendingKept: false });
       expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
     });
 
@@ -375,6 +408,31 @@ describe("native WorkOS authentication", () => {
       )).rejects.toThrow("WorkOS callback is incomplete");
       expect(mocks.authenticateWithCode).not.toHaveBeenCalled();
     });
+  });
+
+  it("hands abandoned pane claims to a waiting renderer and rejects duplicates after opening", async () => {
+    const claim = mocks.ipcHandle.mock.calls.find(
+      ([channel]) => channel === "cloud:claimPaneSplit",
+    )?.[1] as (event: unknown, sessionId: string, requestId: string) => Promise<boolean>;
+    const finish = mocks.ipcHandle.mock.calls.find(
+      ([channel]) => channel === "cloud:finishPaneSplit",
+    )?.[1] as (event: unknown, sessionId: string, requestId: string, opened: boolean) => void;
+    const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
+    const renderer = (id: number) => ({ sender: Object.assign(new EventEmitter(), { id, isDestroyed: () => false }) });
+    const first = renderer(1);
+    const second = renderer(2);
+    expect(await claim(first, "session-a", requestId)).toBe(true);
+    const waiting = claim(second, "session-a", requestId);
+    finish(first, "session-a", requestId, false);
+    expect(await waiting).toBe(true);
+    const duplicate = claim(first, "session-a", requestId);
+    finish(second, "session-a", requestId, true);
+    expect(await duplicate).toBe(false);
+    expect(await claim(second, "session-b", requestId)).toBe(true);
+    const replacement = claim(first, "session-b", requestId);
+    second.sender.emit("destroyed");
+    expect(await replacement).toBe(true);
+    finish(first, "session-b", requestId, true);
   });
 
   it("requires an AO Cloud session before starting provider login", async () => {
@@ -490,6 +548,112 @@ describe("native WorkOS authentication", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code: "AGENT_ACCOUNT_DUPLICATE", message: "That login is already saved." }), { status: 409 }));
       await expect(connect("new")).rejects.toThrow("That login is already saved.");
     });
+  });
+
+  it("tells the app a sign-in is waiting, then how it ended", async () => {
+    const states: unknown[] = [];
+    setCloudSignInStateListener((state) => states.push(state));
+    try {
+      await beginCloudSignIn(dataDir);
+      expect(states).toEqual([{ phase: "waiting", startedAt: expect.any(Number), linkPrompt: process.platform === "linux" }]);
+      await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+      expect(states.at(-1)).toEqual({ phase: "completed" });
+
+      await beginCloudSignIn(dataDir);
+      await expect(
+        handleCloudDeepLink("ao-app://callback?code=code_456&state=attacker_state", dataDir),
+      ).rejects.toThrow("state did not match");
+      expect(states.at(-1)).toEqual({ phase: "failed", reason: "unverified", source: "browser" });
+
+      // A link that is not a sign-in callback says nothing about one.
+      const before = states.length;
+      await expect(handleCloudDeepLink("ao-app://billing", dataDir)).resolves.toBeNull();
+      expect(states).toHaveLength(before);
+    } finally {
+      setCloudSignInStateListener(null);
+    }
+  });
+
+  it("finishes a sign-in from its pasted return link like the browser's", async () => {
+    await beginCloudSignIn(dataDir);
+    const link = cloudSignInLinkFromText("  ao-app://callback?code=code_123&state=state_123&web_distinct_id=x \n");
+    expect(link).toBe("ao-app://callback?code=code_123&state=state_123&web_distinct_id=x");
+    const { result, signedIn } = await completeCloudSignInFromPaste(` ${link} `, dataDir);
+    expect(result).toEqual({ ok: true });
+    expect(signedIn?.account.user.email).toBe("person@example.com");
+  });
+
+  it("does not report a replayed callback as completing a newer sign-in", async () => {
+    const states: unknown[] = [];
+    setCloudSignInStateListener((state) => states.push(state));
+    try {
+      await beginCloudSignIn(dataDir);
+      const first = "ao-app://callback?code=code_123&state=state_123";
+      await handleCloudDeepLink(first, dataDir);
+      mocks.getAuthorizationUrlWithPKCE.mockResolvedValueOnce({
+        url: "https://workos.example/authorize", state: "state_456", codeVerifier: "verifier_456",
+      });
+      await beginCloudSignIn(dataDir);
+      const waitingAt = states.length;
+
+      // The browser's old return button: deduplicated quietly, and the newer sign-in is still waiting.
+      await expect(handleCloudDeepLink(first, dataDir)).resolves.toEqual(expect.objectContaining({ exchanged: false, pendingKept: true }));
+      expect(states).toHaveLength(waitingAt);
+      // The same link pasted: rejected, so the prompt stays open for the newer sign-in's link.
+      await expect(completeCloudSignInFromPaste(first, dataDir)).resolves.toEqual({ result: { ok: false, reason: "already_used" } });
+      expect(states).toHaveLength(waitingAt);
+
+      const { result } = await completeCloudSignInFromPaste("ao-app://callback?code=code_456&state=state_456", dataDir);
+      expect(result).toEqual({ ok: true });
+      expect(states.at(-1)).toEqual({ phase: "completed" });
+    } finally {
+      setCloudSignInStateListener(null);
+    }
+  });
+
+  it("says which way a failed return link came", async () => {
+    const states: unknown[] = [];
+    setCloudSignInStateListener((state) => states.push(state));
+    try {
+      await beginCloudSignIn(dataDir);
+      await expect(completeCloudSignInFromPaste("ao-app://callback?code=c&state=wrong", dataDir)).resolves.toEqual({
+        result: { ok: false, reason: "unverified" },
+      });
+      expect(states.at(-1)).toEqual({ phase: "failed", reason: "unverified", source: "paste" });
+      await expect(completeCloudSignInFromPaste("https://orchestrator.inc/app/auth/return", dataDir)).resolves.toEqual({
+        result: { ok: false, reason: "invalid_link" },
+      });
+    } finally {
+      setCloudSignInStateListener(null);
+    }
+  });
+
+  it("accepts only a sign-in return link as pasted text", () => {
+    for (const text of [
+      undefined,
+      "",
+      "   ",
+      "https://orchestrator.inc/app/auth/return/?code=c&state=s",
+      "ao-app://billing",
+      "ao-app://callback",
+      "ao-app://callback?state=s",
+      "ao://sessions/p/s",
+      `ao-app://callback?code=${"c".repeat(5000)}&state=s`,
+      "not a link",
+    ]) {
+      expect(cloudSignInLinkFromText(text)).toBeNull();
+    }
+    expect(cloudSignInLinkFromText("ao-app://callback?error=access_denied")).toBe("ao-app://callback?error=access_denied");
+  });
+
+  it("names why a callback failed with a fixed reason", () => {
+    expect(signInFailureReason(new AuthStoreUnreadableError("EACCES"))).toBe("store_unreadable");
+    expect(signInFailureReason(new Error("WorkOS sign-in failed: access_denied"))).toBe("cancelled");
+    expect(signInFailureReason(new Error("The WorkOS sign-in request expired."))).toBe("expired");
+    expect(signInFailureReason(new Error("WorkOS callback state did not match."))).toBe("unverified");
+    expect(signInFailureReason(new Error("No WorkOS sign-in is pending."))).toBe("unverified");
+    expect(signInFailureReason(new Error("fetch failed"))).toBe("network");
+    expect(signInFailureReason("boom")).toBe("other");
   });
 
   it("rejects callbacks whose OAuth state does not match", async () => {
@@ -1287,6 +1451,29 @@ describe("registerCloudProtocol", () => {
     expect(app.once).not.toHaveBeenCalled();
   });
 
+  it("leaves an AppImage's claim to its own desktop entry", async () => {
+    vi.doMock("./linux-url-handler", () => ({ isLinuxAppImage: () => true }));
+    try {
+      const { app, registerCloudProtocol } = await load({ isPackaged: true, platform: "linux" });
+      registerCloudProtocol();
+      expect(app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
+      expect(app.removeAsDefaultProtocolClient).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("./linux-url-handler");
+    }
+  });
+
+  it("claims ao-app:// for a packaged Linux deb/rpm build, whose package names its desktop file", async () => {
+    vi.doMock("./linux-url-handler", () => ({ isLinuxAppImage: () => false }));
+    try {
+      const { app, registerCloudProtocol } = await load({ isPackaged: true, platform: "linux" });
+      registerCloudProtocol();
+      expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith("ao-app");
+    } finally {
+      vi.doUnmock("./linux-url-handler");
+    }
+  });
+
   it("claims ao-app:// for a packaged app signing in through a loopback override", async () => {
     const { app, registerCloudProtocol } = await load({ isPackaged: true, redirect: "http://127.0.0.1:3000/callback" });
     registerCloudProtocol();
@@ -1387,7 +1574,7 @@ describe("resolveCloudAuthDir", () => {
 
 describe("the sign-in redirect each build sends", () => {
   const PRODUCTION_CLIENT = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
-  // The baked default, which belongs to the staging WorkOS environment.
+  // The staging WorkOS environment's client.
   const STAGING_CLIENT = "client_01KZ3VRKC374HS91XGRDPT3671";
   const WEBSITE_PAGE = "https://orchestrator.inc/app/auth/return/";
   const CONTROL_PLANE_PAGE = "https://api.aoagents.dev/app/auth/return";
@@ -1395,10 +1582,10 @@ describe("the sign-in redirect each build sends", () => {
 
   it.each([
     ["a release build (stable, nightly, preview) on the production client", true, PRODUCTION_CLIENT, WEBSITE_PAGE],
-    ["a packaged build on the baked staging client", true, STAGING_CLIENT, CONTROL_PLANE_PAGE],
+    ["a packaged build on the staging client", true, STAGING_CLIENT, CONTROL_PLANE_PAGE],
     ["a packaged build on any other client", true, "client_someone_else", CONTROL_PLANE_PAGE],
     ["a development build on the production client", false, PRODUCTION_CLIENT, LOOPBACK],
-    ["a development build on the baked staging client", false, STAGING_CLIENT, LOOPBACK],
+    ["a development build on the staging client", false, STAGING_CLIENT, LOOPBACK],
   ])("%s", (_name, isPackaged, clientId, redirect) => {
     expect(resolveCloudAuthRedirect({}, isPackaged, clientId)).toBe(redirect);
     // The control plane a build talks to plays no part in it.
@@ -1474,6 +1661,138 @@ describe("cloud:signOut", () => {
     await handler();
     expect(order).toEqual(["telemetry retired", "notified"]);
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("asks to try again, without telling the renderers they are signed out, when a saved sign-in is hidden after the cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockReset();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, {
+        session: { accessToken: "token_B", refreshToken: "refresh_B", authProvider: "workos", user: { id: "user_B", email: "b@example.com", displayName: "B" }, storedAt: new Date().toISOString() },
+        pkce: null,
+      });
+      mocks.encryptionAvailable = false;
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as () => Promise<boolean>;
+    try {
+      await expect(handler()).rejects.toThrow("can't be checked right now");
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("cloud:signOut for one account", () => {
+  it("keeps an account signed in during the cleanup, and does not tell the renderers otherwise", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    const session = (id: string): StoredSession => ({
+      accessToken: `token_${id}`,
+      refreshToken: `refresh_${id}`,
+      authProvider: "workos",
+      user: { id, email: `${id}@example.com`, displayName: id },
+      storedAt: new Date().toISOString(),
+    });
+    await writeAuthStore(dataDir, { session: session("user_A"), pkce: null });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, { session: session("user_B"), pkce: null });
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    await expect(handler({}, "user_A")).resolves.toBe(false);
+    expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_B" } } });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["cannot be read", () => { mocks.storeReadFailures = ["EACCES"]; }],
+    ["holds a sign-in hidden by a storage outage", async (dataDir: string) => {
+      await writeAuthStore(dataDir, { session: { accessToken: "token_B", refreshToken: "refresh_B", authProvider: "workos", user: { id: "user_B", email: "b@example.com", displayName: "B" }, storedAt: new Date().toISOString() }, pkce: null });
+      mocks.encryptionAvailable = false;
+    }],
+  ])("asks to try again, without telling the renderers they are signed out, when the store %s after the cleanup", async (_case, hide: (dataDir: string) => void | Promise<void>) => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => hide(dataDir));
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    try {
+      await expect(handler({}, "user_A")).rejects.toThrow("can't be checked right now");
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.storeReadFailures = [];
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("cloud:signOut with secure storage out", () => {
+  const session = (id: string): StoredSession => ({
+    accessToken: `token_${id}`, refreshToken: `refresh_${id}`, authProvider: "workos",
+    user: { id, email: `${id}@example.com`, displayName: id }, storedAt: new Date().toISOString(),
+  });
+
+  it("signs out a sign-in only ever held in memory, which leaves no file behind", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    mocks.encryptionAvailable = false;
+    try {
+      await writeAuthStore(dataDir, { session: session("user_A"), pkce: null });
+      mocks.ipcHandle.mockClear();
+      mocks.notifyRenderers.mockClear();
+      installCloudIPC(() => dataDir, mocks.notifyRenderers);
+      const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+      await expect(handler({}, "user_A")).resolves.toBe(true);
+      expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
+      await expect(handler({}, "user_A")).resolves.toBe(true);
+    } finally {
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a sign-in started since when an account already signed out is signed out again", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    const pkce = { codeVerifier: "verifier", state: "state", expiresAt: Date.now() + 60_000 };
+    await writeAuthStore(dataDir, { session: null, pkce });
+    await expect(signOutCloud(dataDir, "user_A")).resolves.toBe(true);
+    await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: null, pkce });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+});
+
+describe("signing out an account deleted elsewhere", () => {
+  it("signs out only the sign-in whose token the control plane refused, and runs the sign-out cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.notifyRenderers.mockClear();
+    const cleanup = vi.fn(async () => undefined);
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, cleanup);
+    try {
+      await expect(signOutDeletedCloudAccount(dataDir, "token_refreshed")).resolves.toBe(false);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_A" } } });
+      expect(cleanup).not.toHaveBeenCalled();
+
+      await expect(signOutDeletedCloudAccount(dataDir, "token_A")).resolves.toBe(true);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: null });
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });
 

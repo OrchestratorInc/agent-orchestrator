@@ -1,0 +1,26 @@
+package orchestratorv2
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
+	in := PromptInput{Name: "Ada", ID: "orch-1", Repo: "github.com/acme/app", Branch: "main", Path: "/workspace"}
+	local := SystemPrompt(in)
+	in.Host = Cloud
+	cloud := SystemPrompt(in)
+	for _, localOnly := range []string{"ao subagent", "ao cloud advise", "ao pr merge", "REPOS.md", "pending_respond", "project_instructions_update", "session get|history", "review trigger|ls", "ao session claim-pr <worker-id>"} {
+		if !strings.Contains(local, localOnly) {
+			t.Errorf("local prompt lost %q", localOnly)
+		}
+		if strings.Contains(cloud, localOnly) {
+			t.Errorf("cloud prompt names %q, which AO Cloud does not have", localOnly)
+		}
+	}
+	for _, prompt := range []string{local, cloud} {
+		if strings.Contains(prompt, "{{") || strings.Contains(prompt, "\n\n\n") || !strings.Contains(prompt, "You are Ada,") {
+			t.Errorf("prompt renders badly:\n%s", prompt)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +179,7 @@ type recordingSpawner struct {
 	resumed        []domain.SessionID
 	sent           map[domain.SessionID][]string
 	clientIDs      []string
+	sentOwner      string
 	sendErr        error
 	killErr        error
 	killFreed      bool
@@ -199,8 +201,8 @@ func (s *recordingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (doma
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
 }
 
-// RequestKill records a close that leaves cleanup commands in the background.
-func (s *recordingSpawner) RequestKill(_ context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+// RequestAutomationKill records a close that leaves cleanup commands in the background.
+func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.SessionID, _ string) (sessionmanager.KillResult, error) {
 	s.kills = append(s.kills, id)
 	if s.killErr != nil {
 		return sessionmanager.KillResult{}, s.killErr
@@ -213,12 +215,13 @@ func (s *recordingSpawner) RequestKill(_ context.Context, id domain.SessionID) (
 	return sessionmanager.KillResult{Freed: s.killFreed}, nil
 }
 
-func (s *recordingSpawner) ResumeAgent(_ context.Context, id domain.SessionID) error {
+func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.SessionID, _ string) error {
 	s.resumed = append(s.resumed, id)
 	return nil
 }
 
-func (s *recordingSpawner) SendWithClientMessageID(_ context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
+	s.sentOwner = ownerID
 	s.clientIDs = append(s.clientIDs, clientMessageID)
 	if s.sendErr != nil {
 		return s.sendErr
@@ -322,6 +325,24 @@ func TestReconcileCompletesTerminatedSessionForExpiredClaim(t *testing.T) {
 	}
 }
 
+func TestExpiredBotLaunchPreservesReleasedSession(t *testing.T) {
+	now := time.Now().UTC()
+	store := newSchedulerStore()
+	runID := domain.AutomationRunID("run")
+	lease := now.Add(-time.Second)
+	store.automations["task"] = domain.Automation{ID: "task", OwnerID: "bot"}
+	store.runs[runID] = domain.AutomationRun{ID: runID, AutomationID: "task", Status: domain.AutomationRunSpawning, LeaseExpiresAt: &lease}
+	store.sessions["session"] = domain.SessionRecord{ID: "session", AutomationRunID: &runID}
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || store.runs[runID].Status != domain.AutomationRunFailed {
+		t.Fatalf("kills=%v run=%+v", spawner.kills, store.runs[runID])
+	}
+}
+
 // A seed row is not a completed launch. Reconciliation must tear it down and
 // fail the occurrence instead of adopting it or starting a duplicate runtime.
 func TestReconcileRollsBackIncompleteAutomationSession(t *testing.T) {
@@ -334,6 +355,10 @@ func TestReconcileRollsBackIncompleteAutomationSession(t *testing.T) {
 	spawner := &recordingSpawner{store: store}
 	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
 
+	if err := svc.Reconcile(t.Context()); err != nil || len(spawner.kills) != 0 {
+		t.Fatalf("cleanup without schedule: kills=%v err=%v", spawner.kills, err)
+	}
+	store.automations["automation-1"] = domain.Automation{ID: "automation-1"}
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
@@ -677,6 +702,39 @@ func continuedRunStore(now time.Time, session domain.SessionRecord) *schedulerMe
 	return store
 }
 
+func TestAutomationSessionOwnership(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name, schedule, session string
+		continueSession         bool
+	}{
+		{"regular schedule with claimed session", "", "a", true},
+		{"same bot", "a", "a", true},
+		{"different bot", "b", "a", false},
+		{"released session", "b", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := domain.SessionRecord{ID: "s", Mode: domain.SessionModeChat, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, OwnerID: tc.session, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, previous)
+			task := store.automations["automation-1"]
+			task.OwnerID, task.OwnerName = tc.schedule, strings.ToUpper(tc.schedule)
+			store.automations[task.ID] = task
+			spawner := &recordingSpawner{store: store}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+			if err := svc.Tick(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			if tc.continueSession {
+				if spawner.sentOwner != tc.schedule || len(spawner.calls) != 0 || len(spawner.sent[previous.ID]) != 1 {
+					t.Fatal("did not continue the previous session")
+				}
+			} else if len(spawner.calls) != 1 || spawner.calls[0].AutomationOwnerID != task.OwnerID || spawner.calls[0].AutomationOwnerName != task.OwnerName || len(spawner.sent) != 0 {
+				t.Fatal("did not start a new session owned by the schedule bot")
+			}
+		})
+	}
+}
+
 func TestContinueSessionSendsPromptToPreviousRunSession(t *testing.T) {
 	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -775,13 +833,36 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 	}
 }
 
+func TestReconcileKeepsSessionClaimedByAnotherBot(t *testing.T) {
+	now := time.Now().UTC()
+	previous := domain.SessionRecord{ID: "s", Kind: domain.KindWorker, Mode: domain.SessionModeChat, OwnerID: "b", Activity: domain.Activity{State: domain.ActivityIdle}}
+	store := continuedRunStore(now, previous)
+	store.ready = true
+	task := store.automations["automation-1"]
+	task.OwnerID, task.ContinueSession = "a", false
+	store.automations[task.ID] = task
+	run := store.runs["run-1"]
+	run.Status = domain.AutomationRunRunning
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.turnOnly) != 1 || store.turnOnly[0] || len(spawner.kills) != 0 || store.runs[run.ID].Status != domain.AutomationRunCompleted {
+		t.Fatalf("kills=%v run=%+v", spawner.kills, store.runs[run.ID])
+	}
+}
+
 func TestFreshOrchestratorRunClosesTheIdleOrchestratorTheLastRunKept(t *testing.T) {
 	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name  string
-		state domain.ActivityState
-		kills int
+		name    string
+		state   domain.ActivityState
+		kills   int
+		claimed bool
 	}{
+		{name: "reclaimed", state: domain.ActivityIdle, claimed: true},
 		{name: "idle", state: domain.ActivityIdle, kills: 1},
 		{name: "stopped", state: domain.ActivityExited, kills: 1},
 		{name: "busy", state: domain.ActivityActive},
@@ -791,6 +872,11 @@ func TestFreshOrchestratorRunClosesTheIdleOrchestratorTheLastRunKept(t *testing.
 			store := continuedRunStore(now, kept)
 			a := store.automations["automation-1"]
 			a.Kind, a.ContinueSession = domain.KindOrchestrator, false
+			if tc.claimed {
+				a.OwnerID, a.ContinueSession = "a", true
+				kept.OwnerID = "b"
+				store.sessions[kept.ID] = kept
+			}
 			store.automations["automation-1"] = a
 			spawner := &recordingSpawner{store: store}
 			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
