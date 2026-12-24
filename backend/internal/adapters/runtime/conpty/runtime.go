@@ -190,7 +190,10 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		cause := errors.Errorf("conpty: spawn pty-host for %q: %w", id, err)
 		handle := ports.RuntimeHandle{ID: r.handlePrefix + id}
 		if addr == "" && pid == 0 {
-			if unregisterErr := r.unregisterHost(ctx, id); unregisterErr != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			unregisterErr := r.unregisterHost(cleanupCtx, id)
+			cancel()
+			if unregisterErr != nil {
 				cause = errors.Join(cause, errors.Errorf("remove unused pty-host reservation for %q: %w", id, unregisterErr))
 				// Keep the current-owner reservation in memory when durable
 				// cleanup fails. A later Destroy can safely retry unregistering

@@ -244,9 +244,7 @@ var ErrStyledTerminalOutputUnavailable = errors.New("runtime: styled terminal ou
 var ErrRuntimeProcessExited = errors.New("runtime: process exited")
 
 // RuntimeConfig is the spec for launching a session's process in a Runtime.
-// Argv is the agent's launch command as discrete arguments; each Runtime
-// shell-quotes it for its own shell, so the command survives args with spaces
-// (e.g. a prompt) without the caller guessing the target shell's quoting.
+// Argv is the agent's launch command as discrete arguments.
 type RuntimeConfig struct {
 	SessionID     domain.SessionID
 	WorkspacePath string
@@ -289,10 +287,8 @@ type SupervisedProcessRef struct {
 }
 
 // SupervisedProcessInspector is an optional runtime capability used by the
-// reaper for agents without native exit hooks. Implementations may also detect
-// a workload relaunched from a preserved runtime shell. A false result is
-// definitive only when err is nil; inspection errors must never be interpreted
-// as exit.
+// reaper for agents without native exit hooks. A false result is definitive only
+// when err is nil; inspection errors must never be interpreted as exit.
 type SupervisedProcessInspector interface {
 	IsSupervisedProcessAlive(ctx context.Context, handle RuntimeHandle, ref SupervisedProcessRef) (bool, error)
 }
@@ -324,8 +320,7 @@ type RuntimeProcessRootBoundInspector interface {
 
 // ExactSupervisedProcessInspector is the strict launch-generation probe used
 // at agent-switch ownership boundaries. Unlike SupervisedProcessInspector it
-// must never treat an arbitrary child of a preserved shell as the requested
-// AO supervisor. A true result proves the exact session/launch pair and the
+// must never treat an arbitrary child as the requested AO supervisor. A true result proves the exact session/launch pair and the
 // supervisor's managed agent child are both alive.
 type ExactSupervisedProcessInspector interface {
 	IsExactSupervisedProcessAlive(ctx context.Context, handle RuntimeHandle, ref SupervisedProcessRef) (bool, error)

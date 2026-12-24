@@ -12,7 +12,7 @@ invariants.
 - Keep the backend daemon boring: explicit process control, explicit SQL,
   narrow adapters, and observable failure modes.
 - Shell out where AO needs the user's real developer-machine behavior, especially
-  for Git and terminal multiplexers.
+  for Git.
 - Keep high-volume terminal output out of SQLite; store structured state in the
   database and stream/log payload-heavy data separately.
 

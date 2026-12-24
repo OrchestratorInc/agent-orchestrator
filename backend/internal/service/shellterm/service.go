@@ -728,7 +728,8 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		if cfg.cleanupWorkingDirOnError {
 			s.cleanupAuthWorkspace(cfg.workingDir, handleID)
 		}
-		return ShellTerminal{}, errors.Errorf("open shell terminal %s: runtime: %w", handleID, agentlaunch.RedactError(err, cfg.projectEnv))
+		err = agentlaunch.RedactError(err, cfg.projectEnv)
+		return ShellTerminal{}, apierr.InternalCause("RUNTIME_CREATE_FAILED", "The terminal could not start: "+err.Error(), err)
 	}
 
 	rec := ShellTerminalRecord{

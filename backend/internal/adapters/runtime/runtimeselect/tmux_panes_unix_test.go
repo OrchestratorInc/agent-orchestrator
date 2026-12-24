@@ -18,6 +18,7 @@ func TestTmuxPanePIDsFindsOnlyThisDataDirsPanes(t *testing.T) {
   601   600 /bin/zsh -c cd '/w/e' || exit; . '/home/me/.ao/data/runtime-env/launch-3.env'; exec claude
   700   700 /bin/bash -c cd '/home/me/.ao/data/worktrees/p/s-1' || exit; unset NO_COLOR; '/bin/bash'; exec "${SHELL:-/bin/sh}" -i
   800   800 /bin/bash -c cd '/home/me/.ao/data-2/worktrees/p/s-1' || exit; '/bin/bash'; exec "${SHELL:-/bin/sh}" -i
+  900   900 /bin/sh -c cd '/home/me/.ao/data/worktrees/p/s-2' && npm run dev
 `
 	if got, want := tmuxPanePIDs(ps, "/home/me/.ao/data"), []int{100, 200, 700}; !slices.Equal(got, want) {
 		t.Fatalf("pids = %v, want %v", got, want)

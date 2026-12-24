@@ -383,8 +383,6 @@ sequenceDiagram
     alt initial mode = chat
         Mgr->>ChatSvc: Preflight binary/auth/protocol
         ChatSvc->>ChatDriver: Probe installed provider
-    else initial mode = tui
-        Mgr->>Runtime: Validate runtime prerequisites
     end
 
     Note over Mgr: 1. Create session row
@@ -439,9 +437,8 @@ flowchart TD
     Validate --> InitialMode{Resolved initial mode}
     ValidateStandalone --> InitialMode
     InitialMode -->|chat| Preflight[Probe native Chat driver]
-    InitialMode -->|tui| RuntimePreflight[Validate runtime prerequisites]
+    InitialMode -->|tui| CreateRow
     Preflight --> CreateRow[Create session row in SQLite]
-    RuntimePreflight --> CreateRow
     CreateRow --> Trigger1[CDC: session_created]
     CreateRow --> CreateWS[Create git worktree or standalone directory]
     CreateWS --> LaunchMode{Persisted mode}

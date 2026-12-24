@@ -1145,7 +1145,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
-	if rendered || requireRendered {
+	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
 			if !errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {

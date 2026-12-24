@@ -519,6 +519,26 @@ func TestCreateReplacesHostThatDied(t *testing.T) {
 	}
 }
 
+func TestCreateWorksAfterACancelledStart(t *testing.T) {
+	isolateRegistry(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	hosts := map[string]*inProcHost{}
+	cfg := ports.RuntimeConfig{SessionID: "sess-1", WorkspacePath: "/tmp/w", Argv: []string{"sh"}}
+	cancelled := New(Options{Spawner: func(ctx context.Context, _, _ string, _ []string, _ map[string]string, _ HostOptions) (string, int, error) {
+		cancel()
+		return "", 0, ctx.Err()
+	}})
+	if _, err := cancelled.Create(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled Create = %v", err)
+	}
+
+	restarted := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID())})
+	if _, err := restarted.Create(context.Background(), cfg); err != nil {
+		t.Fatalf("Create after a cancelled start: %v", err)
+	}
+	hosts["sess-1"].cleanup(t)
+}
+
 // TestCreate_InvalidIDErrors verifies Create rejects invalid session ids.
 func TestCreate_InvalidIDErrors(t *testing.T) {
 	isolateRegistry(t)

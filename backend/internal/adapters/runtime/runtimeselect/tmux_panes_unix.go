@@ -5,6 +5,7 @@ package runtimeselect
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,9 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// StopTmuxPanes stops agents and shells that an older version left running in
-// tmux for dataDir. Nothing can show or stop them now, and a resumed session
-// would put a second agent in the same worktree.
+// StopTmuxPanes stops what an older version left running in tmux for dataDir.
 func StopTmuxPanes(ctx context.Context, dataDir string, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -28,21 +27,24 @@ func StopTmuxPanes(ctx context.Context, dataDir string, log *slog.Logger) {
 	var wg sync.WaitGroup
 	for _, pid := range tmuxPanePIDs(string(out), dataDir) {
 		wg.Go(func() {
-			err := process.TerminateGroup(pid, 3*time.Second)
-			log.Info("stopped a session an older version left in tmux", "pid", pid, "err", err)
+			if err := process.TerminateGroup(pid, 3*time.Second); err != nil {
+				log.Warn("could not stop a session an older version left in tmux", "pid", pid, "err", err)
+				return
+			}
+			log.Info("stopped a session an older version left in tmux", "pid", pid)
 		})
 	}
 	wg.Wait()
+	if err := os.RemoveAll(filepath.Join(dataDir, "runtime-env")); err != nil {
+		log.Warn("could not remove launch files an older version left", "err", err)
+	}
 }
 
-// tmuxPanePIDs finds the shells tmux ran launches in. A pane's shell leads its
-// own process group, and its command starts in this data dir, or loads or
-// exports this data dir's launch environment.
 func tmuxPanePIDs(ps, dataDir string) []int {
 	var pids []int
 	for line := range strings.Lines(ps) {
 		fields := strings.Fields(line)
-		if len(fields) < 6 || fields[0] != fields[1] || fields[3] != "-c" || fields[4] != "cd" {
+		if len(fields) < 6 || fields[0] != fields[1] || fields[3] != "-c" || fields[4] != "cd" || !strings.Contains(line, "' || exit; ") {
 			continue
 		}
 		if !strings.HasPrefix(fields[5], "'"+dataDir+"/") &&

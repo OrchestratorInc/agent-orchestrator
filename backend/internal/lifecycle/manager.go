@@ -1013,7 +1013,7 @@ retryProjection:
 		}
 	}
 	// An explicit prompt submission or authoritative liveness probe is proof
-	// that an agent remains alive in the preserved shell. Other same-generation
+	// that an agent remains alive. Other same-generation
 	// callbacks may have been delayed behind the process-exit report and cannot
 	// resurrect an exited workload.
 	if rec.Activity.State == domain.ActivityExited && (s.Valid || s.SubagentID != "") && s.State != domain.ActivityExited &&
