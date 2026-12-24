@@ -43,14 +43,14 @@ describe("resolveRecognitionLocale", () => {
 		["sw", "en-GB", "en-GB", "device"],
 		["sw", "sq-AL", "en-US", "fallback"],
 	])("listens for %s on an iPhone set to %s as %s", (preferred, phone, locale, source) => {
-		expect(resolveRecognitionLocale(preferred, IOS_LOCALES, phone)).toEqual({ locale, source });
+		expect(resolveRecognitionLocale(preferred, IOS_LOCALES, [phone])).toEqual({ locale, source });
 	});
 
 	it("matches Android's codes for Chinese and Hebrew", () => {
 		const android = ["cmn-Hans-CN", "cmn-Hant-TW", "en-US", "iw-IL"];
-		expect(resolveRecognitionLocale("zh", android, "en-US").locale).toBe("cmn-Hans-CN");
-		expect(resolveRecognitionLocale(null, android, "zh-Hant-TW").locale).toBe("cmn-Hant-TW");
-		expect(resolveRecognitionLocale("he", android, "en-US").locale).toBe("iw-IL");
+		expect(resolveRecognitionLocale("zh", android, ["en-US"]).locale).toBe("cmn-Hans-CN");
+		expect(resolveRecognitionLocale(null, android, ["zh-Hant-TW"]).locale).toBe("cmn-Hant-TW");
+		expect(resolveRecognitionLocale("he", android, ["en-US"]).locale).toBe("iw-IL");
 	});
 
 	it.each([
@@ -62,6 +62,6 @@ describe("resolveRecognitionLocale", () => {
 		// Not a locale recognisers take, so asking for it as is would fail.
 		[null, "en-DE", "en-US", "device-region"],
 	])("takes an empty list as unknown: %s on a phone set to %s is %s", (preferred, phone, locale, source) => {
-		expect(resolveRecognitionLocale(preferred, [], phone)).toEqual({ locale, source });
+		expect(resolveRecognitionLocale(preferred, [], [phone])).toEqual({ locale, source });
 	});
 });

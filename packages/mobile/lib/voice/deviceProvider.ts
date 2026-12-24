@@ -4,8 +4,8 @@ import {
 	AVAudioSessionMode,
 	ExpoSpeechRecognitionModule,
 } from "expo-speech-recognition";
-import { Platform } from "react-native";
-import { currentDeviceLocale, resolveRecognitionLocale } from "./recognitionLocale";
+import { Platform, Settings } from "react-native";
+import { resolveRecognitionLocale } from "./recognitionLocale";
 import type { VoiceCallbacks, VoiceMode, VoiceProvider } from "./types";
 
 // On-device speech recognition: iOS SFSpeechRecognizer, Android SpeechRecognizer.
@@ -110,8 +110,31 @@ export async function loadSupportedRecognitionLocales(): Promise<readonly string
 	return supportedLocales ?? [];
 }
 
+function formatLocale(): string {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
+	} catch {
+		return "en-US";
+	}
+}
+
+/**
+ * The phone's locales, preferred first. iOS reports the format locale of an
+ * English-only app as English ("en-DE" on a German phone), so the phone's own
+ * language list decides unless both agree.
+ */
+export function deviceLocales(): readonly string[] {
+	const format = formatLocale();
+	if (Platform.OS !== "ios") return [format];
+	const preferred: unknown = Settings.get("AppleLanguages");
+	if (!Array.isArray(preferred) || preferred.length === 0) return [format];
+	const languages = preferred.map(String);
+	const sameLanguage = languages[0].split("-")[0] === format.split("-")[0];
+	return sameLanguage ? [format, ...languages] : languages;
+}
+
 function recognitionLocale(): string {
-	return resolveRecognitionLocale(sharedPreferredLang, supportedLocales ?? [], currentDeviceLocale()).locale;
+	return resolveRecognitionLocale(sharedPreferredLang, supportedLocales ?? [], deviceLocales()).locale;
 }
 
 // LAST-RESORT segment detection, for a recognition service that emits neither a

@@ -72,31 +72,29 @@ function match(wanted: string, supported: readonly string[], phoneRegion?: strin
 }
 
 /**
- * The recogniser locale for the chosen language, else for the phone's own. An
- * empty `supportedLocales` means the phone did not say what it takes, not that
- * it takes nothing.
+ * The recogniser locale for the chosen language, else for the first of the
+ * phone's own the recogniser takes. An empty `supportedLocales` means the phone
+ * did not say what it takes, not that it takes nothing.
  */
 export function resolveRecognitionLocale(
 	preferred: string | null | undefined,
 	supportedLocales: readonly string[],
-	deviceLocale: string,
+	deviceLocales: readonly string[],
 ): LocaleResolution {
 	const known = supportedLocales.length > 0;
 	const supported = known ? supportedLocales : COMMON_LOCALES;
 	if (preferred) {
-		const shared = match(preferred, supported, parse(deviceLocale).region);
+		const shared = match(preferred, supported, parse(deviceLocales[0]).region);
 		if (shared) return { locale: shared.locale, source: shared.exact ? "shared" : "shared-region" };
 		if (!known) return { locale: preferred, source: "shared" };
 	}
-	const device = match(deviceLocale, supported);
-	if (device) return { locale: device.locale, source: device.exact ? "device" : "device-region" };
-	return known ? { locale: "en-US", source: "fallback" } : { locale: deviceLocale, source: "device" };
-}
-
-export function currentDeviceLocale(): string {
-	try {
-		return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
-	} catch {
-		return "en-US";
+	const matches = deviceLocales.flatMap((locale) => match(locale, supported) ?? []);
+	const closest = matches[0];
+	if (closest) {
+		// "en-DE" then "en-GB" is an iPhone in British English in Germany.
+		const { language } = parse(closest.locale);
+		const exact = matches.find((device) => device.exact && parse(device.locale).language === language);
+		return exact ? { locale: exact.locale, source: "device" } : { locale: closest.locale, source: "device-region" };
 	}
+	return known ? { locale: "en-US", source: "fallback" } : { locale: deviceLocales[0], source: "device" };
 }

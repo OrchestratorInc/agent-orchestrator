@@ -16,6 +16,7 @@ let permissionPrompts = 0;
 let supportedLocales = ["en-US", "en-GB", "en-IN"];
 // iOS and Android segment differently, so the provider branches on platform.
 let platformOS = "android";
+let appleLanguages: string[] | undefined;
 
 vi.mock("react-native", () => ({
 	Platform: {
@@ -23,6 +24,7 @@ vi.mock("react-native", () => ({
 			return platformOS;
 		},
 	},
+	Settings: { get: (key: string) => (key === "AppleLanguages" ? appleLanguages : undefined) },
 }));
 
 function emit(event: string, payload?: unknown) {
@@ -95,6 +97,7 @@ beforeEach(() => {
 	permissionPrompts = 0;
 	supportedLocales = ["en-US", "en-GB", "en-IN"];
 	platformOS = "android";
+	appleLanguages = undefined;
 });
 
 describe("availability and permission", () => {
@@ -620,6 +623,35 @@ describe("recognition language", () => {
 			expect(p.language()).toBe(lang);
 			p.abort();
 		}
+	});
+
+	it.each([
+		["a German iPhone, which tells an English-only app en-DE", ["de-DE", "en-DE"], "en-DE", "de-DE"],
+		["an Italian iPhone", ["it-IT"], "en-IT", "it-IT"],
+		["a Swiss German iPhone", ["de-CH"], "en-CH", "de-CH"],
+		["the second language of an iPhone whose first Apple lacks", ["bn-IN", "it-IT"], "en-IN", "it-IT"],
+		["the region of an iPhone in English", ["en-US"], "en-GB", "en-GB"],
+		["the English of an iPhone in a region with none of its own", ["en-GB"], "en-DE", "en-GB"],
+		["the format locale when iOS lists no languages", undefined, "en-GB", "en-GB"],
+	])("follows %s when none is chosen", async (_name, languages, format, lang) => {
+		platformOS = "ios";
+		appleLanguages = languages;
+		phoneSpeaks(format);
+		supportedLocales = IOS_LOCALES;
+		const { createDeviceVoiceProvider } = await freshProvider();
+		await createDeviceVoiceProvider().start(harness().cb);
+		expect(started[0]).toMatchObject({ lang });
+	});
+
+	it("uses the chosen language over a German iPhone's own", async () => {
+		platformOS = "ios";
+		appleLanguages = ["de-AT"];
+		phoneSpeaks("en-AT");
+		supportedLocales = IOS_LOCALES;
+		const { createDeviceVoiceProvider, setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage("it");
+		await createDeviceVoiceProvider().start(harness().cb);
+		expect(started[0]).toMatchObject({ lang: "it-IT" });
 	});
 
 	it.each([

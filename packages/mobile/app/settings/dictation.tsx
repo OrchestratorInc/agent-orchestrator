@@ -11,14 +11,14 @@ import {
 } from "../../lib/SettingsForm";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
-import { getSharedDictationLanguage, loadSupportedRecognitionLocales } from "../../lib/voice/deviceProvider";
+import { deviceLocales, getSharedDictationLanguage, loadSupportedRecognitionLocales } from "../../lib/voice/deviceProvider";
 import { languageName } from "../../lib/voice/languageNames";
 import {
 	saveDictationLanguage,
 	syncSharedDictationLanguage,
 	type RemoteDictationStatus,
 } from "../../lib/voice/dictationSettings";
-import { COMMON_LOCALES, currentDeviceLocale, resolveRecognitionLocale } from "../../lib/voice/recognitionLocale";
+import { COMMON_LOCALES, resolveRecognitionLocale } from "../../lib/voice/recognitionLocale";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -49,7 +49,7 @@ export default function DictationSettingsScreen() {
 	);
 
 	const preferred = sharedLanguage === "system" ? null : sharedLanguage;
-	const resolved = useMemo(() => resolveRecognitionLocale(preferred, supportedLocales, currentDeviceLocale()), [preferred, supportedLocales]);
+	const resolved = useMemo(() => resolveRecognitionLocale(preferred, supportedLocales, deviceLocales()), [preferred, supportedLocales]);
 
 	const selectedDesktopModel = remote?.models.find((m) => m.id === remote.selected);
 	const options = useMemo<SettingsOption<string>[]>(() => {
