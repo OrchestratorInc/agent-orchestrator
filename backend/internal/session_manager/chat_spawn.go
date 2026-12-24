@@ -708,6 +708,9 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			return RestoreResult{}, relaunchFailed("launch environment", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 		}
 	}
+	if rec.BorrowsWorkspace() {
+		env[ports.EnvWorkspaceOwnerSessionID] = string(ws.SessionID)
+	}
 	if agent, ok := m.agents.Agent(rec.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 	}

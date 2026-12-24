@@ -60,6 +60,11 @@ func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {
 	if _, err := m.resumeSubagent(context.Background(), "resume", st.sessions[rec.ID], false, false, ""); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
+	for _, start := range launcher.started {
+		if start.Env[ports.EnvWorkspaceOwnerSessionID] != string(parent.ID) {
+			t.Fatalf("subagent env does not name the folder's owner: %v", start.Env[ports.EnvWorkspaceOwnerSessionID])
+		}
+	}
 	if path := st.sessions[rec.ID].Metadata.WorkspacePath; path != "" {
 		t.Fatalf("resume stored the parent's folder on the subagent: %s", path)
 	}

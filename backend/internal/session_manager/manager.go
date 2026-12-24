@@ -9193,6 +9193,13 @@ func (m *Manager) prepareChatControllerEnv(
 	if err != nil {
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
 	}
+	if rec.BorrowsWorkspace() {
+		ws, err := m.sessionWorkspace(ctx, rec)
+		if err != nil {
+			return rec, nil, err
+		}
+		env[ports.EnvWorkspaceOwnerSessionID] = string(ws.SessionID)
+	}
 	return rec, env, nil
 }
 

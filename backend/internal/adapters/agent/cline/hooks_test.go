@@ -121,9 +121,15 @@ func TestClineHookWrappersPreserveReviewerEnvironment(t *testing.T) {
 			}
 			// A current reviewer names its worker. Older reviewer environments
 			// may only name the review; neither may inherit the worker's launch.
-			for _, workerID := range []string{"cl-5", ""} {
+			// A subagent borrowing the folder names its owner and keeps its own route.
+			for _, route := range []struct{ session, review, workerID, owner string }{
+				{review: "review-cl-5", workerID: "cl-5"},
+				{review: "review-cl-5"},
+				{session: "cl-6", owner: "cl-5"},
+			} {
+				t.Setenv(ports.EnvWorkspaceOwnerSessionID, route.owner)
 				wantEnv := map[string]string{
-					"AO_SESSION_ID": "", "AO_REVIEW_SESSION_ID": "review-cl-5", "AO_REVIEW_WORKER_SESSION_ID": workerID,
+					"AO_SESSION_ID": route.session, "AO_REVIEW_SESSION_ID": route.review, "AO_REVIEW_WORKER_SESSION_ID": route.workerID,
 					"AO_RUNTIME_LAUNCH_ID": "review-launch", "AO_DATA_DIR": "review-data-dir", "AO_RUN_FILE": "review-running.json",
 					"CLINE_TEST_PROVIDER_ENV": "provider-env-kept",
 				}
@@ -162,7 +168,7 @@ func TestClineHookWrappersPreserveReviewerEnvironment(t *testing.T) {
 						t.Fatal(err)
 					}
 					if !reflect.DeepEqual(got.Env, wantEnv) || !reflect.DeepEqual(got.Args, []string{"hooks", "cline", event}) || got.Payload != payload {
-						t.Fatalf("%s (worker %q) lost reviewer routing: %+v", event, workerID, got)
+						t.Fatalf("%s (%+v) lost its own routing: %+v", event, route, got)
 					}
 				}
 			}
@@ -202,6 +208,20 @@ func TestClinePrepareRuntimeLaunchRefreshesManagedHooks(t *testing.T) {
 		if !bytes.Contains(data, []byte("launch-new")) || bytes.Contains(data, []byte("launch-old")) || !bytes.Contains(data, []byte("cl-5")) {
 			t.Fatalf("%s did not refresh owner generation:\n%s", spec.Event, data)
 		}
+	}
+	taskStart := filepath.Join(clineHooksDir(cfg.WorkspacePath), clineHookScriptName("TaskStart"))
+	owned, err := os.ReadFile(taskStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	borrower := cfg
+	borrower.SessionID = "cl-6"
+	borrower.Env = map[string]string{ports.EnvWorkspaceOwnerSessionID: "cl-5"}
+	if err := p.GetAgentHooks(t.Context(), borrower); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(taskStart); err != nil || !bytes.Equal(kept, owned) {
+		t.Fatalf("a borrowing subagent replaced its parent's hooks (%v):\n%s", err, kept)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
