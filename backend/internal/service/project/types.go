@@ -59,6 +59,9 @@ type Project struct {
 	// CanonicalOwnerAvatarURL is GitHub's id-based avatar for CanonicalRepo's
 	// owner. Login-based avatar URLs can answer with GitHub's placeholder.
 	CanonicalOwnerAvatarURL string `json:"canonicalOwnerAvatarUrl,omitempty"`
+	// OtherPlaces says that the project's workers can run in Orchestrator Cloud
+	// or on the user's other computers too.
+	OtherPlaces bool `json:"otherPlaces,omitempty"`
 }
 
 // Degraded is returned in place of Project when project config failed to load.

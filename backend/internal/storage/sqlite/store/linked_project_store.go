@@ -29,7 +29,8 @@ func (s *Store) ProjectLinks(ctx context.Context) ([]domain.ProjectLink, error) 
 // SaveProjectLink stores AO Cloud's latest answer for a link. A link to another
 // Cloud project than before replaces the old one and its cards. Nil cards keep
 // the stored ones; any other list replaces them. The reports a place already
-// had when it first sent its cards count as handled.
+// had when it first sent its cards count as handled, but for those of a worker
+// that was started from here.
 func (s *Store) SaveProjectLink(ctx context.Context, link domain.ProjectLink, cards []domain.SessionCard) error {
 	computers, err := json.Marshal(link.Computers)
 	if err != nil {
@@ -72,6 +73,10 @@ func (s *Store) SaveProjectLink(ctx context.Context, link domain.ProjectLink, ca
 		if err := q.DeleteRemoteSessionCards(ctx, link.ProjectID); err != nil {
 			return err
 		}
+		ours, err := workersElsewhere(ctx, q, link.ProjectID)
+		if err != nil {
+			return err
+		}
 		for i, card := range cards {
 			encoded, err := json.Marshal(card)
 			if err != nil {
@@ -82,7 +87,7 @@ func (s *Store) SaveProjectLink(ctx context.Context, link domain.ProjectLink, ca
 			}); err != nil {
 				return err
 			}
-			if card.LastReport == nil || known[card.Place] {
+			if card.LastReport == nil || known[card.Place] || ours[domain.SessionRef{Place: card.Place, SessionID: card.ID}] {
 				continue
 			}
 			if err := q.SetRemoteSessionReport(ctx, remoteReportParams(link.ProjectID, card, link.SyncedAt)); err != nil {
@@ -158,6 +163,48 @@ func remoteReportParams(project domain.ProjectID, card domain.SessionCard, at ti
 		ReportID: card.LastReport.ID, State: card.LastReport.State, Text: card.LastReport.Text,
 		ReportedAt: card.LastReport.At, HandledAt: at,
 	}
+}
+
+// LatestOrchestrator returns the project's newest orchestrator here, ended or not.
+func (s *Store) LatestOrchestrator(ctx context.Context, project domain.ProjectID) (domain.SessionRecord, bool, error) {
+	id, err := s.qr.LatestOrchestratorID(ctx, &project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SessionRecord{}, false, nil
+	}
+	if err != nil {
+		return domain.SessionRecord{}, false, errors.Errorf("find the latest orchestrator of %s: %w", project, err)
+	}
+	return s.GetSession(ctx, id)
+}
+
+// AddWorkerElsewhere records a session in another place that reports to the
+// project's orchestrator here.
+func (s *Store) AddWorkerElsewhere(ctx context.Context, project domain.ProjectID, worker domain.SessionRef, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.AddWorkerElsewhere(ctx, gen.AddWorkerElsewhereParams{
+		ProjectID: project, Place: worker.Place, SessionID: worker.SessionID, CreatedAt: at.UTC(),
+	}); err != nil {
+		return errors.Errorf("record worker %s of %s in another place: %w", worker.SessionID, project, err)
+	}
+	return nil
+}
+
+// WorkersElsewhere returns the workers of a project that AddWorkerElsewhere recorded.
+func (s *Store) WorkersElsewhere(ctx context.Context, project domain.ProjectID) (map[domain.SessionRef]bool, error) {
+	return workersElsewhere(ctx, s.qr, project)
+}
+
+func workersElsewhere(ctx context.Context, q *gen.Queries, project domain.ProjectID) (map[domain.SessionRef]bool, error) {
+	rows, err := q.ListWorkersElsewhere(ctx, project)
+	if err != nil {
+		return nil, errors.Errorf("list workers of %s in other places: %w", project, err)
+	}
+	out := make(map[domain.SessionRef]bool, len(rows))
+	for _, row := range rows {
+		out[domain.SessionRef{Place: row.Place, SessionID: row.SessionID}] = true
+	}
+	return out, nil
 }
 
 // SetSessionParentElsewhere records the session in another place that a session

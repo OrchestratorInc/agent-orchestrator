@@ -12,6 +12,28 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const addWorkerElsewhere = `-- name: AddWorkerElsewhere :exec
+INSERT INTO workers_elsewhere (project_id, place, session_id, created_at) VALUES (?, ?, ?, ?)
+ON CONFLICT(project_id, place, session_id) DO NOTHING
+`
+
+type AddWorkerElsewhereParams struct {
+	ProjectID domain.ProjectID
+	Place     string
+	SessionID string
+	CreatedAt time.Time
+}
+
+func (q *Queries) AddWorkerElsewhere(ctx context.Context, arg AddWorkerElsewhereParams) error {
+	_, err := q.db.ExecContext(ctx, addWorkerElsewhere,
+		arg.ProjectID,
+		arg.Place,
+		arg.SessionID,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const deleteProjectLink = `-- name: DeleteProjectLink :exec
 DELETE FROM project_links WHERE project_id = ?
 `
@@ -181,6 +203,28 @@ func (q *Queries) InsertRemoteSessionCard(ctx context.Context, arg InsertRemoteS
 	return err
 }
 
+const latestOrchestratorID = `-- name: LatestOrchestratorID :one
+SELECT id FROM sessions WHERE project_id = ? AND kind = 'orchestrator' ORDER BY created_at DESC, num DESC LIMIT 1
+`
+
+func (q *Queries) LatestOrchestratorID(ctx context.Context, projectID *domain.ProjectID) (domain.SessionID, error) {
+	row := q.db.QueryRowContext(ctx, latestOrchestratorID, projectID)
+	var id domain.SessionID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const leaveUnheardReports = `-- name: LeaveUnheardReports :exec
+UPDATE reports SET delivery_state = 'abandoned', claim_token = '', claimed_at = NULL
+WHERE project_id = ? AND target_session_id = '' AND delivery_state IN ('pending', 'claimed')
+`
+
+// What an orchestrator had not heard when it moved to another place is left to it there.
+func (q *Queries) LeaveUnheardReports(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, leaveUnheardReports, projectID)
+	return err
+}
+
 const listProjectLinks = `-- name: ListProjectLinks :many
 SELECT project_id, org_id, cloud_project_id, sent_revision, sent_hash, version, computers, sync_after_seconds, linked_at, synced_at FROM project_links ORDER BY project_id
 `
@@ -327,6 +371,38 @@ func (q *Queries) ListReportsLeftElsewhere(ctx context.Context) ([]Report, error
 			&i.FollowUpID,
 			&i.WakeKey,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkersElsewhere = `-- name: ListWorkersElsewhere :many
+SELECT place, session_id FROM workers_elsewhere WHERE project_id = ?
+`
+
+type ListWorkersElsewhereRow struct {
+	Place     string
+	SessionID string
+}
+
+func (q *Queries) ListWorkersElsewhere(ctx context.Context, projectID domain.ProjectID) ([]ListWorkersElsewhereRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkersElsewhere, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkersElsewhereRow{}
+	for rows.Next() {
+		var i ListWorkersElsewhereRow
+		if err := rows.Scan(&i.Place, &i.SessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

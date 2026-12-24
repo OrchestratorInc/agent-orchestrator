@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +29,8 @@ type linkDaemon struct {
 	linked string
 	sent   string
 	calls  []string
+	// extra answers first; false leaves the call to the routes below.
+	extra func(w http.ResponseWriter, call string) bool
 }
 
 func (d *linkDaemon) handler(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,9 @@ func (d *linkDaemon) handler(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	d.calls = append(d.calls, strings.TrimSpace(r.Method+" "+strings.TrimPrefix(r.URL.RequestURI(), "/api/v1/")+" "+string(body)))
+	if d.extra != nil && d.extra(w, d.calls[len(d.calls)-1]) {
+		return
+	}
 	switch path := strings.TrimPrefix(r.URL.Path, "/api/v1/"); {
 	case path == "mobile/status":
 		_, _ = io.WriteString(w, `{"enabled":true,"accountLinked":true,"hostId":"h_here"}`)
@@ -171,9 +175,8 @@ func TestLinkToANewCloudProjectTakesTheOrchestratorAlong(t *testing.T) {
 
 func wantHint(t *testing.T, err error, want string) {
 	t.Helper()
-	var hinted hintedError
-	if !errors.As(err, &hinted) || !strings.Contains(hinted.hint, want) {
-		t.Errorf("hint of %v = %q, want %q", err, hinted.hint, want)
+	if hint, _ := findHint(err); !strings.Contains(hint, want) {
+		t.Errorf("hint of %v = %q, want %q", err, hint, want)
 	}
 }
 

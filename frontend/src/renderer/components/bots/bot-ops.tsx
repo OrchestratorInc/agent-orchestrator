@@ -67,8 +67,8 @@ export type BotOps = {
 	runsOn?: RunsOnChoices;
 	savingRepos: boolean;
 	reposError: unknown;
-	/** Renames the bot or changes its look. */
-	update: (patch: { name?: string; color?: string }) => void;
+	/** Renames the bot, changes its look, or says where its new workers run. */
+	update: (patch: { name?: string; color?: string; workersRunOn?: string }) => void;
 	updating: boolean;
 	updateError: unknown;
 	/** Present when the bot has an objective to edit (a project's orchestrator). */

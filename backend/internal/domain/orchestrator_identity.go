@@ -57,6 +57,9 @@ type OrchestratorIdentity struct {
 	// PRWatchLimit is how many different PRs this orchestrator may watch at once. Zero means DefaultPRWatchLimit; only
 	// the user's ask raises it, up to MaxWatchedPRs.
 	PRWatchLimit int `json:"prWatchLimit,omitempty"`
+	// WorkersRunOn is where its new workers run when nobody says: WorkersRunOnAuto, WorkersRunOnComputer,
+	// WorkersRunOnCloud or a remote computer's host id.
+	WorkersRunOn string `json:"workersRunOn,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
 	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
@@ -64,6 +67,16 @@ type OrchestratorIdentity struct {
 	// Going back to V1 clears it, so the next move to V2 is marked again.
 	V2Marked bool `json:"v2Marked,omitempty"`
 }
+
+// Values of WorkersRunOn. Any other value is a remote computer's host id.
+const (
+	WorkersRunOnAuto     = ""
+	WorkersRunOnComputer = "computer"
+	WorkersRunOnCloud    = "cloud"
+)
+
+// MaxWorkersRunOnLength bounds a host id in WorkersRunOn.
+const MaxWorkersRunOnLength = 200
 
 // OrchestratorV2Event is the system activity event that marks where a
 // project's orchestrator conversation moved from Orchestrator V1 to V2.
@@ -109,6 +122,9 @@ func (i OrchestratorIdentity) Validate() error {
 	}
 	if i.PRWatchLimit < 0 || i.PRWatchLimit > MaxWatchedPRs {
 		return errors.Errorf("PR watch limit must be between 1 and %d", MaxWatchedPRs)
+	}
+	if CapSingleLine(SanitizeControlChars(i.WorkersRunOn), MaxWorkersRunOnLength) != i.WorkersRunOn {
+		return errors.Errorf("workersRunOn must be empty, %q, %q or the id of a computer", WorkersRunOnComputer, WorkersRunOnCloud)
 	}
 	if len(i.ObjectiveRules) > MaxOrchestratorObjectiveRules {
 		return errors.Errorf("orchestrator objective rules must be %d KB or less", MaxOrchestratorObjectiveRules>>10)

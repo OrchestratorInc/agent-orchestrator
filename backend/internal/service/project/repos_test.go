@@ -753,3 +753,53 @@ func TestPRWatchLimitIsSetOnAskAndResetWithTheObjective(t *testing.T) {
 		t.Fatalf("a new objective should start from the default limit: %+v, %v", p.Identity, err)
 	}
 }
+
+func TestAProjectSaysWhetherItsWorkersCanRunElsewhere(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
+		t.Fatal(err)
+	}
+	offered := false
+	f.mgr.SetOtherPlaces(func(context.Context) bool { return offered })
+	for _, offered = range []bool{false, true} {
+		if got, err := f.mgr.Get(ctx, "web"); err != nil || got.Project.OtherPlaces != offered {
+			t.Errorf("other places = %v, want %v (%v)", got.Project.OtherPlaces, offered, err)
+		}
+	}
+}
+
+func TestWhereWorkersRunIsKeptThroughOtherSaves(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Name: ptr("Web")}); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(want string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.mgr.Get(ctx, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := got.Project.Identity.WorkersRunOn; at != want {
+			t.Fatalf("workers run on %q, want %q", at, want)
+		}
+	}
+	for _, place := range []string{"computer", "h_studio", "cloud", "cloud"} {
+		_, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{WorkersRunOn: ptr(" " + place + " ")})
+		saved(place, err)
+	}
+	_, err := f.mgr.SetConfig(ctx, "web", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "be brief"}})
+	saved("cloud", err)
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green.")})
+	saved("cloud", err)
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{WorkersRunOn: ptr("two\nlines")})
+	if err == nil {
+		t.Fatal("a value of two lines was accepted")
+	}
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{WorkersRunOn: ptr("")})
+	saved("", err)
+}

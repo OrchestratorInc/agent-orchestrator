@@ -51,6 +51,12 @@ func (s *FollowUps) SetPRWatching(baseline func(context.Context, domain.PRWatchR
 	s.prWatching.Store(&baseline)
 }
 
+// WatchesPRs says whether watched PRs are looked at.
+func (s *FollowUps) WatchesPRs() bool {
+	baseline := s.prWatching.Load()
+	return baseline != nil && *baseline != nil
+}
+
 // SetLinkedProjects tells a worker of this orchestrator from one that runs, or whose orchestrator runs, in another place.
 func (s *FollowUps) SetLinkedProjects(linked LinkedProjects) {
 	s.linked = linked
@@ -195,7 +201,7 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 		return apierr.Conflict("PR_WATCH_NOT_ATTACHED", "You don't have PR watch. If your objective needs it, or the user asked you to watch a PR, attach it with: ao orchestrator set-objective-rules "+string(f.ProjectID)+" --pr-watch on", nil)
 	}
 	baseline := s.prWatching.Load()
-	if baseline == nil || *baseline == nil {
+	if !s.WatchesPRs() {
 		return apierr.Conflict("PR_WATCH_UNAVAILABLE", "PRs can't be watched now: Orchestrator is not connected to GitHub on this computer, or PR watching is off. Use a timer instead", nil)
 	}
 	// What the PR looks like now is what the watch compares with, so a change made before the first look still counts.

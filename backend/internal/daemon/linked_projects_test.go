@@ -58,6 +58,13 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 	if _, err := sync(); err == nil || calls != 0 {
 		t.Fatalf("remote access off: %v after %d calls", err, calls)
 	}
+	save(mobilebridge.State{AccountTokenHash: hash, ProjectSync: true})
+	if account, ready := cloud.Account(); account != hash || !ready || !cloud.Connected() {
+		t.Fatalf("connected with remote access off: %q, %v", account, ready)
+	}
+	if _, err := sync(); err != nil || calls != 1 {
+		t.Fatalf("connected with remote access off: %v after %d calls", err, calls)
+	}
 	save(mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: hash})
 	if account, ready := cloud.Account(); account != hash || !ready {
 		t.Fatalf("remote access on: %q, %v", account, ready)

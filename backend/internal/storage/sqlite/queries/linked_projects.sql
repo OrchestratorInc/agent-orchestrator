@@ -53,6 +53,13 @@ ON CONFLICT(session_id) DO UPDATE SET place = excluded.place, parent_session_id 
 -- name: GetSessionParentElsewhere :one
 SELECT place, parent_session_id FROM session_parents_elsewhere WHERE session_id = ?;
 
+-- name: AddWorkerElsewhere :exec
+INSERT INTO workers_elsewhere (project_id, place, session_id, created_at) VALUES (?, ?, ?, ?)
+ON CONFLICT(project_id, place, session_id) DO NOTHING;
+
+-- name: ListWorkersElsewhere :many
+SELECT place, session_id FROM workers_elsewhere WHERE project_id = ?;
+
 -- name: HasQueuedTurn :one
 SELECT EXISTS (
     SELECT 1 FROM conversation_turns
@@ -68,6 +75,11 @@ WHERE reports.delivery_state = 'abandoned' AND reports.target_session_id = ''
   AND reports.state IN ('needs_input', 'stuck', 'blocked', 'done')
   AND sessions.kind = 'worker' AND sessions.is_terminated = 0
 ORDER BY reports.created_at, reports.id;
+
+-- name: LeaveUnheardReports :exec
+-- What an orchestrator had not heard when it moved to another place is left to it there.
+UPDATE reports SET delivery_state = 'abandoned', claim_token = '', claimed_at = NULL
+WHERE project_id = ? AND target_session_id = '' AND delivery_state IN ('pending', 'claimed');
 
 -- name: ReopenReport :execrows
 UPDATE reports SET delivery_state = 'pending' WHERE id = ? AND delivery_state = 'abandoned';
@@ -92,3 +104,6 @@ SELECT * FROM reports
 WHERE session_id = ? AND state != 'silent'
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
+
+-- name: LatestOrchestratorID :one
+SELECT id FROM sessions WHERE project_id = ? AND kind = 'orchestrator' ORDER BY created_at DESC, num DESC LIMIT 1;

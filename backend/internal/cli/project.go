@@ -71,6 +71,7 @@ type projectDetails struct {
 	ConfigRevision string                 `json:"configRevision,omitempty"`
 	WorkspaceRepos []workspaceRepoDetails `json:"workspaceRepos,omitempty"`
 	ResolveError   string                 `json:"resolveError,omitempty"`
+	OtherPlaces    bool                   `json:"otherPlaces,omitempty"`
 }
 
 type workspaceRepoDetails struct {
@@ -183,6 +184,7 @@ type routineConfig struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Schedule         string     `json:"schedule"`
+	Timezone         string     `json:"timezone,omitempty"`
 	Instruction      string     `json:"instruction"`
 	OnlyIfChanged    *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs            string     `json:"runAs,omitempty"`
@@ -202,6 +204,7 @@ type orchestratorIdentity struct {
 	ObjectiveRules    string `json:"objectiveRules,omitempty"`
 	PRWatch           bool   `json:"prWatch,omitempty"`
 	PRWatchLimit      int    `json:"prWatchLimit,omitempty"`
+	WorkersRunOn      string `json:"workersRunOn,omitempty"`
 	SetUp             bool   `json:"setUp,omitempty"`
 	V2Marked          bool   `json:"v2Marked,omitempty"`
 }
@@ -240,6 +243,7 @@ type projectSetConfigOptions struct {
 	silentWorkers         string
 	paused                string
 	digest                string
+	workersRunOn          string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -456,19 +460,36 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 			current := func() (projectConfig, error) {
 				return ctx.currentProjectConfig(cmd.Context(), id)
 			}
-			config, err := buildProjectConfig(opts, cmd.Flags().Changed, current)
-			if err != nil {
-				return err
+			// The place of new workers is part of the orchestrator's identity, which
+			// the daemon saves through its own route.
+			setsPlace, place := cmd.Flags().Changed("workers-run-on"), ""
+			if setsPlace {
+				var err error
+				if place, err = ctx.workersRunOnValue(cmd.Context(), id, opts.workersRunOn); err != nil {
+					return err
+				}
 			}
-			req := setConfigRequest{Config: config}
 			var res projectResult
-			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", req, &res); err != nil {
-				return err
+			more := func(flag string) bool { return flag != "workers-run-on" && cmd.Flags().Changed(flag) }
+			if !setsPlace || opts.clear || opts.configJSON != "" || slices.ContainsFunc(projectConfigFlags, more) {
+				config, err := buildProjectConfig(opts, cmd.Flags().Changed, current)
+				if err != nil {
+					return err
+				}
+				if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: config}, &res); err != nil {
+					return err
+				}
+			}
+			if setsPlace {
+				body := map[string]string{"workersRunOn": place}
+				if err := ctx.patchJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/identity", body, &res); err != nil {
+					return err
+				}
 			}
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
 			return err
 		},
 	}
@@ -499,6 +520,7 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: wake (default) or log")
 	f.StringVar(&opts.paused, "paused", "", "Orchestrator V2: true holds every wake except your own messages until set to false")
 	f.StringVar(&opts.digest, "digest", "", "Orchestrator V2: on shows the user a \"While you were away\" summary in the chat; off (default) keeps nothing for it")
+	f.StringVar(&opts.workersRunOn, "workers-run-on", "", "Orchestrator V2: where its new workers run when nobody says: auto (default), here (this computer), cloud, or the name of another of your computers that has the project")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
 	ctx.bindJSON(cmd, &opts.json)
@@ -511,7 +533,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
-	"done-reports", "silent-workers", "paused", "digest",
+	"done-reports", "silent-workers", "paused", "digest", "workers-run-on",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to

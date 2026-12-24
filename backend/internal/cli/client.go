@@ -48,6 +48,9 @@ type apiError struct {
 	Message   string `json:"message"`
 	Code      string `json:"code"`
 	RequestID string `json:"requestId"`
+	Details   struct {
+		Full bool `json:"full"`
+	} `json:"details"`
 }
 
 type apiResponseError struct {

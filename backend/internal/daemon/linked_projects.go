@@ -34,7 +34,12 @@ func (c cloudProjects) Account() (string, bool) {
 	if err != nil {
 		return "unreadable", false
 	}
-	return state.AccountTokenHash, state.Enabled && c.controlPlaneURL != "" && c.hostID != ""
+	return state.AccountTokenHash, (state.Enabled || state.ProjectSync) && c.controlPlaneURL != "" && c.hostID != ""
+}
+
+func (c cloudProjects) Connected() bool {
+	state, err := mobilebridge.Load(c.statePath)
+	return err == nil && state.ProjectSync
 }
 
 func (c cloudProjects) Sync(ctx context.Context, in linkedproject.SyncInput) (linkedproject.SyncAnswer, error) {
@@ -62,7 +67,7 @@ func (c cloudProjects) post(ctx context.Context, route string, in, out any) erro
 	if err != nil {
 		return err
 	}
-	if state.AccountTokenHash == "" || !state.Enabled {
+	if state.AccountTokenHash == "" || (!state.Enabled && !state.ProjectSync) {
 		return apierr.Conflict("REMOTE_ACCESS_OFF", "This computer is not connected to AO Cloud. Sign in with `ao login` and turn on remote access.", nil)
 	}
 	target, err := mobilebridge.ControlPlaneTarget(c.controlPlaneURL, "/api/cloud/v1/remote-hosts/"+url.PathEscape(c.hostID)+"/projects/"+route)

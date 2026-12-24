@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -43,7 +44,7 @@ func (s *Service) cards(ctx context.Context, project domain.ProjectID) ([]domain
 	past = slices.DeleteFunc(past, func(sess domain.Session) bool { return sess.UpdatedAt.Before(since) })
 
 	orchestrator := domain.SessionID("")
-	if len(running) > 0 && running[0].Kind == domain.KindOrchestrator {
+	if len(running) > 0 && running[0].Kind == domain.KindOrchestrator && running[0].MovedTo == nil {
 		orchestrator = running[0].ID
 	}
 	elsewhere, err := s.d.Store.RemoteSessionCards(ctx, project)
@@ -59,8 +60,19 @@ func (s *Service) cards(ctx context.Context, project domain.ProjectID) ([]domain
 		if err != nil {
 			return nil, err
 		}
-		if at.Place != s.d.HostID || !shown(sess.SessionRecord) {
+		if at.Place != s.d.HostID {
 			continue
+		}
+		if !shown(sess.SessionRecord) {
+			// The result of a routine that ran as its orchestrator moved is for the orchestrator there.
+			if sess.RequestedOutput != domain.RequestedOutputRoutine || sess.IsTerminated || orchestrator != "" {
+				continue
+			}
+			if moved, err := s.orchestratorMovedTo(ctx, project); err != nil {
+				return nil, err
+			} else if moved == nil {
+				continue
+			}
 		}
 		card, err := s.card(ctx, sess, orchestrator, elsewhere)
 		if err != nil {
@@ -117,12 +129,45 @@ func (s *Service) card(ctx context.Context, sess domain.Session, orchestrator do
 		return card, err
 	}
 	if found {
+		id := report.ID
+		if left, err := s.leftUnheard(ctx, sess.ProjectID, card.Parent, report); err != nil {
+			return card, err
+		} else if left {
+			id += unheardSuffix
+		}
 		card.LastReport = &domain.SessionCardReport{
-			ID: report.ID, State: string(report.State), At: report.CreatedAt.UTC(),
+			ID: id, State: string(report.State), At: report.CreatedAt.UTC(),
 			Text: clip(cmp.Or(report.Note, report.Message), maxReportText),
 		}
 	}
 	return card, nil
+}
+
+// unheardSuffix gives a report that the orchestrator had not heard when it moved
+// to AO Cloud a new id there. The other place may have had the report before,
+// when it was still for the orchestrator here, and takes each id once.
+const unheardSuffix = "-unheard"
+
+// leftUnheard says that the orchestrator parent moved to AO Cloud before it
+// heard the report of its worker here.
+func (s *Service) leftUnheard(ctx context.Context, project domain.ProjectID, parent *domain.SessionRef, report domain.ReportRecord) (bool, error) {
+	if parent == nil || parent.Place != domain.PlaceCloud || report.DeliveryState == domain.ReportAcknowledged {
+		return false, nil
+	}
+	sessions, err := s.d.Store.ListSessions(ctx, project)
+	return slices.ContainsFunc(sessions, func(rec domain.SessionRecord) bool {
+		return rec.Kind == domain.KindOrchestrator && rec.MovedTo != nil && rec.MovedTo.SessionID == parent.SessionID && report.CreatedAt.Before(rec.MovedTo.At)
+	}), err
+}
+
+// withholdUnheard keeps those reports out of the first list of a link: AO Cloud
+// takes what is in that one as old news.
+func withholdUnheard(cards []domain.SessionCard) {
+	for i, card := range cards {
+		if card.LastReport != nil && strings.HasSuffix(card.LastReport.ID, unheardSuffix) {
+			cards[i].LastReport = nil
+		}
+	}
 }
 
 func prState(pr domain.PRFacts) domain.PRState {

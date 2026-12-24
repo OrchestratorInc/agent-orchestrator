@@ -3,6 +3,7 @@ import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning, type CloudCpOrchestratorState } from "./cloud-cp";
 import { apiErrorException } from "./api-error-exception";
+import type { components } from "../../api/schema";
 import type { clientForSessionHost } from "./host-clients";
 import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
@@ -596,7 +597,8 @@ export async function moveSession(
 async function readOrchestratorState(daemon: DaemonClient, projectId: string): Promise<CloudCpOrchestratorState> {
 	const { data, error } = await daemon.GET("/api/v1/projects/{id}/orchestrator/state", { params: { path: { id: projectId } } });
 	if (error || !data) throw apiErrorException(error, "This computer could not read the orchestrator's rules and routines");
-	return data;
+	// The two describe one shape; the daemon's schema also allows null for what both leave out.
+	return data as CloudCpOrchestratorState;
 }
 
 /** Tries of the step that hands over an orchestrator's state, which is safe to repeat. */
@@ -1073,7 +1075,7 @@ async function placeOrchestratorState(deps: MoveHereDeps, projectId: string, sta
 	for (let attempt = 0; attempt < STATE_TRIES; attempt += 1) {
 		if (attempt > 0) await (deps.wait ?? sleep)(1_000 * attempt);
 		try {
-			const { error } = await deps.daemon.PUT("/api/v1/projects/{id}/orchestrator/state", { params: { path: { id: projectId } }, body: state });
+			const { error } = await deps.daemon.PUT("/api/v1/projects/{id}/orchestrator/state", { params: { path: { id: projectId } }, body: state as components["schemas"]["ReplaceOrchestratorStateRequest"] });
 			if (!error) return undefined;
 			failure = apiErrorMessage(error, "This computer refused them.");
 		} catch {

@@ -2149,6 +2149,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/desktop/cloud-workers/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workers that wait for the desktop app to start them in Orchestrator Cloud; with waitSeconds a long poll */
+        get: operations["listCloudWorkerRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-workers/requests/{requestId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the worker the desktop app started in Orchestrator Cloud, or why it started none; the first result stays */
+        post: operations["answerCloudWorkerRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-workers/sessions/{sessionId}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Have the desktop app start a worker in Orchestrator Cloud for this session, and wait up to 120 seconds for its answer */
+        post: operations["startCloudWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/sessions/{sessionId}/artifacts": {
         parameters: {
             query?: never;
@@ -2589,6 +2640,40 @@ export interface paths {
         get: operations["listLinkedProjects"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/linked-projects/{projectId}/workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a session in another place that was started for this project's orchestrator here, so that it reports here */
+        post: operations["recordWorkerElsewhere"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/linked-projects/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give the person's account the credential that keeps linked projects in step, with remote access on or off */
+        post: operations["connectLinkedProjects"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3106,6 +3191,24 @@ export interface paths {
         put?: never;
         /** Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed */
         post: operations["ensureChatOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/orchestrator/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the routines, follow-ups and settings an orchestrator takes along when it moves */
+        get: operations["getOrchestratorState"];
+        /** Replace an orchestrator's routines and open follow-ups, and the settings that are given */
+        put: operations["putOrchestratorState"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9061,6 +9164,63 @@ export interface components {
             /** @description Counts every change to the canvas. */
             revision: number;
         };
+        CarriedDigest: {
+            enabled: boolean;
+        };
+        CarriedFollowUp: {
+            attempts?: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            dueAt?: null | string;
+            instruction: string;
+            /** @enum {string} */
+            kind: "timer" | "event_watch";
+            /** @description The user event, or the PR event of a PR watch, that it waits for. */
+            match?: string;
+            maxAttempts?: number;
+            /** @description The pull request of a PR watch, as owner/repo#12. */
+            pr?: string;
+            user?: boolean;
+        };
+        CarriedRoutine: {
+            deliversDigest?: boolean;
+            instruction: string;
+            /**
+             * Format: date-time
+             * @description A time up to this one never runs again.
+             */
+            lastRunAt?: null | string;
+            name: string;
+            /**
+             * Format: date-time
+             * @description Absent while it is paused. One in the past runs once on arrival.
+             */
+            nextRunAt?: null | string;
+            objectiveManaged?: boolean;
+            onlyIfChanged?: boolean;
+            paused?: boolean;
+            /** @enum {string} */
+            runAs: "worker" | "orchestrator";
+            schedule: string;
+            /** @description The IANA zone the schedule is read in. */
+            timezone: string;
+        };
+        CarriedSettings: {
+            digest?: components["schemas"]["CarriedDigest"];
+            /** @enum {null|string} */
+            doneReports?: "wake" | "log" | null;
+            objective?: null | string;
+            objectiveRules?: null | string;
+            objectiveTemplate?: null | string;
+            orchestratorRules?: null | string;
+            paused?: null | boolean;
+            prWatch?: null | boolean;
+            prWatchLimit?: null | number;
+            /** @enum {null|string} */
+            silentWorkers?: "log" | "wake" | "off" | null;
+            workersRunOn?: null | string;
+        };
         CatalogProvider: {
             env?: string;
             id: string;
@@ -9366,6 +9526,39 @@ export interface components {
             request: components["schemas"]["CloudSuggestionRequestView"];
             /** @description The app's last verdict for this session. It checks every gate again when it picks the request up. */
             wouldShow: boolean;
+        };
+        CloudWorkerRequest: {
+            approvalMode?: string;
+            /** @description The user, or their setting, wants the worker in Cloud. Otherwise the app makes no missing place there. */
+            asked: boolean;
+            /** @description The same id again joins the first request or returns its result; it never starts a second worker. */
+            clientRequestId: string;
+            displayName?: string;
+            harness?: string;
+            /** @description The caller named the agent, so no other may take its place. */
+            harnessAsked?: boolean;
+            id: string;
+            model?: string;
+            projectId: string;
+            prompt: string;
+            reasoningEffort?: string;
+            /** Format: date-time */
+            requestedAt: string;
+            requestedOutput?: string;
+            /** @description The session on this computer that asked. */
+            sessionId: string;
+        };
+        CloudWorkerRequestsResponse: {
+            requests: components["schemas"]["CloudWorkerRequest"][];
+        };
+        CloudWorkerResultRequest: {
+            /** @description Why nothing started. */
+            code?: string;
+            /** @description The plan has no room for one more worker. */
+            full?: boolean;
+            message?: string;
+            /** @description The worker's session in Cloud. */
+            sessionId?: string;
         };
         CodewhaleLifecycleEvent: {
             /** Format: date-time */
@@ -9714,6 +9907,17 @@ export interface components {
         };
         ComputerUseTimelineResponse: {
             entries: components["schemas"]["ComputerUseTimelineEntry"][];
+        };
+        ConnectProjectsRequest: {
+            accountId: string;
+        };
+        ConnectProjectsResponse: {
+            hostId: string;
+            /** @description The computer's Ed25519 public key, unpadded base64url. */
+            hostKey: string;
+            /** @description Remote access is on. When it is off, list the computer with syncOnly. */
+            remoteAccess: boolean;
+            token: string;
         };
         ConnectorEnvelope: {
             connector: components["schemas"]["ConnectorResponse"];
@@ -11383,12 +11587,13 @@ export interface components {
             purpose: "display" | "launch";
         };
         EnsureChatOrchestratorResult: {
+            elsewhere?: components["schemas"]["OrchestratorElsewhere"];
             reason?: string;
             reasonCode?: string;
             replaced?: boolean;
             session?: components["schemas"]["Session"];
             /** @enum {string} */
-            state: "ready" | "switching" | "waiting" | "failed";
+            state: "ready" | "switching" | "waiting" | "failed" | "elsewhere";
             transition?: components["schemas"]["DomainSessionInterfaceTransition"];
         };
         EnsureCodexAccountsRequest: {
@@ -11759,6 +11964,8 @@ export interface components {
             syncedAt?: null | string;
         };
         LinkedProjectsResponse: {
+            /** @description Projects of this computer can run in other places too: it is connected to Orchestrator Cloud, which offers it. */
+            available?: boolean;
             /** @description This computer's place. */
             hostId: string;
             projects: components["schemas"]["LinkedProject"][];
@@ -12059,6 +12266,7 @@ export interface components {
             /** Format: date-time */
             passwordLastUsedAt?: null | string;
             port: number;
+            projectSync?: boolean;
             requireDeviceCredentials: boolean;
             securePairing: components["schemas"]["ControllersSecurePairingStatus"];
             tailscaleHost: string;
@@ -12100,6 +12308,7 @@ export interface components {
         };
         MoveExportRequest: {
             artifactsCopied?: boolean;
+            conversationOnly?: boolean;
             moveId: string;
             repositories?: boolean;
             sourceLabel?: string;
@@ -12108,6 +12317,7 @@ export interface components {
             /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
             artifacts?: components["schemas"]["ArtifactTotals"];
             changes: number;
+            conversationOnly?: boolean;
             handoffNote: string;
             manifest: components["schemas"]["MoveManifest"];
             submodules?: string[];
@@ -12115,10 +12325,17 @@ export interface components {
         MoveImportRequest: {
             artifacts?: components["schemas"]["ControllersMoveImportArtifact"][];
             handoffNote?: string;
+            /**
+             * @description orchestrator starts the project's orchestrator with the conversation; its manifest needs no repository, branch or tip. Default worker.
+             * @enum {string}
+             */
+            kind?: "worker" | "orchestrator";
             manifest: components["schemas"]["MoveManifest"];
             moveId: string;
             projectId: string;
             transcript?: components["schemas"]["ControllersMoveImportTranscript"];
+            /** @description The orchestrator's running workers in Orchestrator Cloud. They report to it here from now on. */
+            workers?: string[];
         };
         MoveImportResponse: {
             /** @description The paths in the request's artifacts the session does not have here. */
@@ -12141,6 +12358,7 @@ export interface components {
             model?: string;
             permissions?: string;
             pullRequests?: string[];
+            /** @description Empty, like branch and tip, for an orchestrator. */
             repoKey: string;
             repositories?: components["schemas"]["MoveRepository"][];
             requestedOutput?: string;
@@ -12166,6 +12384,8 @@ export interface components {
             artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             changes: components["schemas"]["MoveChange"][];
+            /** @description The session is an orchestrator: only its conversation moves, so branch is empty and nothing is pushed. */
+            conversationOnly?: boolean;
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
             defaultBranch?: string;
             /** @description Every repository the move carries, the main one first, for a session of several. */
@@ -12250,6 +12470,15 @@ export interface components {
             /** @description Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N). */
             title?: string;
         };
+        OrchestratorElsewhere: {
+            /** Format: date-time */
+            movedAt: string;
+            /** @description The organization in Cloud, with place cloud. */
+            orgId?: string;
+            /** @description cloud, or another computer's hostId when it moved on to that. */
+            place: string;
+            sessionId: string;
+        };
         OrchestratorIdentity: {
             color?: string;
             name?: string;
@@ -12260,6 +12489,7 @@ export interface components {
             prWatchLimit?: number;
             setUp?: boolean;
             v2Marked?: boolean;
+            workersRunOn?: string;
         };
         OrchestratorIdentityView: {
             chatUnsupported?: boolean;
@@ -12272,6 +12502,7 @@ export interface components {
             prWatch?: boolean;
             prWatchLimit?: number;
             setUp: boolean;
+            workersRunOn?: string;
         };
         OrchestratorNotificationSettings: {
             /** @description Notify when an orchestrator asks something or waits for the user. On by default. */
@@ -12303,6 +12534,15 @@ export interface components {
             resumedAt?: string;
             runAs?: string;
             schedule: string;
+            timezone?: string;
+        };
+        OrchestratorStateResponse: {
+            /** @description The open follow-ups that mean something in another place. One about a worker never does. */
+            followUps: components["schemas"]["CarriedFollowUp"][];
+            /** @description GET: the instructions of the open follow-ups about a worker, which do not move. PUT: those of the follow-ups that cannot be kept here. */
+            leftOut: string[];
+            routines: components["schemas"]["CarriedRoutine"][];
+            settings: components["schemas"]["CarriedSettings"];
         };
         PRAttachmentAccessResponse: {
             allowed: boolean;
@@ -12458,6 +12698,7 @@ export interface components {
             /** @enum {string} */
             kind: "single_repo" | "workspace" | "scratch";
             name: string;
+            otherPlaces?: boolean;
             path: string;
             repo: string;
             rootManaged?: boolean;
@@ -12868,6 +13109,11 @@ export interface components {
         };
         ReorderQueuedConversationTurnsRequest: {
             turnIds: string[];
+        };
+        ReplaceOrchestratorStateRequest: {
+            followUps?: components["schemas"]["CarriedFollowUp"][];
+            routines?: components["schemas"]["CarriedRoutine"][];
+            settings?: components["schemas"]["CarriedSettings"];
         };
         RepoGitStatus: {
             blockingErrors: string[];
@@ -13946,6 +14192,7 @@ export interface components {
             prWatch?: null | boolean;
             prWatchLimit?: null | number;
             setUp?: null | boolean;
+            workersRunOn?: null | string;
         };
         SetProjectConfigInput: {
             baseRevision?: string;
@@ -14445,6 +14692,25 @@ export interface components {
             /** @enum {string} */
             scope: "ao";
             sessionId?: string;
+        };
+        StartCloudWorkerRequest: {
+            approvalMode?: string;
+            /** @description The user, or their setting, wants the worker in Cloud. Otherwise the app makes no missing place there. */
+            asked: boolean;
+            /** @description The same id again joins the first request or returns its result; it never starts a second worker. */
+            clientRequestId: string;
+            displayName?: string;
+            harness?: string;
+            /** @description The caller named the agent, so no other may take its place. */
+            harnessAsked?: boolean;
+            model?: string;
+            projectId: string;
+            prompt: string;
+            reasoningEffort?: string;
+            requestedOutput?: string;
+        };
+        StartCloudWorkerResponse: {
+            sessionId: string;
         };
         StartCodexAccountSwitchRequest: {
             /** @deprecated */
@@ -15037,6 +15303,11 @@ export interface components {
         };
         WirelessPairingResponse: {
             pairing: components["schemas"]["WirelessPairing"];
+        };
+        WorkerElsewhereRequest: {
+            /** @description cloud, or a computer's hostId. */
+            place: string;
+            sessionId: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -23682,6 +23953,200 @@ export interface operations {
             };
         };
     };
+    listCloudWorkerRequests: {
+        parameters: {
+            query?: {
+                /** @description How long to wait for a request when there is none. */
+                waitSeconds?: null | number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudWorkerRequestsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    answerCloudWorkerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudWorkerResultRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startCloudWorker: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque browser capability injected into the owning AO worker. */
+                "X-AO-Browser-Capability"?: string;
+            };
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCloudWorkerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartCloudWorkerResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Gateway Timeout */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getDesktopSessionArtifacts: {
         parameters: {
             query?: never;
@@ -24879,6 +25344,135 @@ export interface operations {
             };
         };
     };
+    recordWorkerElsewhere: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerElsewhereRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    connectLinkedProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectProjectsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectProjectsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setMobileBrowserRemoteAccess: {
         parameters: {
             query?: never;
@@ -25899,6 +26493,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -26620,6 +27223,137 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorStateResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putOrchestratorState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceOrchestratorStateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestratorStateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38153,6 +38887,8 @@ export interface operations {
             query?: {
                 /** @description True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT. */
                 repositories?: boolean;
+                /** @description True when the caller moves an orchestrator, whose conversation is all that moves. Without it an orchestrator is refused with MOVE_UNSUPPORTED_SESSION. */
+                conversationOnly?: boolean;
             };
             header?: never;
             path: {

@@ -17,6 +17,7 @@ import (
 // SessionMover moves sessions between this machine and AO Cloud.
 type SessionMover interface {
 	PreviewMove(ctx context.Context, id domain.SessionID, repositories bool) (sessionsvc.MovePreview, error)
+	PreviewConversationMove(ctx context.Context, id domain.SessionID) (sessionsvc.MovePreview, error)
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
 	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
 	MoveArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactFile, error)
@@ -57,7 +58,13 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/preview")
 		return
 	}
-	out, err := c.Svc.PreviewMove(r.Context(), sessionID(r), r.URL.Query().Get("repositories") == "true")
+	var out sessionsvc.MovePreview
+	var err error
+	if r.URL.Query().Get("conversationOnly") == "true" {
+		out, err = c.Svc.PreviewConversationMove(r.Context(), sessionID(r))
+	} else {
+		out, err = c.Svc.PreviewMove(r.Context(), sessionID(r), r.URL.Query().Get("repositories") == "true")
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -79,7 +86,7 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Repositories: repositories, Withheld: out.Withheld,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
-		Artifacts:  out.Artifacts,
+		Artifacts:  out.Artifacts, ConversationOnly: out.ConversationOnly,
 	})
 }
 
@@ -137,14 +144,14 @@ func (c *SessionMovesController) export(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out, err := c.Svc.ExportMove(r.Context(), sessionID(r), sessionsvc.MoveExportInput{
-		MoveID: in.MoveID, SourceLabel: in.SourceLabel, ArtifactsCopied: in.ArtifactsCopied, Repositories: in.Repositories,
+		MoveID: in.MoveID, SourceLabel: in.SourceLabel, ArtifactsCopied: in.ArtifactsCopied, Repositories: in.Repositories, ConversationOnly: in.ConversationOnly,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MoveExportResponse{
-		Manifest: out.Manifest, HandoffNote: out.HandoffNote, Changes: out.Changes, Submodules: out.Submodules, Artifacts: out.Artifacts,
+		Manifest: out.Manifest, HandoffNote: out.HandoffNote, Changes: out.Changes, Submodules: out.Submodules, Artifacts: out.Artifacts, ConversationOnly: out.ConversationOnly,
 	})
 }
 
@@ -186,7 +193,7 @@ func (c *SessionMovesController) importMove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	input := sessionsvc.MoveImportInput{
-		ProjectID: domain.ProjectID(in.ProjectID), MoveID: in.MoveID, Manifest: in.Manifest, HandoffNote: in.HandoffNote,
+		ProjectID: domain.ProjectID(in.ProjectID), MoveID: in.MoveID, Manifest: in.Manifest, HandoffNote: in.HandoffNote, Kind: in.Kind, Workers: in.Workers,
 	}
 	if t := in.Transcript; t != nil {
 		input.Transcript = &sessionsvc.MoveImportTranscript{AgentSessionID: t.AgentSessionID, ProjectDir: t.ProjectDir, Gzip: t.TranscriptGzip, SidecarGzip: t.SidecarGzip}

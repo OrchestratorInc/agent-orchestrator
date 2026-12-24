@@ -62,7 +62,9 @@ func (t *TakeOver) HealthTick(ctx context.Context, _ []domain.ProjectRecord, _ [
 // take reopens a project's reports in one step, so that they go out as one wake.
 func (t *TakeOver) take(ctx context.Context, project domain.ProjectID, reports []domain.ReportRecord) error {
 	sessions, err := t.store.ListSessions(ctx, project)
-	if err != nil || !slices.ContainsFunc(sessions, func(rec domain.SessionRecord) bool { return rec.Kind == domain.KindOrchestrator && !rec.IsTerminated }) {
+	if err != nil || !slices.ContainsFunc(sessions, func(rec domain.SessionRecord) bool {
+		return rec.Kind == domain.KindOrchestrator && !rec.IsTerminated && rec.MovedTo == nil
+	}) {
 		return err
 	}
 	var errs []error

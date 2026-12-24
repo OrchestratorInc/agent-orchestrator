@@ -1368,6 +1368,13 @@ type WorkerTurn struct {
 	TurnEndedAt   sql.NullTime
 }
 
+type WorkersElsewhere struct {
+	ProjectID domain.ProjectID
+	Place     string
+	SessionID string
+	CreatedAt time.Time
+}
+
 type WorkspaceRepo struct {
 	ProjectID     domain.ProjectID
 	Name          string

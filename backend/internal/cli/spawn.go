@@ -41,6 +41,7 @@ type spawnOptions struct {
 	review          bool
 	skipAgentCheck  bool
 	json            bool
+	runsOn          string
 	trackerProvider string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
@@ -72,6 +73,8 @@ type spawnRequest struct {
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
 	Async bool `json:"async,omitempty"`
+	// ClientRequestID makes a second try return the session of the first.
+	ClientRequestID string `json:"clientRequestId,omitempty"`
 }
 
 type spawnedSession struct {
@@ -88,6 +91,7 @@ type spawnResult struct {
 	Session           spawnedSession `json:"session"`
 	PromptBytes       int            `json:"promptBytes,omitempty"`
 	SystemPromptBytes int            `json:"systemPromptBytes,omitempty"`
+	RunsOn            *workerPlace   `json:"runsOn,omitempty"`
 }
 
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
@@ -166,7 +170,23 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			harnessAsked := strings.TrimSpace(opts.harness) != ""
 			opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
+
+			var place *workerPlace
+			switch {
+			case !opts.standalone && opts.kind != "orchestrator":
+				w := opts.elsewhere(name, harnessAsked)
+				var started string
+				if place, started, err = ctx.placeWorker(cmd.Context(), project, opts.runsOn, w); err != nil {
+					return err
+				}
+				if started != "" {
+					return ctx.printResult(cmd.OutOrStdout(), startedElsewhere(place, started, name), fmt.Sprintf("spawned session %s %q\n%s", started, name, place))
+				}
+			case strings.TrimSpace(opts.runsOn) != "":
+				return usageError{errors.New("--runs-on is for the workers of a project")}
+			}
 
 			if isScratchProject(project) {
 				if strings.TrimSpace(opts.branch) != "" {
@@ -223,7 +243,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res.Session = started
+			res.Session, res.RunsOn = started, place
 			if opts.review {
 				// A review claim turns every switch off before the claim, so the
 				// claimed PR's CI failures, merge conflicts and review comments
@@ -272,6 +292,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
 				return err
 			}
+			if place != nil {
+				if _, err := fmt.Fprintln(out, place); err != nil {
+					return err
+				}
+			}
 			if opts.claimPR != "" {
 				return writeClaimPRCheckout(out, claim.BranchChanged)
 			}
@@ -310,8 +335,26 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
+	f.StringVar(&opts.runsOn, "runs-on", "", runsOnUsage)
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
+}
+
+// elsewhere is the worker as another place can start it.
+func (o spawnOptions) elsewhere(name string, harnessAsked bool) newWorker {
+	w := newWorker{
+		name: name, prompt: o.prompt, model: strings.TrimSpace(o.model), effort: strings.TrimSpace(o.effort),
+		permission: strings.TrimSpace(o.permission), output: o.output, harness: o.harness, harnessAsked: harnessAsked,
+	}
+	for _, flag := range []struct{ name, value string }{
+		{"--branch", o.branch}, {"--base", o.baseBranch}, {"--issue", o.issue}, {"--claim-pr", o.claimPR}, {"--account", o.account},
+		{"--mode tui", strings.TrimPrefix(o.mode, "chat")},
+	} {
+		if strings.TrimSpace(flag.value) != "" {
+			w.hereOnly = append(w.hereOnly, flag.name)
+		}
+	}
+	return w
 }
 
 // spawnStartPollInterval paces the wait for a session started in the background.

@@ -95,6 +95,7 @@ var lanControlBlockedPrefixes = []string{
 	"/internal/",
 	"/api/v1/mobile",
 	"/api/v1/access/tokens",
+	"/api/v1/linked-projects/connect",
 	"/api/v1/dev",
 	"/api/v1/browser",
 	"/api/v1/desktop",

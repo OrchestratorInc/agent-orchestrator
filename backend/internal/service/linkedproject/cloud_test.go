@@ -51,11 +51,13 @@ func (c *cloud) link(project, host string, local domain.ProjectID) {
 // at is AO Cloud as one computer reaches it.
 type at struct {
 	*cloud
-	host     string
-	account  string
-	off      bool
-	err      error
-	loseNext bool
+	host    string
+	account string
+	off     bool
+	// connected is what the computer keeps across a restart.
+	connected bool
+	err       error
+	loseNext  bool
 	// status is answered instead of ok, and during runs inside each request.
 	status   string
 	during   func()
@@ -64,6 +66,8 @@ type at struct {
 }
 
 func (c *at) Account() (string, bool) { return c.account, !c.off }
+
+func (c *at) Connected() bool { return c.connected }
 
 func (c *at) Sync(_ context.Context, in SyncInput) (SyncAnswer, error) {
 	body, err := json.Marshal(in)

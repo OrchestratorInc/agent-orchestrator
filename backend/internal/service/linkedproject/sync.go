@@ -49,6 +49,9 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		}
 		asked = true
 		answer, err := s.d.Cloud.Sync(ctx, request)
+		if err == nil || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNotListed) {
+			s.offered.Store(new(err == nil))
+		}
 		if err != nil {
 			s.linked.Store(nil)
 			if errors.Is(err, ErrNotListed) {
@@ -111,6 +114,9 @@ func (s *Service) request(ctx context.Context, links []domain.ProjectLink, missi
 		cards, err := s.cards(ctx, link.ProjectID)
 		if err != nil {
 			return in, nil, err
+		}
+		if link.SentRevision == 0 {
+			withholdUnheard(cards)
 		}
 		if hash := cardsHash(cards); hash != link.SentHash {
 			changed = append(changed, cardList{link: link, cards: cards, hash: hash})

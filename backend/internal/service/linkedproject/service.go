@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,9 @@ type Store interface {
 	RemoteSessionCards(context.Context, domain.ProjectID) ([]domain.SessionCard, error)
 	HandledRemoteReports(context.Context, domain.ProjectID) (map[domain.SessionRef]domain.HandledRemoteReport, error)
 	SetHandledRemoteReport(context.Context, domain.ProjectID, domain.SessionCard, time.Time) error
+	LatestOrchestrator(context.Context, domain.ProjectID) (domain.SessionRecord, bool, error)
+	AddWorkerElsewhere(context.Context, domain.ProjectID, domain.SessionRef, time.Time) error
+	WorkersElsewhere(context.Context, domain.ProjectID) (map[domain.SessionRef]bool, error)
 
 	TakeProjectMessage(context.Context, string, time.Time) (bool, domain.ProjectMessageResult, string, error)
 	SettleProjectMessage(context.Context, string, domain.ProjectMessageResult, string) error
@@ -65,9 +69,11 @@ type Deps struct {
 
 // Service follows the links of this computer's projects.
 type Service struct {
-	d       Deps
-	linked  atomic.Pointer[map[domain.ProjectID]bool]
-	sent    atomic.Pointer[map[domain.ProjectID]sentReports]
+	d      Deps
+	linked atomic.Pointer[map[domain.ProjectID]bool]
+	sent   atomic.Pointer[map[domain.ProjectID]sentReports]
+	// offered is whether AO Cloud took the last sync, nil before its first answer.
+	offered atomic.Pointer[bool]
 	nudged  chan struct{}
 	changed chan struct{}
 	// refused is when AO Cloud began to say ErrNotListed with no good answer since. Only the sync loop uses it.
@@ -113,6 +119,48 @@ func (s *Service) OnCards(fn func()) { s.onCards = fn }
 
 // Nudge asks for a sync now: something changed in another place.
 func (s *Service) Nudge() { signal(s.nudged) }
+
+// Offered says that projects of this computer can run in other places too: it is
+// connected to AO Cloud, which keeps their places in step.
+func (s *Service) Offered(ctx context.Context) bool {
+	if s.readyAccount() == "" {
+		return false
+	}
+	if offered := s.offered.Load(); offered != nil {
+		return *offered
+	}
+	if s.d.Cloud.Connected() {
+		return true
+	}
+	links, err := s.d.Store.ProjectLinks(ctx)
+	return err == nil && len(links) > 0
+}
+
+// NewWorkers names where new workers of a project run under its orchestrator's
+// setting (domain.OrchestratorIdentity.WorkersRunOn), or is empty while its
+// sessions can run on this computer only.
+func (s *Service) NewWorkers(ctx context.Context, project domain.ProjectID, runOn string) string {
+	if !s.Offered(ctx) {
+		return ""
+	}
+	switch runOn {
+	case domain.WorkersRunOnAuto:
+		return "on this computer, or in Cloud while this computer is busy and Cloud can take them"
+	case domain.WorkersRunOnComputer, s.d.HostID:
+		return "on this computer"
+	case domain.WorkersRunOnCloud:
+		return "in " + cloudName
+	}
+	links, err := s.d.Store.ProjectLinks(ctx)
+	if err != nil {
+		return "on " + runOn
+	}
+	i := slices.IndexFunc(links, func(link domain.ProjectLink) bool { return link.ProjectID == project })
+	if i < 0 {
+		return "on " + runOn
+	}
+	return "on " + placeName(runOn, links[i].Computers)
+}
 
 // Observe is a change-log subscriber.
 func (s *Service) Observe(e cdc.Event) { s.ProjectChanged(domain.ProjectID(e.ProjectID)) }

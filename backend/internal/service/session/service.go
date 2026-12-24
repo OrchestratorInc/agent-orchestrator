@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1166,7 +1167,8 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 // SpawnOrchestrator spawns an orchestrator session for a project. When clean is
 // true it first tears down any active orchestrator(s) for that project so the new
 // one is the only live coordinator. When clean is false it is idempotent: if an
-// active orchestrator already exists it is returned as-is, and with none, the
+// active orchestrator already exists it is returned as-is, while the project's
+// orchestrator runs in another place it is refused, and with none, the
 // most recently ended one is restored with its conversation when it can be. A business rule that
 // belongs here, not in the HTTP controller.
 func (s *Service) SpawnOrchestrator(
@@ -1202,6 +1204,13 @@ func (s *Service) SpawnOrchestrator(
 			return domain.Session{}, err
 		}
 		if len(existing) == 0 {
+			// It would be a second one with the same rules, routines and workers.
+			if at, _, err := s.orchestratorElsewhere(ctx, projectID); err != nil {
+				return domain.Session{}, err
+			} else if at != nil {
+				return domain.Session{}, apierr.Conflict("ORCHESTRATOR_ELSEWHERE", "This project's orchestrator moved and runs in another place now. Move it back, or start a new one here in its place.",
+					map[string]any{"place": at.Place, "sessionId": at.SessionID})
+			}
 			if restored, ok := s.restoreEndedOrchestrator(ctx, project, requestedMode, false); ok {
 				return restored, nil
 			}
@@ -1298,9 +1307,12 @@ func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord)
 	return sessionmanager.SetupBudget(project, repos)
 }
 
+// activeOrchestrators leaves out one that moved to AO Cloud and is not archived
+// yet: nothing runs it here any more.
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {
 	active := true
-	return s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	found, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	return slices.DeleteFunc(found, func(sess domain.Session) bool { return sess.MovedTo != nil }), err
 }
 
 const orchestratorRetireNotice = "AO is replacing this project orchestrator. Stop coordinating new work now; a fresh orchestrator will take over in a new workspace."

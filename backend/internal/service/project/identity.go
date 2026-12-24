@@ -24,8 +24,11 @@ type SetIdentityInput struct {
 	MorningBrief *bool `json:"morningBrief,omitempty"`
 	PRWatch      *bool `json:"prWatch,omitempty"`
 	// PRWatchLimit is how many different PRs the orchestrator may watch at once, 1 to 50. Raise it only on the user's ask.
-	PRWatchLimit *int  `json:"prWatchLimit,omitempty"`
-	SetUp        *bool `json:"setUp,omitempty"`
+	PRWatchLimit *int `json:"prWatchLimit,omitempty"`
+	// WorkersRunOn is where the orchestrator's new workers run when nobody says: empty for Auto, "computer" for this
+	// computer, "cloud", or a remote computer's host id.
+	WorkersRunOn *string `json:"workersRunOn,omitempty"`
+	SetUp        *bool   `json:"setUp,omitempty"`
 }
 
 // IdentityView is a project's orchestrator as V2 shows it. Name is never
@@ -42,8 +45,11 @@ type IdentityView struct {
 	// PRWatch is true when the orchestrator has the PR watch tool.
 	PRWatch bool `json:"prWatch,omitempty"`
 	// PRWatchLimit is how many different PRs it may watch at once.
-	PRWatchLimit int  `json:"prWatchLimit,omitempty"`
-	SetUp        bool `json:"setUp"`
+	PRWatchLimit int `json:"prWatchLimit,omitempty"`
+	// WorkersRunOn is where its new workers run when nobody says: empty for Auto, "computer" for this computer,
+	// "cloud", or a remote computer's host id.
+	WorkersRunOn string `json:"workersRunOn,omitempty"`
+	SetUp        bool   `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
@@ -100,6 +106,9 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
 		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 	}
+	if in.WorkersRunOn != nil {
+		identity.WorkersRunOn = strings.TrimSpace(*in.WorkersRunOn)
+	}
 	if in.SetUp != nil {
 		identity.SetUp = *in.SetUp
 	}
@@ -121,7 +130,7 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
 	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
-	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil {
+	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil || in.WorkersRunOn != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
@@ -236,6 +245,7 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
 			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
+			view.WorkersRunOn = stored.WorkersRunOn
 			if stored.PRWatch {
 				view.PRWatchLimit = stored.PRWatchMax()
 			}

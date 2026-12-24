@@ -109,6 +109,7 @@ type Service struct {
 	projectFiles   FilesWriter
 	supportsChat   func(domain.AgentHarness) bool
 	mode           func(context.Context) (domain.OrchestratorMode, error)
+	otherPlaces    func(context.Context) bool
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -271,8 +272,13 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
 	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
+	p.OtherPlaces = m.otherPlaces != nil && m.otherPlaces(ctx)
 	return GetResult{Status: "ok", Project: &p}, nil
 }
+
+// SetOtherPlaces supplies whether workers can run in other places than this
+// computer. Set it before the service is used.
+func (m *Service) SetOtherPlaces(offered func(context.Context) bool) { m.otherPlaces = offered }
 
 // WarmCanonicalRepos resolves every github.com project origin so the first
 // project read after startup already has CanonicalRepo. Run it in the
