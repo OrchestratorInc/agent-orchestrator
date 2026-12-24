@@ -734,7 +734,10 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 }
 
 /** Where one agent handed the conversation to another. */
-export function ProviderSwitchMarker({ activity }: { activity: ConversationActivity }) {
+export function ProviderSwitchMarker({ activity, response }: {
+	activity: ConversationActivity | Pick<ConversationActivity, "detail" | "createdAt">;
+	response?: "resuming" | "resumed";
+}) {
 	const { t } = useTranslation();
 	const detail = activity.detail;
 	const switching = Boolean(detail?.switching);
@@ -751,15 +754,16 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	if (activity.detail?.event === "context_reset") {
 		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
 	}
+	const status = response === "resuming" ? t("agentSwitch.resumingResponse") : response === "resumed" ? t("agentSwitch.responseResumed") : undefined;
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
 			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
 			: t("agentSwitch.switched");
 	return (
-		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
+		<div role="separator" aria-label={status ? `${label} · ${status}` : label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
-			<div className="flex min-w-0 items-center">
+			<div className="flex min-w-0 flex-wrap items-center justify-center gap-y-1">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
 					{switching ? t("agentSwitch.switching") : t("agentSwitch.switched")}
 				</span>
@@ -772,7 +776,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 						)}
 					>
 						<div className="min-w-0 overflow-hidden">
-							<span className="flex w-max shrink-0 items-center gap-3 whitespace-nowrap pl-3">
+							<span className="flex min-w-0 items-center gap-3 whitespace-nowrap pl-3">
 								<HandoffSide harness={detail?.sourceHarness ?? ""} model={detail?.sourceModel} />
 								<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 								<HandoffSide harness={detail?.targetHarness ?? ""} model={detail?.targetModel} effort={detail?.targetEffort} compactWindow={detail?.targetAutoCompactWindow} bright />
@@ -780,6 +784,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 						</div>
 					</div>
 				) : null}
+				{status ? <span key={status} className="pl-2 motion-safe:animate-in motion-safe:fade-in duration-normal">· {status}</span> : null}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 		</div>
