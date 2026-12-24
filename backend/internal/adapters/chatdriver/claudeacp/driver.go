@@ -214,6 +214,9 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ServedModel: aliases.servedModel,
 		SessionMeta: claudeSessionMeta,
+		PermissionNotice: func(cfg acpdriver.LaunchConfig, permission ports.PermissionMode) string {
+			return claudecode.RootPermissionNotice(permission, cfg.Env)
+		},
 		SessionModeForAgent: func(cfg acpdriver.LaunchConfig, _ acpsdk.InitializeResponse) func(ports.PermissionMode) string {
 			return func(permission ports.PermissionMode) string {
 				return claudeSessionMode(claudecode.EffectivePermissions(permission, cfg.Env))

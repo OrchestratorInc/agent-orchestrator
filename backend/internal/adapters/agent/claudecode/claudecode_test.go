@@ -52,6 +52,9 @@ func TestRootDowngradesFullAccessUnlessTheChildEnvIsASandbox(t *testing.T) {
 				if i := slices.Index(cmd, "--permission-mode") + 1; i == 0 || cmd[i] != tt.want {
 					t.Errorf("command = %v, want --permission-mode %s", cmd, tt.want)
 				}
+				if got := strings.Contains(strings.Join(cmd, " "), rootPermissionNotice); got != (tt.want == "acceptEdits") {
+					t.Errorf("command = %v, shows the root notice = %v", cmd, got)
+				}
 			}
 		})
 	}

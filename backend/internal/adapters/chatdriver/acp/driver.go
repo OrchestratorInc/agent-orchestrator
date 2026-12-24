@@ -165,6 +165,8 @@ type Config struct {
 	// turn that completes without visible output. It does not infer a failure or
 	// demand reauthentication from an ambiguous empty response.
 	EmptyTurnNotice string
+	// PermissionNotice explains a permission the agent cannot honor; the chat shows it once.
+	PermissionNotice func(LaunchConfig, ports.PermissionMode) string
 	// SplitModelVariant maps a model id the session does not offer onto the base
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
@@ -1404,6 +1406,9 @@ func (d *Driver) initialize(
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.fixedAgentMode = d.cfg.FixedAgentMode
 	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
+	if d.cfg.PermissionNotice != nil && !cfg.ReadOnly && !d.asksForEdits(cfg) {
+		conv.permissionNotice = func(mode ports.PermissionMode) string { return d.cfg.PermissionNotice(cfg, mode) }
+	}
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
