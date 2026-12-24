@@ -5,7 +5,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
+import { usePRContentPoll } from "../hooks/usePRContentPoll";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
+import { usePREdit } from "../hooks/usePREdit";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
@@ -27,6 +29,7 @@ import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } fro
 import { Button } from "./ui/button";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
+import { PREditableDescription, PREditableTitle } from "./PREdit";
 import { PRFiles } from "./PRFiles";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { prStateIcon } from "./PRPills";
@@ -394,6 +397,10 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const pr = session.cloud ? cloudDetails.pr ?? listed : listed;
 	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
 	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
+	// The title and description are edited here, never on the sidebar's card.
+	const canEdit = usePRViewEnabled() && !session.cloud;
+	const edit = usePREdit(pr, session.id, hostId, canEdit);
+	usePRContentPoll(session.id, hostId, canEdit && (pr?.state === "open" || pr?.state === "draft"));
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -528,7 +535,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							</Button>
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
-							<h2 className={cn("m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
+							<PREditableTitle className={canEdit ? "flex-1 self-stretch" : "flex-1"} headingClassName={sidebar ? "text-heading-sm" : "text-heading"} edit={canEdit ? edit : undefined} pr={pr} />
 							{pr.state === "open" || pr.state === "draft" ? (
 								<PRTabMergeAction access={access} hostId={hostId} pr={pr} session={session} />
 							) : null}
@@ -585,7 +592,11 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+							{canEdit ? (
+								<PREditableDescription edit={edit} pr={pr}>
+									<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+								</PREditableDescription>
+							) : <PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />}
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />

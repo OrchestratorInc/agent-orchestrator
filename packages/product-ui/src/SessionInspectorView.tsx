@@ -1,4 +1,5 @@
 import {
+	createContext,
 	type KeyboardEvent,
 	type ReactElement,
 	type PointerEvent as ReactPointerEvent,
@@ -577,6 +578,13 @@ export function SessionInspectorShellView({
 	);
 }
 
+/**
+ * Where a section's content can put a control beside the section's title,
+ * such as a filter for what the section lists. Content reaches it through a
+ * portal, so the control's state stays with the content it governs.
+ */
+export const InspectorSectionActionSlot = createContext<HTMLElement | null>(null);
+
 export function InspectorSection({
 	children,
 	defaultOpen = true,
@@ -594,11 +602,12 @@ export function InspectorSection({
 }) {
 	const contentId = useId();
 	const [open, setOpen] = useState(defaultOpen);
+	const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 	const reduceMotion = useReducedMotion();
 	// Header: 6px slot + 6px button inset puts the label 12px from the edge; collapsed headers sit 4px apart.
 	return (
 		<section className="flex flex-col" data-testid="inspector-section">
-			<div className="px-1.5 py-0.5">
+			<div className="relative px-1.5 py-0.5">
 				<button
 					aria-controls={contentId}
 					aria-expanded={open}
@@ -613,6 +622,8 @@ export function InspectorSection({
 						<ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" direction={open ? "down" : "right"} />
 					</span>
 				</button>
+				{/* Beside the toggle, not in it: a button cannot hold another. */}
+				<span className="absolute top-1/2 right-7 z-[2] flex -translate-y-1/2 items-center empty:hidden" ref={setActionSlot} />
 			</div>
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -630,7 +641,9 @@ export function InspectorSection({
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
 						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
-							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
+							<InspectorSectionActionSlot.Provider value={actionSlot}>
+								{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
+							</InspectorSectionActionSlot.Provider>
 						</div>
 					</motion.div>
 				) : null}
@@ -640,8 +653,9 @@ export function InspectorSection({
 }
 
 export function SessionInspectorSummaryView({
-	activity: _activity,
-	activityTitle: _activityTitle,
+	activity,
+	activityTitle,
+	showActivity = false,
 	artifactCards,
 	artifactTitle,
 	branch,
@@ -657,6 +671,8 @@ export function SessionInspectorSummaryView({
 }: {
 	activity?: ReactNode;
 	activityTitle?: string;
+	/** The host opts in to showing the Activity section. */
+	showActivity?: boolean;
 	/** Omit alongside {@link artifactTitle} to skip the artifacts section entirely. */
 	artifactCards?: ReactNode;
 	artifactTitle?: string;
@@ -704,9 +720,7 @@ export function SessionInspectorSummaryView({
 			{reviews}
 			{completion}
 			{scripts}
-			{/* Activity is hidden for now. To restore it, uncomment this:
-			{_activityTitle ? <InspectorSection title={_activityTitle}>{_activity}</InspectorSection> : null}
-			*/}
+			{showActivity && activityTitle ? <InspectorSection title={activityTitle}>{activity}</InspectorSection> : null}
 			{/* No divider above the first row: sections are set apart by spacing alone. */}
 			{footer ? (
 				<div className="min-w-0 px-3 empty:hidden [&>:first-child]:mt-0 [&>:first-child]:border-t-0 [&>:first-child]:pt-0" data-inspector-footer="">

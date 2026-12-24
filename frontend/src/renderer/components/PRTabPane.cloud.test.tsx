@@ -11,6 +11,10 @@ import { PRTabPane } from "./PRTabPane";
 const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn() }));
 const summary = vi.hoisted(() => ({ prs: [] as unknown[] }));
 const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[] }));
+vi.mock("../lib/pr-view", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/pr-view")>()),
+	usePRViewEnabled: () => true,
+}));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test", userId: "u-1" }) }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: "server" }) }));
 vi.mock("../hooks/useSessionScmSummary", async (actual) => ({
@@ -57,6 +61,8 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(await pane.findByText("Clamps the menu.")).toBeInTheDocument();
 		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledWith("org-1", "s-1", 7, url);
 		expect(pane.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
+		expect(pane.queryByRole("button", { name: "Edit title" })).not.toBeInTheDocument();
+		expect(pane.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
 		// The state pill opens local's state menu.
 		expect(pane.getByTestId("pr-state").tagName).toBe("BUTTON");
 	});
