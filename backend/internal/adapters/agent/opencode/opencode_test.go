@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1354,4 +1355,9 @@ func TestOpenCodePluginReportsFinalAssistantTextOnStop(t *testing.T) {
 			t.Fatalf("embedded plugin is missing %q", want)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/opencode")
 }

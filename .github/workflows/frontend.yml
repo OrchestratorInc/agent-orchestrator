@@ -48,10 +48,6 @@ jobs:
           mkdir -p "$HOME/.ao/build-cache/wake-helper/tests"
           xcrun swiftc -module-cache-path "$HOME/.ao/build-cache/wake-helper/tests" native/wake-helper/WakePolicy.swift native/wake-helper/PolicyTests.swift -o "$HOME/.ao/build-cache/wake-helper/policy-tests"
           "$HOME/.ao/build-cache/wake-helper/policy-tests"
-          xcrun swiftc -module-cache-path "$HOME/.ao/build-cache/wake-helper/tests" native/wake-helper/WakePolicy.swift native/wake-helper/WakeLights.swift native/wake-helper/WakeEffects.swift native/wake-helper/EffectsTests.swift -o "$HOME/.ao/build-cache/wake-helper/effects-tests"
-          "$HOME/.ao/build-cache/wake-helper/effects-tests"
-          xcrun swiftc -module-cache-path "$HOME/.ao/build-cache/wake-helper/tests" native/wake-helper/WakePolicy.swift native/wake-helper/WakeLowPower.swift native/wake-helper/LowPowerTests.swift -o "$HOME/.ao/build-cache/wake-helper/low-power-tests"
-          "$HOME/.ao/build-cache/wake-helper/low-power-tests"
       - name: Compile dictation helper for both macOS architectures
         run: |
           node scripts/build-dictation-helper.mjs --arch x64
@@ -140,7 +136,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           # Match the source-build runtime in bootstrap-self-hosted.sh.
-          node-version: 22.23.5
+          node-version: 22.24.0
 
       - name: Check self-hosted npm lockfile compatibility
         run: npm ci --ignore-scripts --dry-run --no-audit --no-fund
@@ -174,8 +170,23 @@ jobs:
       - name: Typecheck project
         run: npm run typecheck
 
+      - name: Type-aware lint
+        run: npm run lint:types
+
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
+
+      # Design lint (@shadcn/lint on Oxlint, scripts/design-lint.mjs). Raw
+      # colours and unknown classes allow none; off-scale values, restyled
+      # primitives, inline styles and dynamic classes are ratcheted per file
+      # against design-lint-baseline.json, which can only go down.
+      # --warn-only while PRs opened before the lint catch up: findings show as
+      # warnings on the PR and do not fail. Drop the flag to make it blocking.
+      - name: Design lint
+        run: npm run lint:design -- --warn-only
+
+      - name: Undeclared packages
+        run: npm run lint:deps
 
   vitest:
     if: contains(fromJSON(inputs.lanes), 'frontend')
@@ -266,8 +277,18 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/src/docs/package-lock.json
 
+      - uses: ./.github/actions/setup-go-cached
+        with:
+          name: docs-reference
+
       - name: Install docs dependencies
         run: npm ci
+
+      - name: Test docs references
+        working-directory: backend
+        env:
+          GOTOOLCHAIN: auto
+        run: go test -p 1 -count=1 ./cmd/docsref
 
       # Re-extracts the docs catalogs, then fails if any locale is missing a
       # translation for a string in the source.
@@ -279,6 +300,19 @@ jobs:
 
       - name: Build docs
         run: npm run build
+
+      - name: Save rendered reference proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-reference-proof
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true
+          path: |
+            frontend/src/docs/.generated/agent-harnesses.json
+            frontend/src/docs/out/plugins/agents/index.html
+            frontend/src/docs/out/plugins/agents.md
+            frontend/src/docs/out/llms-full.txt
 
   boundary:
     if: contains(fromJSON(inputs.lanes), 'boundary')

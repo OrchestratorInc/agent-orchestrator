@@ -34,10 +34,12 @@ export function BrowserImportDialog({
 	open,
 	onOpenChange,
 	onImported,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onImported: () => void;
+	onImported: (result?: BrowserImportResult) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = (aoBridge as Partial<AoBridge>).browserProfiles as ImportBridge | undefined;
@@ -136,7 +138,9 @@ export function BrowserImportDialog({
 				sourcesRef.current = discovery.sources;
 				setSources(discovery.sources);
 				setSafariAccessDenied(discovery.warnings?.includes("safari-access-denied") ?? false);
-				const first = discovery.sources.find((candidate) => !candidate.profilesDeferred) ?? discovery.sources[0];
+				const first = discovery.sources.find((candidate) => candidate.id === initialSourceId)
+					?? discovery.sources.find((candidate) => !candidate.profilesDeferred)
+					?? discovery.sources[0];
 				if (first) {
 					selectedSourceIdRef.current = first.id;
 					applySourceDefaults(first, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
@@ -206,8 +210,9 @@ export function BrowserImportDialog({
 		setProgress({ requestId: id, phase: "preparing", completed: 0, total: selectedProfiles.length });
 		setView("running");
 		setError(null);
+		let imported: BrowserImportResult | undefined;
 		try {
-			const imported = await bridge.import({
+			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
 				profileIds: selectedProfiles.map((profile) => profile.id),
@@ -229,7 +234,7 @@ export function BrowserImportDialog({
 			setError(importFailureMessage(reason, source.name));
 			setView("form");
 		} finally {
-			onImported();
+			onImported(imported);
 		}
 	};
 
@@ -461,7 +466,7 @@ function ProfilesStep({ source, selected, onChange }: { source: BrowserImportSou
 				{source.profiles.map((profile) => {
 					const checked = selected.includes(profile.id);
 					return (
-					<label className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
+					<label className={`flex items-center gap-3 rounded-lg border p-3 text-foreground transition-[background-color,border-color,box-shadow] ${checked ? "border-accent bg-settings-menu-selected shadow-sm ring-1 ring-accent/40" : "border-border hover:bg-interactive-hover"}`} key={profile.id}>
 						<input
 							checked={checked}
 							className="size-4 accent-accent"
@@ -509,7 +514,7 @@ function OptionsStep({
 		<div className="space-y-5 border-t border-border pt-5">
 			<section className="space-y-2">
 				<h3 className="text-sm font-semibold">{t("settings.browserImport.dataTitle")}</h3>
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
 					<Cookie aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.cookies")}</span>
@@ -522,7 +527,7 @@ function OptionsStep({
 						{t(capabilityKey(source.cookieSupportReason))}
 					</p>
 				) : null}
-				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
+				<label className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
 					<HistoryIcon aria-hidden="true" className="size-icon-lg shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.history")}</span>
@@ -589,7 +594,7 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 					))}
 					{entry.skippedCookies > 0 || entry.warnings.length > 0 ? (
 						<details className="border-t border-border py-3 text-xs text-muted-foreground">
-							<summary className="cursor-pointer">{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
+							<summary>{t("settings.browserImport.importDetails")}{entry.skippedCookies > 0 ? ` · ${t("settings.browserImport.skippedCookies", { count: entry.skippedCookies })}` : ""}</summary>
 							{entry.warnings.map((warning) => <p className="mt-2" key={warning.code}>{warningText(warning)}</p>)}
 							{includeCookies && entry.skippedCookies > 0 ? <p className="mt-2">{t("settings.browserImport.signInAgain")}</p> : null}
 						</details>

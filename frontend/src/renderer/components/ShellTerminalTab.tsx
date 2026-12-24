@@ -245,7 +245,7 @@ export function ShellTerminalTab({
 					aria-current={isActive}
 					aria-selected={isActive}
 					className={cn(
-						"min-w-flex-min cursor-pointer select-none truncate font-mono text-control font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
+						"min-w-flex-min select-none truncate font-mono text-control font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
 						isActive ? "text-foreground" : "text-passive group-hover:text-foreground",
 						agent ? "max-w-agent-shell-tab-max" : "max-w-shell-tab-max",
 					)}

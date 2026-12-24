@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import test from 'node:test';
 
 import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
@@ -13,6 +15,28 @@ const pr = (paths, extra = {}) => ({
 const everyLane = Object.keys(LANES).filter(lane => lane !== 'mac-native');
 const fullGo = { goCore: 'all', goCoreShards: [0, 1, 2], goStorage: DEDICATED_STORAGE_PACKAGES.join(' ') };
 const emptyGo = { goCore: '', goCoreShards: [0], goStorage: '' };
+
+test('docs reference sources trigger validation and main deploy', () => {
+  const deploy = readFileSync(new URL('../.github/workflows/deploy-docs.yml', import.meta.url), 'utf8');
+  const patterns = [...deploy.matchAll(/^      - "([^"]+)"$/gm)].map(match => match[1]);
+  for (const path of [
+    'backend/cmd/docsref/main.go',
+    'backend/internal/cli/task.go',
+    'backend/internal/skillassets/using-ao/SKILL.md',
+    'backend/internal/adapters/agent/registry/registry.go',
+    'backend/internal/adapters/agent/codewhale/codewhale.go',
+    'backend/internal/adapters/chatdriver/registry/registry.go',
+    'backend/internal/adapters/reviewer/registry.go',
+    'backend/internal/adapters/registry.go',
+    'backend/internal/domain/harness.go',
+    'backend/internal/domain/reviewerharness.go',
+    'backend/go.mod', 'backend/go.sum',
+  ]) {
+    assert.ok(pickLanes(pr([path])).lanes.includes('docs'), `docs lane misses ${path}`);
+    assert.ok(patterns.some(pattern => matchesGlob(path, pattern)), `deploy misses ${path}`);
+  }
+  assert.ok(!pickLanes(pr(['backend/internal/service/project.go'])).lanes.includes('docs'));
+});
 
 test('a push to main runs every lane in full', () => {
   assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all', ...fullGo });
@@ -64,6 +88,19 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.deepEqual(pickLanes(pr(['go.work'])).lanes, ['go']);
   assert.deepEqual(pickLanes(pr(['.github/scripts/go-test-parallel.sh'])).lanes, ['go', 'config']);
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
+  assert.ok(pickLanes(pr(['frontend/src/renderer/components/projectbots/orchestrator-objectives.ts'])).lanes.includes('go'));
+});
+
+test('a Grok Bot change runs this check: every published skill matches its manifest hash, or no installed bot can update', () => {
+  assert.ok(pickLanes(pr(['integrations/grok-bot/manifest.json'])).lanes.includes('config'));
+  const bot = new URL('../integrations/grok-bot/', import.meta.url);
+  const { skills } = JSON.parse(readFileSync(new URL('manifest.json', bot), 'utf8'));
+  assert.ok(skills.length > 0);
+  for (const { id, path, sha256 } of skills) {
+    assert.equal(path, `published/${id}/SKILL.md`);
+    const actual = createHash('sha256').update(readFileSync(new URL(path, bot))).digest('hex');
+    assert.equal(actual, sha256, `${path}: publish with make-manifest.py, never edit published/ by hand`);
+  }
 });
 
 test('packages/shared reaches the frontend and mobile, with all vitest files', () => {

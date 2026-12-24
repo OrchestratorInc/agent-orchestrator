@@ -11,8 +11,6 @@ import type { McpServer } from "./types";
  * turn is rolled back — the key changes and the banner comes back, because that
  * is news. Account quota has no banner: the composer's quota chip carries it.
  */
-export type BannerTone = "warning" | "danger" | "muted";
-
 export type BannerCopy = {
 	key: string;
 	title: string;

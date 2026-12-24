@@ -32,12 +32,15 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 	};
 	const date = (value: string) => new Date(value).toLocaleDateString(locale, { month: "short", day: "numeric" });
 	return (
-		<div className="flex flex-col gap-4" data-share-link-settings-view="">
-			<div className="flex flex-col gap-1">
-				<div className="flex items-center gap-3">
-					<Label htmlFor="share-link-expiry" className="flex-1 text-control">{t("share.settings.expiry")}</Label>
+		<div className="flex flex-col gap-(--size-settings-section-gap)" data-share-link-settings-view="">
+			<div className="settings-grouped-rows flex flex-col">
+				<div className="settings-row-bar items-start">
+					<div className="min-w-0 flex-1">
+						<Label htmlFor="share-link-expiry" className="text-sm leading-5 font-normal text-settings-label">{t("share.settings.expiry")}</Label>
+						<p className="mt-0.5 text-pretty text-control leading-4 text-settings-muted">{t("share.settings.expiryHint")}</p>
+					</div>
 					<Select value={expiry} onValueChange={(value) => onExpiryChange(value as ShareExpiry)}>
-						<SelectTrigger id="share-link-expiry" className="w-36 min-w-0"><SelectValue /></SelectTrigger>
+						<SelectTrigger id="share-link-expiry" className="-my-1 w-fit min-w-0"><SelectValue /></SelectTrigger>
 						<SelectContent>
 							<SelectItem value="24">{t("share.expiryDay")}</SelectItem>
 							<SelectItem value="168">{t("share.expiryWeek")}</SelectItem>
@@ -46,22 +49,21 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 						</SelectContent>
 					</Select>
 				</div>
-				<p className="text-xs leading-5 text-muted-foreground">{t("share.settings.expiryHint")}</p>
 			</div>
-			<div className="flex flex-col gap-1.5">
-				<p className="text-xs text-muted-foreground">{t("share.settings.activeLinks", { count: access.links.length })}</p>
+			<section className="flex flex-col gap-(--size-settings-section-inner-gap)">
+				<h3 className="px-(--settings-row-inset) text-sm leading-5 font-medium text-foreground">{t("share.settings.activeLinks", { count: access.links.length })}</h3>
 				{access.links.length === 0 ? (
-					<p className="text-xs leading-5 text-muted-foreground" data-share-no-links="">{t("share.settings.noLinks")}</p>
+					<p className="px-(--settings-row-inset) text-control leading-5 text-settings-muted" data-share-no-links="">{t("share.settings.noLinks")}</p>
 				) : (
-					<ul className="flex flex-col divide-y divide-border rounded-md bg-muted/40" data-share-active-links="">
+					<ul className="settings-grouped-rows flex flex-col" data-share-active-links="">
 						{access.links.map((link, index) => (
-							<li key={link.id} className="flex min-h-11 items-center gap-2.5 py-1.5 pr-1.5 pl-2.5" data-share-link-row={link.id}>
+							<li key={link.id} className="settings-row-bar items-start" data-share-link-row={link.id}>
 								<div className="min-w-0 flex-1">
-									<p className="truncate text-control text-foreground">
+									<p className="truncate text-sm leading-5 text-settings-label">
 										{accessText(link)}
 										{access.urls[link.id] ? <span className="text-muted-foreground">{` · ${t("share.settings.onThisDevice")}`}</span> : null}
 									</p>
-									<p className="truncate text-xs text-muted-foreground">
+									<p className="mt-0.5 truncate text-control leading-4 text-settings-muted">
 										{[
 											t("share.settings.created", { date: date(link.createdAt) }),
 											expiryText(t, link, locale),
@@ -71,9 +73,9 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 								</div>
 								<Button
 									type="button"
-									variant="destructive-ghost"
+									variant="primary"
 									size="sm"
-									className="aria-disabled:cursor-default aria-disabled:opacity-50"
+									className="-my-1 aria-disabled:cursor-default aria-disabled:opacity-50"
 									aria-disabled={busy || undefined}
 									onClick={() => {
 										if (!busy) onRevoke(link, index);
@@ -86,7 +88,7 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 						))}
 					</ul>
 				)}
-			</div>
+			</section>
 		</div>
 	);
 }

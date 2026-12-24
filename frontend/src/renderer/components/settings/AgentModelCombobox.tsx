@@ -30,7 +30,7 @@ const RECENT_MODELS_STORAGE_KEY = "ao.recentModels.v1";
 const ignoreEffortChange = () => {};
 
 export type ModelEffortSelection = Pick<ModelTuningControlsProps,
-	"effort" | "effortsWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
+	"effort" | "effortsWithoutModel" | "defaultEffortWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
 >;
 
 // note is a quiet line under the name, such as why a kept model is not listed.
@@ -168,6 +168,7 @@ export function AgentModelCombobox({
 		model: explicitModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
+		defaultEffortWithoutModel: tuning?.defaultEffortWithoutModel,
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
@@ -327,7 +328,7 @@ export function AgentModelCombobox({
 				<Pressable
 					className={cn(
 						"group/agent-model-trigger settings-option-trigger max-w-full min-w-0 hover:text-settings-label",
-						disabled && "cursor-not-allowed opacity-50",
+						disabled && "opacity-50",
 						triggerClassName,
 					)}
 					aria-label={ariaLabel}
@@ -407,7 +408,7 @@ export function AgentModelCombobox({
 						)}
 						{showManualRefresh && (
 							<DropdownMenuItem
-								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:cursor-not-allowed disabled:opacity-50"
+								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
 								onSelect={(event) => {
@@ -566,7 +567,7 @@ export function AgentModelCombobox({
 									</p>
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
-											className="text-settings-label underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+											className="text-settings-label underline underline-offset-2 disabled:opacity-50"
 											onSelect={(event) => {
 												event.preventDefault();
 												runRefresh();
@@ -667,7 +668,7 @@ export function AgentModelCombobox({
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
-						keepDefaultPick={preserveDefaultSelection}
+						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"
@@ -974,7 +975,7 @@ function groupModels(
 
 function modelItemClass(selected: boolean): string {
 	return cn(
-		"settings-menu-item min-w-0 cursor-default outline-none",
+		"settings-menu-item min-w-0 outline-none",
 		"focus:bg-interactive-hover focus:text-foreground",
 		"data-highlighted:bg-interactive-hover data-highlighted:text-foreground",
 		selected && "bg-interactive-active text-foreground",

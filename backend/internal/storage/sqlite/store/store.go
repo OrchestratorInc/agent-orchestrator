@@ -67,6 +67,8 @@ func (s *Store) ResetSessionSearchIndex(ctx context.Context) error {
 // opened. Everything else keeps working; the daemon leaves search off.
 func (s *Store) SetSearchUnavailable(err error) {
 	s.searchErr = err
+	// Chat search then shares the app readers (searchReader), so give them room.
+	s.readDB.SetMaxOpenConns(8)
 }
 
 // SessionSearchUnavailable reports why the session search index could not be

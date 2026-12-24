@@ -1,10 +1,15 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestHeadChecks_ReadsSuitesStatusesAndWhenChecksCouldStart(t *testing.T) {
@@ -53,4 +58,15 @@ func TestHeadChecks_UsesTheCommitDateWithoutSuites(t *testing.T) {
 	if got.Suites != 0 || got.Started != 0 || got.Statuses != 1 || !got.Since.Equal(committed) {
 		t.Fatalf("got = %#v", got)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Provider{}).CommitChecksGuard(context.Background(), ports.SCMRepo{}, "", "")
+	for _, sentinel := range []error{ErrNotFound, ErrAuthFailed, ErrRateLimited, ErrNoToken} {
+		errorstest.RequireStackless(t, sentinel)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("not-found sentinel lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/scm/github")
 }

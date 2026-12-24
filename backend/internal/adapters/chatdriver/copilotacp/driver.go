@@ -75,6 +75,7 @@ func config(plugin Plugin) nativeacp.Config {
 		SessionOptions:           sessionOptions,
 		ValidateTurnSettings:     validateTurnSettings,
 		ValidateInitialize:       validateInitialize,
+		VersionProbe:             versionProbe,
 	}
 }
 

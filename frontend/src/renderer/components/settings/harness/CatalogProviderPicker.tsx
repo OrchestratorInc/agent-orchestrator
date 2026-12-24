@@ -85,7 +85,7 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 					onMouseMove={() => setActive(index)}
 					onClick={() => { if (!disabled) onChange(provider.id); }}
 					className={cn(
-						"flex h-8 cursor-pointer items-center justify-between gap-3 px-3 text-control leading-5 text-settings-label",
+						"flex h-8 items-center justify-between gap-3 px-3 text-control leading-5 text-settings-label",
 						index === activeIndex && "bg-(--color-interactive-hover)",
 						selected && "bg-(--color-interactive-active) font-medium",
 						disabled && "cursor-default opacity-60",

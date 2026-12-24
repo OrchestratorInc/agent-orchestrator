@@ -1,5 +1,5 @@
-import { useMutation } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Reply } from "lucide-react";
+import { CancelledError, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp, MoreHorizontal, Reply } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, MessageSquarePlus } from "@/components/app-icons";
@@ -52,6 +52,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 }) {
 	const { t } = useTranslation();
 	const { key, pr, thread } = entry;
+	const queryClient = useQueryClient();
 	const { canWrite, refresh, postComment, resolveThread } = usePRCommentWrites(pr, session, hostId);
 	const addToChat = useAddTextToChat(session.id, hostId);
 	const [error, setError] = useState<string | null>(null);
@@ -66,12 +67,15 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 
 	const resolve = useMutation({
-		mutationFn: () => resolveThread(first?.url ?? ""),
+		mutationFn: () => resolveThread(first?.url ?? "", thread.id),
 		onMutate: () => setError(null),
 		onSuccess: async () => { state.markResolved(key); await refresh(); },
 		onError: (reason) => fail(reason, t("pr.comments.resolveFailed")),
 	});
+	const replyMutation = { mutationKey: ["diff-thread-reply", hostId ?? "local", session.id, key], exact: true };
+	const postingReply = useIsMutating(replyMutation) > 0;
 	const post = useMutation({
+		mutationKey: replyMutation.mutationKey,
 		mutationFn: (body: string) => postComment({ body, threadId: thread.id }),
 		onSuccess: async () => { state.closeReply(key); await refresh(); },
 	});
@@ -172,13 +176,16 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 						<div className="ml-7 mt-2">
 							<PRCommentComposer
 								autoFocus
-								busy={post.isPending}
+								busy={postingReply}
 								error={post.error instanceof Error ? post.error.message : null}
 								initial={draft}
 								onCancel={() => { post.reset(); state.closeReply(key); }}
 								onDraft={(text) => state.saveReply(key, text)}
 								onEdit={() => { if (post.error) post.reset(); }}
-								onSubmit={(body) => post.mutateAsync(body)}
+								onSubmit={async (body) => {
+									if (queryClient.isMutating(replyMutation)) throw new CancelledError();
+									await post.mutateAsync(body);
+								}}
 								placeholder={t("pr.comments.replyPlaceholder")}
 								submitLabel={t("pr.comments.reply")}
 							/>
@@ -194,8 +201,8 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								</Button>
 							) : null}
 							{canWrite ? (
-								<Button disabled={resolve.isPending} onClick={() => resolve.mutate()} size="xs" variant="quiet">
-									{resolve.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <Check aria-hidden="true" className="size-icon-sm" />}
+								<Button loading={resolve.isPending} loadingLabel={t("settings.harness.working")} onClick={() => resolve.mutate()} size="xs" variant="quiet">
+									<Check aria-hidden="true" className="size-icon-sm" />
 									{t("pr.comments.resolve")}
 								</Button>
 							) : null}

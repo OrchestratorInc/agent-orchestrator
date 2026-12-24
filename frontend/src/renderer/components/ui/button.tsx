@@ -1,7 +1,10 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
+import { useDelayedLoading } from "../../hooks/useDelayedLoading";
 import { cn } from "../../lib/utils";
+import { ButtonWidthTransition } from "./button-width-transition";
+import { Spinner } from "./spinner";
 
 // The app's one action button. Rows, cards and tabs use `Pressable` instead.
 // See DESIGN.md → Buttons.
@@ -47,6 +50,8 @@ const buttonVariants = cva(
 				ghost: `border-0 text-foreground ${GHOST_PILL_CLASS}`,
 				/** Ghost that rests muted and brightens on hover — toolbar and row actions. */
 				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground active:text-foreground ${GHOST_PILL_CLASS}`,
+				/** A control drawn on a photo or video: a 75% fill of the theme's opaque secondary colour (`--solid-secondary` is the real colour in translucent windows, where `--secondary` is a faint tint), full strength on hover and keyboard focus, a further 10% toward the text colour while pressed, no border and no hover pill. */
+				media: "border-0 text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)] hover:[background-color:var(--solid-secondary,var(--secondary))] focus-visible:[background-color:var(--solid-secondary,var(--secondary))] active:[background-color:color-mix(in_oklch,var(--foreground)_10%,var(--solid-secondary,var(--secondary)))]",
 				/** Danger fill for irreversible actions. */
 				destructive: "button-raised button-classic button-emphasis [--button-color:var(--color-danger-strong)] text-white",
 				/** Quiet action with a red-tinted hover pill — remove, delete, kill. */
@@ -71,6 +76,8 @@ const buttonVariants = cva(
 				default: "",
 				/** Fully rounded — prompt chips and composer pills only. */
 				pill: "rounded-full",
+				/** A comment's pin: round, its lower left corner pointing at what it is on. */
+				pin: "rounded-full rounded-bl-none",
 			},
 		},
 		defaultVariants: {
@@ -81,21 +88,66 @@ const buttonVariants = cva(
 	},
 );
 
+// Callers may swap their own label on click; holding the old one avoids a two-step change.
+const HeldContent = React.memo(
+	function HeldContent({ children }: { children: React.ReactNode; hold: boolean }) {
+		return <>{children}</>;
+	},
+	(_previous, next) => next.hold,
+);
+
+export function WorkingContent({ label, className = "size-icon-sm" }: { label: React.ReactNode; className?: string }) {
+	return (
+		<>
+			<Spinner className={className} />
+			{typeof label === "string" ? label.replace(/(?:…|\.{3})\s*$/u, "") : label}
+		</>
+	);
+}
+
 export interface ButtonProps
 	extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
 	asChild?: boolean;
+	loading?: boolean;
+	loadingLabel?: string;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-	({ asChild = false, className, shape, size, variant, ...props }, ref) => {
-		const Comp = asChild ? Slot : "button";
+	({ asChild = false, className, shape, size, variant, loading, loadingLabel, children, ...props }, ref) => {
+		const button = React.useRef<HTMLButtonElement>(null);
+		const buttonRef = React.useCallback(
+			(node: HTMLButtonElement | null) => {
+				button.current = node;
+				if (typeof ref === "function") return ref(node);
+				if (ref) ref.current = node;
+			},
+			[ref],
+		);
+		const working = useDelayedLoading(loading === true, loadingLabel !== undefined || typeof children !== "string");
 		const resolvedSize = variant === "link" ? "none" : size;
+		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
+		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
+		const standardLoading = working && (resolvedSize ?? "default") === "default";
+		let content = loading === undefined ? children : <HeldContent hold={loading && !working}>{children}</HeldContent>;
+		if (working) {
+			const spinnerAndLabel = <WorkingContent label={loadingLabel ?? children} className={standardLoading ? "size-icon-md" : "size-icon-sm"} />;
+			content = loadingLabel && typeof children === "string" ? (
+				<span className="button-loading-width" data-rest-label={children}>
+					<span>{spinnerAndLabel}</span>
+				</span>
+			) : spinnerAndLabel;
+		}
 		return (
-			<Comp
-				className={cn(buttonVariants({ variant, size: resolvedSize, shape, className }))}
-				ref={ref}
+			<button
+				className={cn(classes, loading && "disabled:opacity-100", working && "button-loading", standardLoading && "gap-2")}
+				ref={loading === undefined ? ref : buttonRef}
 				{...props}
-			/>
+				disabled={loading || props.disabled}
+				aria-busy={loading || props["aria-busy"]}
+			>
+				{content}
+				{loading === undefined ? null : <ButtonWidthTransition button={button} loading={working} />}
+			</button>
 		);
 	},
 );

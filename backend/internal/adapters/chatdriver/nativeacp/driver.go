@@ -35,6 +35,20 @@ type runtimeEnvAugmenter interface {
 // launch. The returned environment is merged over the session environment.
 type Configure func(context.Context, acpdriver.LaunchConfig) (args []string, env map[string]string, err error)
 
+// RefuseDisabledTools wraps configure for a binding with no verified way to
+// turn off the provider's native tools. Text-only background calls, such as
+// task naming, set DisableTools and rely on the binding to honor it; this
+// refuses them before the provider starts, so the caller uses its fallback
+// instead of running a turn whose tools the permission policy may approve.
+func RefuseDisabledTools(label string, configure Configure) Configure {
+	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		if cfg.DisableTools {
+			return nil, nil, errors.Errorf("%w: %s cannot disable native tools", ports.ErrChatCapabilityUnavailable, label)
+		}
+		return configure(ctx, cfg)
+	}
+}
+
 // VersionProbe checks the resolved binary's version. If set, the probe runs
 // after binary resolution and before auth status; a returned error fails the
 // probe with ErrChatDriverIncompatible. The string argument is the resolved
@@ -43,11 +57,13 @@ type VersionProbe func(ctx context.Context, bin string) error
 
 // Config describes the small provider-specific portion of a native ACP binding.
 type Config struct {
-	Harness           domain.AgentHarness
-	Capabilities      ports.ChatCapabilities
-	Configure         Configure
-	SessionMode       func(ports.PermissionMode) string
-	SessionOptions    func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	Harness        domain.AgentHarness
+	Capabilities   ports.ChatCapabilities
+	Configure      Configure
+	SessionMode    func(ports.PermissionMode) string
+	SessionOptions func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	// SplitModelVariant: see acpdriver.Config.
+	SplitModelVariant func(model string) (string, acpdriver.SessionOption, bool)
 	PromptFailureCode func(error) domain.ConversationFailureCode
 	// LaunchSessionOptions, RequireAdvertisedOptions, and
 	// CloseSessionBeforeReload: see acpdriver.Config.
@@ -57,6 +73,7 @@ type Config struct {
 	// ValidateInitialize optionally admits only the ACP agent and version the
 	// handshake identifies. See acpdriver.Config.ValidateInitialize.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
+	AfterInitialize    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, acpdriver.LaunchConfig) error
 	// SessionMeta carries provider-defined extensions on session/new, load, and
 	// resume. See acpdriver.Config.SessionMeta.
 	SessionMeta func(acpdriver.LaunchConfig) map[string]any
@@ -67,8 +84,12 @@ type Config struct {
 	ResetsConversation func([]acpsdk.ContentBlock) bool
 	// SuppressSessionModes: see acpdriver.Config.SuppressSessionModes.
 	SuppressSessionModes bool
+	// LoadLosesContext: see acpdriver.Config.LoadLosesContext.
+	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories: see acpdriver.Config.
 	ImplicitWorkspaceDirectories bool
+	// SessionCloseWait: see acpdriver.Config.SessionCloseWait.
+	SessionCloseWait time.Duration
 	// PromptErrorFailure restates a session/prompt error. See
 	// acpdriver.Config.PromptErrorFailure.
 	PromptErrorFailure func(error, bool) error
@@ -94,6 +115,8 @@ type Config struct {
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+	FixedAgentMode               bool
+	EmptyTurnNotice              string
 
 	// BackgroundTasks and StopBackgroundTask: see acpdriver.Config.
 	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
@@ -101,6 +124,9 @@ type Config struct {
 
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
+	// ResolveVersionError optionally reads a binary resolution failure as an
+	// agent too old for Chat, returning nil when it is not one.
+	ResolveVersionError func(error) *ports.ChatAgentVersionError
 	// Preflight checks provider prerequisites that do not depend on session environment.
 	Preflight func(context.Context) error
 	// ValidateEnvironment checks required native configuration using launch overrides.
@@ -148,12 +174,20 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			}
 			bin, err := plugin.ResolveBinary(ctx)
 			if err != nil {
+				if cfg.ResolveVersionError != nil {
+					if tooOld := cfg.ResolveVersionError(err); tooOld != nil {
+						return errors.WithStack(tooOld)
+					}
+				}
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if cfg.VersionProbe != nil {
 				versionCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				versionErr := cfg.VersionProbe(versionCtx, bin)
 				cancel()
+				if errors.Is(versionErr, ports.ErrChatAgentUpdateRequired) {
+					return versionErr
+				}
 				if versionErr != nil {
 					return errors.Errorf("%w: %w", ports.ErrChatDriverIncompatible, versionErr)
 				}
@@ -179,6 +213,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			if err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
+			launchCfg.ResolvedBinary = binary
 			args, overrides, err := cfg.Configure(ctx, launchCfg)
 			if err != nil {
 				return acpdriver.Launch{}, err
@@ -201,15 +236,19 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		},
 		SessionMode:                  cfg.SessionMode,
 		SessionOptions:               cfg.SessionOptions,
+		SplitModelVariant:            cfg.SplitModelVariant,
 		PromptFailureCode:            cfg.PromptFailureCode,
 		LaunchSessionOptions:         cfg.LaunchSessionOptions,
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,
 		CloseSessionBeforeReload:     cfg.CloseSessionBeforeReload,
 		ValidateInitialize:           cfg.ValidateInitialize,
+		AfterInitialize:              cfg.AfterInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
+		SessionCloseWait:             cfg.SessionCloseWait,
 		ResetsConversation:           cfg.ResetsConversation,
 		SuppressSessionModes:         cfg.SuppressSessionModes,
+		LoadLosesContext:             cfg.LoadLosesContext,
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
 		HistoryReconciler:            cfg.HistoryReconciler,
 		NativeHistoryReplay:          cfg.NativeHistoryReplay,
@@ -231,6 +270,8 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ValidateTurnSettings:         cfg.ValidateTurnSettings,
 		EncodeProviderConversationID: cfg.EncodeProviderConversationID,
 		DecodeProviderConversationID: cfg.DecodeProviderConversationID,
+		FixedAgentMode:               cfg.FixedAgentMode,
+		EmptyTurnNotice:              cfg.EmptyTurnNotice,
 		QuickStop:                    cfg.QuickStop,
 		HideCommand:                  cfg.HideCommand,
 		CompactionMessage:            cfg.CompactionMessage,

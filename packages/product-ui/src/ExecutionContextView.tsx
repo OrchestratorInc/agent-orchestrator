@@ -72,7 +72,7 @@ export function ExecutionContextView({
 			>
 				<summary
 					aria-label={labels.executionContext}
-					className="flex h-8 cursor-pointer list-none items-center gap-1.5 px-4 text-xs text-passive outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+					className="flex h-8 list-none items-center gap-1.5 px-4 text-xs text-passive outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 					data-testid="execution-context-toggle"
 				>
 					<span className="truncate font-medium text-foreground" title={projectName}>{projectName}</span>

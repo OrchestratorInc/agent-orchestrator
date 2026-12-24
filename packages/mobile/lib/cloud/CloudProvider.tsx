@@ -17,6 +17,7 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
+import { onPushPermissionGranted } from "../push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
 import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { withDeadline } from "../request";
@@ -154,13 +155,17 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const orgRef = useRef<CloudOrganization | null>(null);
 	orgRef.current = org;
 	const resolveRef = useRef<() => Promise<void>>(async () => {});
-	// The push registration a connect started, unawaited. Sign-out starts no
-	// other, stops one still waiting for its token (`cancelled`), and lets one
-	// already sent (`pushSent`) land before removing it, so a late PUT can't
-	// register the phone again after its removal.
-	const pushRegistration = useRef<Promise<unknown>>(Promise.resolve());
-	const pushSent = useRef({ sent: false });
+	// Push registrations a connect or a permission grant started, unawaited,
+	// each until it settles. Sign-out starts no other, stops those still
+	// waiting for their token (`cancelled`), and lets every one already sent
+	// land before removing the phone, so a late PUT can't register it again
+	// after its removal.
+	const pushRegistrations = useRef(new Set<{ done: Promise<unknown>; sent: boolean }>());
 	const signingOut = useRef(false);
+	// Counts sign-outs. A registration started before one stays cancelled even
+	// when a sign-in during that sign-out clears `signingOut`: its PUT must not
+	// land after the DELETE.
+	const signOuts = useRef(0);
 	// Projects the phone put in the list itself, by the order they went in: a
 	// read that started before one can't know it, so it keeps those; a read that
 	// started after one answers for it, deletion included.
@@ -205,6 +210,16 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			presentPlanRefusal(refusal, (params) => router.push({ pathname: "/sheets/cloud-plan", params }));
 		},
 	}), []);
+	const startPushRegistration = useCallback(() => {
+		if (signingOut.current) return;
+		const registration: { done: Promise<unknown>; sent: boolean } = { done: Promise.resolve(), sent: false };
+		const registrations = pushRegistrations.current;
+		registrations.add(registration);
+		const startedAt = signOuts.current;
+		registration.done = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current || signOuts.current !== startedAt, sending: () => { registration.sent = true; } })
+			.catch(() => {})
+			.finally(() => registrations.delete(registration));
+	}, [client]);
 
 	const reset = useCallback(() => {
 		generation.current++;
@@ -417,17 +432,13 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
 			void refreshPeople();
-			if (!signingOut.current) {
-			const sending = { sent: false };
-			pushSent.current = sending;
-			pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current, sending: () => { sending.sent = true; } }).catch(() => {});
-		}
+			startPushRegistration();
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared]);
+	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, startPushRegistration]);
 	resolveRef.current = resolve;
 
 	// The account's last board, shown while sign-in and the first reads are
@@ -554,28 +565,38 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// whether or not one was resolved.
 	const signOut = useCallback(async ({ keepPush = false }: { keepPush?: boolean } = {}) => {
 		signingOut.current = true;
+		signOuts.current++;
 		// A registration still waiting for its token is stopped by `cancelled`,
-		// so that wait is bounded. One already sent is waited for (its PUT is
-		// bounded by the client's timeout): the DELETE must not overtake it.
-		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
-		if (pushSent.current.sent) await pushRegistration.current;
+		// so that wait is bounded. Every one already sent is waited for (its PUT
+		// is bounded by the client's timeout): the DELETE must not overtake it.
+		const registrations = [...pushRegistrations.current];
+		await withDeadline(Promise.all(registrations.map((r) => r.done)), PUSH_REGISTRATION_WAIT_MS).catch(() => {});
+		await Promise.all(registrations.filter((r) => r.sent).map((r) => r.done));
 		// An expired session has no token to remove the registration with, so
 		// signing out would leave the account's notifications coming: the
 		// person signs in again first, or signs out anyway knowing that.
 		const expired = getAccountState().kind === "expired";
 		const removed = !expired && await unregisterCloudPush(client);
 		if (!removed && !keepPush) {
-			// Still signed in: a later connect may register again.
+			// Still signed in: a later connect may register again. One this
+			// sign-out stopped before it sent stays stopped, so a fresh one
+			// takes its place now rather than at the next launch.
 			signingOut.current = false;
+			if (registrations.some((r) => !r.sent) && statusRef.current === "ready") startPushRegistration();
 			// The removal's token refresh may have found the session ended.
 			throw new CloudPushRemovalError({ expired: expired || getAccountState().kind === "expired" });
 		}
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});
-	}, [client]);
+	}, [client, startPushRegistration]);
 
 	const statusRef = useRef(status);
 	statusRef.current = status;
+	// Permission granted after the connect (the notification screen): register now
+	// rather than on the next launch.
+	useEffect(() => onPushPermissionGranted(() => {
+		if (statusRef.current === "ready") startPushRegistration();
+	}), [startPushRegistration]);
 	const refresh = useCallback(async () => {
 		// A workspace in error resolves again: refreshing its lists alone never
 		// brings it back to ready.
