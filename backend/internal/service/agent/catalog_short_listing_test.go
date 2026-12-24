@@ -233,3 +233,65 @@ func TestAgyScheduledRetryConfirmsShortListing(t *testing.T) {
 		t.Fatalf("retry: listings=%d catalog=%v stale=%v, want the confirmed short list", discoverer.calls(), modelIDs(got), got.Stale)
 	}
 }
+
+func TestAgyModelIsRemovedOnlyWhenBothListingsOmitIt(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(
+		scriptedListing{ids: []string{"gemini-pro", "gemini-flash"}},
+		scriptedListing{ids: []string{"gemini-pro", "claude-sonnet"}},
+	)
+	refreshModels(t, svc, "agy")
+	clock.advance(modelCatalogRetryDelays[0])
+	if got := refreshModels(t, svc, "agy"); !slices.Equal(modelIDs(got), fullAgyListing) || !got.RefreshRecommended {
+		t.Fatalf("catalog = %v refreshRecommended=%v, want a model omitted once kept", modelIDs(got), got.RefreshRecommended)
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	if got := refreshModels(t, svc, "agy"); !slices.Equal(modelIDs(got), []string{"gemini-pro", "claude-sonnet"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the model omitted twice removed", modelIDs(got), got.Stale)
+	}
+}
+
+func TestAgyShortListingAfterSpentRetriesStillGetsConfirmed(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	failure := scriptedListing{err: errors.New("agy models: backend unavailable")}
+	discoverer.then(failure, failure, failure, scriptedListing{ids: []string{"gemini-pro"}})
+	refreshModels(t, svc, "agy")
+	for _, delay := range modelCatalogRetryDelays {
+		clock.advance(delay)
+		if _, err := svc.RevalidateModels(context.Background(), "agy", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := svc.Models(context.Background(), "agy", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(held), fullAgyListing) || held.RetryAt == nil {
+		t.Fatalf("catalog = %v retryAt=%v, want a confirming retry scheduled", modelIDs(held), held.RetryAt)
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	got, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(got), []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the confirmed short list", modelIDs(got), got.Stale)
+	}
+}
+
+func TestAgyAccountChangeAcceptsShortListing(t *testing.T) {
+	svc, discoverer, _ := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
+	cached, err := svc.Models(context.Background(), "agy", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.requeueCatalog("", cached)
+	got, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(got), []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the new account's listing", modelIDs(got), got.Stale)
+	}
+}
