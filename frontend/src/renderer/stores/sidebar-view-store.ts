@@ -17,7 +17,6 @@ export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orche
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 export const SIDEBAR_EXPANDED_SESSIONS_STORAGE_KEY = "ao.sidebar.expanded-sessions";
-/** Newest first; older entries (mostly archived sessions) fall off. */
 const EXPANDED_SESSIONS_LIMIT = 200;
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
@@ -107,7 +106,7 @@ type SidebarViewState = {
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setDensity: (density: SidebarDensity) => void;
-	/** Session rows opened to show their latest message, PR and branch, by `sessionUiKey`. */
+	/** By `sessionUiKey`, newest first. */
 	expandedSessionKeys: string[];
 	setSessionExpanded: (key: string, expanded: boolean) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */

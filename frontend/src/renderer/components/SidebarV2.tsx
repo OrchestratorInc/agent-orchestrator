@@ -2613,7 +2613,7 @@ function prLineLabel(t: TFunction, prLine: SessionPRLine): string {
 	return prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
 }
 
-/** The lead PR's glyph takes the hover card's lifecycle colours. */
+// The hover card's PR lifecycle colours.
 function prLineTone(key: SessionPRLine["key"]): string {
 	switch (key) {
 		case "shell.prLine.merged":
@@ -2628,7 +2628,7 @@ function prLineTone(key: SessionPRLine["key"]): string {
 	}
 }
 
-/** What a Detailed card's second line shows, which its expanded lines then leave out. */
+// An expanded Detailed card leaves out what its second line already shows.
 type SessionRowDetailShown = "pr" | "branch" | "message" | undefined;
 
 function sessionRowDetailShown(session: WorkspaceSession, project?: SessionRowProject): SessionRowDetailShown {
@@ -2646,11 +2646,6 @@ function sessionRowExpansionParts(session: WorkspaceSession, shown?: SessionRowD
 	};
 }
 
-/**
- * An expanded row's lines under its title: the latest message, then the lead
- * PR with its CI or review state, then the branch, each where it exists and
- * not already on a Detailed card's second line.
- */
 function SessionRowExpansion({ session, shown }: { session: WorkspaceSession; shown?: SessionRowDetailShown }) {
 	const { t } = useTranslation();
 	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
@@ -2677,7 +2672,11 @@ function SessionRowExpansion({ session, shown }: { session: WorkspaceSession; sh
 	);
 }
 
-/** How many lines {@link SessionRowExpansion} draws under a one-line row, for the tree rail's last elbow. */
+function sessionRowHasExpansion(session: WorkspaceSession, shown?: SessionRowDetailShown): boolean {
+	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
+	return message !== undefined || Boolean(prLine) || Boolean(branch);
+}
+
 function sessionRowExpansionLines(session: WorkspaceSession): number {
 	const { prLine, branch } = sessionRowExpansionParts(session);
 	return 1 + (prLine ? 1 : 0) + (branch ? 1 : 0);
@@ -2824,11 +2823,12 @@ const SessionRow = memo(function SessionRow({
 	const rename = useSessionRename(session, refreshWorkspaces);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const expansionKey = sessionUiKey(session.id, session.hostId);
-	const expanded = useSidebarViewStore((state) => state.expandedSessionKeys.includes(expansionKey));
+	const detailShown = detailed ? sessionRowDetailShown(session, project) : undefined;
+	const expandable = !detailed || sessionRowHasExpansion(session, detailShown);
+	const expanded = useSidebarViewStore((state) => state.expandedSessionKeys.includes(expansionKey)) && expandable;
 	const setSessionExpanded = useSidebarViewStore((state) => state.setSessionExpanded);
 	const toggleExpanded = useCallback(() => setSessionExpanded(expansionKey, !expanded), [expanded, expansionKey, setSessionExpanded]);
-	// No preview while renaming, dragging, or with the context menu open. An
-	// expanded row already shows what the card would.
+	// No preview while renaming, dragging, with the context menu open, or expanded.
 	const preview = useSessionPreviewHover(
 		Boolean(reorder?.isDragging || listIsDragging || rename.isEditing || contextMenuOpen || expanded),
 	);
@@ -2912,19 +2912,14 @@ const SessionRow = memo(function SessionRow({
 		setActionsMenuOpen(false);
 		rename.begin();
 	}, [rename.begin, renamable]);
-	// The hover strip: the disclosure, then pin and archive (Compact) or archive
-	// and the menu (Detailed). A shared row has only the disclosure, and the menu when Detailed.
-	const hoverActionsPadding = session.cloud?.shared
-		? detailed ? "pr-sidebar-project-actions" : "pr-sidebar-project-actions-single"
-		: "pr-sidebar-project-actions-pinned";
+	const hoverButtons = (expandable ? 1 : 0) + (session.cloud?.shared ? (detailed ? 1 : 0) : 2);
+	const hoverActionsPadding = hoverButtons >= 3 ? "pr-sidebar-project-actions-pinned" : hoverButtons === 2 ? "pr-sidebar-project-actions" : "pr-sidebar-project-actions-single";
 	const hoverActionsPaddingClass = {
 		"pr-sidebar-project-actions": "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 		"pr-sidebar-project-actions-single": "group-hover/session-row:pr-sidebar-project-actions-single focus-visible-in-session-row:pr-sidebar-project-actions-single",
 		"pr-sidebar-project-actions-pinned": "group-hover/session-row:pr-sidebar-project-actions-pinned focus-visible-in-session-row:pr-sidebar-project-actions-pinned",
 	}[hoverActionsPadding];
-	// The time (or a pinned row's pin) holds the top line's right end. Hovered,
-	// the title narrows to end before the row's buttons, so they never sit on it.
-	// An expanded row pads only its title line, so the lines under it run full width.
+	// Expanded, only the title line makes room for the time and hover buttons.
 	const compactTitlePadding = cn(
 		(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
 		!reorder?.isDragging && hoverActionsPaddingClass,
@@ -3120,7 +3115,7 @@ const SessionRow = memo(function SessionRow({
 							}}
 							onKeyDown={(event) => {
 								reorder?.listeners?.onKeyDown?.(event);
-								if ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded)) {
+								if (expandable && !reorder?.isDragging && ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded))) {
 									event.preventDefault();
 									toggleExpanded();
 									return;
@@ -3159,7 +3154,7 @@ const SessionRow = memo(function SessionRow({
 									</span>
 									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
-								{expanded ? <span className="-mt-0.5 flex min-w-0"><SessionRowExpansion session={session} shown={sessionRowDetailShown(session, project)} /></span> : null}
+								{expanded ? <span className="-mt-0.5 flex min-w-0"><SessionRowExpansion session={session} shown={detailShown} /></span> : null}
 								</>
 							) : expanded ? (
 								<>
@@ -3191,6 +3186,7 @@ const SessionRow = memo(function SessionRow({
 					<SessionActions
 						active={active}
 						archiveOpen={archiveOpen}
+						expandable={expandable}
 						expanded={expanded}
 						onToggleExpanded={toggleExpanded}
 						isDragging={Boolean(reorder?.isDragging)}
@@ -3269,12 +3265,13 @@ const SessionActions = memo(function SessionActions({
 	onMenuOpenChange: setMenuOpen,
 	onKilled,
 	onRename,
+	expandable,
 	expanded,
 	onToggleExpanded,
 }: {
 	session: WorkspaceSession;
 	onRename?: () => void;
-	/** The row shows its latest message, PR and branch under the title. */
+	expandable: boolean;
 	expanded: boolean;
 	onToggleExpanded: () => void;
 	/** The row menu is open. The row owns it: its buttons stay up while the pointer is in the menu, so the title keeps their room. */
@@ -3341,23 +3338,24 @@ const SessionActions = memo(function SessionActions({
 				)}
 				data-session-action-buttons=""
 			>
-				<Button
-					size="icon-xs"
-					variant="quiet"
-					data-telemetry-id="sidebar.session_expand"
-					aria-expanded={expanded}
-					aria-label={t(expanded ? "shell.hideSessionDetails" : "shell.showSessionDetails")}
-					className={SESSION_ACTION_CLASS}
-					data-session-expand=""
-					onClick={(event) => {
-						event.stopPropagation();
-						onToggleExpanded();
-					}}
-					type="button"
-				>
-					{/* It turns with the row, which opens and closes at once: no transition. */}
-					<ChevronDown aria-hidden="true" className={cn(!expanded && "-rotate-90")} />
-				</Button>
+				{expandable ? (
+					<Button
+						size="icon-xs"
+						variant="quiet"
+						data-telemetry-id="sidebar.session_expand"
+						aria-expanded={expanded}
+						aria-label={t(expanded ? "shell.hideSessionDetails" : "shell.showSessionDetails")}
+						className={SESSION_ACTION_CLASS}
+						data-session-expand=""
+						onClick={(event) => {
+							event.stopPropagation();
+							onToggleExpanded();
+						}}
+						type="button"
+					>
+						<ChevronDown aria-hidden="true" className={cn(!expanded && "-rotate-90")} />
+					</Button>
+				) : null}
 				{pinned || detailed ? null : pinButton}
 				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
 				{session.cloud?.shared ? null : (

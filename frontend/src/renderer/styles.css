@@ -2775,9 +2775,7 @@ textarea,
 	--tree-tail: calc(var(--spacing) * 7);
 }
 
-/* An expanded session row keeps its arm on its 32px title line. Its
-   data-session-expanded holds how many 18px lines it added, so a last row's
-   spine stops at its elbow instead of running past it. */
+/* An expanded row's arm stays on its 32px title line; data-session-expanded counts its added 18px lines. */
 .sidebar-tree-item[data-session-expanded]::before {
 	bottom: auto;
 	height: calc(var(--spacing) * 8);
