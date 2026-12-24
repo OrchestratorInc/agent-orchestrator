@@ -567,7 +567,10 @@ describe("Sessions and orchestrators", () => {
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
 		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
 		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);
-		expect(within(section).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+		const workerRow = within(section).getByRole("button", { name: "Open fix login" });
+		expect(workerRow.querySelector("[data-session-detail]")).toHaveTextContent("Nova");
+		act(() => useSidebarViewStore.getState().setOrchestratorDensity("compact"));
+		expect(workerRow.querySelector("[data-session-detail]")).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",

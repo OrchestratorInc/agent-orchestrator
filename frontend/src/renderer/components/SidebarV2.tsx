@@ -1822,6 +1822,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
+	const { projectOf } = useContext(SessionRowDisplayContext);
+	const workerDisplay = useMemo(() => ({ detailed, projectOf }), [detailed, projectOf]);
 	const orchestrator = newestActiveOrchestrator(project.sessions);
 	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
 	const action = useProjectOrchestratorAction({
@@ -2103,8 +2105,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{removeDialog}
 		{expanded && workers?.length ? (
 			<WorkerLabelContext.Provider value>
-			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
-				<div className={cn("sidebar-tree", detailed && "-mt-1.5", dragging && "invisible")} data-orchestrator-workers="">
+			<SessionRowDisplayContext.Provider value={workerDisplay}>
+				<div className={cn("sidebar-tree", detailed && "-mt-1.5", dragging && "invisible")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
 					<SidebarMenuSub className={FLAT_LIST_CLASS}>
 						{workers.map((entry) => (
 							<ListSessionRow
@@ -2236,8 +2238,7 @@ type SessionRowDisplay = {
 	/** The row's project. */
 	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
 };
-const compactWorkerDisplay: SessionRowDisplay = { detailed: false };
-const SessionRowDisplayContext = createContext<SessionRowDisplay>(compactWorkerDisplay);
+const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
 
 function SidebarStripButton({
 	label,
