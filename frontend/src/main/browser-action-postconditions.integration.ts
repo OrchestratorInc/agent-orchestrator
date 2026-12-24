@@ -589,7 +589,7 @@ async function run(): Promise<void> {
 				await settle(100);
 				assert.deepEqual(opened, Array(count).fill(artifactAppLink));
 			};
-			const followFromScript = () => contents.executeJavaScript(`setTimeout(() => { location.href = ${JSON.stringify(artifactAppLink)}; }, 0); 0`);
+			const followFromScript = () => contents.executeJavaScript("setTimeout(() => { location.href = document.getElementById('open').href; }, 0); 0");
 
 			await followFromScript();
 			await settle(300);

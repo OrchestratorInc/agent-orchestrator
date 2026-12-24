@@ -5189,6 +5189,13 @@ describe("agent browser runtime", () => {
 			follow(artifact);
 			expect(openSessionLink.mock.calls).toEqual([[artifact]]);
 			expect(shellFocus).toHaveBeenCalledOnce();
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledOnce();
+
+			input("mouseUp");
+			fire("did-navigate");
+			follow(artifact);
+			expect(openSessionLink).toHaveBeenCalledOnce();
 
 			now.mockReturnValue(30_000);
 			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;

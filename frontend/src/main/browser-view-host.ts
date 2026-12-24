@@ -755,11 +755,13 @@ export function createBrowserViewHost(
     const openArtifactLink = (url: string): void => {
       if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
       if (performance.now() - lastUserInputAt > LINK_INPUT_WINDOW_MS) return;
+      lastUserInputAt = -Infinity;
       // The page offers a download unless it loses focus soon after the click.
       shellWebContents.focus();
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      lastUserInputAt = -Infinity;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
       loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
