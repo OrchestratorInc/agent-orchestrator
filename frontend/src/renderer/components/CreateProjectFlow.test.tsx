@@ -87,13 +87,11 @@ vi.mock("../lib/host-clients", () => {
 const githubDaemonMocks = vi.hoisted(() => ({
 	getGitHubStatus: vi.fn().mockResolvedValue({ connected: false }),
 	listGitHubRepos: vi.fn().mockResolvedValue({ repos: [] }),
-	saveGitHubPAT: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../lib/github-daemon", () => ({
 	getGitHubStatus: githubDaemonMocks.getGitHubStatus,
 	listGitHubRepos: githubDaemonMocks.listGitHubRepos,
-	saveGitHubPAT: githubDaemonMocks.saveGitHubPAT,
 	isGitHubAuthInvalidError: (error: unknown) =>
 		typeof error === "object" && error !== null && "code" in error && error.code === "GITHUB_AUTH_INVALID",
 }));
@@ -497,7 +495,6 @@ beforeEach(() => {
 	cloudMocks.getCoderTemplateParameters.mockReset().mockResolvedValue({ parameters: [] });
 	githubDaemonMocks.getGitHubStatus.mockReset().mockResolvedValue({ connected: false });
 	githubDaemonMocks.listGitHubRepos.mockReset().mockResolvedValue({ repos: [] });
-	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	cloudMocks.signIn.mockReset();
 	window.localStorage.clear();
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });

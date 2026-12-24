@@ -638,7 +638,7 @@ export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
 
-export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";
+export { attentionZone, attentionZoneOrder } from "../lib/session-presentation";
 export type { AttentionZone } from "../lib/session-presentation";
 
 /**

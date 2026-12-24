@@ -3324,19 +3324,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	}
 }
 
-@keyframes ao-startup-status-in {
-	from {
-		opacity: 0;
-		filter: blur(2px);
-		transform: translateY(3px);
-	}
-	to {
-		opacity: 1;
-		filter: blur(0);
-		transform: translateY(0);
-	}
-}
-
 .ao-startup-screen {
 	/* Startup precedes all app chrome, so it must not inherit the inset center
 	 * panel's asymmetric frame. Cover the renderer viewport until the board is
@@ -3349,13 +3336,6 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 .ao-startup-logo {
 	animation: ao-startup-logo-breathe 3.2s ease-in-out infinite;
 	filter: drop-shadow(0 7px 20px rgb(0 0 0 / 0.28));
-}
-
-/* Startup requirements checklist — each row fades/slides in on its own
- * staggered delay (set inline per-row via animation-delay). `both` holds the "from" state
- * (invisible) for the duration of that delay instead of flashing in early. */
-.ao-startup-checklist__row {
-	animation: ao-startup-status-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Mobile device "Removed · Undo" row: a hairline at the row's bottom edge that
@@ -3893,8 +3873,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.ao-startup-logo,
-	.ao-startup-checklist__row {
+	.ao-startup-logo {
 		animation: none;
 	}
 

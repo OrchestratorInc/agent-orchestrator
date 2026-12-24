@@ -218,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         working-directory: frontend
@@ -273,10 +273,10 @@ jobs:
             test -f "$f" || { echo "::error::$f is in scripts/ci-vitest-always-run.txt but does not exist"; exit 1; }
           done
           if [ "$VITEST_FILES" = all ]; then
-            npx vitest run --shard=${{ matrix.shard }}/2
+            npx vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           else
             read -ra related <<< "$VITEST_FILES"
-            npx vitest related --run --passWithNoTests --shard=${{ matrix.shard }}/2 "${related[@]}" "${always[@]}"
+            npx vitest related --run --passWithNoTests --shard=${{ matrix.shard }}/${{ strategy.job-total }} "${related[@]}" "${always[@]}"
           fi
 
       - name: Save Vitest fsModuleCache
@@ -542,6 +542,10 @@ jobs:
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     container:
       # Keep this aligned with Playwright in frontend/package-lock.json.
       image: mcr.microsoft.com/playwright:v1.60.0-noble
@@ -565,7 +569,7 @@ jobs:
         working-directory: packages/product-ui
 
       - name: Run renderer smoke suite
-        run: CI=true AO_SMOKE_BUILT=1 npm run test:e2e:renderer -- --workers=4
+        run: CI=true AO_SMOKE_BUILT=1 npm run test:e2e:renderer -- --workers=4 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       # Screenshots and attachments from failed specs, so a flaky pixel check
       # can be inspected instead of only re-run.
@@ -573,8 +577,8 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          # One name per attempt, so a re-run's upload can't clash with the first.
-          name: renderer-smoke-results-attempt-${{ github.run_attempt }}
+          # One name per shard and attempt, so uploads can't clash.
+          name: renderer-smoke-results-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
