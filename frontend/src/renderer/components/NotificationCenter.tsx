@@ -113,9 +113,9 @@ type NotificationCenterProps = {
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
-// Pages of local history the panel loads on its own, per open, to fill a list
+// Pages of history the panel loads on its own, per open, to fill a list
 // the preferences leave short; past that, the person asks for more.
-const AUTO_LOCAL_PAGES = 5;
+const AUTO_EARLIER_PAGES = 5;
 const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
@@ -718,6 +718,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		);
 		return cloudItems.filter((item) => Date.parse(item.createdAt) >= oldestLocal);
 	}, [cloudItems, loadedNotifications, localHasMore]);
+	// Older Cloud rows are due once every loaded one is on show.
+	const cloudHasMore = Boolean(cloudAll.hasEarlier) && !preferences.filters.mutedSources.includes("cloud");
+	const cloudDue = cloudHasMore && visibleCloudItems.length === cloudItems.length;
 	const entries = useMemo(() => [
 		...notifications.map((notification) => ({ hostId: LOCAL_HOST, label: "", notification })),
 		...remoteItems.flatMap((host) => host.notifications.map((notification) => ({
@@ -859,6 +862,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		});
 	}, [ackRetryNonce, cloudLoading, cloudUnreadKey, markCloudRead, open, t]);
 
+	const keepLatestCloud = cloudAll.keepLatest;
 	const setPanelOpen = useCallback((nextOpen: boolean) => {
 		setOpen(nextOpen);
 		if (nextOpen && placement === "topbar") captureTopbarAction("notifications");
@@ -870,8 +874,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 			setRemoteEarlierError(null);
 			keepLatestNotificationsPage(queryClient, unreadNotificationsQueryKey);
 			keepLatestNotificationsPage(queryClient, recentNotificationsQueryKey);
+			void keepLatestCloud();
 		}
-	}, [placement, queryClient]);
+	}, [keepLatestCloud, placement, queryClient]);
 
 	// A fullscreen pane mounts its own bell and covers the panel's; only the bell
 	// the user can see answers the menu.
@@ -1035,11 +1040,19 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 			});
 	}, [clearCloudOne, t]);
 
+	const fetchNextLocalPage = allQuery.fetchNextPage;
+	const loadEarlierCloud = cloudAll.loadEarlier;
+	const loadingEarlier = allQuery.isFetchingNextPage || cloudAll.isLoadingEarlier;
+	const loadEarlierFailed = allQuery.isFetchNextPageError || cloudAll.isLoadEarlierError;
+	const loadEarlier = useCallback(() => {
+		if (localHasMore) void fetchNextLocalPage();
+		if (cloudDue) void loadEarlierCloud();
+	}, [cloudDue, fetchNextLocalPage, loadEarlierCloud, localHasMore]);
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
 		const remaining = list.scrollHeight - list.scrollTop - list.clientHeight;
-		if (remaining > 80 || !localHasMore || allQuery.isFetchingNextPage) return;
-		void allQuery.fetchNextPage();
+		if (remaining > 80 || loadingEarlier) return;
+		loadEarlier();
 	};
 	const loadRemoteEarlier = async (hostId: string, cursor: string) => {
 		if (remoteLoadingEarlierHost) return;
@@ -1086,10 +1099,10 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	};
 	// Loaded rows can all be ones the preferences hide while older ones remain,
 	// so the list (and its way to load more) stays up until history runs out.
-	const hasEarlier = localHasMore || remoteAll.hosts.some((host) => Boolean(remoteEarlierCursor(host)));
+	const hasEarlier = localHasMore || cloudHasMore || remoteAll.hosts.some((host) => Boolean(remoteEarlierCursor(host)));
 	// A list that cannot scroll never asks for more: an empty one, or one whose
 	// preferences hid most of a page, leaving too few rows to fill it. Local
-	// history keeps loading on its own until the rows fill the list or it ends.
+	// and Cloud history keeps loading on its own until the rows fill the list or it ends.
 	const fadeList = useEdgeFadeRef<HTMLDivElement>();
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const [listUnfilled, setListUnfilled] = useState(false);
@@ -1113,19 +1126,18 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		observer.observe(list);
 		return () => observer.disconnect();
 	}, [dock, open, measureList, rows]);
-	const [autoLocalPages, setAutoLocalPages] = useState(0);
+	const [autoPages, setAutoPages] = useState(0);
 	useEffect(() => {
-		if (!open) setAutoLocalPages(0);
+		if (!open) setAutoPages(0);
 	}, [open]);
-	const localShort = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && localHasMore;
-	const seekLocal = localShort && autoLocalPages < AUTO_LOCAL_PAGES;
-	const offerLocalEarlier = localShort && !seekLocal;
-	const fetchNextLocalPage = allQuery.fetchNextPage;
+	const listShort = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && (localHasMore || cloudDue);
+	const seekEarlier = listShort && autoPages < AUTO_EARLIER_PAGES;
+	const offerEarlier = listShort && !seekEarlier;
 	useEffect(() => {
-		if (!seekLocal || allQuery.isFetchingNextPage || allQuery.isFetchNextPageError) return;
-		setAutoLocalPages((pages) => pages + 1);
-		void fetchNextLocalPage();
-	}, [allQuery.isFetchNextPageError, allQuery.isFetchingNextPage, fetchNextLocalPage, seekLocal]);
+		if (!seekEarlier || loadingEarlier || loadEarlierFailed) return;
+		setAutoPages((pages) => pages + 1);
+		loadEarlier();
+	}, [loadEarlier, loadEarlierFailed, loadingEarlier, seekEarlier]);
 
 	const label = unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell");
 	// The ring swings this span, which stays mounted when the icon swaps: the
@@ -1277,7 +1289,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 					) : (
 						<>
 						<div
-						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
+						aria-busy={loadingEarlier || remoteLoadingEarlierHost !== null}
 						ref={attachList}
 						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade [--edge-fade-size:var(--space-4)]", revamp && (dock ? "sidebar-notifications-list py-1" : "p-1"))}
 						onScroll={loadEarlierOnScroll}
@@ -1352,7 +1364,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								/>
 							);
 						})}
-						{allQuery.isFetchNextPageError ? (
+						{loadEarlierFailed ? (
 							<div
 								aria-live="polite"
 								className={cn("flex items-center justify-center gap-2 text-caption text-error", revamp ? "px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
@@ -1361,13 +1373,13 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								<Button
 									className="font-medium"
 									variant="link"
-									onClick={() => void allQuery.fetchNextPage()}
+									onClick={loadEarlier}
 									type="button"
 								>
 									{t("notify.retry")}
 								</Button>
 							</div>
-						) : allQuery.isFetchingNextPage ? (
+						) : loadingEarlier ? (
 							<div
 								aria-live="polite"
 								className={cn("flex items-center justify-center gap-2 text-caption text-muted-foreground", revamp ? "px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
@@ -1375,10 +1387,10 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("notify.loadingEarlier")}
 							</div>
-						) : offerLocalEarlier ? (
+						) : offerEarlier ? (
 							<Pressable
 								className={cn("block w-full text-center text-caption font-medium text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground", revamp ? "rounded-(--radius-overlay-row) px-2.5 py-2" : "border-t border-border bg-surface px-3 py-3")}
-								onClick={() => void allQuery.fetchNextPage()}
+								onClick={loadEarlier}
 								type="button"
 							>
 								{t("notify.loadEarlier")}
