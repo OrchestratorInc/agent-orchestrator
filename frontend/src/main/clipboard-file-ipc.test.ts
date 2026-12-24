@@ -44,6 +44,16 @@ describe("clipboard:writeFile", () => {
 		expect(readdirSync(folder)).toHaveLength(1);
 	});
 
+	it("keeps the current copy when its replacement can't be put on the clipboard", async () => {
+		const { folder, writeClipboard, copy } = setup("linux");
+		await copy("a.gif", new Uint8Array([1]));
+		const kept = fileURLToPath(await uriOf(writeClipboard.mock.calls[0][0]));
+		writeClipboard.mockRejectedValueOnce(new Error("clipboard busy"));
+		await expect(copy("b.gif", new Uint8Array([2]))).rejects.toThrow("clipboard busy");
+		expect([...readFileSync(kept)]).toEqual([1]);
+		expect(readdirSync(folder)).toEqual([path.basename(path.dirname(kept))]);
+	});
+
 	it("puts a Windows file on the clipboard through Set-Clipboard, one copy at a time", async () => {
 		let release!: () => void;
 		const { setWindowsFileClipboard, writeClipboard, copy } = setup("win32");
