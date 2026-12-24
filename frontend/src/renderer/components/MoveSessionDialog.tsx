@@ -521,7 +521,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
-		const projectId = chosen ?? cloned.current ?? target?.projectId;
+		const projectId = (chosen ? target?.projectId : undefined) ?? cloned.current ?? target?.projectId;
 		if (!projectId && step === undefined) setSteps(["clone", ...STEPS]);
 		setError(undefined);
 		setResult(undefined);
