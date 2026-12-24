@@ -39,7 +39,7 @@ describe("useCloudAgents", () => {
 		const states = run();
 		expect(states[0]?.agents).toBeUndefined();
 		await waitFor(() => expect(states.at(-1)?.agents).toEqual(["agy", "codex"]));
-		expect(listCloudAgents).toHaveBeenCalledWith("org-1");
+		expect(listCloudAgents).toHaveBeenCalledWith("org-1", { signal: expect.any(AbortSignal) });
 	});
 
 	it("falls back to the built-in list for a control plane without the route", async () => {
@@ -48,10 +48,17 @@ describe("useCloudAgents", () => {
 		await waitFor(() => expect(states.at(-1)?.agents).toEqual(CLOUD_AGENT_PROVIDERS));
 	});
 
-	it("reports any other failure instead of hiding it", async () => {
+	it("reports any other failure beside the built-in list", async () => {
 		listCloudAgents.mockRejectedValueOnce(new CloudCpError("forbidden", { status: 403 }));
 		const states = run();
 		await waitFor(() => expect(states.at(-1)?.error).toBeInstanceOf(CloudCpError));
-		expect(states.at(-1)?.agents).toBeUndefined();
+		expect(states.at(-1)?.agents).toEqual(CLOUD_AGENT_PROVIDERS);
+	});
+
+	it("retries a server error once before giving up", async () => {
+		listCloudAgents.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 })).mockResolvedValueOnce({ agents: [profile("codex")] });
+		const states = run();
+		await waitFor(() => expect(states.at(-1)?.agents).toEqual(["codex"]), { timeout: 4_000 });
+		expect(states.at(-1)?.error).toBeNull();
 	});
 });
