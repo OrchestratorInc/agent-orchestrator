@@ -1491,7 +1491,7 @@ function useUserTextRenderer(sessionId: string, body: string, attachments: strin
 // bubble's padding instead of adding its own outer margin. Lines wrap normally:
 // `text-wrap: pretty` pulls words down to avoid a short last line after the bubble
 // has already sized itself to the full line, leaving empty room on the right.
-const USER_BODY_CLASS = "break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0";
+export const USER_BODY_CLASS = "break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0";
 
 const collapseWhitespace = (text: string) => text.replace(/\s+/g, "");
 

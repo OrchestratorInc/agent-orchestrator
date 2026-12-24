@@ -21,8 +21,9 @@ import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage } from "../../types/conversation";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
-import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
+import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
+import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { CopyButton } from "./CopyButton";
 import { markdownPreviewLines } from "./AsideMarker";
@@ -777,9 +778,11 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 					createdAt={item.createdAt}
 					queued={queued}
 				>
-					<div data-chat-message-body="">
-						<Folded watch={via.body}><AgentProse text={via.body} /></Folded>
-					</div>
+					<CollapsibleHumanBody stateKey={via.body}>
+						<div data-chat-message-body="" className={USER_BODY_CLASS}>
+							<UserMarkdown text={via.body} />
+						</div>
+					</CollapsibleHumanBody>
 				</SenderBubble>
 				<div className="mt-1 flex min-h-7 items-center gap-2">
 					{status}
