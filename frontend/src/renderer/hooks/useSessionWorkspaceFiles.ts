@@ -999,8 +999,7 @@ export function sessionWorkspaceFilesQueryOptions(sessionId: string, errorMessag
 	};
 }
 
-// A Cloud session has no change stream, so its manifest is polled. Each timeout
-// already waited out the control plane's limit: the next poll asks again.
+// Cloud reports only files a person saved, so the manifest is polled for the agent's edits.
 const CLOUD_MANIFEST_POLLING = {
 	retry: (failureCount: number, error: Error) => !(error instanceof WorkspaceRequestError && error.status === 504) && retryWorkspaceRead(failureCount, error),
 	refetchInterval: (query: Parameters<typeof manifestFailedPolls>[0]) => manifestPollInterval(manifestFailedPolls(query)),
@@ -1118,14 +1117,14 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 		select: (data: WorkspaceFilesResponse) => data.files.filter(isChangedWorkspaceFile).length,
 	});
 	useEffect(() => {
-		if (!sessionId) return;
+		if (!sessionId || !enabled) return;
 		const unsubscribe = subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 		return () => {
 			clearTimeout(cleanupTimer.current);
 			cleanupTimer.current = undefined;
 			unsubscribe();
 		};
-	}, [queryClient, sessionId, hostId]);
+	}, [queryClient, sessionId, hostId, enabled]);
 	useEffect(() => {
 		if (!sessionId || query.data === undefined || cloudHostOrg(hostId)) return;
 		const key = sessionUiKey(sessionId, hostId);

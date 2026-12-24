@@ -153,7 +153,6 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 		}, INVALIDATE_DEBOUNCE_MS);
 	};
 	const invalidate = () => scheduleInvalidation(ALL_QUERY_NAMES);
-	// The control plane has no change stream: the polled manifest's version is the signal.
 	// An answer after a gap means the worker is back, so reads that failed meanwhile are asked again.
 	const followManifest = () => {
 		const manifestKey = hashKey(queryPrefix("session-workspace-files"));
