@@ -4,12 +4,12 @@ package conpty
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	gopty "github.com/aymanbagabas/go-pty"
 	"golang.org/x/sys/windows"
@@ -40,17 +40,17 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 	// go-pty's New() returns a ConPty on Windows.
 	p, err := gopty.New()
 	if err != nil {
-		return nil, fmt.Errorf("conpty: create pty: %w", err)
+		return nil, errors.Errorf("conpty: create pty: %w", err)
 	}
 	cp, ok := p.(gopty.ConPty)
 	if !ok {
 		_ = p.Close()
-		return nil, fmt.Errorf("conpty: expected ConPty on windows, got %T", p)
+		return nil, errors.Errorf("conpty: expected ConPty on windows, got %T", p)
 	}
 
 	if err := cp.Resize(int(cols), int(rows)); err != nil {
 		_ = cp.Close()
-		return nil, fmt.Errorf("conpty: initial resize: %w", err)
+		return nil, errors.Errorf("conpty: initial resize: %w", err)
 	}
 
 	cmd := cp.Command(shellCmd, shellArgs...)
@@ -60,7 +60,7 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 
 	if err := cmd.Start(); err != nil {
 		_ = cp.Close()
-		return nil, fmt.Errorf("conpty: start command: %w", err)
+		return nil, errors.Errorf("conpty: start command: %w", err)
 	}
 
 	c := &conptyConn{
@@ -148,7 +148,7 @@ func (c *conptyConn) Resize(cols, rows int) error {
 	c.consoleMu.RLock()
 	defer c.consoleMu.RUnlock()
 	if c.consoleClosed {
-		return fmt.Errorf("conpty: resize: %w", os.ErrClosed)
+		return errors.Errorf("conpty: resize: %w", os.ErrClosed)
 	}
 	return c.pty.Resize(cols, rows)
 }

@@ -2,18 +2,26 @@ package cdc
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// DefaultPollInterval is how often the poller checks change_log for new rows.
-// With a Wake channel it is the shortest time between polls instead.
+// DefaultPollInterval is how often a poller without a Wake channel checks
+// change_log, and how often a Wake poller may once its burst budget is spent.
 const DefaultPollInterval = 100 * time.Millisecond
 
 // wakeFallbackInterval is how often a poller with a Wake channel polls without
 // a signal, for change_log rows written outside the store's write lock.
-const wakeFallbackInterval = time.Second
+const wakeFallbackInterval = 10 * time.Second
+
+// Up to burstPolls polls may run burstGap apart; one is regained per Interval.
+// A plain short gap would wake every change subscriber on each streamed delta.
+const (
+	burstGap   = 10 * time.Millisecond
+	burstPolls = 10
+)
 
 // DefaultBatch bounds how many events one poll drains.
 const DefaultBatch = 512
@@ -31,14 +39,17 @@ type Source interface {
 // offset). A restart re-seeks to head, so the poller never re-broadcasts history
 // to a freshly-started broadcaster.
 type Poller struct {
-	src      Source
-	bcast    *Broadcaster
-	interval time.Duration
-	wake     <-chan struct{}
-	fallback time.Duration
-	batch    int
-	logger   *slog.Logger
-	lastSeq  int64
+	src        Source
+	bcast      *Broadcaster
+	interval   time.Duration
+	wake       <-chan struct{}
+	urgentWake <-chan struct{}
+	fallback   time.Duration
+	gap        time.Duration
+	burst      int
+	batch      int
+	logger     *slog.Logger
+	lastSeq    int64
 }
 
 // PollerConfig holds optional knobs; zero values fall back to defaults. StartSeq
@@ -48,23 +59,27 @@ type PollerConfig struct {
 	Interval time.Duration
 	// Wake signals a committed write. When set, the poller polls on it and once
 	// a second without it, instead of every Interval.
-	Wake     <-chan struct{}
-	Batch    int
-	Logger   *slog.Logger
-	StartSeq int64
+	Wake       <-chan struct{}
+	UrgentWake <-chan struct{}
+	Batch      int
+	Logger     *slog.Logger
+	StartSeq   int64
 }
 
 // NewPoller constructs a Poller over src, fanning out through bcast.
 func NewPoller(src Source, bcast *Broadcaster, cfg PollerConfig) *Poller {
 	p := &Poller{
-		src:      src,
-		bcast:    bcast,
-		interval: cfg.Interval,
-		wake:     cfg.Wake,
-		fallback: wakeFallbackInterval,
-		batch:    cfg.Batch,
-		logger:   cfg.Logger,
-		lastSeq:  cfg.StartSeq,
+		src:        src,
+		bcast:      bcast,
+		interval:   cfg.Interval,
+		wake:       cfg.Wake,
+		urgentWake: cfg.UrgentWake,
+		fallback:   wakeFallbackInterval,
+		gap:        burstGap,
+		burst:      burstPolls,
+		batch:      cfg.Batch,
+		logger:     cfg.Logger,
+		lastSeq:    cfg.StartSeq,
 	}
 	if p.interval <= 0 {
 		p.interval = DefaultPollInterval
@@ -83,7 +98,7 @@ func NewPoller(src Source, bcast *Broadcaster, cfg PollerConfig) *Poller {
 func (p *Poller) SeekToHead(ctx context.Context) error {
 	seq, err := p.src.LatestSeq(ctx)
 	if err != nil {
-		return fmt.Errorf("cdc poller seek: %w", err)
+		return errors.Errorf("cdc poller seek: %w", err)
 	}
 	p.lastSeq = seq
 	return nil
@@ -102,31 +117,52 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		full := false
+		urgent := false
+		budget, refilled := float64(p.burst), time.Now()
 		for {
 			// Reads are not cancellable (see poll), so a backlog of full batches
 			// must not keep the loop past cancellation.
 			if ctx.Err() != nil {
 				return
 			}
-			if !full {
+			if !full && !urgent {
 				select {
 				case <-ctx.Done():
 					return
 				case <-t.C:
 				case <-p.wake:
+				case <-p.urgentWake:
+					urgent = true
 				}
 			}
+			wasUrgent := urgent
+			urgent = false
 			n, err := p.poll(ctx)
 			if err != nil {
 				p.logger.Error("cdc poller: poll failed", "err", err)
 			}
 			full = err == nil && n == p.batch
-			if p.wake != nil {
-				// Space polls during a burst of writes.
+			if p.wake != nil && (err != nil || n > 0) {
+				// Space polls during a burst of writes; urgent wakes never incur spacing debt.
+				now := time.Now()
+				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval))
+				if !wasUrgent {
+					budget = max(0, budget-1)
+				}
+				refilled = now
+				wait := p.gap
+				if budget < 1 {
+					wait = max(wait, time.Duration((1-budget)*float64(p.interval)))
+				}
+				timer := time.NewTimer(wait)
 				select {
 				case <-ctx.Done():
+					timer.Stop()
 					return
-				case <-time.After(p.interval):
+				case <-timer.C:
+				case <-p.urgentWake:
+					timer.Stop()
+					urgent = true
 				}
 			}
 		}
@@ -149,7 +185,7 @@ func (p *Poller) poll(ctx context.Context) (int, error) {
 	// per poll. Start still stops on ctx; one in-flight read simply finishes.
 	evs, err := p.src.EventsAfter(context.WithoutCancel(ctx), p.lastSeq, p.batch)
 	if err != nil {
-		return 0, fmt.Errorf("cdc poller: read after %d: %w", p.lastSeq, err)
+		return 0, errors.Errorf("cdc poller: read after %d: %w", p.lastSeq, err)
 	}
 	for _, e := range evs {
 		if e.Seq <= p.lastSeq {
@@ -160,6 +196,3 @@ func (p *Poller) poll(ctx context.Context) (int, error) {
 	}
 	return len(evs), nil
 }
-
-// LastSeq returns the poller's current cursor (the highest seq broadcast).
-func (p *Poller) LastSeq() int64 { return p.lastSeq }

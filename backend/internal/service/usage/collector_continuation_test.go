@@ -164,6 +164,23 @@ func TestCollectorContinuationDiscoveryIgnoresPathBoundToAnotherSession(t *testi
 	}
 }
 
+func TestCollectorLeavesASubagentsTranscriptInTheSharedFolderToIt(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	store := collectorTestStore(t)
+	claudeRoot, worktree := t.TempDir(), t.TempDir()
+	session := seedContinuationSession(t, store, claudeRoot, worktree, "native-a")
+	seedCollectorUsageBinding(t, store, session, "native-a", domain.UsageBindingActive, now, "")
+	collectorTestSessionWithActivity(t, store, domain.HarnessClaudeCode, continuationNativeB, false, domain.ActivityIdle)
+	writeUsageFixture(t, filepath.Join(claudeRoot, "encoded-worktree", continuationNativeB+".jsonl"),
+		`{"type":"user","sessionId":"`+continuationNativeB+`","cwd":"`+worktree+`"}`+"\n")
+
+	mustNoError(t, NewCollector(store, SourceRoots{ClaudeProjects: claudeRoot}, nil).ReconcileSources(ctx, 8))
+	if sources := continuationBindingIDs(t, store, session.ID); len(sources) != 1 {
+		t.Fatalf("the parent's bindings = %v, want only its own", sources)
+	}
+}
+
 func TestReadClaudeTranscriptMetaSkipsRecordsWithoutCwd(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "meta.jsonl")

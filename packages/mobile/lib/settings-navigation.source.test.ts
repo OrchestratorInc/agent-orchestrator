@@ -26,7 +26,7 @@ describe("Settings environment navigation", () => {
 	it("opens every Settings page above the Settings list", () => {
 		const settingsLayout = read("../app/settings/_layout.tsx");
 
-		expect(settingsLayout).toContain('export const unstable_settings = { initialRouteName: "index" };');
+		expect(settingsLayout).toContain('export const unstable_settings = { anchor: "index" };');
 	});
 
 	// Each machine's row in Settings opens its page, pushed inside Settings'
@@ -36,7 +36,7 @@ describe("Settings environment navigation", () => {
 		const settingsLayout = read("../app/settings/_layout.tsx");
 
 		expect(settings).toContain("<MachineRow");
-		expect(settings).toContain('router.push({ pathname: "/settings/machine/[id]", params: { id: host.id } })');
+		expect(settings).toContain('router.push({ pathname: "/settings/machine/[id]", params: machineRouteParams(host) })');
 		expect(settingsLayout).toContain('<Stack.Screen name="machine/[id]/index" options={{ title: "Machine" }} />');
 		expect(settingsLayout).toContain('<Stack.Screen name="machine/[id]/edit" options={{ title: "Edit machine" }} />');
 	});

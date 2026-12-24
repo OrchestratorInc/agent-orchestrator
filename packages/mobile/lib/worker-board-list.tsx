@@ -1,22 +1,15 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type RefObject } from "react";
-import { Alert, AppState, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from "react-native";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
+import { Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
+import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
+import { KeyboardControllerNative, KeyboardEvents, useKeyboardState, useWindowDimensions as useKeyboardWindowDimensions, type KeyboardEventData } from "react-native-keyboard-controller";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { SafeAreaListener } from "react-native-safe-area-context";
-import {
-	absorbNewHosts,
-	groupSessions,
-	hasNewHost,
-	holdOrder,
-	isArchived,
-	shouldResnapshot,
-	snapshotOrder,
-	updatedSince,
-	type BoardSection,
-	type OrderSnapshot,
-} from "./agentsView";
+import { groupSessions, isArchived, type BoardSection } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
+import { foldedSections, setSectionFolded, useFoldedSections } from "./boardSectionsStore";
+import type { AppSymbolProps } from "./AppSymbol.types";
 import { ArchivedWorkerRow } from "./archived-worker-row";
 import { useArchivedSessions, type ArchiveSource } from "./archive/useArchivedSessions";
 import { haptics } from "./haptics";
@@ -36,7 +29,10 @@ import { ARCHIVE_CLOUD_SESSION_CONFIRM } from "./cloud/sessionMenu";
 import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
+import { useWorkerOwners } from "./orchestrator/useWorkerOwners";
 import { filterWorkerSessions } from "./worker-search";
+import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
+import { beginRestore, endRestore, useRestoreInFlight } from "./archive/restoreGate";
 import { iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
@@ -53,12 +49,12 @@ type ListSection =
  * Sections that never fold, whatever the user has toggled.
  *
  * Search results are a transient answer — folding the thing you just asked for
- * is a way to lose it. `needs_you` is the reason the app was opened at all,
- * `pinned` is what someone deliberately put at the top, and `recent` is the
- * ordinary list beneath a plain text separator. Archive has its own disclosure
- * control below the live board.
+ * is a way to lose it. `needs_you` is the reason the app was opened at all, and
+ * `recent` is the ordinary list beneath a plain text separator. `pinned` folds,
+ * so a long pinned list can be put away to reach the rest of the board. Archive
+ * has its own disclosure control below the live board.
  */
-const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "pinned", "recent"]);
+const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "recent"]);
 const boardRowKey = (item: BoardRow) => item.key;
 
 /**
@@ -93,9 +89,15 @@ const sessionRow = (session: DashboardSession): BoardRow =>
  */
 export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 8, windowSize: 7 } as const;
 
+/** A row any part of which shows counts as on screen, so its lattice is never seen still. */
+// How far a worker row runs on below its rename field (its subtitle line and
+// padding), plus a little air: what must clear the keyboard with the field.
+const RENAME_ROW_BELOW_FIELD = 35 + space.sm;
+const BOARD_ROW_VIEWABILITY = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 } as const;
+
 /**
- * The Workers board's grouped list: Pinned, Needs you, Recent, and a
- * collapsible Archive, with every row action wired.
+ * The Workers board's grouped list: a collapsible Pinned, Needs you, Recent,
+ * and a collapsible Archive, with every row action wired.
  *
  * Extracted so a project's own page shows its workers exactly as the Workers tab
  * does — same grouping, same ordering, same swipe and long-press actions —
@@ -109,6 +111,8 @@ export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 
 export function WorkerBoardList({ rowWidths, ...props }: ComponentProps<typeof WorkerBoard> & { rowWidths?: MenuRowWidths }) {
 	return <MenuRowWidthScope widths={rowWidths}><WorkerBoard {...props} /></MenuRowWidthScope>;
 }
+
+const NO_EXTRA_PROJECTS: readonly { id: string; hostId?: string; name: string }[] = [];
 
 function WorkerBoard({
 	sessions,
@@ -129,9 +133,16 @@ function WorkerBoard({
 	archiveFooter = false,
 	onEmptyChange,
 	onScroll,
+	onScrollEnd,
+	extraProjects = NO_EXTRA_PROJECTS,
 }: {
 	sessions: DashboardSession[];
-	/** Non-empty switches the board to a single flat "Search results" section. */
+	/**
+	 * Projects the rows may belong to that aren't the person's own: those of
+	 * sessions shared with them, so a shared row names its project too.
+	 */
+	extraProjects?: readonly { id: string; hostId?: string; name: string }[];
+	/** Non-empty switches the board to "Search results", with archived matches under Archive. */
 	query?: string;
 	listRef?: RefObject<FlatList<BoardRow> | null>;
 	contentBottomInset: number;
@@ -139,8 +150,8 @@ function WorkerBoard({
 	contentInsetAdjustmentBehavior?: ScrollViewProps["contentInsetAdjustmentBehavior"];
 	/**
 	 * How much of the list's top a translucent header covers. The list insets
-	 * its rows itself; what floats over it, and Android's pull-to-refresh
-	 * spinner, start this far down. iOS's spinner is left where UIKit puts it.
+	 * its rows itself; Android's pull-to-refresh spinner starts this far down.
+	 * iOS's spinner is left where UIKit puts it.
 	 */
 	overlayTopInset?: number;
 	refreshing: boolean;
@@ -158,14 +169,21 @@ function WorkerBoard({
 	/** The list's scroll, for what floats over it (the Android FAB's fold). */
 	onScroll?: ScrollViewProps["onScroll"];
 	/**
-	 * Changes when the *set* of workers changes wholesale — a different project
-	 * filter, or a search. The list is remounted on a new value.
+	 * Where a scroll came to rest: a drag let go, its momentum spent, or iOS's
+	 * scroll to top. `onScroll` is throttled and can miss the last frame.
+	 */
+	onScrollEnd?: ScrollViewProps["onScroll"];
+	/**
+	 * Changes when the *set* of workers changes wholesale: another machine or
+	 * project filter. The board starts over on a new value (at its top, in the
+	 * current order, Archive folded, no swipe or rename left open), but a row
+	 * on both boards stays as it is.
 	 *
-	 * Swapping the filter in place left the board showing two lists at once:
-	 * recycled cells of the old grouping drawn under the new data, the empty state
-	 * on top of rows that were still on screen. A remount has no old cells to
-	 * recycle, and no row-to-row layout animation to run for a change that is not
-	 * a row moving.
+	 * The whole list used to be remounted instead, so that recycled cells and
+	 * row exit animations of the old board could not draw under the new one.
+	 * Neither exists now (a plain FlatList, and rows with no layout
+	 * animations), and building every row again made choosing a machine take
+	 * seconds on an Android phone.
 	 */
 	identityKey?: string;
 	/**
@@ -190,7 +208,7 @@ function WorkerBoard({
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
-	const { projects, allProjects, currentHostId, connection, hostStates, kill, renameWorker, setWorkerPinned, restore, resumeAgent } = useApp();
+	const { projects, allProjects, currentHostId, connection, hostStates, kill, renameWorker, setWorkerPinned, setWorkerRead, restore, resumeAgent } = useApp();
 	// Each machine's dot beside its name on the rows; only drawn where rows name their machine.
 	const freshness = useMachineFreshness();
 	const [renamingWorkerId, setRenamingWorkerId] = useState<string>();
@@ -198,21 +216,21 @@ function WorkerBoard({
 	// leave them drawn at the old size's measurements, cut into fragments,
 	// until a relaunch. The list is rebuilt once instead (see its key).
 	const { fontScale } = useWindowDimensions();
-	const [activeSwipeId, setActiveSwipeId] = useState<string>();
 	const activeSwipeRef = useRef<{ id: string; close(): void } | undefined>(undefined);
 	// Collapsed by default, like desktop's archive strip: it is history, and on a
 	// long-running project it is most of the sessions.
 	const [archiveOpen, setArchiveOpen] = useState(initialArchiveOpen);
-	// Any future optional group may be folded away. The current live groups stay
-	// open; Archive has its own disclosure row below them.
-	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+	// Folded groups, by zone: Pinned is the one live group that folds; Archive
+	// has its own disclosure row below them. The phone's choice, kept across
+	// launches and shared by every board (see boardSectionsStore).
+	const collapsedSections = useFoldedSections();
 	// Minute-granular, so a memoised row still updates its relative timestamp even
 	// when nothing about the session itself has changed.
 	const nowBucket = Math.floor(Date.now() / 60_000);
 
 	const projectNames = useMemo(
-		() => new Map([...projects, ...allProjects].map((project) => [hostedProjectKey(project), project.name])),
-		[projects, allProjects],
+		() => new Map([...extraProjects, ...projects, ...allProjects].map((project) => [hostedProjectKey(project), project.name])),
+		[extraProjects, projects, allProjects],
 	);
 	const projectNameFor = useCallback((session: DashboardSession) => {
 		const hostId = sessionHostId(session);
@@ -233,19 +251,26 @@ function WorkerBoard({
 	const fresh = useMemo(() => groupSessions(t, sessions), [t, sessions]);
 	const filteredGroups = useMemo(() => query.trim() ? groupSessions(t, filteredSessions) : fresh, [t, filteredSessions, query, fresh]);
 
-	// The order is held still while the user looks (see OrderSnapshot): rows
-	// update in place and news waits behind the "N updated" pill. Accepting news
-	// installs the new snapshot atomically, without an intermediate empty one.
 	const freshLive = useMemo(() => [...fresh.pinned, ...fresh.sections.flatMap((section) => section.data)], [fresh]);
 
 	// The archive: inline from a machine that still sends it with the poll, paged
 	// from one that does not, and merged into one list in archive order. It is
-	// only fetched while someone is looking at it (Archive open, or a search).
+	// only fetched while someone is looking at it: Archive open, or a search's
+	// Archive opened. A search alone reads none of it, since searching the
+	// archive means reading all of it.
 	const searching = query.trim().length > 0;
+	// The search's own Archive, folded until tapped, so closing it never folds
+	// the board's Archive.
+	const [searchArchiveOpen, setSearchArchiveOpen] = useState(false);
+	if (!searching && searchArchiveOpen) setSearchArchiveOpen(false);
+	const archiveSearched = searching && searchArchiveOpen;
+	// What the page shows, so a board Archive left open neither reads nor pages
+	// behind the search's folded one.
+	const archiveShown = searching ? searchArchiveOpen : archiveOpen;
 	const [archiveRefresh, setArchiveRefresh] = useState(0);
 	const pagedArchive = useArchivedSessions(archiveSources, {
-		active: archiveOpen || searching,
-		exhaustive: searching,
+		active: archiveShown,
+		exhaustive: archiveSearched,
 		inline: fresh.archived,
 		refreshToken: archiveRefresh,
 	});
@@ -257,113 +282,116 @@ function WorkerBoard({
 	);
 	const archiveCount = pagedArchive.total;
 	const searchedArchive = useMemo(
-		() => searching
+		() => archiveSearched
 			? filterWorkerSessions(archived, query, (_projectId, session) => projectNameFor(session), (status) => statusVisual(t, status).label)
 			: [],
-		[searching, archived, query, projectNameFor, t],
+		[archiveSearched, archived, query, projectNameFor, t],
 	);
 	const archiveStatusShown = pagedArchive.loading || pagedArchive.error !== null || pagedArchive.hasMore;
-	const [snapshot, setSnapshot] = useState<OrderSnapshot>(() => snapshotOrder(freshLive, hostedSessionKey));
-	const freshLiveRef = useRef(freshLive);
-	freshLiveRef.current = freshLive;
-	// The list's own handle when the page passes none (a project's page passes
-	// none), so the pill's scroll to the top is never a silent no-op that only
-	// re-sorts the rows under the reader.
+	// A search's matches once its Archive is open; folded, it has none to count
+	// (the archive's total is not a match count).
+	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
+	const [shownIdentity, setShownIdentity] = useState(identityKey);
+	const boardMoved = shownIdentity !== identityKey;
+	if (boardMoved) {
+		setShownIdentity(identityKey);
+		setArchiveOpen(initialArchiveOpen);
+		setRenamingWorkerId(undefined);
+		activeSwipeRef.current?.close();
+		activeSwipeRef.current = undefined;
+	}
+	// The list's own handle when the page passes none (a project's page passes none).
 	const ownListRef = useRef<FlatList<BoardRow>>(null);
 	const list = listRef ?? ownListRef;
+	// The rows on screen, so a working row's lattice animates only while it is
+	// seen (see boardRowVisibility). Both stable, as FlatList requires.
+	const [visibleRows] = useState(createVisibleRows);
+	const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+		visibleRows.set(new Set(viewableItems.map((token) => token.key)));
+	}).current;
+	// Tabs keep the board mounted while another screen shows, so its lattices
+	// also rest while the board is out of focus, and resume on its return.
+	useFocusEffect(useCallback(() => {
+		visibleRows.focus(true);
+		return () => visibleRows.focus(false);
+	}, [visibleRows]));
 	// Where the list's top rests: iOS insets a list under a clear header by the
 	// bars' share of its safe area (`contentInsetAdjustmentBehavior`), so the top
 	// is at minus that, and offset 0 leaves the first rows under the bar. Measured
 	// with the empty board's height below; zero where nothing covers the list.
 	const restingTop = useRef(0);
-	// The list's scroll, kept off React state so a scroll re-renders the pill
-	// alone (it follows the header up), never the whole board. Null until the
-	// list first scrolls, which is its resting top.
+	// The list's scroll, kept off React state so scrolling never re-renders the
+	// board. Null until the list first scrolls, which is its resting top.
 	const scrollY = useRef<number | null>(null);
-	const scrollListeners = useRef(new Set<() => void>());
 	const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		scrollY.current = event.nativeEvent.contentOffset.y;
-		scrollListeners.current.forEach((listener) => listener());
 		onScroll?.(event);
 	}, [onScroll]);
-	// The page's header rows (its title spacer, the stale banner, the machine
-	// chips): the pill rests below them rather than over the chips (#7982).
-	const [headerHeight, setHeaderHeight] = useState(0);
-	const measureHeader = useCallback((event: LayoutChangeEvent) => setHeaderHeight(event.nativeEvent.layout.height), []);
-	// One request per pill tap, so the scroll runs in the commit that installs the
-	// new order and only then. A flag read on the next snapshot change instead
-	// stayed armed when a tap changed nothing, then jumped the list on some later,
-	// unrelated re-sort.
-	const [latestRequest, setLatestRequest] = useState(0);
-	const held = useMemo(() => {
-		// Another machine's first load joins the held order rather than replacing
-		// it, so news already waiting behind the pill neither jumps nor vanishes.
-		const order = absorbNewHosts(snapshot, freshLive, hostedSessionKey);
-		const pinned = holdOrder(order, fresh.pinned, hostedSessionKey);
-		const sections = fresh.sections.map((section) => ({ ...section, data: holdOrder(order, section.data, hostedSessionKey) }));
-		const shown = [...pinned, ...sections.flatMap((section) => section.data)];
-		const stale = shown.some((session, i) => session !== freshLive[i]);
-		return { pinned, sections, stale, updated: stale ? updatedSince(order, freshLive, hostedSessionKey) : 0 };
-	}, [snapshot, fresh, freshLive]);
-	const { pinned, sections } = held;
+	// A row renamed low on the board would sit under the keyboard: neither the
+	// list nor the page moves for it. While a rename has the keyboard up, the
+	// list ends in the keyboard's height of space, so even the last row can rise,
+	// and scrolls just enough for the field and the rest of its row to clear the
+	// keys.
+	const renameKeyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
+	const renameRoom = renamingWorkerId && renameKeyboard > 0 ? renameKeyboard : 0;
+	const { height: windowHeight } = useKeyboardWindowDimensions();
 	useEffect(() => {
-		if (freshLive.length === 0) return;
-		if (hasNewHost(snapshot, freshLive)) {
-			setSnapshot((previous) => absorbNewHosts(previous, freshLive, hostedSessionKey));
-			return;
-		}
-		if (shouldResnapshot(snapshot, freshLive, held.stale, hostedSessionKey)) {
-			setSnapshot(previous => snapshotOrder(freshLive, hostedSessionKey, previous));
-		}
-	}, [snapshot, freshLive, held.stale]);
-	const resort = useCallback(() => setSnapshot(previous => snapshotOrder(freshLiveRef.current, hostedSessionKey, previous)), []);
+		if (!renameRoom) return;
+		let live = true;
+		// Measured natively once the keys are up: React Native's own measure
+		// leaves out the inset iOS adds for the bars, and while the row's menu
+		// closes it still holds the row where the menu lifted it.
+		const reveal = ({ target }: KeyboardEventData) => {
+			if (target <= 0) return;
+			void KeyboardControllerNative.viewPositionInWindow(target).then(({ y, height }) => {
+				const covered = y + height + RENAME_ROW_BELOW_FIELD - (windowHeight - renameRoom);
+				if (!live || covered <= 0) return;
+				list.current?.scrollToOffset({ offset: (scrollY.current ?? -restingTop.current) + covered, animated: true });
+			}, () => undefined);
+		};
+		const shown = KeyboardEvents.addListener("keyboardDidShow", reveal);
+		return () => {
+			live = false;
+			shown.remove();
+		};
+	}, [renameRoom, windowHeight, list]);
+	const { pinned, sections } = fresh;
+	// A new board opens at its top with no rail left open on a row it kept.
+	const shownBoard = useRef(identityKey);
 	useLayoutEffect(() => {
-		if (latestRequest === 0) return;
-		// Not animated: the rows have just re-sorted, and an animated scroll across
-		// them would draw recycled cells mid-move.
+		if (shownBoard.current === identityKey) return;
+		shownBoard.current = identityKey;
+		activeSwipeRef.current?.close();
+		activeSwipeRef.current = undefined;
 		const top = restingTop.current;
 		list.current?.scrollToOffset({ offset: top ? -top : 0, animated: false });
-	}, [latestRequest, list]);
-	// Opening the board, coming back to the app, or a different set of workers
-	// is looking again, so each re-sorts. Leaving it counts too: tabs keep
-	// visited screens mounted, so unmounting alone does not say the user moved on.
+	}, [identityKey, list]);
+	// Leaving the board drops a restore's pending navigation: tabs keep visited
+	// screens mounted, so unmounting alone does not say the user moved on.
 	const focusEpoch = useRef(0);
-	useFocusEffect(useCallback(() => {
-		resort();
-		return () => { focusEpoch.current += 1; };
-	}, [resort]));
-	useEffect(() => {
-		const sub = AppState.addEventListener("change", (state) => {
-			if (state === "active") resort();
-		});
-		return () => sub.remove();
-	}, [resort]);
-	useEffect(resort, [resort, identityKey]);
-	// Pulling to refresh is asking for the latest order too.
-	const refreshAndResort = useCallback(async () => {
+	useFocusEffect(useCallback(() => () => { focusEpoch.current += 1; }, []));
+	// Pulling to refresh reads the archive again too.
+	const refreshBoard = useCallback(async () => {
 		setArchiveRefresh((value) => value + 1);
-		try {
-			await onRefresh();
-		} finally {
-			resort();
-		}
-	}, [onRefresh, resort]);
-	const showLatest = useCallback(() => {
-		resort();
-		setLatestRequest((request) => request + 1);
-	}, [resort]);
+		await onRefresh();
+	}, [onRefresh]);
 
 	// The archive is the last section, rendered only when expanded so a collapsed
 	// strip costs nothing to scroll past.
 	const listSections = useMemo<ListSection[]>(() => {
 		if (searching) {
-			const data = [...filteredGroups.pinned, ...filteredGroups.sections.flatMap((section) => section.data), ...searchedArchive];
-			// Kept while the archive is still being read, or could not be, so its
-			// status row (progress, or the error and Retry) shows instead of "no
-			// results" for a match that has not arrived yet.
-			return data.length === 0 && !pagedArchive.loading && !pagedArchive.error
-				? []
-				: [{ zone: "search", label: "Search results", color: t.accent, data }];
+			// Live and archived matches stay apart, behind the same Archive row as the
+			// board, so a search never passes history off as running work.
+			const live = [...filteredGroups.pinned, ...filteredGroups.sections.flatMap((section) => section.data)];
+			// Folded, Archive is offered whenever there is one to search; opened, it
+			// stays so a search that found nothing there says so.
+			const archiveKept = searchArchiveOpen || archiveCount > 0 || archived.length > 0;
+			return [
+				...(live.length ? [{ zone: "search" as const, label: "Search results", color: t.accent, data: live }] : []),
+				...(archiveKept
+					? [{ zone: "archive" as const, label: "Archive", color: t.textFaint, data: searchArchiveOpen ? searchedArchive : [] }]
+					: []),
+			];
 		}
 		const liveSections: ListSection[] = [
 			...(pinned.length ? [{ zone: "pinned" as const, label: "Pinned", color: t.amber, data: pinned }] : []),
@@ -374,18 +402,20 @@ function WorkerBoard({
 			...liveSections,
 			{ zone: "archive" as const, label: "Archive", color: t.textFaint, data: archiveOpen ? archived : [] },
 		];
-	}, [searching, filteredGroups, searchedArchive, pagedArchive.loading, pagedArchive.error, pinned, sections, archiveCount, archived, archiveOpen, t]);
+	}, [searching, filteredGroups, searchedArchive, searchArchiveOpen, pinned, sections, archiveCount, archived, archiveOpen, t]);
 	// Nothing live, only history. The Archive row used to be the whole board then,
 	// which kept the list non-empty and so hid the empty state behind it. Now the
 	// empty state fills the screen and Archive sits beneath it as a footer.
-	const archiveOnly = archiveFooter && listSections.length === 1 && listSections[0].zone === "archive";
+	// A search with no live match is the same: its "no results" fills the screen,
+	// with the folded Archive beneath; once opened, its matches are results.
+	const archiveOnly = archiveFooter && !archiveSearched && listSections.length === 1 && listSections[0].zone === "archive";
 
 	// Headers and rows as one array of siblings, so a row changing section is a
 	// reorder rather than an unmount. See BoardRow.
 	const listData = useMemo<BoardRow[]>(
 		() =>
 			listSections.flatMap((section): BoardRow[] => {
-				const status: BoardRow[] = archiveStatusShown && (section.zone === "search" || (section.zone === "archive" && archiveOpen))
+				const status: BoardRow[] = archiveStatusShown && section.zone === "archive" && archiveShown
 					? [{ kind: "archive-status", key: "archive:status" }]
 					: [];
 				if (section.zone === "archive") {
@@ -399,35 +429,35 @@ function WorkerBoard({
 				const open = !collapsible || !collapsedSections[section.zone];
 				return [
 					{ kind: "header", key: `header:${section.zone}`, label: section.label, open, collapsible } as const,
-					// Search mixes live and archived workers; each keeps its own row.
 					...(open ? section.data.map(sessionRow) : []),
 					...status,
 				];
 			}),
-		[collapsedSections, listSections, archiveStatusShown, archiveOpen, archiveOnly],
+		[collapsedSections, listSections, archiveStatusShown, archiveShown, archiveOnly],
 	);
 
 	// Disclosure and plain presses stay silent; haptics mark an outcome (a pin, a
 	// recovery, a restore) or a destructive confirmation.
 	const toggleSection = useCallback((zone: string) => {
-		setCollapsedSections((current) => ({ ...current, [zone]: !current[zone] }));
+		setSectionFolded(zone, !foldedSections()[zone]);
 	}, []);
 
 	// The swipeable's callbacks reach JS after the UI thread has already begun
 	// opening the next rail. Close the previous row synchronously so two action
-	// rails cannot be visible while React propagates the active id.
+	// rails cannot be visible without re-rendering every other board row.
 	const openExclusiveSwipe = useCallback((id: string, close: () => void) => {
 		const previous = activeSwipeRef.current;
 		if (previous?.id !== id) previous?.close();
 		activeSwipeRef.current = { id, close };
-		setActiveSwipeId(id);
 	}, []);
 	const closeExclusiveSwipe = useCallback((id: string) => {
 		if (activeSwipeRef.current?.id === id) activeSwipeRef.current = undefined;
-		setActiveSwipeId((activeId) => (activeId === id ? undefined : activeId));
 	}, []);
 
 	const updateWorkerPin = useCallback(async (session: DashboardSession, pinned: boolean) => {
+		// A worker pinned into a folded Pinned would vanish from the board, so
+		// pinning opens it. Unpinning leaves the fold alone.
+		if (pinned) setSectionFolded("pinned", false);
 		try {
 			await setWorkerPinned(session.id, pinned, sessionHostId(session));
 			haptics.success();
@@ -436,6 +466,16 @@ function WorkerBoard({
 			Alert.alert("Couldn't update pin", userFacingError(cause, "Please try again."));
 		}
 	}, [setWorkerPinned]);
+
+	const updateWorkerRead = useCallback(async (session: DashboardSession, read: boolean) => {
+		try {
+			await setWorkerRead(session.id, read, session.replyAt, sessionHostId(session));
+			haptics.success();
+		} catch (cause) {
+			haptics.error();
+			Alert.alert(read ? "Couldn't mark as read" : "Couldn't mark as unread", userFacingError(cause, "Please try again."));
+		}
+	}, [setWorkerRead]);
 
 	// Resume restarts a stopped agent; restore brings back a terminated session.
 	// Both are recoveries rather than destructive, so neither asks first — the
@@ -497,6 +537,7 @@ function WorkerBoard({
 	const restoreArchived = useCallback(async (session: DashboardSession) => {
 		if (restoringRef.current || machineOffline(session)) return;
 		const key = hostedSessionKey(session);
+		if (!beginRestore(key)) return;
 		const generation = restoreGeneration.current;
 		const current = () => generation === restoreGeneration.current;
 		const focus = focusEpoch.current;
@@ -518,39 +559,56 @@ function WorkerBoard({
 			haptics.error();
 			setRestoreErrors((errors) => ({ ...errors, [key]: userFacingError(cause, "Couldn't restore this session.") }));
 		} finally {
+			endRestore(key);
 			if (current()) {
 				restoringRef.current = undefined;
 				setRestoringKey(undefined);
 			}
 		}
 	}, [restore, router, currentHostId, machineOffline]);
+	// Also held by an archived conversation's own Restore.
+	const restoreInFlight = useRestoreInFlight();
+	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
+	const openArchived = useCallback((session: DashboardSession) => {
+		const href = archivedSessionHref(session, currentHostId);
+		rememberArchivedRow(session, href.params.hostId);
+		router.push(href);
+	}, [router, currentHostId]);
 
 	// Recycled list cells must never carry animated offsets across reordering.
-	const toggleArchive = useCallback(() => setArchiveOpen((value) => !value), []);
+	const toggleArchive = useCallback(() => {
+		if (searching) setSearchArchiveOpen((value) => !value);
+		else setArchiveOpen((value) => !value);
+	}, [searching]);
 	const actions = useMemo(() => ({
 		renameStart: setRenamingWorkerId,
 		rename: renameWorker,
 		pin: updateWorkerPin,
+		read: updateWorkerRead,
 		archive: confirmDeleteSession,
 		recover: runWorkerRecovery,
-	}), [renameWorker, updateWorkerPin, confirmDeleteSession, runWorkerRecovery]);
+	}), [renameWorker, updateWorkerPin, updateWorkerRead, confirmDeleteSession, runWorkerRecovery]);
+	const ownerOf = useWorkerOwners(currentHostId);
 	const renderItem = useCallback(({ item }: { item: BoardRow }) => {
-		if (item.kind === "archive") return <ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} />;
+		if (item.kind === "archive") return <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} />;
 		if (item.kind === "archive-status") return <ArchiveStatusRow loading={pagedArchive.loading} error={pagedArchive.error}
 			hasMore={pagedArchive.hasMore} onRetry={pagedArchive.retry} onLoadMore={pagedArchive.loadMore} />;
-		if (item.kind === "header") return <ListSectionHeader label={item.label} open={item.open}
+		if (item.kind === "header") return <ListSectionHeader label={item.label} open={item.open} bare icon={SECTION_ICONS[item.key.replace("header:", "")]}
 			onToggle={item.collapsible ? () => toggleSection(item.key.replace("header:", "")) : undefined} />;
 		if (item.kind === "archived") return <ArchivedWorkerRow session={item.session} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined}
-			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} showMachine={showMachine} />;
-		return <BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
-			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			isRenaming={renamingWorkerId === item.key} activeSwipeId={activeSwipeId}
+			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined || restoreInFlight}
+			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
+		// A worker a V2 orchestrator started names it, with its face.
+		const owner = ownerOf(item.session);
+		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
+			projectName={owner ? `by ${owner.name}` : showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
+			ownerLook={owner?.look}
+			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
-			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} />;
-	}, [archiveCount, archiveOpen, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, activeSwipeId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
+			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
+	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness, ownerOf]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -580,23 +638,23 @@ function WorkerBoard({
 
 	// The header grows to the space left, so the empty state centres in it and
 	// Archive rests at the bottom; opened, its rows follow beneath.
-	const measuredHeader = ListHeaderComponent ? <View onLayout={measureHeader}>{ListHeaderComponent}</View> : ListHeaderComponent;
-	const header = archiveOnly ? (
-		<View style={styles.archiveOnly}>
-			{measuredHeader}
-			{ListEmptyComponent}
-			<ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} />
+	// One container either way: moving the page's header into another parent
+	// when the board turns archive-only rebuilt everything in it (the machine
+	// chips, the orchestrator strip), which blanked and redrew them.
+	const header = ListHeaderComponent || archiveOnly ? (
+		<View style={archiveOnly ? styles.archiveOnly : undefined}>
+			{ListHeaderComponent}
+			{archiveOnly ? ListEmptyComponent : null}
+			{archiveOnly ? <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} /> : null}
 		</View>
-	) : measuredHeader;
+	) : ListHeaderComponent;
 
 	return (
 		<View style={styles.listWrap}>
-			{/* A filter/search scope is a wholesale replacement, not rows moving
-			    inside one board. Key this boundary and suppress both sides of that
-			    replacement so outgoing native cells cannot overlap the new list or
-			    retain invisible height. Same-board row changes still animate below.
-			    A new text size rebuilds it the same way, so every row is measured again. */}
-			<LayoutAnimationConfig key={`${identityKey}:${fontScale}`} skipEntering skipExiting>
+			{/* A new text size rebuilds the list, so every row is measured again.
+			    Nothing enters or leaves with an animation as it does. */}
+			<VisibleRowsContext.Provider value={visibleRows}>
+			<LayoutAnimationConfig key={fontScale} skipEntering skipExiting>
 				<FlatList
 					ref={list}
 					data={listData}
@@ -610,30 +668,43 @@ function WorkerBoard({
 					contentInsetAdjustmentBehavior={contentInsetAdjustmentBehavior}
 					keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
 					keyboardShouldPersistTaps="handled"
-					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAndResort} progressViewOffset={spinnerOffset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={header}
+					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshBoard} progressViewOffset={spinnerOffset} {...refreshControlColors(t)} />}
+					ListHeaderComponent={header ?? undefined}
 					ListHeaderComponentStyle={archiveOnly ? styles.archiveOnly : undefined}
-					ListEmptyComponent={archiveOnly ? null : ListEmptyComponent}
+					ListEmptyComponent={archiveOnly ? undefined : ListEmptyComponent ?? undefined}
+					ListFooterComponent={renameRoom ? <View style={{ height: renameRoom }} /> : undefined}
 					renderItem={renderItem}
 					// The next archive page loads as its end comes into view.
-					onEndReached={archiveOpen || searching ? pagedArchive.loadMore : undefined}
+					onEndReached={archiveShown ? pagedArchive.loadMore : undefined}
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
+					onScrollEndDrag={onScrollEnd}
+					onMomentumScrollEnd={onScrollEnd}
+					onScrollToTop={onScrollEnd}
+					viewabilityConfig={BOARD_ROW_VIEWABILITY}
+					onViewableItemsChanged={onViewableItemsChanged}
 				/>
 			</LayoutAnimationConfig>
+			</VisibleRowsContext.Provider>
 			{/* After the list, never before it: iOS's large title follows the page's
 			    first subviews down to a scroll view, and a view ahead of the list
 			    left the title expanded over the rows as they scrolled. */}
 			{insetsForBars ? <SafeAreaListener pointerEvents="none" style={StyleSheet.absoluteFill} onChange={measureVisible} /> : null}
-		{held.updated > 0 && !query.trim() ? <UpdatesPill count={held.updated} overlayTopInset={overlayTopInset} headerHeight={headerHeight}
-			restingTop={restingTop} scrollY={scrollY} scrollListeners={scrollListeners} onPress={showLatest} /> : null}
 		</View>
 	);
 }
 
+/** Each board section's glyph, before its label. */
+const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
+	pinned: "pin",
+	needs_you: "notifications",
+	recent: "history",
+	search: "search",
+};
+
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
-	"session" | "hostId" | "projectName" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
+	"session" | "hostId" | "projectName" | "ownerLook" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
 	showMachine: boolean;
 	/** The row's machine's freshness: dims the row once it can't be reached. */
 	freshness?: MachineFreshness;
@@ -641,6 +712,7 @@ type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
 		renameStart(id: string | undefined): void;
 		rename(id: string, title: string, hostId?: string): Promise<void>;
 		pin(session: DashboardSession, pinned: boolean): Promise<void>;
+		read(session: DashboardSession, read: boolean): Promise<void>;
 		archive(session: DashboardSession): void;
 		recover(session: DashboardSession, kind: "resume" | "restore"): Promise<void>;
 	};
@@ -657,6 +729,7 @@ const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, fres
 		onRenameCancel: () => actions.renameStart(undefined),
 		onRename: (title: string) => actions.rename(session.id, title, sessionHostId(session)),
 		onSetPinned: (pinned: boolean) => actions.pin(session, pinned),
+		onSetRead: (read: boolean) => actions.read(session, read),
 		onDelete: () => actions.archive(session),
 		onResume: () => { void actions.recover(session, "resume"); },
 		onRestore: () => { void actions.recover(session, "restore"); },
@@ -664,60 +737,9 @@ const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, fres
 	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} unreachable={freshness === "unreachable"} {...handlers} />;
 });
 
-/**
- * Where the "N updated" pill floats, from the list's top: just below the page's
- * header rows while they are on screen, so it never covers the machine chips,
- * and just below the bar once they have scrolled up under it.
- *
- * The header is the list's first content, so its bottom sits `headerHeight -
- * scrollY` from the list's top on both platforms: iOS's list rests at minus
- * the bars' inset, Android's at 0 with the bar's spacer inside the header.
- */
-export function updatesPillTop({ overlayTopInset, headerHeight, scrollY }: { overlayTopInset: number; headerHeight: number; scrollY: number }): number {
-	return Math.max(overlayTopInset, headerHeight - scrollY) + space.sm;
-}
-
-// News that arrived while the board was held still. Tapping re-sorts and goes
-// to the top, where the news now is.
-function UpdatesPill({ count, overlayTopInset, headerHeight, restingTop, scrollY, scrollListeners, onPress }: {
-	count: number;
-	overlayTopInset: number;
-	headerHeight: number;
-	restingTop: RefObject<number>;
-	scrollY: RefObject<number | null>;
-	scrollListeners: RefObject<Set<() => void>>;
-	onPress: () => void;
-}) {
-	const subscribe = useCallback((listener: () => void) => {
-		const listeners = scrollListeners.current;
-		listeners.add(listener);
-		return () => { listeners.delete(listener); };
-	}, [scrollListeners]);
-	const top = useSyncExternalStore(subscribe, () =>
-		updatesPillTop({ overlayTopInset, headerHeight, scrollY: scrollY.current ?? -restingTop.current }));
-	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const feedback = usePressFeedback("button", { tone: "onAccent" });
-	const label = `${count} updated`;
-	return (
-		<Pressable
-			accessibilityRole="button"
-			accessibilityLabel={`${label}. Show latest.`}
-			android_ripple={feedback.android_ripple}
-			// The capsule stays compact; its touch area reaches the platform's target.
-			hitSlop={space.sm}
-			onPress={onPress}
-			style={({ pressed }) => [styles.updatesPill, { top }, pressed && feedback.pressed]}
-		>
-			<AppSymbol name={{ ios: "arrow.up", android: "arrow_upward" }} size={iconSize.sm} color={t.onAccent} />
-			<Text style={styles.updatesLabel}>{label}</Text>
-		</Pressable>
-	);
-}
-
 // Below a paged archive: the next page loading, a failure to retry, or a way to
 // ask for more when the end of the list was reached before a page arrived.
-function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
+const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
 	loading: boolean;
 	error: string | null;
 	hasMore: boolean;
@@ -755,9 +777,9 @@ function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
 			<Text style={styles.archiveStatusAction}>Show more</Text>
 		</Pressable>
 	);
-}
+});
 
-function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+const ArchiveHeader = memo(function ArchiveHeader({ count, open, onToggle }: { count?: number; open: boolean; onToggle: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -765,44 +787,23 @@ function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			accessibilityLabel={`Archive, ${count} session${count === 1 ? "" : "s"}`}
+			accessibilityLabel={count === undefined ? "Archive" : `Archive, ${count} session${count === 1 ? "" : "s"}`}
+			accessibilityHint={count === undefined ? "Searches archived workers" : undefined}
 			android_ripple={feedback.android_ripple}
 			onPress={onToggle}
 			style={({ pressed }) => [styles.archiveHeader, pressed && feedback.pressed]}
 		>
 			<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.sm} color={t.textTertiary} />
 			<Text style={styles.archiveLabel}>Archive</Text>
-			<Text style={styles.archiveCount}>{count}</Text>
+			{count === undefined ? null : <Text style={styles.archiveCount}>{count}</Text>}
 		</Pressable>
 	);
-}
+});
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		listWrap: { flex: 1 },
 		archiveOnly: { flexGrow: 1 },
-		updatesPill: {
-			position: "absolute",
-			alignSelf: "center",
-			flexDirection: "row",
-			alignItems: "center",
-			gap: space.xs,
-			paddingHorizontal: space.md,
-			paddingVertical: space.sm,
-			borderRadius: radius.pill,
-			borderCurve: "continuous",
-			backgroundColor: t.accent,
-			// The scrim's dark, not a fixed black, so the shadow follows the theme.
-			shadowColor: t.scrim,
-			shadowOpacity: 0.5,
-			shadowRadius: 8,
-			shadowOffset: { width: 0, height: 2 },
-			elevation: 6,
-			// Android's ripple is bounded by the view, not its corners; iOS keeps
-			// the shadow that clipping would cut off.
-			overflow: Platform.OS === "android" ? "hidden" : "visible",
-		},
-		updatesLabel: { fontFamily: "DMSans_600SemiBold", color: t.onAccent, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		archiveHeader: {
 			flexDirection: "row",
 			alignItems: "center",

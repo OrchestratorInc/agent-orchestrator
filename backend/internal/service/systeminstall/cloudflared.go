@@ -2,9 +2,10 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -157,6 +158,12 @@ func (s *Service) runCloudflaredDownload(parent context.Context, download ports.
 		s.cloudflaredAutoStarted = errors.Is(err, ports.ErrDownloadRejected)
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("Could not download cloudflared %s: %v", cloudflaredVersion, err)
+		// The download's own error only wraps the expired deadline.
+		if ctx.Err() == context.DeadlineExceeded && !errors.Is(err, ports.ErrDownloadRejected) {
+			job.FailureCause = FailureTimeout
+		} else {
+			job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
+		}
 		s.mu.Unlock()
 		return
 	}

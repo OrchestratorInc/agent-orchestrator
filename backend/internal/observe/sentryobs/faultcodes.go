@@ -2,8 +2,9 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"net/http"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // faultCodes are daemon faults that answer with a 4xx or 503 so clients can
@@ -23,6 +24,11 @@ var faultCodes = map[string]struct{}{
 	"CHAT_CONTROLLER_FAILED":      {},
 	"SPAWN_TIMEOUT":               {},
 	"SPAWN_ATTACHMENTS_FAILED":    {},
+	// A model or effort the app offered that the agent then refused: the
+	// picker and the agent disagree, which is AO's bug, not bad input.
+	"UNSUPPORTED_MODEL":              {},
+	"UNSUPPORTED_EFFORT":             {},
+	"MODEL_CAPABILITIES_UNAVAILABLE": {},
 	// Session resume, recovery and delivery (409).
 	"CHAT_RESUME_FAILED":           {},
 	"CHAT_RECOVERY_INCONCLUSIVE":   {},
@@ -51,6 +57,16 @@ func init() {
 	}
 }
 
+// ErrCallerInput marks a refusal of the caller's own input that shares a fault
+// code with a daemon fault, so it is not sent to Sentry.
+var ErrCallerInput = errors.New("refused caller input")
+
+// IsFault reports whether a request that failed with code and err is a daemon
+// fault: a registered fault code not marked ErrCallerInput.
+func IsFault(code string, err error) bool {
+	return IsFaultCode(code) && !errors.Is(err, ErrCallerInput)
+}
+
 // IsFaultCode reports whether a 4xx or 503 error code is a daemon fault worth
 // a Sentry issue.
 func IsFaultCode(code string) bool {
@@ -64,16 +80,10 @@ func IsServerTimeout(status int, err error) bool {
 	return status == http.StatusServiceUnavailable && err != nil && errors.Is(err, context.DeadlineExceeded)
 }
 
-// spawnFailedSteps and spawnFailureCauses are the closed vocabularies spawn
-// telemetry reports as failed_step and cause (see the session service); only
-// these values may reach Sentry as tags.
+// spawnFailedSteps is the closed vocabulary spawn telemetry reports as
+// failed_step (see the session service); only these values may reach Sentry
+// as tags. The cause vocabulary is telemetrymeta.IsSpawnFailureCause.
 var spawnFailedSteps = map[string]struct{}{
 	"model_check": {}, "branch_fetch": {}, "worktree": {}, "setup": {},
 	"agent_start": {}, "prompt": {}, "other": {},
-}
-
-var spawnFailureCauses = map[string]struct{}{
-	"branch_exists": {}, "path_exists": {}, "locked": {}, "permission": {},
-	"path_too_long": {}, "not_a_repo": {}, "killed": {}, "exited": {},
-	"no_response": {}, "not_logged_in": {}, "timeout": {}, "other": {},
 }

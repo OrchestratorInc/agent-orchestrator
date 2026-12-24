@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { AppState, View } from "react-native";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { useCloud } from "../../lib/cloud/CloudProvider";
+import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { CloudTerminalView } from "../../lib/cloud/CloudTerminalView";
 import { CloudSignIn } from "../../lib/cloud/components";
 import type { CloudTerminalKind } from "../../lib/cloud/types";
@@ -27,9 +28,11 @@ export default function CloudTerminalRoute() {
 	const navigation = useNavigation();
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
-	const { client, org, status, error, sessions, refresh } = useCloud();
-	const session = sessions.find((item) => item.id === sessionId);
-	const orgId = org?.id;
+	const { client, status, error, sessions, refresh } = useCloud();
+	// The session's own organization: one shared from another lives there.
+	const where = useCloudSessionOrg(sessionId);
+	const session = sessions.find((item) => item.id === sessionId) ?? where.sharedProject?.sessions.find((item) => item.id === sessionId);
+	const orgId = where.orgId;
 
 	useLayoutEffect(() => {
 		navigation.setOptions({ title: terminalKind === "agent" ? "Agent terminal" : "Shell" });

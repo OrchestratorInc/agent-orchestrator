@@ -2,7 +2,7 @@ import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { backOr } from "../../../lib/backNavigation";
-import { HostScope, useApp } from "../../../lib/store";
+import { HostScope, useAppSelector } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
 import { useThemedStyles } from "../../../lib/ThemeProvider";
 import { space, type } from "../../../lib/tokens";
@@ -29,7 +29,7 @@ function ReviewCommentsContent() {
 	const id = String(sessionId ?? "");
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { currentHostId } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const { backend } = useFilesBackend();
 	const styles = useThemedStyles(makeStyles);
 	const review = useReviewSender(backend, reviewKey(currentHostId, id), id);

@@ -93,6 +93,19 @@ describe("HoverCard dismissal", () => {
 		await waitFor(() => expect(screen.queryByRole("link", { name: "PR #8611" })).not.toBeInTheDocument());
 	});
 
+	it("keeps the link mounted until its own click handler has run", async () => {
+		// A real click lets React commit between the capture and bubble phases, so
+		// a close started in capture would unmount the link before its onClick.
+		const onClick = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+		render(<Card><a href="https://github.com/org/repo/pull/7" onClick={onClick}>PR #7</a></Card>);
+
+		fireEvent.click(screen.getByRole("link", { name: "PR #7" }));
+
+		expect(onClick).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("link", { name: "PR #7" })).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByRole("link", { name: "PR #7" })).not.toBeInTheDocument());
+	});
+
 	it("hides and closes when its trigger's view is kept alive hidden", async () => {
 		const onOpenChange = vi.fn();
 		const view = render(<Card onOpenChange={onOpenChange} />);

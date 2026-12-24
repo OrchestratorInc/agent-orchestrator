@@ -2,13 +2,13 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -96,7 +96,7 @@ func (m *Manager) ValidateSessionMessageInput(ctx context.Context, rec domain.Se
 		return nil
 	}
 	if !m.enableSerializedInput(rec.ID) {
-		return ports.ErrTerminalMessageNotReady
+		return errors.WithStack(ports.ErrTerminalMessageNotReady)
 	}
 	reader, available := m.runtime.(ports.StyledTerminalOutputReader)
 	if !available {
@@ -339,6 +339,26 @@ func (m *Manager) resumeDeferredInterfaceRecoveryLocked(id domain.SessionID) {
 			m.agentOpMu.Unlock()
 		}
 	}()
+}
+
+func (m *Manager) waitForResumeToEnd(ctx context.Context, id domain.SessionID) error {
+	deadline := time.Now().Add(m.killResumeWaitLimit())
+	for {
+		m.agentOpMu.Lock()
+		resuming := m.agentOperations[id] == agentOperationResume
+		m.agentOpMu.Unlock()
+		if !resuming {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return ErrResumeInProgress
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 func (m *Manager) beginAgentResume(ctx context.Context, id domain.SessionID) error {
