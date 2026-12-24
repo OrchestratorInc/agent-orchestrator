@@ -388,18 +388,19 @@ func TestPublishRenderStopsWaitingForAMeasureAtTheTimeout(t *testing.T) {
 	restore := chatsvc.SetRenderMeasureTimeout(50 * time.Millisecond)
 	t.Cleanup(restore)
 	h, _ := steerHarness(t)
-	var deadline time.Time
-	started := time.Now()
+	var limited bool
+	var left time.Duration
 	_, row := publishMeasured(t, h, func(ctx context.Context, _ domain.SessionID, _ map[string]any) (any, error) {
-		deadline, _ = ctx.Deadline()
-		<-ctx.Done()
+		var deadline time.Time
+		deadline, limited = ctx.Deadline()
+		left = time.Until(deadline)
+		if limited {
+			<-ctx.Done()
+		}
 		return nil, ctx.Err()
 	})
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
-		t.Fatalf("publish and measure took %v", elapsed)
-	}
-	if deadline.IsZero() || deadline.Sub(started) > time.Second {
-		t.Fatalf("measure deadline %v after the start, want the 50ms timeout", deadline.Sub(started))
+	if !limited || left > 50*time.Millisecond {
+		t.Fatalf("measure had a deadline: %v, with %v left, want the 50ms timeout", limited, left)
 	}
 	if strings.Contains(string(row.Detail), "heights") {
 		t.Fatalf("detail = %s, want no heights", row.Detail)
