@@ -3878,6 +3878,29 @@ export const ChatComposer = memo(function ChatComposer({
 		persistComposerText(draft);
 	}
 
+	function dropStripFiles(entries: Pick<(typeof stripAttachments)[number], "file" | "path">[]) {
+		const ids = new Set(entries.map(({ file }) => file.id));
+		const retainedIds = new Set(visibleRetainedAttachments.flatMap((attachment) => ids.has(attachment.id) ? [attachment.id] : []));
+		if (retainedIds.size > 0) {
+			const next = retainedAttachments.filter((attachment) => !retainedIds.has(attachment.id));
+			setRetainedAttachments(next);
+			onQueuedRetainedAttachmentsChange?.(next);
+		}
+		for (const { file, path } of entries) {
+			if (!retainedIds.has(file.id)) {
+				fileAttachments.remove(file.id);
+				releaseStagedPaths([path]);
+			}
+			artifactAttachmentRows.delete(file.id);
+		}
+	}
+
+	const dropImagesWithoutChips = useLatestCallback((paths: string[]) => {
+		if (submitInFlight.current || historyBrowse.current || controlsDisabled || queuedEditRecovery || draftMutationPending) return;
+		const gone = stripAttachments.filter(({ path }) => path !== undefined && paths.includes(path));
+		if (gone.length > 0) dropStripFiles(gone);
+	});
+
 	// Images get an inline chip only beside prose that can refer to them.
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
@@ -4379,15 +4402,7 @@ export const ChatComposer = memo(function ChatComposer({
 											editor.current?.removeImage(path);
 											removeImageFromSavedDraft(path);
 										}
-										if (visibleRetainedAttachments.some((attachment) => attachment.id === file.id)) {
-											const next = retainedAttachments.filter((attachment) => attachment.id !== file.id);
-											setRetainedAttachments(next);
-											onQueuedRetainedAttachmentsChange?.(next);
-										} else {
-											fileAttachments.remove(file.id);
-											releaseStagedPaths([path]);
-										}
-										artifactAttachmentRows.delete(file.id);
+										dropStripFiles([{ file, path }]);
 										editor.current?.focus();
 									};
 									const artifact = artifactAttachmentRows.get(file.id);
@@ -4515,6 +4530,7 @@ export const ChatComposer = memo(function ChatComposer({
 					dictating={dictating}
 					finishing={dictation.phase === "finishing"}
 					images={composerImages}
+					onImagesRemoved={dropImagesWithoutChips}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
 					readOnly={typingLocked}
