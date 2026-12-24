@@ -147,6 +147,19 @@ describe("shownChatMessages", () => {
 		expect(read(chat, false)).toEqual({ text: "These are the same two reports again, with nothing new.", unread: 1 });
 	});
 
+	it("leaves a reply marked for the digest out of the preview and the unread count, whoever opened its turn", () => {
+		const marked = [
+			...chat,
+			item(5, "review", "user", "automation", "AO review done: approved\nPR: https://github.com/o/r/pull/12688\nReviewed commit: 6e51cc1\nRun: run-1"),
+			item(6, "review", "assistant", "provider", "[digest] #12688 (density and collapse) passed review."),
+			item(7, "ask", "user", "human", "anything new?"),
+			item(8, "ask", "assistant", "provider", "**[Digest]** Nothing new."),
+			item(9, "bare", "assistant", "provider", "[digest]"),
+		];
+		expect(read(marked, true)).toEqual({ text: "anything new?", unread: 0 });
+		expect(read(marked, false).text).toBe("");
+	});
+
 	it("reads the tell a hidden turn sends the user as the bot's reply", () => {
 		expect(read([...chat, tell(5, "wake", "PR #12 is merged.")], true)).toEqual({ text: "PR #12 is merged.", unread: 1 });
 	});
