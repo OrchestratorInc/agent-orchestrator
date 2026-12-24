@@ -68,7 +68,7 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
-	/** The agents a usage-limited Chat session switches to, in the order to try them; empty is off. Absent on a daemon that predates it. */
+	/** Absent on a daemon that predates it. */
 	limitAgentFallbacks?: string[];
 }
 
@@ -134,7 +134,6 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
-				// Absent on a daemon that predates the setting, which hides the row.
 				limitAgentFallbacks: data?.limitAgentFallbacks,
 			};
 		},
@@ -301,7 +300,6 @@ export function useUpdateAccountHandoff() {
 	};
 }
 
-/** Sets the agents a usage-limited Chat session switches to, in order. An empty list turns the switch off. */
 export function useUpdateLimitAgentFallback() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({

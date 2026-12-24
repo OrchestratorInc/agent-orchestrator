@@ -2126,7 +2126,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					}
 				})
 				wait := time.Second
-				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) && len(settingsSvc.LimitAgentFallbacks(ctx)) == 0 {
+				fallbacks, _ := settingsSvc.LimitAgentFallbacks(ctx)
+				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) && len(fallbacks) == 0 {
 					wait = usageLimitIdleRescan
 					if firstIdle {
 						wait += usageLimitIdleStartOffset

@@ -15,7 +15,6 @@ export interface UsageLimitNoticeProps {
 	error?: string;
 	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
 	hint?: ReactNode;
-	/** The agent picked to take the request over. Resume then hands it there, even before the reset. */
 	resumeOn?: string;
 	className?: string;
 }

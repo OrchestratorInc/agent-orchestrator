@@ -87,9 +87,7 @@ type Snapshot struct {
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
-	// LimitAgentFallbacks are the agents a usage-limited Chat session switches
-	// to, in the order to try them, when no account of its own agent has room
-	// (Settings, Agent accounts). Empty, the default, switches to none.
+	// LimitAgentFallbacks are the agents a usage-limited Chat session switches to, in order (Settings, General).
 	LimitAgentFallbacks []domain.AgentHarness
 	UpdatedAt           time.Time
 }
@@ -164,6 +162,8 @@ type Service struct {
 	claudeInChromeGen uint64
 	claudeInChrome    *domain.ClaudeInChromeMode
 	modeChanged       atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
+
+	limitAgentFallbacksChanged atomic.Pointer[time.Time]
 }
 
 // SetOrchestratorModeChanged supplies what runs after the mode is saved.
@@ -237,26 +237,21 @@ func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot
 	return s.Get(ctx)
 }
 
-// MaxLimitAgentFallbacks bounds the fallback list: a chain of switches past a
-// handful of agents only spends the user's requests on refusals.
-const MaxLimitAgentFallbacks = 8
-
-// LimitAgentFallbacks reports the agents a usage-limited Chat session switches
-// to, in the order to try them, or none.
-func (s *Service) LimitAgentFallbacks(ctx context.Context) []domain.AgentHarness {
+// LimitAgentFallbacks reports the ordered fallback agents and when this daemon last saw them change.
+func (s *Service) LimitAgentFallbacks(ctx context.Context) ([]domain.AgentHarness, time.Time) {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
-	return snapshot.LimitAgentFallbacks
+	var changed time.Time
+	if at := s.limitAgentFallbacksChanged.Load(); at != nil {
+		changed = *at
+	}
+	return snapshot.LimitAgentFallbacks, changed
 }
 
-// SetLimitAgentFallbacks sets the agents a usage-limited Chat session switches
-// to, in the order to try them. An empty list turns the switch off.
+// SetLimitAgentFallbacks sets the ordered fallback agents. An empty list turns the switch off.
 func (s *Service) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness) (Snapshot, error) {
-	if len(agents) > MaxLimitAgentFallbacks {
-		return Snapshot{}, apierr.Invalid("LIMIT_AGENT_FALLBACK_INVALID", fmt.Sprintf("at most %d fallback agents", MaxLimitAgentFallbacks), nil)
-	}
 	seen := make(map[domain.AgentHarness]bool, len(agents))
 	for _, harness := range agents {
 		if !slices.Contains(domain.AllHarnesses, harness) || (s.chat != nil && !s.chat.SupportsChat(harness)) {
@@ -267,7 +262,10 @@ func (s *Service) SetLimitAgentFallbacks(ctx context.Context, agents []domain.Ag
 		}
 		seen[harness] = true
 	}
-	if err := s.store.SetLimitAgentFallbacks(ctx, agents, s.now()); err != nil {
+	// Stamped before the write, so no reader pairs the new list with the old time.
+	now := s.now()
+	s.limitAgentFallbacksChanged.Store(&now)
+	if err := s.store.SetLimitAgentFallbacks(ctx, agents, now); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

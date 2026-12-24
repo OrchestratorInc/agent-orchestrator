@@ -67,9 +67,10 @@ type ProviderSwitchRequest struct {
 	// hands the request over, for the message sent with the switch to carry on with.
 	// It must still be the chat's latest turn. Empty hands over nothing extra.
 	ResumeTurnID string
-	// ResumeMessageID is the client message id the resumed request is sent
-	// under. The switch sets it; it is never accepted from a client.
+	// ResumeMessageID is the client message id the resumed request is sent under, never accepted from a client.
 	ResumeMessageID string
+	// Automatic marks a switch nobody is watching, which must not loosen the chat's permissions. Never accepted from a client.
+	Automatic bool
 	// HandoffNote is the note the target provider starts with. The switch
 	// front door builds it; it is never accepted from a client.
 	HandoffNote string

@@ -227,7 +227,7 @@ test("with a fallback list, the warning lists the agents AO will try @P0", async
 	await installChat(page, { limited: false, fallbacks: ["claude-code"], usedPercent: 94 });
 	const warning = page.getByTestId("nudge-composer-band");
 	await expect(warning).toContainText("Codex has used 94% of its usage limit");
-	await expect(warning).toContainText("If it runs out, AO tries your fallback agents in order: Claude Code.");
+	await expect(warning).toContainText("If it runs out, Orchestrator tries your fallback agents in order: Claude Code.");
 	await capture(page, "7-near-limit-with-fallback");
 });
 

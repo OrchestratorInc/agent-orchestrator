@@ -83,29 +83,32 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	return request, nil
 }
 
-// resumeHandoff is what became of a refused turn that a switch took to another agent.
-type resumeHandoff struct {
-	marker providerSwitchActivityDetail
-	// sent is set once the resumed request is recorded, as turn.
-	sent bool
-	turn domain.ConversationTurn
+type switchHistory struct {
+	conversation domain.ConversationRecord
+	activities   []domain.ConversationActivity
 }
 
-// resumeHandoff finds the newest switch that resumed turnID, whichever path
-// made it, and the message it sent. A zero result means no switch has.
-func (s *Service) resumeHandoff(ctx context.Context, id domain.SessionID, turnID string) (resumeHandoff, error) {
-	if s.reader == nil {
-		return resumeHandoff{}, nil
-	}
+func (s *Service) loadSwitchHistory(ctx context.Context, id domain.SessionID) (switchHistory, error) {
 	conversation, err := s.store.ConversationForSession(ctx, id)
-	if err != nil {
-		return resumeHandoff{}, err
+	if err != nil || s.reader == nil {
+		return switchHistory{conversation: conversation}, err
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 	if err != nil {
-		return resumeHandoff{}, errors.Errorf("read the switches of a refused request: %w", err)
+		return switchHistory{}, errors.Errorf("read the chat's agent switches: %w", err)
 	}
-	for _, activity := range slices.Backward(rows.Activities) {
+	return switchHistory{conversation: conversation, activities: rows.Activities}, nil
+}
+
+type resumeHandoff struct {
+	marker providerSwitchActivityDetail
+	sent   bool
+	turn   domain.ConversationTurn
+}
+
+// resumeHandoff finds the newest switch that resumed turnID, whichever path made it, and the message it sent.
+func (s *Service) resumeHandoff(ctx context.Context, history switchHistory, turnID string) (resumeHandoff, error) {
+	for _, activity := range slices.Backward(history.activities) {
 		var marker providerSwitchActivityDetail
 		if json.Unmarshal(activity.Detail, &marker) != nil || marker.Event != "provider_switch" || marker.ResumeTurnID != turnID {
 			continue
@@ -114,7 +117,7 @@ func (s *Service) resumeHandoff(ctx context.Context, id domain.SessionID, turnID
 		if marker.ResumeMessageID == "" {
 			return handoff, nil
 		}
-		message, found, err := s.store.ConversationMessageByClientID(ctx, conversation.ID, marker.ResumeMessageID)
+		message, found, err := s.store.ConversationMessageByClientID(ctx, history.conversation.ID, marker.ResumeMessageID)
 		if err != nil || !found {
 			return handoff, err
 		}
@@ -127,8 +130,6 @@ func (s *Service) resumeHandoff(ctx context.Context, id domain.SessionID, turnID
 	return resumeHandoff{}, nil
 }
 
-// errSwitchCapabilityProbe marks a resume refused only because the target's
-// capabilities could not be read, which a later attempt may get past.
 var errSwitchCapabilityProbe = errors.New("agent capability check failed")
 
 // resumeSwitchMessage reconstructs the actual request independently of the

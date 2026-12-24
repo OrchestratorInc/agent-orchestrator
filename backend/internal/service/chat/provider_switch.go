@@ -116,10 +116,8 @@ type providerSwitchActivityDetail struct {
 	// Silent hides the marker from the transcript when an untouched chat switched
 	// before its first message, while keeping the newest marker aligned with the
 	// current agent for permission-mode restoration.
-	Silent       bool   `json:"silent,omitempty"`
-	ResumeTurnID string `json:"resumeTurnId,omitempty"`
-	// ResumeMessageID is the client message id the resumed request goes out
-	// under, so every path that finishes this switch sends the same message.
+	Silent          bool   `json:"silent,omitempty"`
+	ResumeTurnID    string `json:"resumeTurnId,omitempty"`
 	ResumeMessageID string `json:"resumeMessageId,omitempty"`
 }
 
@@ -224,9 +222,12 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	}
 	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
 	if request.ResumeTurnID != "" && !delivered {
-		// The user's Resume and the agent fallback can both take up one refused
-		// turn, each under its own message id. The first to switch sends it.
-		handoff, err := s.resumeHandoff(ctx, id, request.ResumeTurnID)
+		history, err := s.loadSwitchHistory(ctx, id)
+		if err != nil {
+			return ProviderSwitchSendResult{}, err
+		}
+		// Resume and the agent fallback can both take up one refused turn; the first to switch sends it.
+		handoff, err := s.resumeHandoff(ctx, history, request.ResumeTurnID)
 		if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
@@ -288,7 +289,6 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	return s.acceptedSwitchSend(ctx, id, result), nil
 }
 
-// acceptedSwitchSend adds the chat's position to the result of an accepted send.
 func (s *Service) acceptedSwitchSend(ctx context.Context, id domain.SessionID, result ProviderSwitchSendResult) ProviderSwitchSendResult {
 	// Read the position before another switch can commit. A metadata read failure
 	// cannot change the outcome of a message the daemon has already accepted.
@@ -808,6 +808,9 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	// The target runs under the chat's own permission mode, so an agent that only
 	// runs with permissions bypassed (Pi) can take over a chat that has them.
 	permissions, chatPermissions := s.switchPermissions(ctx, source, request)
+	if err := automaticSwitchPermissions(request, permissions, chatPermissions); err != nil {
+		return err
+	}
 	if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
 		kind := domain.ProviderSwitchRefusalUnavailable
 		if errors.Is(err, ports.ErrChatUnsupported) {
@@ -1039,6 +1042,18 @@ func (s *Service) switchPermissionsFrom(
 		return mode, mode
 	}
 	return modes[0], mode
+}
+
+// automaticSwitchPermissions refuses an unattended switch to an agent that would ask for less than the chat does.
+func automaticSwitchPermissions(request domain.ProviderSwitchRequest, start, chat ports.PermissionMode) error {
+	rank := func(mode ports.PermissionMode) int {
+		return max(slices.Index(ports.PermissionModesStrictestFirst, mode), 0)
+	}
+	if !request.Automatic || rank(start) <= rank(chat) {
+		return nil
+	}
+	return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+		Detail: fmt.Sprintf("%s can only run with looser permissions (%s) than this chat's (%s)", request.TargetHarness, start, chat)}
 }
 
 // latestSwitchMarker is the conversation's newest switch marker: the one that

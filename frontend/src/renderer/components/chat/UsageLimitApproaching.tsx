@@ -8,37 +8,33 @@ import { formatResetTime } from "../../lib/usage-limits";
 import { NudgeComposerBand } from "../nudges/Nudges";
 import { SwitchAgentOffer, useSwitchableAgents } from "./UsageLimitSwitchHint";
 
-/** How full a limit window gets before the chat warns that its agent is about to stop. */
-export const USAGE_LIMIT_WARN_PERCENT = 90;
+const WARN_PERCENT = 90;
 
-/** The fullest of an account's windows that is near its limit but not at it, with its reset still ahead. */
-export function nearLimitWindow(account: AgentAccount | undefined, now: Date): AgentAccountLimitWindow | undefined {
+const normalize = (name: string) => name.trim().toLowerCase().replace(/[ _]/g, "-");
+
+function countsModel(window: AgentAccountLimitWindow, model: string | undefined): boolean {
+	if (!window.scope?.trim()) return true;
+	const own = normalize(model ?? "");
+	return own !== "" && window.scope.split(/[,&/]|\band\b|\bor\b/i).map(normalize).some((part) => part !== "" && (own.includes(part) || part.includes(own)));
+}
+
+/** The fullest window that could stop this chat soon. None with extra usage on, which can carry it past the limit. */
+export function nearLimitWindow(account: AgentAccount | undefined, model: string | undefined, now: Date): AgentAccountLimitWindow | undefined {
+	if (account?.limits?.extraUsage?.enabled) return undefined;
 	let fullest: AgentAccountLimitWindow | undefined;
 	for (const window of account?.limits?.windows ?? []) {
-		if (window.usedPercent < USAGE_LIMIT_WARN_PERCENT || window.usedPercent >= 100) continue;
+		if (window.usedPercent < WARN_PERCENT || window.usedPercent >= 100 || !countsModel(window, model)) continue;
 		if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) continue;
 		if (!fullest || window.usedPercent > fullest.usedPercent) fullest = window;
 	}
 	return fullest;
 }
 
-/**
- * Warns above the chat box while the account this chat's agent runs on is
- * close to a usage limit, before a request is refused. Only agents whose
- * accounts report their usage (Claude Code, Codex, Antigravity) can warn;
- * every other agent is first heard of at the limit itself.
- *
- * With fallback agents set it lists them in the order AO tries them. It names no
- * single destination: an agent that cannot take the chat by then is passed over.
- * With none it offers to pick another agent now, and to set the list up.
- * Dismissed until that window resets; another window, or the next period of
- * this one, warns again.
- */
-export function UsageLimitApproaching({ harness, account, hostId, onPick }: {
+export function UsageLimitApproaching({ harness, model, account, hostId, onPick }: {
 	harness: string;
+	model?: string;
 	account: AgentAccount | undefined;
 	hostId?: string;
-	/** Picks the agent this chat moves to with its next message. */
 	onPick?: (harness: string) => void;
 }) {
 	const { t, i18n } = useTranslation();
@@ -46,7 +42,7 @@ export function UsageLimitApproaching({ harness, account, hostId, onPick }: {
 	const others = useSwitchableAgents(harness, hostId);
 	const [dismissed, setDismissed] = useState<string>();
 	const now = new Date();
-	const window = nearLimitWindow(account, now);
+	const window = nearLimitWindow(account, model, now);
 	const key = window && account ? `${account.id}:${window.id}:${window.resetsAt ?? ""}` : undefined;
 	if (!window || !key || dismissed === key) return null;
 
@@ -58,13 +54,18 @@ export function UsageLimitApproaching({ harness, account, hostId, onPick }: {
 		: t("chat.usageLimit.approaching", { agent, percent });
 	const fallbacks = settings?.limitAgentFallbacks;
 	const next = fallbacks?.filter((id) => id !== harness).map(agentLabel) ?? [];
+	const agents = new Intl.ListFormat(i18n.language, { type: "unit" }).format(next);
 	const offer = fallbacks?.length === 0 && onPick && others.length > 0;
+	const message = settings?.accountHandoff
+		? next.length > 0 ? t("chat.usageLimit.approachingAccountFallback", { agent, agents }) : t("chat.usageLimit.approachingAccount", { agent })
+		: next.length > 0 ? t("chat.usageLimit.approachingFallback", { agents })
+			: offer ? t("chat.usageLimit.approachingNoFallback") : t("chat.usageLimit.approachingWait");
 	return (
 		<NudgeComposerBand
 			tone="warn"
 			icon={<Gauge />}
 			title={usage}
-			message={next.length > 0 ? t("chat.usageLimit.approachingFallback", { agents: new Intl.ListFormat(i18n.language, { type: "unit" }).format(next) }) : offer ? t("chat.usageLimit.approachingNoFallback") : t("chat.usageLimit.approachingWait")}
+			message={message}
 			actions={offer ? <SwitchAgentOffer agents={others} hostId={hostId} onPick={onPick} /> : undefined}
 			onDismiss={() => setDismissed(key)}
 			dismissLabel={t("agentSwitch.dismiss")}

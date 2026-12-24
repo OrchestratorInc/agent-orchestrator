@@ -58,9 +58,6 @@ type AppSettings struct {
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
 	StandaloneDefault domain.StandaloneDefault
-	// LimitAgentFallbacks are the agents a usage-limited Chat session switches
-	// to, in the order to try them, when no account of its own agent has room.
-	// Empty switches to none.
 	LimitAgentFallbacks []domain.AgentHarness
 	UpdatedAt           time.Time
 }
@@ -296,8 +293,7 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 	return nil
 }
 
-// SetLimitAgentFallbacks stores the agents a usage-limited Chat session
-// switches to, in the order to try them.
+// SetLimitAgentFallbacks stores the ordered fallback agents.
 func (s *Store) SetLimitAgentFallbacks(ctx context.Context, agents []domain.AgentHarness, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -340,9 +336,6 @@ func (s *Store) SetStandaloneDefault(ctx context.Context, value domain.Standalon
 	return nil
 }
 
-// The fallback agents are kept in one column as agent ids joined by commas, in
-// the order to try them. A single id, as the setting first stored, reads as a
-// list of one.
 func encodeLimitAgentFallbacks(agents []domain.AgentHarness) string {
 	ids := make([]string, 0, len(agents))
 	for _, agent := range agents {

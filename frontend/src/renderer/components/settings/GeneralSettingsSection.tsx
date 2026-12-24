@@ -243,12 +243,6 @@ function SessionRetentionRow() {
 	);
 }
 
-/**
- * The agents a Chat session switches to, in order, when its agent hits a usage
- * limit and no other signed-in account has room. The daemon takes the first one
- * the chat is not on and has not just left for its own limit, passing over any
- * that is not installed or signed in. Hidden on a daemon that predates the setting.
- */
 function LimitAgentFallbackRow() {
 	const { t } = useTranslation();
 	const { settings, isLoading } = useSettings();

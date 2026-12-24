@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -397,7 +396,6 @@ func TestSetLimitAgentFallbacksRefusesARepeatedOrUnknownAgent(t *testing.T) {
 	for name, agents := range map[string][]domain.AgentHarness{
 		"repeated": {domain.HarnessCodex, domain.HarnessCodex},
 		"unknown":  {"not-an-agent"},
-		"too many": slices.Repeat([]domain.AgentHarness{domain.HarnessCodex}, MaxLimitAgentFallbacks+1),
 	} {
 		if _, err := svc.SetLimitAgentFallbacks(context.Background(), agents); err == nil {
 			t.Errorf("%s: saved %q", name, agents)

@@ -5,7 +5,7 @@ import { nearLimitWindow, UsageLimitApproaching } from "./UsageLimitApproaching"
 
 type Agent = { id: string; installation: { state: string }; authentication: { state: string } };
 const readiness = vi.hoisted(() => ({ agents: undefined as Agent[] | undefined }));
-const hostSettings = vi.hoisted(() => ({ value: undefined as { limitAgentFallbacks?: string[] } | undefined }));
+const hostSettings = vi.hoisted(() => ({ value: undefined as { limitAgentFallbacks?: string[]; accountHandoff?: boolean } | undefined }));
 vi.mock("../../hooks/useAgentReadinessQuery", () => ({
 	useAgentReadinessQuery: () => ({ data: readiness.agents ? { agents: readiness.agents } : undefined }),
 }));
@@ -32,16 +32,38 @@ afterEach(() => vi.useRealTimers());
 describe("nearLimitWindow", () => {
 	it("picks the fullest window near its limit, not one at it or past its reset", () => {
 		const past = new Date(now.getTime() - 60_000).toISOString();
-		expect(nearLimitWindow(account(limitWindow("five-hour", 91), limitWindow("weekly", 96)), now)?.id).toBe("weekly");
-		expect(nearLimitWindow(account(limitWindow("five-hour", 89)), now)).toBeUndefined();
-		expect(nearLimitWindow(account(limitWindow("five-hour", 100)), now)).toBeUndefined();
-		expect(nearLimitWindow(account(limitWindow("five-hour", 95, past)), now)).toBeUndefined();
-		expect(nearLimitWindow(account(limitWindow("five-hour", 95, null)), now)?.id).toBe("five-hour");
-		expect(nearLimitWindow(undefined, now)).toBeUndefined();
+		expect(nearLimitWindow(account(limitWindow("five-hour", 91), limitWindow("weekly", 96)), undefined, now)?.id).toBe("weekly");
+		expect(nearLimitWindow(account(limitWindow("five-hour", 89)), undefined, now)).toBeUndefined();
+		expect(nearLimitWindow(account(limitWindow("five-hour", 100)), undefined, now)).toBeUndefined();
+		expect(nearLimitWindow(account(limitWindow("five-hour", 95, past)), undefined, now)).toBeUndefined();
+		expect(nearLimitWindow(account(limitWindow("five-hour", 95, null)), undefined, now)?.id).toBe("five-hour");
+		expect(nearLimitWindow(undefined, undefined, now)).toBeUndefined();
+	});
+});
+
+describe("nearLimitWindow for this chat", () => {
+	const sonnet = { ...limitWindow("seven_day_sonnet", 92), scope: "sonnet" };
+
+	it("leaves out another model's window", () => {
+		expect(nearLimitWindow(account(sonnet), "claude-opus-5", now)).toBeUndefined();
+		expect(nearLimitWindow(account(sonnet), undefined, now)).toBeUndefined();
+		expect(nearLimitWindow(account(sonnet), "claude-sonnet-5", now)?.id).toBe("seven_day_sonnet");
+		expect(nearLimitWindow(account({ ...sonnet, scope: "Gemini 3 Pro & Flash" }), "gemini-3-pro-high", now)?.id).toBe("seven_day_sonnet");
+	});
+
+	it("finds nothing while extra usage can carry the chat past its limit", () => {
+		const extra = { id: "acct-1", limits: { fetchedAt: now.toISOString(), windows: [limitWindow("five-hour", 95)], extraUsage: { enabled: true } } } as unknown as AgentAccount;
+		expect(nearLimitWindow(extra, undefined, now)).toBeUndefined();
 	});
 });
 
 describe("UsageLimitApproaching", () => {
+	it("says another account is tried first when account handoff is on", () => {
+		hostSettings.value = { limitAgentFallbacks: ["codex"], accountHandoff: true };
+		render(<UsageLimitApproaching harness="claude-code" account={account(limitWindow("five-hour", 92))} onPick={vi.fn()} />);
+		expect(band()).toHaveTextContent("Orchestrator first tries your other Claude Code accounts, then your fallback agents in order: Codex.");
+	});
+
 	it("says nothing while the account has room", () => {
 		render(<UsageLimitApproaching harness="claude-code" account={account(limitWindow("five-hour", 40))} onPick={vi.fn()} />);
 		expect(band()).not.toBeInTheDocument();
@@ -63,7 +85,7 @@ describe("UsageLimitApproaching", () => {
 		hostSettings.value = { limitAgentFallbacks: ["claude-code", "cursor", "codex"] };
 		render(<UsageLimitApproaching harness="claude-code" account={account(limitWindow("five-hour", 92))} onPick={vi.fn()} />);
 
-		expect(band()).toHaveTextContent("If it runs out, AO tries your fallback agents in order: Cursor, Codex.");
+		expect(band()).toHaveTextContent("If it runs out, Orchestrator tries your fallback agents in order: Cursor, Codex.");
 		expect(screen.queryByRole("button", { name: /^Use / })).not.toBeInTheDocument();
 	});
 

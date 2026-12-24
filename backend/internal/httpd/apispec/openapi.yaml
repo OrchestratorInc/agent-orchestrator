@@ -25133,6 +25133,9 @@ components:
           type:
           - "null"
           - string
+        scope:
+          description: The models this window counts. Absent, it counts every model.
+          type: string
         usedPercent:
           format: double
           maximum: 100
@@ -39921,7 +39924,7 @@ components:
             account of its agent has room, the session switches to the first of these
             agents it is not already on and has not found at its limit, and resumes
             the refused request there. Empty switches to no other agent (Settings,
-            Agent accounts).
+            General).
           items:
             type: string
           type: array

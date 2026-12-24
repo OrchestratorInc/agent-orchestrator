@@ -1035,7 +1035,8 @@ AO Cloud and send none of these.
 - `trigger` is `usage_limit` when the chat's latest turn had failed at a
   usage limit when the switch started, otherwise `manual`. `initiated_by` is
   `user` (the desktop, mobile app or `ao` CLI in a terminal), `agent` (an
-  agent in another session ran the switch) or `queued` (a switch that waited
+  agent in another session ran the switch), `automatic` (Orchestrator moved a
+  usage-limited chat to a fallback agent) or `queued` (a switch that waited
   behind a running turn). `with_message` is whether a message was sent with
   the switch. `mode` is `chat` or `terminal`.
 - `error_code` is the refusal's fixed kind (`busy`, `pending_interaction`,

@@ -3350,8 +3350,6 @@ function ChatWorkspaceContent({
 										key={limitedTurn.id}
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
-										// With an agent picked, Resume hands the request to it whether or not the
-										// limited agent said when it resets: waiting for the reset is no longer the way on.
 										resumeOn={retryControl.resumeOnPick && agentSwitch?.pending && !agentSwitch.cloudOrgId ? agentLabel(agentSwitch.pending.harness) : undefined}
 										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 										onAutoResumeChange={retryControl.setAutoResume

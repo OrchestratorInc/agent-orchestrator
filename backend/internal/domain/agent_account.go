@@ -179,7 +179,7 @@ type AgentAccountLimitWindow struct {
 	UsedPercent     float64    `json:"usedPercent" minimum:"0" maximum:"100"`
 	ResetsAt        *time.Time `json:"resetsAt,omitempty"`
 	DurationMinutes int        `json:"durationMinutes,omitempty" minimum:"0"`
-	Scope           string     `json:"-"`
+	Scope           string     `json:"scope,omitempty" description:"The models this window counts. Absent, it counts every model."`
 }
 
 // AgentLimitReading is one limit window's value as read at one moment.
