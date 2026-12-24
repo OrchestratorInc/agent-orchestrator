@@ -16,7 +16,7 @@ import { Button } from "../ui";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, objectiveRulesTooLong, objectiveTooLong } from "./objectives";
-import type { OrchestratorPresentation } from "./identity";
+import type { OrchestratorIdentity, OrchestratorPresentation } from "./identity";
 import { OrchestratorRepos } from "./OrchestratorRepos";
 import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
@@ -53,18 +53,19 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
 
-	const save = async (body: Parameters<typeof setOrchestratorIdentity>[2], undo: () => void) => {
+	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
+	const save = async (body: Parameters<typeof setOrchestratorIdentity>[2], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
 		setError(undefined);
 		setSaving(true);
 		try {
-			await setOrchestratorIdentity(config, projectId, body);
+			const stored = await setOrchestratorIdentity(config, projectId, body);
 			onSaved();
-			return true;
+			return stored;
 		} catch (cause) {
 			haptics.error();
 			undo();
 			setError(userFacingError(cause));
-			return false;
+			return null;
 		} finally {
 			setSaving(false);
 		}
@@ -80,7 +81,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			setName(savedName);
 			return;
 		}
-		if (await save({ name: trimmed }, () => setName(savedName))) setSavedName(trimmed);
+		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
 	};
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();
@@ -100,11 +101,14 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		if (objectiveChanged || rulesTakeTemplate) body.objective = objectiveText;
 		if (rulesTakeTemplate && pickedTemplate) body.objectiveTemplate = pickedTemplate.id;
 		if (rulesChanged) body.objectiveRules = rules.trim();
-		if (!(await save(body, () => {}))) return;
+		const stored = await save(body, () => {});
+		if (stored === null) return;
 		const newObjective = body.objective !== undefined && body.objective !== savedObjective;
-		const nextTemplate = body.objectiveTemplate ?? (newObjective ? "" : savedTemplate);
-		const nextRules = body.objectiveRules ?? (newObjective || body.objectiveTemplate ? "" : savedRules);
-		setSavedObjective(objectiveText);
+		// What the machine stored: a template's rules, or no template from a machine that predates them.
+		const nextTemplate = stored ? stored.objectiveTemplate ?? "" : body.objectiveTemplate ?? (newObjective ? "" : savedTemplate);
+		const nextRules = stored ? stored.objectiveRules ?? "" : body.objectiveRules ?? (newObjective || body.objectiveTemplate ? "" : savedRules);
+		setSavedObjective(stored ? stored.objective ?? "" : objectiveText);
+		setObjective(stored ? stored.objective ?? "" : objectiveText);
 		setTemplate(nextTemplate);
 		setSavedTemplate(nextTemplate);
 		setRules(nextRules);
@@ -114,7 +118,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		Alert.alert("Clear the objective?", "The orchestrator stops working toward it. Its rules and the routines that came with it are removed.", [
 			{ text: "Cancel", style: "cancel" },
 			{ text: "Clear objective", style: "destructive", onPress: () => void save({ objective: "" }, () => {}).then((saved) => {
-				if (!saved) return;
+				if (saved === null) return;
 				for (const set of [setObjective, setSavedObjective, setTemplate, setSavedTemplate, setRules, setSavedRules]) set("");
 			}) },
 		]);
