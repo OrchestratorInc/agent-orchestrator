@@ -890,7 +890,7 @@ function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowP
 																<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
 															</Pressable>
 														</TooltipTrigger>
-														<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
+														<TooltipContent side="left" className="max-w-72 break-words">{run.errorMessage}</TooltipContent>
 													</Tooltip>
 												) : (
 													<span className={statusClass}>{status}</span>
