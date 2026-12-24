@@ -2765,11 +2765,14 @@ textarea,
 }
 
 /* Left sidebar v2: an orchestrator's workers hang off the same rail, its spine
-   under the 32px mascot (10px inset plus half) and its last worker's centre
-   18px above the list's bottom (2px padding plus half the 32px row). */
+   under the 32px mascot (10px inset plus half). */
 .sidebar-tree[data-orchestrator-workers] {
 	--tree-x: calc(var(--spacing) * 6.5);
 	--tree-tail: calc(var(--spacing) * 4.5);
+}
+
+.sidebar-tree[data-orchestrator-workers="detailed"] {
+	--tree-tail: calc(var(--spacing) * 7);
 }
 
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
@@ -3765,8 +3768,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		bottom: -4px;
 	}
 
-	/* Workers sit 2px apart with 2px around their list, so they keep the flat
-	   list's 1px reach instead of the project tree's. */
+	/* Compact workers sit 2px apart, matching the flat list's 1px reach. */
 	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] .sidebar-tree-item {
 		--nav-row-reach: 1px;
 	}
@@ -4644,22 +4646,15 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	animation: none;
 }
 
-/* The parent reserves one compact footprint; the expanded dock floats above it. */
+/* The parent takes the dock's whole height, open or folded, so the floating
+   stack's measured height (--composer-float-height) keeps every queued row of
+   the transcript clear of it. */
 .cursor-chat-composer-queue {
 	--queue-dock-header-height: 2rem;
 	--queue-dock-row-height: 2.5rem;
 	--queue-dock-collapsed-height: calc(var(--queue-dock-header-height) + var(--queue-dock-row-height));
 	position: relative;
-	height: var(--queue-dock-collapsed-height);
-	min-height: var(--queue-dock-collapsed-height);
 	flex-shrink: 0;
-}
-
-.cursor-chat-composer-queue .queue-dock {
-	position: absolute;
-	right: 0;
-	bottom: 0;
-	left: 0;
 }
 
 /* On a translucent window bg-surface is a 5% tint, so the transcript under
@@ -5118,13 +5113,14 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		color: inherit;
 	}
 
-	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
 	}
 
 	& .group:hover > .bg-chat-file,
-	& a:is([data-pr-chip], [data-message-token]):hover {
+	& a:is([data-pr-chip], [data-message-token]):hover,
+	& [data-image-chip]:hover {
 		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 }
