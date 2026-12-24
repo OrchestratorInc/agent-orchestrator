@@ -1,0 +1,10 @@
+##### 12146 feat: sign in again on an unusable default account, wait for installing agents, report lost logins
+CHECKS: SKIPPED:9 SUCCESS:33 | ci-ok=SUCCESS
+Code changes: +162 -23\
+Tests: +100 -10\
+Others: +61 -1 (translations for 10 locales, one manual sentence)
+
+## What
+
+- **Sign in again on an unusable default account.** When a task can't start with `AGENT_ACCOUNT_DEFAULT_UNUSABLE` (or `AGENT_ACCOUNT_SIGNED_OUT` for a chosen account), the composer names the agent and shows a **Sign in again** button. The button opens that exact account's sign-in in Settings › Agents. The daemon now puts the default account's `provider` and `accountId` in the error's `details`, so the UI knows which account to sign in.
+- **Wait for an agent that is still installing.** A task sent while its agent's install job is running no longer fails with "not installed". The opening row says "Installing {agent}…" (the task dialog shows the same as its status line). The composer polls the install job and starts the task once the install finishes, using the same client request ID. A failed install ends with "{agent} could not be installed", with the Open Agents settings action, unless a fresh readiness check finds the agent usable anyway, in which case the task starts

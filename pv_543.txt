@@ -1,0 +1,17 @@
+##### 543 feat(cloud): run Grok Unified as a Cloud harness through the model proxy
+CHECKS: SKIPPED:3 SUCCESS:3 | ci-ok=
+Code changes: +1001 -27\
+Tests: +370 -3\
+Others: +11 -0 (release model list)
+
+## What
+
+Runs Grok Unified (v2) as a Cloud harness next to Cursor. The worker installs a pinned, checksum-verified Grok, which runs in the terminal and in Chat (ACP). There are two logins. The user can connect a Grok Build API key, saved separately from Cursor's. The control plane keeps the key and exchanges it, so the VM holds only a short-lived access token. Or the user can choose to sign in inside each session with Grok's own `grok login --device-auth`; that login is long-lived and stays on the session's VM. Switching to and from Grok uses the existing agent switch.
+
+Public contract and desktop: OrchestratorInc/agent-orchestrator#12219 (merge first, then `npm run contracts:sync` here).
+
+## Why
+
+Users asked to run Grok in Cloud with Cursor on the same VM. Before enabling it, I verified with the real Grok 2.0.25 binary how it authenticates, so that no long-lived key reaches the sandbox:
+
+- A Grok Build API key is the same kind of key as Cursor's, and Cursor's API exchanges it for a short-lived access token

@@ -1,0 +1,18 @@
+##### 11781 feat(browser): draft Chrome relay so cloud sessions can drive the user's Chrome
+CHECKS: SKIPPED:8 SUCCESS:30 | ci-ok=SUCCESS
+Code changes: +1401 -17\
+Tests: +1156 -1\
+Others: +741 -2 (API contract, generated types, docs)
+
+**Impact:** Nothing changes for anyone yet: the relay is off unless `AO_CLOUD_CHROME_RELAY` is set, and it also needs the Cloud side (control plane PR 478). With both, a Cloud session can use its owner's signed-in Chrome, once the owner allows that session in Chrome. An owner who already chose "allow every session" in Chrome isn't asked again: that approval covers cloud sessions too.
+
+## What
+
+Part 1 of letting an **AO Cloud session drive its owner's own Chrome** on their machine (cloud session → AO Cloud → user's machine → user's Chrome). Everything is behind a flag that is **off by default** (`AO_CLOUD_CHROME_RELAY`), and the contract additions are marked Draft.
+
+```
+cloud session: ao browser click @e3
+  -> AO Cloud   POST /api/cloud/v1/worker/chrome-relay/commands   (worker token)
+  -> machine    command frame on its outbound relay WebSocket      (host digest + signature)
+  -> daemon     browser.Service.ExecuteRelayed (Chrome-mode checks, audit line)
+  -> Chrome     AO Browser Bridge: 

@@ -1,0 +1,15 @@
+##### 12147 fix: pause repeated agent and auto-review start failures, clean failure telemetry
+CHECKS: SKIPPED:9 SUCCESS:30 | ci-ok=SUCCESS
+Code changes: +423 -37\
+Tests: +419 -3\
+Others: +0 -0
+
+**Impact:** An agent whose chat connector is broken, or an automatic review that cannot start, now stops after 3 failed tries and says why instead of retrying forever. A paused automatic review can wait up to 30 minutes before it tries again on its own.
+
+## What
+
+Four small error-handling and telemetry fixes:
+
+1. **`CHAT_DRIVER_UNAVAILABLE` pauses automatic starts.** It is added to `agentSpawnPausable` and `autoSpawnReadableFailure` in `auto_spawn_breaker.go`. A pause still needs 3 identical failures in a row (`autoSpawnFailureLimit`), within 10 minutes for agent spawns, so a single transient failure never pauses. The pause message tells the user the agent's chat connector is not available.
+2. **`ao.sessions.spawn_failed` names the harness when a start fails early.** `main` already records the harness once the manager resolves it. When the start fails before that, `spawnWithTelemetry` now falls back to the project default, marked `harness_defaulted`.
+3. **Expected responses no longer count as failed requests.** `NO_MOVE_REQUEST`,

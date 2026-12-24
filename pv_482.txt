@@ -1,0 +1,21 @@
+##### 482 feat(usage-limit): move a usage-limited Cloud Chat turn to another account or agent
+CHECKS: SUCCESS:3 | ci-ok=
+13 files changed, 1071 insertions(+), 15 deletions(-)
+
+## What
+
+Cloud Chat sessions now do what the desktop does at a coding agent's own usage limit (OrchestratorInc/agent-orchestrator#11551):
+
+1. **Move to another account.** If the user turned on "Move to another account at a usage limit", the session moves to the user's signed-in account for the same agent that has the most room. The refused request then runs again there.
+2. **Switch agent.** If no account can take the request, the session switches to the first of the user's chosen fallback agents that they can run, and the request runs again on it.
+3. **Otherwise, wait as before.** With both off (the default), or nothing left to try, the held turn waits for its reset exactly as it does today.
+
+## Why
+
+On the desktop, a usage limit can already move a Chat to another account or agent. Cloud Chat sessions only waited for the reset, so the same limit stopped Cloud work for hours.
+
+## Before / After
+
+| | Before | After |
+|---|---|---|
+| Cloud Chat at an agent's usage limit | Waits for the reset (or a manual Resume) | If the user turned

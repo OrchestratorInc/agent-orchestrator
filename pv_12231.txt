@@ -1,0 +1,24 @@
+##### 12231 feat(models): refresh Cloud model list on demand
+CHECKS: SKIPPED:11 SUCCESS:17 | ci-ok=SUCCESS
+Code changes: +54 -15\
+Tests: +184 -2\
+Others: +0 -0
+
+**Impact:** You can see newly released models in Cloud without refocusing the window or starting a session. If Cloud still holds the old list, refreshing shows the same list.
+
+## What
+
+- **New Task model picker:** for a Cloud agent, the refresh button always sits beside the search. Before, it appeared only when the list was empty or a search matched nothing. Local pickers are unchanged.
+- **Harness > Cloud > Models tab:** opening the tab reads a list older than 5 s again, and the tab has its own refresh button.
+- **Failed refresh:** the list stays, and the picker offers Retry refresh or the tab shows an error until a read of that list works.
+
+## Why
+
+A Cloud list that came from a worker is never reloaded on a timer, so new models showed up only after refocusing the window or starting a session.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| No refresh button in the picker while models are listed (`12231-before-picker.png`) | Refresh button beside the search (`12231-after-picker.png`) |
+| No way to ask again, so no failure 

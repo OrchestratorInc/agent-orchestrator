@@ -1,0 +1,23 @@
+##### 12632 fix(harness): show Unreal Agent as built in instead of installed
+CHECKS: SKIPPED:8 SUCCESS:35 | ci-ok=SUCCESS
+Code changes: +70 -25\
+Tests: +70 -2\
+Others: +50 -9 (translations, docs, generated API files)
+
+**Impact:** People who never set up Unreal Agent no longer see it listed as an installed harness; it reads **Built in** on macOS and Linux and **Not installed** on Windows, where it cannot run. No cost to other harnesses.
+
+## What
+
+Unreal Agent now shows as **Built in** instead of **Installed**, and it is no longer listed among installed harnesses until it has a provider key.
+
+## Why
+
+A user reported Unreal Agent marked as installed when they had never installed it. The harness is compiled into Orchestrator, so its install check resolves to Orchestrator's own `ao` executable and always passes on macOS and Linux. The "installed version" shown was Orchestrator's version.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| Settings > Agents, no key: listed among installed harnesses with a red dot | Listed last with a gray icon, no red dot |
+| Account tab: `Installed version v0.16.2-dev` | `Built in` |
+| Health tab: green `Installed`, `Installed version` | Neutral `Built in`, `Orchestrator 

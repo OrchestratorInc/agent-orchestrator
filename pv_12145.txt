@@ -1,0 +1,12 @@
+##### 12145 fix(spawn): start on the agent default when a saved model or effort is no longer supported
+CHECKS: SKIPPED:10 SUCCESS:30 | ci-ok=SUCCESS
+Code changes: +147 -35\
+Tests: +61 -13\
+Others: +40 -0 (translations)
+
+## What
+
+Saved model and effort choices that the installed agent no longer supports now start the session on the agent's default and tell the user, instead of failing the start.
+
+- **Daemon (`resolveAgentConfig`)**: covers a model saved in the project or role settings that the installed agent refuses (it needs a newer Claude Code, or Codex no longer offers it to the account) and an effort saved there that the model doesn't report. The start now drops the saved value, uses the agent's default, and logs a warning. Before, only unattended starts (agents, schedules, tracker intake) fell back; a person's start failed with `UNSUPPORTED_MODEL` / `UNSUPPORTED_EFFORT` every time.
+- **New Task composer**: covers a remembered model or effort the user did not pick for this launch. When the daemon (or Cloud, with `MODEL_UNAVAILABLE`) refuses it, the composer retries once without it (with a new client request id, so no duplicate session is possible) and shows an info toast, e.g. *"Started on the default effort — The saved High 

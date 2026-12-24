@@ -1,0 +1,15 @@
+##### 478 feat: Chrome relay for cloud sessions (control plane side)
+CHECKS: SUCCESS:3 | ci-ok=
+## What
+The control plane side of agent-orchestrator#11781: a cloud session drives its owner's own Chrome through the owner's linked machine. Off unless `AO_CLOUD_CHROME_RELAY` is on.
+
+## Changes
+- Relay socket `GET /remote-hosts/{hostId}/chrome-relay` (host digest + signature), worker routes `GET /worker/chrome-relay`, `POST .../commands`, `POST .../ping`, with the handoff's error codes.
+- Ownership check on every command: only a machine the session owner's own account lists. Several machines online: most recently connected. Sockets of unlinked machines are closed.
+- `worker:browser` scope and relay env granted only when the flag is on; owner opt-in `GET/PUT /me/chrome-relay` (migration 00388, off by default); `end-session` on session delete.
+- Worker helper `ao browser`: `target chrome|panel`, `status`, `relay latency`, and relayed commands (option b, no dependency on the public CLI).
+- docs/chrome-relay.md.
+
+## Notes
+- New routes are listed in routes-outside-contract.txt until the public contract (#11781) merges and is synced; `contracts/` is untouched.
+- The hub is process-local;

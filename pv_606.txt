@@ -1,0 +1,21 @@
+##### 606 feat: update a session's harness in its sandbox when it goes idle
+CHECKS: SKIPPED:8 SUCCESS:3 | ci-ok=
+Code changes: +944 -34\
+Tests: +557 -7\
+Others: +17 -0 (operator docs)
+
+Contract and desktop side: OrchestratorInc/agent-orchestrator#12498. **Merge that first**, then run `npm run contracts:sync` here.
+
+## What
+
+**Off by default.** Once an organization admin turns it on for a harness, a Cloud session keeps its own Claude Code, Codex or Cursor up to date. The desktop shows the switch only in Developer Mode, which the control plane cannot see, so the default here is what keeps the feature a preview. Each time a chat goes idle, the worker asks the CLI's publisher for a newer release, installs it beside the running one, and launches it from the next turn.
+
+## Why
+
+Sessions stay on the release they started with until an admin updates it, and only new worker starts pick that up. The CLIs' own updaters do not fill the gap: Claude Code's is off in the sandbox, Codex only announces a release, and Cursor's ran unreported in terminal sessions, outside these rules.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| A session's CLI changes only when its worker starts again | It changes at th

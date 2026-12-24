@@ -1,0 +1,24 @@
+##### 12219 feat(cloud): offer Grok as a Cloud agent when the control plane runs it
+CHECKS: SKIPPED:10 SUCCESS:25 | ci-ok=SUCCESS
+Code changes: +175 -55\
+Tests: +90 -3\
+Others: +31 -22 (generated cloud-client schema)
+
+## What
+
+Adds Grok (Grok Unified v2) as a Cloud agent in the public contract, the typed client and the desktop. The desktop shows Grok only when the connected control plane lists `grok` in `/me` `chatHarnesses`. There are two logins: a Grok Build API key, saved separately from a Cursor key, or signing in with Grok's own login inside each session.
+
+Control plane counterpart: OrchestratorInc/ao-control-plane#543.
+
+## Why
+
+Users want to run Grok in Cloud alongside Cursor. The contract change is additive, and gating on `chatHarnesses` keeps an older control plane from showing an agent it cannot run.
+
+PR #12206 (local Grok v1/v2 detection, ACP auth and session probe) touches only the local adapter. It adds nothing for Cloud, so it does not overlap with this change.
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| `CloudAgentHarness`, agent-account and provider enums: `claude-code, codex, cursor, opencode, agy` | The same plus `grok` (`ProviderName` also gains `grok`) |
+| `ProjectReviewer.harness`

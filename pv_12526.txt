@@ -1,0 +1,19 @@
+##### 12526 fix(claude): tell users to update Claude Code when it is too old for Chat, and nudge them in the app
+CHECKS: SKIPPED:10 SUCCESS:34 | ci-ok=SUCCESS
+Code changes: +89 -8\
+Tests: +88 -3\
+Others: +6 -0
+
+## What
+
+Before starting a Claude Code Chat session, check that the installed Claude Code is 2.1.327 or newer. If it is older, say so and tell the user to run `claude update`.
+
+Also nudge the user in the desktop app: the existing update card now says that Chat needs a newer Claude Code, with its one-click **Update** button.
+
+## Why
+
+#11559 moved the bundled ACP adapter from 0.70.0 to 0.118.0. The new adapter passes MCP servers and settings to Claude Code over stdin, which older versions cannot read. Orchestrator always attaches its own MCP server, so with an older Claude Code every Chat start fails at `session/new` with the generic `CHAT_CONTROLLER_FAILED`.
+
+#12150 does the same kind of check for Copilot, Codex, Qwen, OpenCode and Pi. It does not cover Claude Code.
+
+When Chat is only the default, an outdated Claude Code falls back to Terminal and the user never learns why. The update card did not help: it gave a generic message, stayed hidden once dismissed, and was never shown with automatic updates on, even when they could not ins

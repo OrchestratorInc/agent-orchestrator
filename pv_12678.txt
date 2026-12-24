@@ -1,0 +1,20 @@
+##### 12678 fix(hermes): qualify the v1.1 release line so updates verify
+CHECKS: SKIPPED:15 SUCCESS:23 | ci-ok=SUCCESS
+Code changes: +2 -2\
+Tests: +4 -3\
+Others: +0 -0
+
+**Impact:** Updating Hermes to v1.1.0, the current stable release, is recorded as succeeded and Hermes keeps working in Orchestrator. Today that update installs correctly, is reported as failed, and leaves Hermes unusable in Orchestrator. The next Hermes minor line will hit the same gate until it is qualified or #9306 lands.
+
+## What
+
+Add Hermes `1.1` to `qualifiedReleaseLines`, after checking v1.1.0 against the terminal and Chat behavior the adapter depends on.
+
+## Why
+
+Hermes v1.1.0 became the latest stable release on 2026-12-23 at 20:36 UTC. Failed `ao.harnesses.updated` events for Hermes then rose to 31 of 40 users in 24 h (about 12 users a day before), on Windows, macOS and Linux.
+
+1. The update advisory reads GitHub's latest release, so Orchestrator offers v1.1.0.
+2. It runs `hermes update --yes`, which succeeds.
+3. `runAgentVerification` resolves the binary through the Hermes adapter. `probeNativeVersion` accepts only the lines in `qualifiedReleaseLines` (0.21, 0.22, 0.23, 1.0), so `ResolveBinary` rejects the v1.1.0 banner.
+4. 

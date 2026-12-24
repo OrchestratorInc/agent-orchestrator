@@ -1,0 +1,19 @@
+##### 518 fix(turns): end a Stopped turn its worker does not end within a minute
+CHECKS: SKIPPED:3 SUCCESS:3 | ci-ok=
+5 files changed: 1 migration, 1 store file + test, 1 Stop change, 1 background loop.
+
+## What
+
+If a person presses Stop and the turn is still not ended a minute later, the control plane now ends it itself, as the worker's own report of the Stop would. The session's queue can then move on.
+
+## Why
+
+OrchestratorInc/agent-orchestrator#11989: a Codex orchestrator in Cloud Chat finished its turn, but Chat kept it "running", held every later message (about 26 worker reports), and Stop did nothing.
+
+Stop only marks the turn `cancel_requested` for its worker. The worker acts on it only while the agent still runs (its cancellation poll stops once the run returns). A worker that lost the turn after the agent finished, with its finish report never landing, leaves the turn in flight for good. Nothing else ends it, and only one turn per session may be in flight, so the queue waits behind it.
+
+The exact path where the worker loses the turn needs that session's logs. This PR is the safety net, and it logs every turn it ends so those sessions can be found.
+
+## Before / After
+
+- **Before:** a lost tu

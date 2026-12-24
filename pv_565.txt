@@ -1,0 +1,14 @@
+##### 565 feat(browser): faster cloud browser: H.264, direct connection, paced streaming
+CHECKS: SKIPPED:2 SUCCESS:4 | ci-ok=
+25 files, +1675 −88 (about 500 of it tests). All phases of the cloud browser speed plan that live in this repository, in one PR, as asked. It replaces nothing in #480 (held, and conflicts with it in the viewer and relay files) and merges cleanly with #478.
+
+## What
+
+- **Stream settings:** the viewer's settings ride on its socket's URL, so the host starts without waiting a round trip for them. Frames are paced to the path instead of four at a time. Wheel events are added up while one is on its way. A page that has just loaded gets a frame at once (from `807fd911`). Startup polls every 25 ms, and Chromium uses `/dev/shm` when it is large enough.
+- **One worker connection:** relayed streams are multiplexed over the worker's control socket (yamux, negotiated as a WebSocket subprotocol) instead of a new TLS dial per stream.
+- **H.264:** `ffmpeg` in the sandbox encodes the screencast for viewers whose WebCodecs can decode it.
+- **Direct connection:** the viewer offers a WebRTC data channel over its relayed socket. When one opens, input and frames skip the control plane.
+
+## Why
+
+On boat, #

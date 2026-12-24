@@ -1,0 +1,20 @@
+##### 11904 fix(opencode): accept commented inline OpenCode configuration in ACP Chat
+CHECKS: SKIPPED:14 SUCCESS:14 | ci-ok=SUCCESS
+Code changes: +120 -127  
+Tests: +119 -7  
+Others: +0 -0
+
+## What
+
+Model discovery and both OpenCode ACP launchers (v1 `opencode.PrepareACPConfigContent`, v2 `opencodev2.PrepareACPConfigContent`) now read `OPENCODE_CONFIG_CONTENT` through one shared JSONC normalizer, the new `backend/internal/jsonc`. Inline config with `//` and `/* */` comments and trailing commas now launches an ACP Chat instead of failing before the provider starts.
+
+## Why
+
+Fixes #11867. Discovery already read inline config as JSONC, so the models showed up. But the launchers decoded it as strict JSON, so `opencodeacp` / `opencodev2acp` failed with `invalid character '/' looking for beginning of object key string` (v1) or `must be a JSON object` (v2).
+
+## Before / After
+
+| Before | After |
+| --- | --- |
+| v1 ACP with commented inline config: `opencode: decode OPENCODE_CONFIG_CONTENT: invalid character '/' looking for beginning of object key string` | Launches; user provider, permission rules and `"http://localhost:1234//v1 /* kept */"` are preserved, with AO's agents merged in |
+| v2 ACP discovery/launch with the 

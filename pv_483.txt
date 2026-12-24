@@ -1,0 +1,17 @@
+##### 483 feat: start a fresh agent conversation from a chat message (/clear)
+CHECKS: SUCCESS:3 | ci-ok=
+**12 files changed, +405 / −16** (7 source, 3 test files)
+
+## What
+Cloud chat can now start the agent on a **fresh conversation in the same session**, the way local chat's `/clear` does. This works for Claude and Codex alike.
+- `POST /sessions/{id}/messages` takes an optional `resetContext: true`.
+- The message's turn starts a new agent conversation and gets **only that message**. Earlier messages stay in the transcript, and the event carries `resetContext: true` so clients can show where the fresh session begins.
+- It's advertised as `chat-fresh-session` in `offering.features`.
+
+## Why
+Local desktop chat offers **Clear: "Start a fresh session with your next message"** in the `/` menu (`ChatComposer` `freshSessionEnabled`, sent as `resetContext`). Cloud chat has no way to do this:
+- Claude's ACP adapter drops `clear` from the commands it lists.
+- Codex's app-server lists no built-in commands.
+
+## Before / After
+- **Before:** the only ways to reset the agent's context in cloud chat were compact, edit-and-rerun or switching agent. All of them give the agent a record of the earlier conv

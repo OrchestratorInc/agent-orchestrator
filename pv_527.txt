@@ -1,0 +1,9 @@
+##### 527 feat(analytics): send Cloud session failures to PostHog and set up error alerts
+CHECKS: SKIPPED:4 SUCCESS:3 | ci-ok=
+## What
+
+- **Cloud failure events.** The control plane now sends three PostHog events, codes only, under the AO Cloud user ID of the person who started the session. The desktop identifies with that same ID, so one person's local and Cloud failures land on the same PostHog person.
+  - `cloud.sessions.start_failed`: from every `session.start_failed` activity, whether the worker or the reconciler reported it. Carries `harness`, `provider`, `error_code`, `source` and `customer_caused`.
+  - `cloud.sandboxes.resume_failed`: from `sandbox.resume_failed`. Carries `provider` and `reason`.
+  - `cloud.chat.turn_failed`: when a worker reports a failed coding-agent turn. Carries `harness` and `error_code`.
+- **Alert setup.** `scripts/configure-posthog-alerts.py` creates (and on re-run updates) 11 PostHog insights with hourly email alerts. They cover these events and the desktop's failure events from OrchestratorInc/agent-orchestrator#12142. Each insight counts unique users per hour, broken down by agent and error code. An alert fires when one value reaches the threshold (default 5) in the current

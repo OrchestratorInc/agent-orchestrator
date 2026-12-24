@@ -1,0 +1,19 @@
+##### 12498 feat(cloud): show and control harness auto-update for Cloud sessions
+CHECKS: SKIPPED:7 SUCCESS:12 | ci-ok=SUCCESS
+Code changes: +112 -9\
+Tests: +42 -2\
+Others: +111 -0 (Cloud API contract and its generated client schema)
+
+## What
+
+Lets people see and control automatic updates of Claude Code, Codex and Cursor in Cloud sessions. **The switch shows only in Developer Mode, and auto-update is off until an admin turns it on:**
+
+- The **Auto-update** switch from "This computer", now also in the toolbar of Settings > Agents > Cloud. It covers Claude Code, Codex and Cursor together. Organization admins change it; members see it read-only.
+- An agent whose version the organization chose says so on its page, because auto-update does not move it.
+- The Cloud API contract: an optional `autoUpdate` on `CloudHarnessVersion`, and `PUT /orgs/{orgId}/harness-versions/{agent}/auto-update`.
+
+## Why
+
+A Cloud session stays on the CLI version it started with until someone updates it. #11881 added automatic updates for agents on this computer; this is the Cloud side.
+
+The update itself happens in the session's sandbox, in the related control plane PR (OrchestratorInc/ao-control-plane#606). **This PR merges first**, bec

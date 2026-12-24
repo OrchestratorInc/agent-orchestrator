@@ -1,0 +1,20 @@
+##### 12227 fix(harness): retry an automatic update a session turned away once it ends
+CHECKS: SKIPPED:10 SUCCESS:18 | ci-ok=SUCCESS
+Fixes #12167
+
+## What
+
+With Auto-update on, a session could start between the advisory check and the install request. The daemon then refused the request with `HARNESS_ACTIVE`, and the notice counted that release as attempted. It skipped the release for the rest of the launch, even after the session ended.
+
+## Change
+
+- `HarnessUpdateNotice.tsx`: when the daemon refuses an automatic start with `inUse`, the release is deferred instead of marked attempted. It goes in a new launch-scoped `autoDeferredReleases` map with the refusal time.
+- The scheduler retries a deferred release only when the advisory was fetched after the refusal (`dataUpdatedAt > refusedAt`) and shows no blocking session. That prevents a retry loop against the advisory cached before the refusal. Advisories refresh every 15 minutes.
+- All other failed starts still get one attempt. Manual starts are unchanged.
+
+## Tests
+
+The new case in `HarnessUpdateNotice.test.tsx` checks four things:
+- A refusal while a session is starting does not mark the release attempted.
+- Nothing is retried against the cached advisory.
+- Nothin
