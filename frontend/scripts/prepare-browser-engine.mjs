@@ -8,7 +8,7 @@ import path from "node:path";
 // offer scripts. AO_REQUIRE_BROWSER_ENGINE=1 makes that an error.
 const PACKAGE = "@orchestratorinc/browser-engine";
 const VERSION = "0.6.0";
-const INTEGRITY = "sha512-PENDING";
+const INTEGRITY = "sha512-DuI930SEbiFRnabBZku+lXTaxQQpTZ5A6DeaGVQewUXiVA2WIeFiJsyYQTIRVB1thEjthSB4f7EPaWXSMm1TBg==";
 const OUTPUT_DIR = path.resolve("browser-engine");
 const ENTRY = "dist/host/index.js";
 const CONTRACT = path.resolve("src/main/browser-host/script-engine-contract.ts");
