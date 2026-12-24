@@ -2,17 +2,20 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
+
+var writeSnapshotRefs = filesnapshot.WriteRefs
 
 // forkSnapshots also makes the turns of agents whose forks can start from an
 // older turn save a snapshot, not just turns of agents that can roll back: such
@@ -26,15 +29,22 @@ func EnableForkSnapshots(enabled bool) { forkSnapshots.Store(enabled) }
 // start, under those turns, next to the files snapshot, so a fork of an older
 // turn can copy them.
 var turnArtifactSnapshot atomic.Pointer[func(context.Context, domain.SessionID, []string)]
+var fastEmptyTurnArtifacts atomic.Bool
 
 // SetTurnArtifactSnapshot wires the artifact snapshot taken as each turn starts
 // while session forks are on. Nil turns it off.
 func SetTurnArtifactSnapshot(snapshot func(context.Context, domain.SessionID, []string)) {
+	fastEmptyTurnArtifacts.Store(false)
 	if snapshot == nil {
 		turnArtifactSnapshot.Store(nil)
 		return
 	}
 	turnArtifactSnapshot.Store(&snapshot)
+}
+
+// EnableEmptyTurnArtifactFastPath allows empty Turn-1 artifact manifests to be written asynchronously.
+func EnableEmptyTurnArtifactFastPath(enabled bool) {
+	fastEmptyTurnArtifacts.Store(enabled)
 }
 
 // fileSnapshotBudget bounds the snapshot taken before each turn. The turn waits
@@ -76,8 +86,14 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 		return RollbackPreview{}, err
 	}
 	if turn.ConversationID != conversation.ID {
-		return RollbackPreview{}, fmt.Errorf("%w: turn %s is not in this session's conversation",
+		return RollbackPreview{}, errors.Errorf("%w: turn %s is not in this session's conversation",
 			domain.ErrNoConversationTurn, turnID)
+	}
+	s.mu.Lock()
+	ctrl := s.controllers[id]
+	s.mu.Unlock()
+	if ctrl != nil {
+		ctrl.waitSnapshot(ctx)
 	}
 	restore, unavailable, err := planFileRestore(ctx, record.Metadata.WorkspacePath, id, turnID)
 	if err != nil {
@@ -91,12 +107,13 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 // confirmed. What it overwrites is saved under a ref first, so it outlives the
 // rollback, and a failed write is undone before this returns.
 func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (filesnapshot.Restore, error) {
+	c.waitSnapshot(ctx)
 	restore, unavailable, err := planFileRestore(ctx, c.workspacePath, c.sessionID, turnID)
 	if err != nil {
 		return filesnapshot.Restore{}, err
 	}
 	if unavailable != "" {
-		return filesnapshot.Restore{}, fmt.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
+		return filesnapshot.Restore{}, errors.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
 	}
 	if restore.PlanID != planID {
 		return filesnapshot.Restore{}, ErrFilesChanged
@@ -105,10 +122,10 @@ func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (f
 		return restore, nil
 	}
 	if err := restore.Save(ctx, filesnapshot.BeforeRollbackRef(c.sessionID, turnID)); err != nil {
-		return filesnapshot.Restore{}, fmt.Errorf("save files before restoring %s: %w", turnID, err)
+		return filesnapshot.Restore{}, errors.Errorf("save files before restoring %s: %w", turnID, err)
 	}
 	if err := restore.Apply(ctx); err != nil {
-		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, fmt.Errorf("restore files for %s: %w", turnID, err))
+		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, errors.Errorf("restore files for %s: %w", turnID, err))
 	}
 	return restore, nil
 }
@@ -136,9 +153,108 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 	case errors.Is(err, filesnapshot.ErrTooLarge):
 		return restore, "the worktree has too many or too large untracked files to restore safely", nil
 	case err != nil:
-		return restore, "", fmt.Errorf("plan file restore for %s: %w", turnID, err)
+		return restore, "", errors.Errorf("plan file restore for %s: %w", turnID, err)
 	}
 	return restore, "", nil
+}
+
+func (c *Controller) startSnapshotFiles(ctx context.Context, turnIDs []string, fastEmptyArtifacts bool) {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	needArtifacts := turnArtifactSnapshot.Load() != nil && forForks
+	needFiles := (rollsBack || forForks) && c.workspacePath != "" && c.reviewID == ""
+	if !needArtifacts && !needFiles {
+		return
+	}
+	c.waitSnapshot(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	var prepared *filesnapshot.PreparedClean
+	if needFiles {
+		if candidate, ok := filesnapshot.ConsumePreparedClean(c.workspacePath); ok {
+			prepared = candidate
+		}
+	}
+	useEmptyArtifactManifest := needArtifacts && fastEmptyArtifacts && fastEmptyTurnArtifacts.Load() && c.artifactDir != ""
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	snapCtx, snapCancel := context.WithCancel(context.WithoutCancel(ctx))
+	c.mu.Lock()
+	c.snapshotReady = ready
+	c.snapshotDone = done
+	c.snapshotCancel = snapCancel
+	c.mu.Unlock()
+	go func() {
+		readyOnce := sync.OnceFunc(func() { close(ready) })
+		defer func() {
+			readyOnce()
+			snapCancel()
+			c.mu.Lock()
+			if c.snapshotDone == done {
+				c.snapshotReady = nil
+				c.snapshotDone = nil
+				c.snapshotCancel = nil
+			}
+			c.mu.Unlock()
+			close(done)
+		}()
+		c.snapshotFilesWith(snapCtx, turnIDs, prepared, useEmptyArtifactManifest, readyOnce)
+	}()
+}
+
+func (c *Controller) keepRunningSnapshot() {
+	c.mu.Lock()
+	c.snapshotCancel = nil
+	c.mu.Unlock()
+}
+
+func (c *Controller) waitSnapshotReady(ctx context.Context) {
+	c.mu.Lock()
+	ready := c.snapshotReady
+	c.mu.Unlock()
+	if ready == nil {
+		return
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Controller) waitSnapshot(ctx context.Context) {
+	c.mu.Lock()
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Controller) cancelSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *Controller) cancelAndWaitSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 // snapshotFiles records the worktree before turns reach the provider, so rolling
@@ -146,21 +262,49 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 // from them. Only a session whose agent can roll back, or whose forks can start
 // from an older turn, gets one; other turns never wait for it. A failure never
 // holds the turn: it only means that turn's files can't be restored or forked.
-func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
-	_, rollsBack := c.conv.(ports.ChatRollbacker)
+func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string, fastEmptyArtifacts bool) {
+	c.waitSnapshot(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	var prepared *filesnapshot.PreparedClean
+	rollsBack := ports.SupportsRollback(c.conv)
 	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
-	// The session's artifacts are kept alongside the files, not after them, so
-	// the turn waits for the slower of the two rather than both.
+	if (rollsBack || forForks) && c.workspacePath != "" && c.reviewID == "" {
+		if candidate, ok := filesnapshot.ConsumePreparedClean(c.workspacePath); ok {
+			prepared = candidate
+		}
+	}
+	useEmptyArtifactManifest := turnArtifactSnapshot.Load() != nil && forForks && fastEmptyArtifacts && fastEmptyTurnArtifacts.Load() && c.artifactDir != ""
+	c.snapshotFilesWith(ctx, turnIDs, prepared, useEmptyArtifactManifest, nil)
+}
+
+func (c *Controller) snapshotFilesWith(ctx context.Context, turnIDs []string, prepared *filesnapshot.PreparedClean, useEmptyArtifactManifest bool, onReady func()) {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	needArtifacts := turnArtifactSnapshot.Load() != nil && forForks
 	var artifacts sync.WaitGroup
 	if snapshot := turnArtifactSnapshot.Load(); snapshot != nil && forForks {
 		artifacts.Add(1)
 		go func(ctx context.Context, id domain.SessionID, turnIDs []string) {
 			defer artifacts.Done()
+			if useEmptyArtifactManifest {
+				keptAt := c.now()
+				for _, turnID := range turnIDs {
+					if err := sessionartifacts.WriteTurnArtifacts(c.artifactDir, turnID, map[string]string{}, keptAt); err != nil {
+						c.log.Debug("session fork: keep empty artifacts at turn start", "session", id, "turn", turnID, "err", err)
+					}
+				}
+				return
+			}
 			(*snapshot)(ctx, id, turnIDs)
 		}(ctx, c.sessionID, turnIDs)
 	}
 	defer artifacts.Wait()
 	if (!rollsBack && !forForks) || c.workspacePath == "" || c.reviewID != "" {
+		if onReady != nil && (!needArtifacts || useEmptyArtifactManifest) {
+			onReady()
+		}
 		return
 	}
 	refs := make([]string, len(turnIDs))
@@ -169,7 +313,16 @@ func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
 	}
 	captureCtx, cancel := context.WithTimeout(ctx, fileSnapshotBudget)
 	defer cancel()
-	if err := filesnapshot.Capture(captureCtx, c.workspacePath, refs...); err != nil {
+	var err error
+	if prepared != nil && prepared.VerifyClean(captureCtx) {
+		if onReady != nil && (!needArtifacts || useEmptyArtifactManifest) {
+			onReady()
+		}
+		err = writeSnapshotRefs(captureCtx, prepared.Top, prepared.Snapshot, refs...)
+	} else {
+		err = filesnapshot.Capture(captureCtx, c.workspacePath, refs...)
+	}
+	if err != nil {
 		level := slog.LevelWarn
 		switch {
 		case errors.Is(err, filesnapshot.ErrNotRepository):
@@ -191,7 +344,7 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 	if err := restore.Undo(context.WithoutCancel(ctx)); err != nil {
 		c.log.Error("chat rollback: files were restored but could not be put back after a failure",
 			"session", c.sessionID, "error", err, "cause", cause)
-		return errors.Join(cause, fmt.Errorf("put restored files back: %w", err))
+		return errors.Join(cause, errors.Errorf("put restored files back: %w", err))
 	}
 	return cause
 }

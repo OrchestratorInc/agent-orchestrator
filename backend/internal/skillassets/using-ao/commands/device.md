@@ -21,10 +21,14 @@ not run setup yourself unless the user asked for device support.
    ao device open
    ao device open --platform android
    ao device open --device "iPhone 17 Pro"
+   ao device open --own
+   ao device open --model "iPhone Duo"
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out.
+   are never handed out. When none is free, AO makes one. See "A device of
+   your own" for `--own` and `--model`. To test on both platforms, open the other one too;
+   see "Two devices" below.
 
 2. Build with the project's own tools and fix build errors yourself, aimed at
    this session's device (the `Device id:` line `ao device open` printed, or
@@ -66,6 +70,10 @@ not run setup yourself unless the user asked for device support.
    stay fine for builds, installs, logs and port forwards, such as
    `adb reverse tcp:8081 tcp:8081` for Metro on Android.
 
+   A foldable simulator (iPhone Duo) folds and opens with
+   `<agent-device> fold closed` and `<agent-device> fold open`; the Device tab
+   follows. Take a fresh `snapshot -i` after either.
+
 4. Release the device when you are done. `--shutdown` also powers it off:
 
    ```bash
@@ -77,6 +85,58 @@ not run setup yourself unless the user asked for device support.
    minute, and a simulator or emulator AO started is powered off then unless
    another session has taken it. One that was already running stays on.
 
+A device AO started that nobody uses for 15 minutes (less when the machine
+is low on memory) is shut down to free memory, and so may one unused for 10
+minutes when another session needs the room. `ao device open`, `install`,
+`launch` and `screenshot`, and every run of the agent-device command, count as
+use (`ao device status` does not). A build, test run,
+install or log stream naming the device id (`xcodebuild -destination
+id=<udid>`, `simctl`, `adb -s <serial>`, `expo run:ios --device <udid>`)
+keeps it awake while it runs; Metro on its own, or an app left running on the
+device, does not. Neither does a Gradle run that finds the device only
+through `ANDROID_SERIAL`, which names it nowhere AO can see: run
+`ao device open` just before it, or install with `ao device install`. Before a long manual session, run `ao device open` again to
+count as use. This session keeps its device while it sleeps: `ao device open`,
+`install`, `launch`, `screenshot`, and the agent-device command all start it
+again first, which takes up to a minute. An emulator may come back under a new
+serial: use the `Device id:` the latest `ao device open` printed.
+
+## A device of your own
+
+Use `--own` when the work needs a clean device or one nobody else touches, and
+`--model` when it needs a certain model. AO makes it the first time and returns
+the same one after that. A model this machine cannot make answers with the
+models it can.
+
+Never make a simulator or emulator yourself (`xcrun simctl create`, `simctl
+clone`, `avdmanager create avd`). AO does not know about those, so nothing ever
+deletes them, and each one grows to several GB.
+
+AO deletes a device it made 3 days after its session ends. Until then a
+reopened session gets it back with its apps and data. After that it gets a new
+one, and `ao device open` says to install the app again. Do not delete one
+yourself, and do not rename it: a renamed device counts as the user's, and AO
+never deletes it.
+
+`DEVICE_DISK_LOW` means the machine's disk is nearly full: tell the user how
+much space it asks for. `DEVICE_RUNTIME_MISSING` means no iOS version or
+Android image is installed: pass on what the message says to install. Do not
+download one unless the user agrees, as they are many GB.
+
+## Two devices
+
+A session holds at most one device per platform. `ao device open --platform
+ios` and `ao device open --platform android` give it one of each; opening
+another device of a platform it already holds replaces that one.
+
+While it holds both, name the device on every command: `install`, `launch`
+and `close` take `--platform ios|android`, and without it they answer
+`DEVICE_PLATFORM_REQUIRED`. Each device has its own agent-device command,
+printed by its `ao device open --platform`; run the one for the device you
+mean. Each device sleeps on its own when unused, and opening the second on a
+full machine may put this session's idle first one to sleep. `ao device close
+--platform android` releases only that one.
+
 ## Other commands
 
 - `ao device status` lists platform availability, simulators, emulators and
@@ -85,6 +145,10 @@ not run setup yourself unless the user asked for device support.
   tools under the AO data directory and starts the device hub.
 - Every command accepts `--json`.
 
-If `ao device open` answers `NO_DEVICE_AVAILABLE` or `NO_FREE_DEVICE`, report
-its message to the user: it says what is missing (Xcode, the Android SDK, a
-free device) and what they can do.
+If `ao device open` answers `NO_DEVICE_ROOM`, the devices running now fill
+the machine's room for them, or the machine is critically low on memory: wait
+a minute and run it again (another device may go idle, or the pressure ease),
+and tell the user which sessions hold them if it keeps failing. If it answers
+`NO_DEVICE_AVAILABLE` or `NO_FREE_DEVICE`, report its message to the user: it
+says what is missing (Xcode, the Android SDK, a free device) and what they
+can do.

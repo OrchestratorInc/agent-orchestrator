@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -114,4 +115,14 @@ func TestDoctorAuthStatus(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	isolateProviderKeys(t)
+	errorstest.RequireStackless(t, ErrNoProviderKey)
+	_, err := DefaultConfig(nil)
+	if !errors.Is(err, ErrNoProviderKey) {
+		t.Fatalf("provider sentinel lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/dockeragent")
 }

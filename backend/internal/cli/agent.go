@@ -56,9 +56,9 @@ type ensureAgentReadinessRequest struct {
 func newAgentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Inspect agent catalog readiness",
+		Short: "Inspect agent catalog readiness and default models",
 	}
-	cmd.AddCommand(newAgentListCommand(ctx))
+	cmd.AddCommand(newAgentListCommand(ctx), newAgentDefaultCommand(ctx))
 	return cmd
 }
 
@@ -81,7 +81,7 @@ func newAgentListCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&opts.refresh, "refresh", false, "Force fresh local install and auth checks before listing")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output raw agent catalog JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

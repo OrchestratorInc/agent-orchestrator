@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SideLaunchRecovery, type SideLaunchAttachment } from "./side-launch-recovery";
 import type { SideLaunchSnapshot } from "./side-close";

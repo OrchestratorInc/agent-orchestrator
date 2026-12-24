@@ -21,24 +21,21 @@ export function LanguageSelect({ className, variant = "ghost", children, ...rest
     <Popover>
       <PopoverTrigger
         aria-label={label}
-        className={[buttonVariants({ variant }), "gap-1.5 p-1.5 data-[state=open]:bg-fd-accent", className]
+        className={[buttonVariants({ variant }), "docs-select-trigger gap-1.5 p-1.5", className]
           .filter(Boolean)
           .join(" ")}
         {...rest}
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent className="flex flex-col gap-0.5 p-1">
-        <p className="p-2 text-xs font-medium text-fd-muted-foreground">{label}</p>
+      <PopoverContent className="docs-menu w-auto min-w-44">
+        <p className="docs-menu-label">{label}</p>
         {context.locales?.map((item) => (
           <PopoverClose
             key={item.locale}
             type="button"
-            className={`px-2 py-1.5 text-start text-sm rounded-lg transition-colors ${
-              item.locale === context.locale
-                ? "bg-fd-primary/10 text-fd-primary"
-                : "text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground"
-            }`}
+            className="docs-menu-item"
+            aria-current={item.locale === context.locale ? "true" : undefined}
             onClick={() => context.onChange?.(item.locale)}
             // Each name is in its own language; say so for screen readers.
             lang={item.locale}

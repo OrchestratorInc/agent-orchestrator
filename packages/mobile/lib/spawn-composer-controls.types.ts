@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
-import type { ChatSkill } from "./chat/types";
+import type { ChatConfigOption, ChatSkill } from "./chat/types";
+import type { FastToggle } from "./effort-slider";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
 export type SpawnComposerOption = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	/**
@@ -16,6 +18,8 @@ export type SpawnComposerOption = {
 	sectionBreakBefore?: boolean;
 	/** The name where the whole label has no room, such as a control's face. */
 	shortLabel?: string;
+	/** A second line under the label in its menu, such as Cloud's "1 hour free". */
+	detail?: string;
 };
 
 /**
@@ -30,6 +34,8 @@ export type SpawnAgentModels = {
 	total: number;
 	/** The model the catalog marks as its default, when it names one. */
 	defaultLabel?: string;
+	defaultId?: string;
+	allowCustom?: boolean;
 };
 
 export type SpawnComposerVoice = {
@@ -43,6 +49,10 @@ export type SpawnComposerVoice = {
 };
 
 export type SpawnComposerControlsProps = {
+	/** The send button's name; "Start task" unless set. */
+	sendLabel?: string;
+	/** Leaves out who runs the task and how: the text goes to an orchestrator. */
+	hideRunSettings?: boolean;
 	hosts: readonly SpawnComposerOption[];
 	hostId: string | null;
 	onSelectHost: (hostId: string) => void;
@@ -73,11 +83,32 @@ export type SpawnComposerControlsProps = {
 	/** The picked model's effort levels, the one it will run at checked; empty for a model that takes none. */
 	effortChoices: readonly EffortChoice[];
 	onSelectEffort: (effort: string) => void;
+	/**
+	 * Fast mode, the effort slider's bolt: only where the task can start in it
+	 * (a machine's own task on a model with a faster tier), else none. Kept the
+	 * same object between renders, as the slider's host is memoised.
+	 */
+	fast?: FastToggle;
+	/**
+	 * The settings the agent last reported in a chat on this machine
+	 * (chatSettingsTemplate), so the permission picker names its modes as the
+	 * chat does; none before it has.
+	 */
+	settingsTemplate?: readonly ChatConfigOption[];
+	focused?: boolean;
+	/**
+	 * Claude Code's Ultracode, the switch at the slider's left: only for a
+	 * machine's own Claude Code task, else none. Kept the same object between
+	 * renders, as the slider's host is memoised.
+	 */
+	ultracode?: FastToggle;
 	/** The attach button offers both the photo library and the file picker. */
 	onChoosePhoto: () => void;
 	onChooseFile: () => void;
 	/** Takes images pasted into the prompt field; null while they can't be attached. */
 	onPasteImages?: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null;
+	/** Attaching is off: the chosen target can't take files (Cloud on a plan without them, or outside Chat). */
+	attachDisabled?: boolean;
 	/** Dictation into the prompt: tap to start, tap again to finish. */
 	voice: SpawnComposerVoice;
 	/** The task's prompt, written in the composer's field. */
@@ -89,7 +120,7 @@ export type SpawnComposerControlsProps = {
 	placeholder: string;
 	/** The picked files, shown above the composer as the chat shows its own. */
 	attachments: ReactNode;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };

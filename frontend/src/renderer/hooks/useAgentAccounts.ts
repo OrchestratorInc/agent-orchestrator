@@ -17,7 +17,6 @@ export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAcc
 export type AgentAccountApiKeyProvider = components["schemas"]["ControllersAddAgentAccountAPIKeyRequest"]["provider"];
 export type AgentAccountLimitWindow = components["schemas"]["AgentAccountLimitWindow"];
 export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginResponse"];
-export type AgentAccountUsageRow = components["schemas"]["AgentAccountUsageRow"];
 
 export const agentAccountsQueryKey = ["agent-accounts"] as const;
 const remoteHost = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : undefined);
@@ -29,11 +28,12 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
+/** The harness whose CLI each account provider signs in. */
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy" } as const satisfies Record<AgentAccountProvider, string>;
+
 /** The account a harness signs in with, or null when it has none. */
 export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
-	if (harness === "claude-code") return "claude";
-	if (harness === "codex") return "codex";
-	return null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider) => agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -47,16 +47,22 @@ function unwrap<T>({ data, error }: { data?: T; error?: unknown }): T {
 	return data as T;
 }
 
-export async function fetchAgentAccounts(refresh = false, hostId?: HostId) {
-	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : {} } }))?.accounts ?? [];
+export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false) {
+	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
 }
 
 /** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
-	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId), refetchInterval: 60_000, enabled });
+	return useQuery({
+		queryKey: agentAccountsQueryKeyFor(hostId),
+		queryFn: () => fetchAgentAccounts(false, hostId, true),
+		refetchInterval: (query) => query.state.data?.some((account) => account.refreshing) ? 2_000 : 60_000,
+		refetchOnWindowFocus: true,
+		enabled,
+	});
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 

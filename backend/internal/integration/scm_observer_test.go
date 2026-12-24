@@ -169,6 +169,8 @@ type lifecycleMarkTerminator struct {
 	lcm *lifecycle.Manager
 }
 
+func (lifecycleMarkTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (t lifecycleMarkTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	return true, t.lcm.MarkTerminated(ctx, id)
 }
@@ -178,6 +180,8 @@ type failOnceTerminator struct {
 	mu    sync.Mutex
 	calls int
 }
+
+func (*failOnceTerminator) HoldsArchive(context.Context, domain.SessionID) bool { return false }
 
 func (t *failOnceTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	t.mu.Lock()

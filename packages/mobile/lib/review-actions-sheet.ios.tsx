@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Form, HStack, Image, Label, ProgressView, Section, Spacer, Text, Toggle, VStack } from "@expo/ui/swift-ui";
 import { accessibilityHint, disabled, foregroundStyle, listRowBackground, scrollContentBackground, tint } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
@@ -13,6 +12,7 @@ import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { sheetInset, space } from "./tokens";
 import { SheetHeader } from "./ui";
 import { useAnnounceAlerts } from "./useAnnounceAlerts";
+import { ScreenHost } from "./native-host";
 
 /**
  * The review actions sheet as a SwiftUI Form: switches, menu pickers and
@@ -29,7 +29,7 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 	return (
 		<View style={styles.screen}>
 			<View style={styles.header}><SheetHeader title="Review actions" subtitle={subtitle} /></View>
-			<Host style={styles.form} colorScheme={scheme}>
+			<ScreenHost style={styles.form} colorScheme={scheme}>
 				<Form modifiers={[scrollContentBackground("hidden")]}>
 					{alerts.length ? (
 						<Section>
@@ -66,7 +66,7 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 						</Section>
 					) : null}
 				</Form>
-			</Host>
+			</ScreenHost>
 		</View>
 	);
 }

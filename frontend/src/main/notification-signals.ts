@@ -53,6 +53,26 @@ export function shouldReplaceBounce(pending: { critical: boolean } | null): bool
 }
 
 /**
+ * Types whose OS toast shows even while the user is looking at Orchestrator.
+ * Another computer's agent using this one may act on apps behind the window,
+ * so the person at this computer is told whatever has focus.
+ */
+const ALWAYS_SHOWN_TYPES: ReadonlySet<string> = new Set(["computer_use_remote"]);
+
+/** Whether this notification shows even while Orchestrator's window has focus. */
+export function showsWhileLooking(type: string | undefined): boolean {
+	return type !== undefined && ALWAYS_SHOWN_TYPES.has(type);
+}
+
+/**
+ * Whether a notification may alert at all. The Notifications switch silences
+ * everything except a safety notice such as another computer using this one.
+ */
+export function allowedWhileNotificationsOff(type: string | undefined, notificationsEnabled: boolean): boolean {
+	return notificationsEnabled || showsWhileLooking(type);
+}
+
+/**
  * Whether to fire an OS toast. Deliberately independent of the type list: every
  * backend notification type gets a toast, so adding a new type in
  * `notification.go` can never silently drop its toast (the bug this replaced).

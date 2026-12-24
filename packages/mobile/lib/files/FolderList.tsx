@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { userFacingError } from "../connectionError";
 import { refreshControlColors } from "../refreshControlColors";
@@ -101,8 +101,12 @@ type ListProps = {
 	onAction: (action: FileRowAction, path: string) => void;
 };
 
+const EMPTY_ENTRIES: WorkspaceTreeEntry[] = [];
+const EMPTY_RESULTS: WorkspaceSearchResult[] = [];
+const pathKeyExtractor = (item: { path: string }) => item.path;
+
 /** A folder's entries, one page per folder. */
-export function FolderList({ backend, sessionId, dir, header, bottomInset, onOpenFile, onOpenFolder, onAction }: ListProps & {
+export const FolderList = memo(function FolderList({ backend, sessionId, dir, header, bottomInset, onOpenFile, onOpenFolder, onAction }: ListProps & {
 	backend: FilesBackend | null;
 	sessionId: string;
 	dir: string;
@@ -111,51 +115,59 @@ export function FolderList({ backend, sessionId, dir, header, bottomInset, onOpe
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { tree, loading, refreshing, error, reload } = useFolderTree(backend, sessionId, dir);
+	const contentContainerStyle = useMemo(() => ({ flexGrow: 1, paddingBottom: bottomInset }), [bottomInset]);
+	const handleRefresh = useCallback(() => { void reload(true); }, [reload]);
+	const handleRetry = useCallback(() => { void reload(false); }, [reload]);
+	const renderFolderItem = useCallback(({ item }: { item: WorkspaceTreeEntry }) => item.type === "dir" ? (
+		<FolderRow path={item.path} name={item.name} hasChanges={item.hasChanges} onPress={onOpenFolder} />
+	) : (
+		<PathRow path={item.path} name={item.name} status={item.status} onPress={onOpenFile} onAction={onAction} />
+	), [onAction, onOpenFile, onOpenFolder]);
 	return (
 		<FlatList
-			data={loading ? [] : tree?.entries ?? []}
-			keyExtractor={(item) => item.path}
+			data={loading ? EMPTY_ENTRIES : tree?.entries ?? EMPTY_ENTRIES}
+			keyExtractor={pathKeyExtractor}
 			keyboardShouldPersistTaps="handled"
-			ListHeaderComponent={header}
+			ListHeaderComponent={header ?? undefined}
 			contentInsetAdjustmentBehavior="automatic"
-			contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
-			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload(true)} {...refreshControlColors(t)} />}
+			contentContainerStyle={contentContainerStyle}
+			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} {...refreshControlColors(t)} />}
 			ItemSeparatorComponent={FileRowDivider}
-			renderItem={({ item }) => item.type === "dir" ? (
-				<FolderRow path={item.path} name={item.name} hasChanges={item.hasChanges} onPress={onOpenFolder} />
-			) : (
-				<PathRow path={item.path} name={item.name} status={item.status} onPress={onOpenFile} onAction={onAction} />
-			)}
-			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : null}
+			renderItem={renderFolderItem}
+			ListFooterComponent={tree?.truncated ? <Text style={styles.footNote}>This folder has more entries than the daemon lists. Search for a file to reach the rest.</Text> : undefined}
 			ListEmptyComponent={loading ? (
 				<View style={styles.loading}><Spinner size="large" accessibilityLabel="Reading this folder" /></View>
 			) : error ? (
-				<EmptyState icon="alert-triangle" title="Couldn't read this folder" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void reload(false)} />} />
+				<EmptyState icon="alert-triangle" title="Couldn't read this folder" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={handleRetry} />} />
 			) : (
 				<EmptyState icon="folder" title="Empty folder" />
 			)}
 		/>
 	);
-}
+});
 
 /** Search results: files from anywhere in the worktree, each with its folder. */
-export function SearchResults({ query, results, searching, header, bottomInset, onOpenFile, onAction }: ListProps & {
+export const SearchResults = memo(function SearchResults({ query, results, searching, header, bottomInset, onOpenFile, onAction }: ListProps & {
 	query: string;
 	results: WorkspaceSearchResult[] | null;
 	searching: boolean;
 }) {
 	const styles = useThemedStyles(makeStyles);
+	const contentContainerStyle = useMemo(() => ({ flexGrow: 1, paddingBottom: bottomInset }), [bottomInset]);
+	const renderSearchItem = useCallback(({ item }: { item: WorkspaceSearchResult }) => (
+		<PathRow path={item.path} status={item.status} onPress={onOpenFile} onAction={onAction} />
+	), [onAction, onOpenFile]);
 	return (
 		<FlatList
-			data={results ?? []}
-			keyExtractor={(item) => item.path}
+			data={results ?? EMPTY_RESULTS}
+			keyExtractor={pathKeyExtractor}
 			keyboardShouldPersistTaps="handled"
 			keyboardDismissMode="on-drag"
-			ListHeaderComponent={header}
+			ListHeaderComponent={header ?? undefined}
 			contentInsetAdjustmentBehavior="automatic"
-			contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
+			contentContainerStyle={contentContainerStyle}
 			ItemSeparatorComponent={FileRowDivider}
-			renderItem={({ item }) => <PathRow path={item.path} status={item.status} onPress={onOpenFile} onAction={onAction} />}
+			renderItem={renderSearchItem}
 			ListEmptyComponent={searching || !results ? (
 				<View style={styles.loading}><Spinner size="large" accessibilityLabel="Searching" /></View>
 			) : (
@@ -163,7 +175,7 @@ export function SearchResults({ query, results, searching, header, bottomInset, 
 			)}
 		/>
 	);
-}
+});
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	loading: { paddingVertical: space.huge, alignItems: "center" },

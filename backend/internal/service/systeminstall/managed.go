@@ -3,7 +3,6 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -79,6 +81,9 @@ func (s *Service) SetBinaryInvalidator(invalidate func(Target)) {
 
 // managedEligible reports whether an update through plan installs side by side.
 func (s *Service) managedEligible(plan Plan) bool {
+	if s.launchesAccountScript(plan.Target) {
+		return false
+	}
 	if _, ok := s.officialManagedRecipeFor(plan); ok {
 		return s.managedRoot != "" && !plan.Unsupported
 	}
@@ -101,11 +106,11 @@ func (s *Service) isManagedPath(path string) bool {
 	if s.managedRoot == "" || path == "" {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(s.managedRoot)
+	root, err := fspath.Resolved(s.managedRoot)
 	if err != nil {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return false
 	}
@@ -172,7 +177,7 @@ func managedBinRel(goos, method, cli string) string {
 }
 
 // managedInstallCommand builds the install of pkgSpec into dir for method.
-func managedInstallCommand(method, pkg, pin, dir string) (argv, env []string) {
+func managedInstallCommand(target Target, method, pkg, pin, dir string) (argv, env []string) {
 	switch method {
 	case "npm":
 		spec := pkg + "@latest"
@@ -199,7 +204,12 @@ func managedInstallCommand(method, pkg, pin, dir string) (argv, env []string) {
 		if pin != "" {
 			spec = pkg + "==" + pin
 		}
-		return []string{"uv", "tool", "install", "--force", spec},
+		argv := []string{"uv", "tool", "install", "--force"}
+		if python := uvPythonConstraint(target); python != "" {
+			argv = append(argv, "--python", python)
+		}
+		argv = append(argv, spec)
+		return argv,
 			[]string{"UV_TOOL_DIR=" + filepath.Join(dir, "tools"), "UV_TOOL_BIN_DIR=" + filepath.Join(dir, "bin")}
 	case "pipx":
 		spec := pkg
@@ -253,12 +263,12 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 	targetDir := s.managedTargetDir(plan.Target)
 	versionsDir := filepath.Join(targetDir, "versions")
 	if err := os.MkdirAll(versionsDir, 0o750); err != nil {
-		return installFailed("Could not create the install folder.", fmt.Errorf("create managed install directory: %w", err))
+		return installFailed("Could not create the install folder.", errors.Errorf("create managed install directory: %w", err))
 	}
 	name := nextManagedDir(versionsDir)
 	dir := filepath.Join(versionsDir, name)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return installFailed("Could not create the install folder.", fmt.Errorf("create release directory: %w", err))
+		return installFailed("Could not create the install folder.", errors.Errorf("create release directory: %w", err))
 	}
 	keep := false
 	defer func() {
@@ -282,7 +292,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		}
 		binRel = recipe.binRel
 	} else {
-		argv, extraEnv := managedInstallCommand(plan.Method, pkg, pin, dir)
+		argv, extraEnv := managedInstallCommand(plan.Target, plan.Method, pkg, pin, dir)
 		if argv == nil {
 			return installFailed(fmt.Sprintf("%s cannot install a side-by-side copy.", installMethodLabel(plan.Method)), nil)
 		}
@@ -294,7 +304,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 
 	binary := filepath.Join(dir, binRel)
 	if _, err := os.Stat(binary); err != nil {
-		return installFailed(fmt.Sprintf("Installed, but %s was not found.", cli), fmt.Errorf("%s is missing", binary))
+		return installFailed(fmt.Sprintf("Installed, but %s was not found.", cli), errors.Errorf("%s is missing", binary))
 	}
 	version, err := s.probeManagedVersion(ctx, plan.Target, cli, binary)
 	if err != nil {
@@ -322,7 +332,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 	}
 	if s.releases != nil && !wasUnsettled {
 		if err := writeFileAtomic(marker, []byte(name)); err != nil {
-			return installFailed(switchFailed, fmt.Errorf("prepare release switch: %w", err))
+			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
 	if err := s.switchManagedCurrent(ctx, targetDir, name); err != nil {
@@ -341,7 +351,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		// Recorded even if the update is cancelled now, so current and the
 		// database never disagree because of the cancel.
 		if err := s.releases.SetManagedHarnessRelease(context.WithoutCancel(ctx), domain.AgentHarness(plan.Target), name, time.Now().UTC()); err != nil {
-			recordErr := fmt.Errorf("record the new release: %w", err)
+			recordErr := errors.Errorf("record the new release: %w", err)
 			// Launches would run the new files while recording the old
 			// release, so switch back before anything launches.
 			if rollbackErr := s.restoreManagedCurrent(context.WithoutCancel(ctx), targetDir, previous); rollbackErr != nil {
@@ -349,7 +359,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 				// every release is kept until no session that may have
 				// launched meanwhile is left.
 				keep = true
-				return installFailed(recordFailed, errors.Join(recordErr, fmt.Errorf("restore the previous release: %w", rollbackErr)))
+				return installFailed(recordFailed, errors.Join(recordErr, errors.Errorf("restore the previous release: %w", rollbackErr)))
 			}
 			settle()
 			return installFailed(switchFailed, recordErr)
@@ -362,7 +372,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 		return installFailed(setupFailed, err)
 	}
 	if err := writeFileAtomic(filepath.Join(targetDir, "managed.json"), mustJSON(record)); err != nil {
-		return installFailed(setupFailed, fmt.Errorf("record managed install: %w", err))
+		return installFailed(setupFailed, errors.Errorf("record managed install: %w", err))
 	}
 	_, _ = fmt.Fprintf(out, "Orchestrator now runs %s %s from %s\n", cli, version, dir)
 	s.mu.Lock()
@@ -380,15 +390,15 @@ func (s *Service) probeManagedVersion(ctx context.Context, target Target, cli, b
 	defer cancel()
 	output := &capturedOutput{max: maxOutputBytes}
 	if err := s.commands.Run(probeCtx, []string{binary, "--version"}, output, output); err != nil {
-		detail := fmt.Errorf("the new copy did not start: %w", err)
+		detail := errors.Errorf("the new copy did not start: %w", err)
 		if text := strings.TrimSpace(output.String()); text != "" {
-			detail = fmt.Errorf("%w\n%s", detail, text)
+			detail = errors.Errorf("%w\n%s", detail, text)
 		}
 		return "", installFailed(fmt.Sprintf("The new %s did not start.", cli), detail)
 	}
-	version, ok := versionSchemeFor(target).find(output.String())
+	version, ok := versionSchemeFor(target).find(installedVersionText(target, binary, output.String()))
 	if !ok {
-		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), fmt.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
+		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), errors.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
 	}
 	return version.display, nil
 }
@@ -469,7 +479,7 @@ targets:
 		// A readable current can serve launches, so failing to record it must
 		// still stop startup rather than let launches record the wrong release.
 		if err := s.releases.SetManagedHarnessRelease(ctx, domain.AgentHarness(entry.Name()), current, time.Now().UTC()); err != nil {
-			return fmt.Errorf("recover %s release: %w", target, err)
+			return errors.Errorf("recover %s release: %w", target, err)
 		}
 	}
 	return nil
@@ -513,7 +523,7 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 			// pointing through a missing current: put the old junction back.
 			_ = os.Remove(current)
 			if restoreErr := s.commands.Run(context.WithoutCancel(ctx), []string{"cmd", "/c", "mklink", "/J", current, previous}, io.Discard, io.Discard); restoreErr != nil {
-				err = errors.Join(err, fmt.Errorf("restore the previous release: %w", restoreErr))
+				err = errors.Join(err, errors.Errorf("restore the previous release: %w", restoreErr))
 			}
 		}
 		return err
@@ -521,11 +531,11 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 	tmp := filepath.Join(targetDir, ".current-"+name)
 	_ = os.Remove(tmp)
 	if err := os.Symlink(filepath.Join("versions", name), tmp); err != nil {
-		return fmt.Errorf("prepare release switch: %w", err)
+		return errors.Errorf("prepare release switch: %w", err)
 	}
 	if err := os.Rename(tmp, current); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("switch release: %w", err)
+		return errors.Errorf("switch release: %w", err)
 	}
 	return nil
 }
@@ -535,7 +545,7 @@ func (s *Service) switchManagedCurrent(ctx context.Context, targetDir, name stri
 func (s *Service) ensureManagedLauncher(target Target, record managedRecord) error {
 	binDir := s.ManagedBinDir()
 	if err := os.MkdirAll(binDir, 0o750); err != nil {
-		return fmt.Errorf("create launcher directory: %w", err)
+		return errors.Errorf("create launcher directory: %w", err)
 	}
 	launcherCLI := record.CLI
 	if target == TargetOpencodeV2 {
@@ -554,9 +564,18 @@ func (s *Service) ensureManagedLauncher(target Target, record managedRecord) err
 	tmp := launcher + ".tmp"
 	_ = os.Remove(tmp)
 	if err := os.Symlink(want, tmp); err != nil {
-		return fmt.Errorf("create launcher: %w", err)
+		return errors.Errorf("create launcher: %w", err)
 	}
 	return os.Rename(tmp, launcher)
+}
+
+const managedReleasePruneInterval = time.Hour
+
+func (s *Service) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // RemoveUnusedManagedReleases deletes every release directory that is neither
@@ -569,21 +588,51 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 	if s.managedRoot == "" || s.releases == nil {
 		return
 	}
-	processes, err := s.snapshotManagedProcesses(ctx)
-	if err != nil {
-		// Unknown process state is never proof that an old release is unused.
-		return
-	}
-	_ = s.releases.PruneSessionHarnessReleases(ctx)
 	entries, err := os.ReadDir(s.managedRoot)
 	if err != nil {
+		if os.IsNotExist(err) {
+			s.pruneManagedReleasesOnce(ctx)
+		}
 		return
 	}
+	targets := make([]Target, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "bin" || ctx.Err() != nil {
+		if entry.IsDir() && entry.Name() != "bin" {
+			targets = append(targets, Target(entry.Name()))
+		}
+	}
+	if len(targets) == 0 {
+		s.pruneManagedReleasesOnce(ctx)
+		return
+	}
+	s.mu.Lock()
+	s.managedReleasesPrunedEmpty = false
+	s.mu.Unlock()
+
+	anyUnsettled, anyExtraRelease := false, false
+	for _, target := range targets {
+		unsettled, extra := s.managedTargetNeedsWork(target)
+		anyUnsettled = anyUnsettled || unsettled
+		anyExtraRelease = anyExtraRelease || extra
+	}
+	if !anyUnsettled && !anyExtraRelease {
+		s.pruneManagedReleasesPeriodically(ctx)
+		return
+	}
+	var processes managedProcessSnapshot
+	if anyExtraRelease {
+		var snapErr error
+		processes, snapErr = s.snapshotManagedProcesses(ctx)
+		if snapErr != nil {
+			// Unknown process state is never proof that an old release is unused.
+			return
+		}
+	}
+	s.pruneManagedReleasesPeriodically(ctx)
+	for _, target := range targets {
+		if ctx.Err() != nil {
 			continue
 		}
-		target := Target(entry.Name())
 		gate := s.harnessGate(domain.AgentHarness(target))
 		if !gate.TryLock() {
 			continue
@@ -592,11 +641,6 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		// release nor what sessions run can change before the deletion.
 		record, ok := s.readManagedRecord(target)
 		if !ok {
-			gate.Unlock()
-			continue
-		}
-		inUse, err := s.releases.ListHarnessReleasesInUse(ctx, domain.AgentHarness(target))
-		if err != nil {
 			gate.Unlock()
 			continue
 		}
@@ -636,6 +680,15 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 			gate.Unlock()
 			continue
 		}
+		if !anyExtraRelease {
+			gate.Unlock()
+			continue
+		}
+		inUse, err := s.releases.ListHarnessReleasesInUse(ctx, domain.AgentHarness(target))
+		if err != nil {
+			gate.Unlock()
+			continue
+		}
 		keep := map[string]bool{record.Dir: true, filepath.Base(current): true}
 		for _, release := range inUse {
 			keep[release] = true
@@ -654,6 +707,68 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		}
 		gate.Unlock()
 	}
+}
+
+func (s *Service) pruneManagedReleasesOnce(ctx context.Context) {
+	s.mu.Lock()
+	if s.managedReleasesPrunedEmpty {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	if err := s.releases.PruneSessionHarnessReleases(ctx); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.managedReleasesPrunedEmpty = true
+	s.managedReleasesPrunedAt = s.currentTime()
+	s.mu.Unlock()
+}
+
+func (s *Service) pruneManagedReleasesPeriodically(ctx context.Context) {
+	now := s.currentTime()
+	s.mu.Lock()
+	if !s.managedReleasesPrunedAt.IsZero() && now.Sub(s.managedReleasesPrunedAt) < managedReleasePruneInterval {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	if err := s.releases.PruneSessionHarnessReleases(ctx); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.managedReleasesPrunedAt = now
+	s.mu.Unlock()
+}
+
+func (s *Service) managedTargetNeedsWork(target Target) (unsettled, hasExtraRelease bool) {
+	record, ok := s.readManagedRecord(target)
+	if !ok {
+		return false, false
+	}
+	targetDir := s.managedTargetDir(target)
+	current, err := os.Readlink(filepath.Join(targetDir, "current"))
+	if err != nil {
+		return false, false
+	}
+	if _, err := os.Stat(filepath.Join(targetDir, unsettledMarker)); err == nil {
+		unsettled = true
+	} else if !os.IsNotExist(err) {
+		return false, false
+	}
+	releases, err := os.ReadDir(filepath.Join(targetDir, "versions"))
+	if err != nil {
+		return unsettled, false
+	}
+	currentBase := filepath.Base(current)
+	for _, release := range releases {
+		name := release.Name()
+		if name != record.Dir && name != currentBase {
+			hasExtraRelease = true
+			break
+		}
+	}
+	return unsettled, hasExtraRelease
 }
 
 func writeFileAtomic(path string, data []byte) error {

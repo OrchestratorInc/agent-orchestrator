@@ -12,8 +12,9 @@ vi.mock("expo-router", () => ({
 	}),
 }));
 
+import { forgetSessionPageOpening, markLaunchFrameShown, noteSessionPageOpening, resetLaunchFrameForTest } from "../launchFrame";
 import { PUSH_SETTLE_FALLBACK_MS } from "../usePushSettled";
-import { LARGE_CACHED_TRANSCRIPT_ROWS, useChatPushTiming } from "./chatPushTiming";
+import { useChatPushTiming } from "./chatPushTiming";
 import type { ConversationSnapshot } from "./types";
 
 type Timing = ReturnType<typeof useChatPushTiming>;
@@ -22,7 +23,7 @@ let frames: FrameRequestCallback[] = [];
 let renderer: ReactTestRenderer | undefined;
 
 function Probe({ snapshot }: { snapshot?: ConversationSnapshot }) {
-	seen.push(useChatPushTiming(snapshot));
+	seen.push(useChatPushTiming("s1", snapshot));
 	return null;
 }
 
@@ -31,6 +32,7 @@ function snapshotWith(rows: number): ConversationSnapshot {
 }
 
 const open = (snapshot?: ConversationSnapshot) => act(() => { renderer = create(<Probe snapshot={snapshot} />); });
+const arrives = (snapshot: ConversationSnapshot) => act(() => renderer?.update(<Probe snapshot={snapshot} />));
 const nextFrame = () => act(() => { for (const frame of frames.splice(0)) frame(0); });
 const slideEnds = () => act(() => { for (const listener of [...nav.listeners]) listener({ data: { closing: false } }); });
 
@@ -42,6 +44,8 @@ beforeEach(() => {
 	seen = [];
 	frames = [];
 	nav.listeners.clear();
+	// The app is up: pages open with a push unless a test says otherwise.
+	markLaunchFrameShown();
 });
 
 afterEach(() => {
@@ -51,53 +55,100 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it("mounts a small cached transcript a frame after the push starts", () => {
-	open(snapshotWith(LARGE_CACHED_TRANSCRIPT_ROWS));
+it("mounts a transcript held in memory a frame after the push starts", () => {
+	open(snapshotWith(40));
+	// The page's own frame commits first, so the slide starts at once.
 	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
 	nextFrame();
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
 });
 
-it("holds a large cached transcript until the slide settles", () => {
-	open(snapshotWith(LARGE_CACHED_TRANSCRIPT_ROWS + 1));
+// The list mounts its newest rows first whatever the transcript holds, so a
+// long one does not wait for the slide.
+it("does not make a long transcript in memory wait for the slide", () => {
+	open(snapshotWith(2_000));
 	nextFrame();
-	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
-	slideEnds();
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
 });
 
-// A deep link or a stack's first page opens without a push.
-it("mounts a large cached transcript after the fallback when no transition reports", () => {
-	open(snapshotWith(LARGE_CACHED_TRANSCRIPT_ROWS + 1));
-	nextFrame();
-	act(() => { vi.advanceTimersByTime(PUSH_SETTLE_FALLBACK_MS - 1); });
-	expect(seen.at(-1)?.timelineMounted).toBe(false);
-	act(() => { vi.advanceTimersByTime(1); });
-	expect(seen.at(-1)?.timelineMounted).toBe(true);
-});
-
-it("judges the size the page opened with, not what it grows to", () => {
-	open(snapshotWith(10));
-	act(() => renderer?.update(<Probe snapshot={snapshotWith(LARGE_CACHED_TRANSCRIPT_ROWS + 1)} />));
-	nextFrame();
-	expect(seen.at(-1)?.timelineMounted).toBe(true);
-});
-
-it("holds an uncached conversation that arrives mid-slide until the slide settles", () => {
+it("holds a conversation that arrives mid-slide until the slide settles", () => {
 	open();
-	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
 	nextFrame();
-	// A large page arriving is held like any other: the hold is what keeps it out of the slide.
-	act(() => renderer?.update(<Probe snapshot={snapshotWith(LARGE_CACHED_TRANSCRIPT_ROWS + 1)} />));
+	arrives(snapshotWith(40));
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: true, timelineMounted: true });
 	slideEnds();
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
 });
 
-it("draws an uncached conversation that arrives after the slide at once", () => {
+it("draws a conversation that arrives after the slide at once", () => {
 	open();
 	nextFrame();
 	slideEnds();
-	act(() => renderer?.update(<Probe snapshot={snapshotWith(5)} />));
+	arrives(snapshotWith(40));
 	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+// A pop back to the page reports a closing transition, which is not its own slide ending.
+it("releases the hold after the fallback when no transition reports", () => {
+	open();
+	nextFrame();
+	arrives(snapshotWith(40));
+	act(() => { vi.advanceTimersByTime(PUSH_SETTLE_FALLBACK_MS - 1); });
+	expect(seen.at(-1)?.holdArrivingSnapshot).toBe(true);
+	act(() => { vi.advanceTimersByTime(1); });
+	expect(seen.at(-1)?.holdArrivingSnapshot).toBe(false);
+});
+
+// A launch that reopens the chat it was closed in: the page is pushed before
+// anything is on screen, so there is no slide worth holding the transcript for.
+it("mounts at once on a page opened before the app's first frame", () => {
+	resetLaunchFrameForTest();
+	open();
+	expect(seen).toEqual([{ holdArrivingSnapshot: false, timelineMounted: true }]);
+});
+
+it("draws a conversation that arrives under the launch as it arrives", () => {
+	resetLaunchFrameForTest();
+	open();
+	arrives(snapshotWith(40));
+	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+it("keeps the launch's rule once the first frame is drawn", () => {
+	resetLaunchFrameForTest();
+	open();
+	markLaunchFrameShown();
+	arrives(snapshotWith(40));
+	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+// The chat's body mounts once the board's sessions are read, and on a fast
+// phone the first frame can be drawn between the launch opening the page and
+// that mount. The page was still opened under the launch.
+it("draws at once on a page the launch opened, though its body mounts after the first frame", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("s1");
+	markLaunchFrameShown();
+	open();
+	expect(seen).toEqual([{ holdArrivingSnapshot: false, timelineMounted: true }]);
+	arrives(snapshotWith(40));
+	expect(seen.at(-1)).toEqual({ holdArrivingSnapshot: false, timelineMounted: true });
+});
+
+it("treats a page opened after the first frame as a push, whatever the launch opened", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("another");
+	markLaunchFrameShown();
+	noteSessionPageOpening("s1");
+	open();
+	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
+});
+
+it("treats the same session opened again later as a push", () => {
+	resetLaunchFrameForTest();
+	noteSessionPageOpening("s1");
+	markLaunchFrameShown();
+	forgetSessionPageOpening("s1");
+	open();
+	expect(seen[0]).toEqual({ holdArrivingSnapshot: false, timelineMounted: false });
 });
