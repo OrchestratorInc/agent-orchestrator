@@ -322,9 +322,6 @@ linters:
       - path: ^internal/session_manager/[^/]+\.go$
         text: "backend/internal/adapters/(agent/agy|agent/codex|agent/cursorstore|agent/kiro|agent/memcode|agent/modelcatalog|chatdriver/opencodeidentity|chatdriver/persistenthost|workspace/dirseed|workspace/forkseed)' .*layering:"
         linters: [depguard]
-      - path: ^internal/webhook/[^/]+\.go$
-        text: "backend/internal/adapters/agent/hookutil' .*layering:"
-        linters: [depguard]
       - path: ^internal/adapters/telemetry/[^/]+\.go$
         text: "backend/internal/storage/sqlite/store' .*layering:"
         linters: [depguard]

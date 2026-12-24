@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/atomicfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -144,7 +144,7 @@ func (d *Dispatcher) Save(c Config) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	cur, set, _ := load(d.dataDir)
-	if err := hookutil.AtomicWriteFile(path(d.dataDir), raw, 0o600); err != nil {
+	if err := atomicfile.WriteFile(path(d.dataDir), raw, 0o600); err != nil {
 		return err
 	}
 	if !set || cur != c {
@@ -181,7 +181,7 @@ func (d *Dispatcher) editBots(edit func(map[string]Config)) error {
 	if err := os.MkdirAll(d.dataDir, 0o700); err != nil {
 		return err
 	}
-	return hookutil.AtomicWriteFile(filepath.Join(d.dataDir, botsFileName), raw, 0o600)
+	return atomicfile.WriteFile(filepath.Join(d.dataDir, botsFileName), raw, 0o600)
 }
 
 func loadBots(dataDir string) (map[string]Config, error) {

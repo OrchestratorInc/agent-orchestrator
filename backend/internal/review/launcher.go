@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/atomicfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -1428,7 +1428,7 @@ func (l *agentLauncher) recordLaunchPolicy(ctx context.Context, handleID, launch
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return hookutil.AtomicWriteFile(path, raw, 0o600)
+	return atomicfile.WriteFile(path, raw, 0o600)
 }
 
 func (l *agentLauncher) readLaunchPolicy(ctx context.Context, handleID string) (launchPolicyStamp, bool) {
