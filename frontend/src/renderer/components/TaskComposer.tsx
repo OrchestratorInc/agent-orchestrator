@@ -68,6 +68,7 @@ import {
 	unknownAgentReadiness,
 	type AgentInfo,
 } from "../lib/agent-select-options";
+import { canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
 	agentModelEffortsQueryOptions,
@@ -2191,7 +2192,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+	return canStartSessions(agent.id) && agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
 }
 
 /** The picks a composer had for one project, parked while it shows a project of the other kind (local or Cloud). */
