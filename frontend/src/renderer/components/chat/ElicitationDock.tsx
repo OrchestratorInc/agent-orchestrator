@@ -489,6 +489,7 @@ function FormRequest({
 
 	useEffect(() => {
 		return () => {
+			// oxlint-disable-next-line react-hooks/exhaustive-deps -- unmount flush must read latest ref values
 			if (!draftScope || !requestId || resolvedRef.current || !isPendingRef.current || !pendingDraftRef.current) return;
 			const pending = pendingDraftRef.current;
 			pendingDraftRef.current = null;
