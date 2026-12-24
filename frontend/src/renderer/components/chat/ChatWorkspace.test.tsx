@@ -2486,6 +2486,29 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 
+	it.each(["running", "failed", "interrupted", "completed"] as const)("shows a %s turn's artifacts without a text reply, and no changed-files card", (state) => {
+		const turnId = "turn-artifact";
+		const at = "2026-11-13T09:00:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			controller: { ...chatFixtureEmpty.controller, state: state === "running" ? "busy" : "ready" },
+			latestSequence: 1,
+			turns: [{
+				id: turnId, state, requestedAt: at, startedAt: at, ...(state === "running" ? {} : { completedAt: "2026-11-13T09:00:30Z" }),
+				artifacts: [{ path: "report.html", status: "added" }],
+				diff: { files: [{ path: "src/a.ts", additions: 1, deletions: 0, status: "modified" }] },
+			}],
+			items: [{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Make a report", streaming: false, createdAt: at }],
+		};
+		const session = { id: snapshot.sessionId, artifactFiles: [{ kind: "html", name: "report.html", path: "report.html", size: 10, updatedAt: at, registered: true }] } as unknown as WorkspaceSession;
+		const view = render(<ChatWorkspace snapshot={{ ...snapshot, turns: [{ ...snapshot.turns[0]!, artifacts: undefined }] }} session={session} />);
+		expect(screen.queryByText("1 Artifact")).not.toBeInTheDocument();
+		view.rerender(<ChatWorkspace snapshot={snapshot} session={session} />);
+		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
+		expect(screen.getByText("report.html")).toBeInTheDocument();
+		expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
+	});
+
 	// A queued turn a Stop or a switch to the terminal ended before it was sent
 	// to the agent did no work: it reads as interrupted, without a working time
 	// counted from when it was queued.

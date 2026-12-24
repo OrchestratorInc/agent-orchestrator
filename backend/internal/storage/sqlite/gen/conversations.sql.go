@@ -7472,3 +7472,24 @@ func (q *Queries) UpdateQueuedConversationTurnRequestedAt(ctx context.Context, a
 	}
 	return result.RowsAffected()
 }
+
+const updateRunningConversationTurnArtifacts = `-- name: UpdateRunningConversationTurnArtifacts :execrows
+UPDATE conversation_turns
+SET artifacts_json = ?
+WHERE conversation_id = ? AND provider_turn_id = ? AND state = 'running'
+`
+
+type UpdateRunningConversationTurnArtifactsParams struct {
+	ArtifactsJson  string
+	ConversationID string
+	ProviderTurnID string
+}
+
+// A list recorded mid-turn never replaces the final one of a settled turn.
+func (q *Queries) UpdateRunningConversationTurnArtifacts(ctx context.Context, arg UpdateRunningConversationTurnArtifactsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateRunningConversationTurnArtifacts, arg.ArtifactsJson, arg.ConversationID, arg.ProviderTurnID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
