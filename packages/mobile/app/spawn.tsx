@@ -5,8 +5,9 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
@@ -49,7 +50,7 @@ import { useCloudPlan } from "../lib/cloud/planStore";
 import { useCloudPlanWatch } from "../lib/cloud/useCloudPlanWatch";
 import { agentModelCatalog, isReleaseCatalog } from "../lib/cloud/modelCatalog";
 import { useReleaseCatalogRereads } from "../lib/cloud/useReleaseCatalogRereads";
-import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "../lib/cloud/spawnSource";
+import { cloudAgentCatalog, cloudNewTaskCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "../lib/cloud/spawnSource";
 import { standaloneAgentsOffered } from "../lib/cloud/standaloneAgents";
 import { useVoiceInput } from "../lib/voice/useVoiceInput";
 import type { Theme } from "../lib/theme";
@@ -69,6 +70,9 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
+import { useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
+import { askOrchestrator } from "../lib/orchestrator/askOrchestrator";
+import { AskTargetSwitch } from "../lib/orchestrator/AskTargetSwitch";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
@@ -224,6 +228,13 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
+	// On a V2 machine a project is its orchestrator: New task asks it by default,
+	// and it decides who does the work. Starting a worker directly stays one tap away.
+	const pickedProject = !cloudSelected && projectId ? projects.find((item) => item.id === projectId) : undefined;
+	const askTarget = useOrchestratorPresentation(cloudSelected ? null : selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
+	const [startWorker, setStartWorker] = useState(false);
+	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
+	const asking = askable && !startWorker;
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -330,10 +341,11 @@ function SpawnPage() {
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
 		...(approvalChoice ? { approvalMode: approvalChoice } : {}),
+		...(startWorker ? { startWorker: true } : {}),
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, startWorker, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -368,6 +380,7 @@ function SpawnPage() {
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
+		if (picked.startWorker) setStartWorker(true);
 		if (isApprovalMode(picked.approvalMode)) setApprovalChoice(picked.approvalMode);
 		if (picked.accountId && picked.accountHarness) setRestoredAccount({ hostId: restoredHostId.current, harness: picked.accountHarness, accountId: picked.accountId });
 	};
@@ -447,6 +460,7 @@ function SpawnPage() {
 		setFast(false);
 		setUltracode(false);
 		setRestoredAccount(null);
+		setStartWorker(false);
 		restoreDraft();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountKnown, draftAccountId]);
@@ -585,7 +599,7 @@ function SpawnPage() {
 	// the same Cloud catalog (always models, never modes), so that is sent.
 	const defaultRowCatalog = modelCatalog?.agentId === harness
 		? modelCatalog
-		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness] } : undefined;
+		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness], cloudAppliesDefault: false } : undefined;
 	// The project's pin is known once its details have loaded for this project;
 	// until then, or when that load failed, no default is sent and the server
 	// applies whatever the project pins. A paired machine's catalog is the
@@ -605,13 +619,15 @@ function SpawnPage() {
 	const variantModel = variantEffortModel(harness, currentModels, runningModel?.id);
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort), [effort, effortModel, variantModel]);
+	const cloudProjectEffort = cloudSelected && !modelTouched && harness === projectWorkerAgent ? projectDetail?.config?.worker?.agentConfig?.effort : undefined;
+	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort ?? cloudProjectEffort), [cloudProjectEffort, effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
 	// A variant's level is in its model id, so none is sent, as on desktop.
-	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	const cloudStartsDefault = !displayedModel && Boolean(defaultRowCatalog?.cloudAppliesDefault);
+	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);
 	// The level the person picked, of the one sent: what a Start's identity compares.
 	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Fast mode on a machine's own task (a Cloud worker has none). A model with
@@ -774,7 +790,7 @@ function SpawnPage() {
 		void Promise.all(agentIds.split("|").map(async (id) => {
 			try {
 				const catalog = await agentModelCatalog(cloudState.client, cloudOrgId, id, { rereadRelease: reread });
-				return [id, cloudModelCatalog(id, catalog).models, isReleaseCatalog(catalog)] as const;
+				return [id, cloudNewTaskCatalog(id, catalog).models, isReleaseCatalog(catalog)] as const;
 			} catch {
 				return [id, undefined, undefined] as const;
 			}
@@ -837,7 +853,7 @@ function SpawnPage() {
 			.then((catalog) => {
 				if (cancelled) return;
 				cloudCatalogFor.current = key;
-				setModelCatalog(cloudModelCatalog(harness, catalog));
+				setModelCatalog(cloudNewTaskCatalog(harness, catalog));
 				setCloudPickedListRelease(isReleaseCatalog(catalog));
 				setModelError(undefined);
 			})
@@ -1143,6 +1159,10 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async (prompt: string) => {
+		if (asking) {
+			await onAsk(prompt);
+			return;
+		}
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1197,7 +1217,8 @@ function SpawnPage() {
 			// restored draft's Start reuses it, and the daemon answers with that
 			// task. A save that fails does not hold the task back; the draft is
 			// deleted instead, so none without this id can be restored and sent again.
-			const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });
+			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent };
+			const saved = await saveBeforeStart(draftSaver, draft);
 			// Dropped while it waited: the account changed or this machine was
 			// forgotten, which emptied the draft, and the task it held does not
 			// start. It says so, rather than Start seeming to do nothing.
@@ -1210,9 +1231,10 @@ function SpawnPage() {
 			}
 			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
-			// Start's: another open page's draft saved meanwhile stays.
+			// Start's: another open page's draft saved meanwhile stays, and so does
+			// an edit made here while it started.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});
+			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
 			if (projectId === STANDALONE_PROJECT) setActiveProject(ALL_PROJECTS);
 			else rememberLastProject(selectedHostId, projectId);
 			// The chat this task becomes keeps Ultracode on, as desktop's does:
@@ -1292,6 +1314,62 @@ function SpawnPage() {
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
+	const onAsk = async (prompt: string) => {
+		if (!config || !selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
+		if (pickingAttachments.current) {
+			setAttachmentError("Wait for attachments to finish loading.");
+			return;
+		}
+		setBusy(true);
+		holding.current = true;
+		setError(null);
+		try {
+			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
+			// Sent again unchanged it keeps its id, so a lost answer never sends it twice. A
+			// refusal keeps it too: it says nothing of an earlier try whose answer was lost.
+			const payload = JSON.stringify({ ask: true, hostId: selectedHostId, projectId, prompt: prompt.trim() });
+			let sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
+				? requestRef.current
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` };
+			const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections };
+			requestRef.current = sent;
+			if (await saveBeforeStart(draftSaver, { ...draft, request: sent }) === "dropped") throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
+			const result = await askOrchestrator(config, {
+				projectId, text: prompt.trim(), files, clientMessageId: sent.id, staged: sent.staged,
+				onStaged: async (staged) => {
+					// The account changed while the files went up: the draft is no longer this one's.
+					if (requestRef.current !== sent) throw new AoError("SPAWN_DRAFT_DROPPED", START_DROPPED_NOTICE);
+					sent = { ...sent, staged };
+					requestRef.current = sent;
+					const keep = () => keepStagedFiles(sent);
+					await keep().catch(keep).catch(() => {});
+				},
+			});
+			holding.current = false;
+			if (result.kind === "project") {
+				// Its agent can't chat: it is a project here, and the task starts a worker.
+				setStartWorker(true);
+				setError(`${askTarget.name} can't take messages in Chat. Start a worker instead.`);
+				setBusy(false);
+				return;
+			}
+			startedDraft.current = { prompt, attachments: attachmentsRef.current };
+			void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
+			rememberLastProject(selectedHostId, projectId);
+			if (!navigation.isFocused()) {
+				setBusy(false);
+				return;
+			}
+			haptics.success();
+			router.replace({ pathname: "/session/[id]", params: { id: result.sessionId, projectId, hostId: selectedHostId } });
+		} catch (e) {
+			holding.current = false;
+			haptics.error();
+			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
+			setBusy(false);
+		}
+	};
+
 	const unlistedProject = projectId && projectId !== STANDALONE_PROJECT && projectId !== NEW_CLOUD_PROJECT && !projects.some((item) => item.id === projectId)
 		? [{ id: projectId, label: projectId, icon: "folder" as const }]
 		: [];
@@ -1326,6 +1404,7 @@ function SpawnPage() {
 					</View> : null}
 				</View> : null}
 
+				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} look={askTarget.look} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
 				<SpawnComposerControls
 					hosts={hostOptions}
 					hostId={selectedHostId}
@@ -1368,7 +1447,7 @@ function SpawnPage() {
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
 					onLoadSkills={loadSkills}
-					placeholder={harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
+					placeholder={asking ? `Ask ${askTarget.name}…` : harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {
@@ -1379,6 +1458,8 @@ function SpawnPage() {
 						})}
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
+					sendLabel={asking ? "Send" : undefined}
+					hideRunSettings={asking}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>

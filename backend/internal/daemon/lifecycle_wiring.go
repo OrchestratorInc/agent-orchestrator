@@ -299,6 +299,7 @@ type sessionLifecycle interface {
 	SetComputerUseEnabled(enabled func(context.Context) bool)
 	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
+	RefreshOrchestratorPromptsAfterStart(ctx context.Context) error
 	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
 	SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool))

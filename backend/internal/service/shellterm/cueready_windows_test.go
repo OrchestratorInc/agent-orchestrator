@@ -16,13 +16,30 @@ import (
 )
 
 func TestCueReadinessFromInteractiveWindowsShell(t *testing.T) {
-	for _, choice := range []string{"powershell", "pwsh", "cmd", "git-bash"} {
-		t.Run(choice, func(t *testing.T) {
+	tests := []struct {
+		shell      string
+		dataFolder string
+	}{
+		{shell: "powershell"},
+		{shell: "powershell", dataFolder: "O’Brien"},
+		{shell: "pwsh"},
+		{shell: "pwsh", dataFolder: "O’Brien"},
+		{shell: "cmd"},
+		{shell: "git-bash"},
+	}
+	for _, tt := range tests {
+		choice := tt.shell
+		name := choice
+		if tt.dataFolder != "" {
+			name += "/" + tt.dataFolder
+		}
+		t.Run(name, func(t *testing.T) {
 			argv, fallback := resolveWindowsShell(choice)
 			if fallback || len(argv) == 0 {
 				t.Skip("shell unavailable")
 			}
-			ready, err := prepareCueShellReadiness(t.TempDir(), argv, nil)
+			dataDir := filepath.Join(t.TempDir(), tt.dataFolder)
+			ready, err := prepareCueShellReadiness(dataDir, argv, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +105,7 @@ func TestCueReadinessFromInteractiveWindowsShell(t *testing.T) {
 					if choice == "cmd" {
 						return
 					}
-					delivery, err := prepareCueCommand(t.TempDir(), argv, command)
+					delivery, err := prepareCueCommand(dataDir, argv, command)
 					if err != nil {
 						t.Fatal(err)
 					}

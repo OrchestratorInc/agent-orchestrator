@@ -2,24 +2,21 @@ import { create } from "zustand";
 import { sessionUiKey } from "../lib/hosts";
 import { isOrchestratorSession, newestActiveOrchestrator, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
-/** How the Sessions list groups its rows. */
-export type SidebarGroupBy = "none" | "projects";
 /** Compact: one line per session. Detailed: a second line with project and agent. */
 export type SidebarDensity = "compact" | "detailed";
 
 /** Orchestrators by their last message, newest first, by project name, or in the user's dragged order. */
 export type SidebarOrchestratorSort = "recent" | "name" | "manual";
 
-export const SIDEBAR_GROUP_BY_STORAGE_KEY = "ao.sidebar.group-by";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
 export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
+export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
-const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
 
@@ -101,7 +98,6 @@ export function recentOrchestratorProjectIds(
 }
 
 type SidebarViewState = {
-	groupBy: SidebarGroupBy;
 	density: SidebarDensity;
 	/**
 	 * Projects on the Orchestrators list, in the order added. Null until the person
@@ -111,16 +107,18 @@ type SidebarViewState = {
 	orchestratorOrder: string[];
 	orchestratorSort: SidebarOrchestratorSort;
 	orchestratorActivityAt: Record<string, number>;
+	/** Orchestrators pinned above the rest of the list, newest pin first. */
+	pinnedOrchestratorIds: string[];
+	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
-	setGroupBy: (groupBy: SidebarGroupBy) => void;
 	setDensity: (density: SidebarDensity) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
 	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
 	/**
-	 * The most height, in px, the Orchestrators section takes once the divider
+	 * The height, in px, the Orchestrators section takes once the divider
 	 * under it has been dragged; Sessions takes the rest. Null: the two share the
 	 * sidebar on their own.
 	 */
@@ -144,12 +142,19 @@ function readHeight(key: string): number | null {
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	// One list by recency, each session a card with its project and activity.
-	groupBy: readChoice(SIDEBAR_GROUP_BY_STORAGE_KEY, GROUP_BY_VALUES, "none"),
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
 	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
 	orchestratorActivityAt: readNumberRecord(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY),
+	pinnedOrchestratorIds: [...new Set(readStringSet(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY))],
+	setOrchestratorPinned: (projectId, pinned) => {
+		const current = get().pinnedOrchestratorIds;
+		if (current.includes(projectId) === pinned) return;
+		const next = pinned ? [projectId, ...current] : current.filter((id) => id !== projectId);
+		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
+		set({ pinnedOrchestratorIds: next });
+	},
 	setOrchestratorSort: (orchestratorSort) => {
 		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
 		set({ orchestratorSort });
@@ -159,10 +164,6 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, next);
 		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, "manual");
 		set({ orchestratorOrder: next, orchestratorSort: "manual" });
-	},
-	setGroupBy: (groupBy) => {
-		write(SIDEBAR_GROUP_BY_STORAGE_KEY, groupBy);
-		set({ groupBy });
 	},
 	setDensity: (density) => {
 		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
@@ -213,7 +214,10 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 			nextActivity = rest;
 			write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
 		}
-		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity });
+		const currentPins = get().pinnedOrchestratorIds;
+		const nextPins = currentPins.includes(projectId) ? currentPins.filter((id) => id !== projectId) : currentPins;
+		if (nextPins !== currentPins) write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, nextPins);
+		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity, pinnedOrchestratorIds: nextPins });
 	},
 	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
 	setNotificationsHeight: (height) => {
