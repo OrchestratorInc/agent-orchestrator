@@ -5230,9 +5230,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
    will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view's own glide to the end (shared
-   with every chat) brings it into sight, and a rise on top of that read as two
-   motions at once. */
+   user's top right. It does not rise: the view jumps to the end as it lands,
+   so the scale alone says it arrived. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
