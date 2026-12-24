@@ -4,6 +4,7 @@
 //
 // Mirrors the desktop's frontend/src/renderer/lib/agent-select-options.ts, which
 // is the only place either app decides what "available" means.
+import { otherOpenCode } from "../../product-ui/src/agents";
 import { canStartSessions, SESSION_UNAVAILABLE_AGENTS } from "../../shared/session/session-unavailable-agents";
 import type { AgentCatalog, AgentInfo } from "./api";
 
@@ -21,7 +22,7 @@ export type RankedAgent = AgentInfo & {
 // Desktop's DEFAULT_AGENT_PRIORITY. Ties inside a rank break by this before
 // falling back to the label — without it the authorized group is alphabetical
 // and Aider sorts above Claude Code.
-const PRIORITY = ["claude-code", "codex", "cursor", "opencode", "aider"];
+const PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "aider"];
 export const priorityOf = (id: string) => {
 	const i = PRIORITY.indexOf(id);
 	return i === -1 ? Number.MAX_SAFE_INTEGER : i;
@@ -100,6 +101,12 @@ export function defaultAgent(ranked: RankedAgent[]): string | null {
 	return ranked.find((a) => a.selectable)?.id ?? null;
 }
 
+/** A saved agent as this machine offers it: a missing OpenCode version runs as the other one. */
+export function offeredAgentId(id: string, offered: readonly string[]): string {
+	const other = otherOpenCode(id);
+	return other && !offered.includes(id) && offered.includes(other) ? other : id;
+}
+
 /** The agents that can run in Chat, where the machine names them. */
 export function chatAgents(ranked: RankedAgent[], chatHarnesses: readonly string[]): RankedAgent[] {
 	return chatHarnesses.length ? ranked.filter((agent) => chatHarnesses.includes(agent.id)) : ranked;
@@ -109,7 +116,9 @@ export type AgentDefault = { agent: string; model?: string; effort?: string };
 
 /** The machine's Settings default where it can be picked, else the best usable agent with no model or effort. */
 export function defaultAgentChoice(ranked: RankedAgent[], settingsDefault?: AgentDefault): AgentDefault | null {
-	if (settingsDefault && ranked.some((agent) => agent.id === settingsDefault.agent && agent.selectable)) return settingsDefault;
+	const usable = ranked.filter((agent) => agent.selectable).map((agent) => agent.id);
+	const saved = settingsDefault && offeredAgentId(settingsDefault.agent, usable);
+	if (saved && usable.includes(saved)) return { ...settingsDefault, agent: saved };
 	const agent = defaultAgent(ranked);
 	return agent ? { agent } : null;
 }

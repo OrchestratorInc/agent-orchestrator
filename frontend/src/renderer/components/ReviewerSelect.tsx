@@ -9,6 +9,7 @@ import { agentLabel } from "../lib/agent-options";
 import { isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
 	isLaunchableAgent,
 	isReadyAgent,
 	type AgentInfo,
@@ -30,7 +31,7 @@ import {
 	OptionMenuTrigger,
 } from "./ui/option-menu";
 
-const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "muse", "aider"] as const;
+const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "muse", "aider"] as const;
 export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
@@ -51,7 +52,7 @@ export function reviewerTrustWarning(harness: string): string | null {
 }
 
 export function ReviewerSelect({
-	value,
+	value: savedValue,
 	onChange,
 	onConfigChange,
 	model = "",
@@ -60,7 +61,7 @@ export function ReviewerSelect({
 	hostId,
 	triggerClassName,
 	ariaLabel,
-	defaultHarness,
+	defaultHarness: savedDefaultHarness,
 	harnessOnly = false,
 	contentAlign = "start",
 	disabled = false,
@@ -84,6 +85,8 @@ export function ReviewerSelect({
 	excludedHarness?: string;
 }) {
 	const { t } = useTranslation();
+	const value = listedAgentId(savedValue, agents);
+	const defaultHarness = listedAgentId(savedDefaultHarness, agents);
 	const reviewerAriaLabel = ariaLabel ?? t("settings.project.defaultReviewer");
 	const queryClient = useQueryClient();
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -129,7 +132,7 @@ export function ReviewerSelect({
 	}, [defaultHarness, hostId, menuOpen, menuProjectID, queryClient, selectableOptions]);
 	// An unidentified model is left off the trigger rather than labelled.
 	const selectedModelLabel = modelOrModeLabel(triggerCatalog.data, model, mode, "");
-	const triggerLabel = [value ? agentLabel(value) : defaultHarnessLabel, harnessOnly ? null : selectedModelLabel]
+	const triggerLabel = [value ? options.find((agent) => agent.id === value)?.label ?? agentLabel(value) : defaultHarnessLabel, harnessOnly ? null : selectedModelLabel]
 		.filter(Boolean)
 		.join(" · ");
 

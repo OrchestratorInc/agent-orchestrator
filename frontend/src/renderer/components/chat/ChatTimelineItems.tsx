@@ -758,7 +758,7 @@ export function ProviderSwitchMarker({ activity, response }: {
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
-			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
+			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? "", [detail?.targetHarness ?? ""]), to: agentLabel(detail?.targetHarness ?? "", [detail?.sourceHarness ?? ""]) })
 			: t("agentSwitch.switched");
 	return (
 		<div role="separator" aria-label={status ? `${label} · ${status}` : label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">

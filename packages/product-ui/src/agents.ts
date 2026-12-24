@@ -62,7 +62,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	codex: "Codex",
 	aider: "Aider",
 	opencode: "OpenCode",
-	"opencode-v2": "OpenCode 2",
+	"opencode-v2": "OpenCode",
 	grok: "Grok",
 	droid: "Droid",
 	amp: "Amp",
@@ -139,8 +139,15 @@ export function getAgentIdentity(provider: string): AgentIdentity {
 	};
 }
 
-export function agentLabel(provider: string): string {
+/** `shownWith` holds the agents named beside this one: OpenCode 1 needs its number only next to OpenCode 2. */
+export function agentLabel(provider: string, shownWith?: readonly string[]): string {
+	if (provider === "opencode" && shownWith?.includes("opencode-v2")) return "OpenCode 1";
 	return provider in AGENT_LABELS ? AGENT_LABELS[provider as AgentId] : provider;
+}
+
+/** The other version of OpenCode, which users see as one agent. */
+export function otherOpenCode(id: string): AgentId | undefined {
+	return id === "opencode" ? "opencode-v2" : id === "opencode-v2" ? "opencode" : undefined;
 }
 
 function findAgentIdentity(provider: string): AgentIdentity | undefined {

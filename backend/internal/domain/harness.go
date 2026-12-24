@@ -74,6 +74,37 @@ func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent
 }
 
+// OtherOpenCode is the other OpenCode version's harness, or "" for any other agent.
+func OtherOpenCode(h AgentHarness) AgentHarness {
+	switch h {
+	case HarnessOpenCode:
+		return HarnessOpenCodeV2
+	case HarnessOpenCodeV2:
+		return HarnessOpenCode
+	}
+	return ""
+}
+
+// SameAgent reports whether a and b are one agent to the user, who sees both OpenCode versions as OpenCode.
+func SameAgent(a, b AgentHarness) bool {
+	return a == b || (b != "" && OtherOpenCode(a) == b)
+}
+
+// ListedAgentLabel names h in a list of agents, or reports false where the other OpenCode version stands for it.
+// The desktop renderer has the same rule in withOneOpenCode.
+func ListedAgentLabel(h AgentHarness, label string, installed map[AgentHarness]bool) (string, bool) {
+	v1, v2 := installed[HarnessOpenCode], installed[HarnessOpenCodeV2]
+	switch {
+	case h == HarnessOpenCode && v1 && v2:
+		return "OpenCode 1", true
+	case h == HarnessOpenCode:
+		return "OpenCode", v1
+	case h == HarnessOpenCodeV2:
+		return "OpenCode", v2 || !v1
+	}
+	return label, true
+}
+
 // IsKnown reports whether h is one of the supported harnesses.
 func (h AgentHarness) IsKnown() bool {
 	for _, k := range AllHarnesses {

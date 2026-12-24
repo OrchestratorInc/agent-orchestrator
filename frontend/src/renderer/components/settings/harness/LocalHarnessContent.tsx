@@ -41,6 +41,7 @@ import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hook
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
+import { withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -246,7 +247,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const needsAuthentication = (agentId: AgentId): boolean => needsHarnessLogin(agentAuthPlans.get(agentId), readinessAgents.get(agentId)?.authentication.state);
 	const normalizedSearch = search.trim().toLowerCase();
 	const targetAgentId = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
+	const listed = new Set(withOneOpenCode(agents.data?.agents ?? []).map((agent) => agent.id));
 	const rows = AGENT_OPTIONS
+		.filter((agentId) => !readinessAgents.has(agentId) || listed.has(agentId) || agentId === selectedAgentId)
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);
@@ -982,7 +985,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							const selected = split && selectedAgentId === agentId;
 							const statusId = `harness-list-status-${agentId}`;
 							return <Pressable key={agentId}
-								aria-label={t("settings.harness.openDetails", { agent: agentLabel(agentId) })}
+								aria-label={t("settings.harness.openDetails", { agent: agentLabel(agentId, rows) })}
 								// The status mark is visual only; its words reach screen readers here.
 								aria-describedby={statusId}
 								aria-current={selected ? "true" : undefined}
@@ -1000,7 +1003,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
 								{/* Not-installed harnesses stay in place but recede. */}
 								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId, rows)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{details.busy ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.progressLabel}</span></span>
 									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
@@ -1034,10 +1037,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						>
 							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
-							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
+							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId, rows)}</span>
 						</div>
 						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={(detailTab === "import" && !importable) || (detailTab === "connectors" && !hasOwnServers) || (detailTab === "abilities" && !hasAbilities) || (detailTab === "plugins" && !hasPlugins) ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
-							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId) })}>
+							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId, rows) })}>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="account">{t("settings.harness.tabAccount")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="models">{t("settings.harness.tabModels")}</TabsTrigger>
 								<TabsTrigger className={HARNESS_TAB_CLASS} value="health">{t("settings.harness.tabHealth")}</TabsTrigger>
@@ -1092,7 +1095,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 			<ConfirmDialog
 				open={logoutRequest !== null}
-				title={t("settings.harness.logoutConfirmTitle", { agent: logoutRequest ? agentLabel(logoutRequest) : "" })}
+				title={t("settings.harness.logoutConfirmTitle", { agent: logoutRequest ? agentLabel(logoutRequest, rows) : "" })}
 				description={t("settings.harness.logoutConfirmDescription", { host: hostId ? labelForHost(hostId) ?? hostId : t("settings.harness.thisComputer") })}
 				confirmLabel={t("settings.harness.logout")}
 				destructive

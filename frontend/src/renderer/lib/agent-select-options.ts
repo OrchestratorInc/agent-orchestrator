@@ -1,4 +1,5 @@
 import { SESSION_UNAVAILABLE_AGENTS, canStartSessions } from "../../../../packages/shared/session/session-unavailable-agents";
+import { agentLabel, otherOpenCode } from "./agent-options";
 import { defaultReviewerHarness } from "./reviewer-harnesses";
 
 export type AgentInfo = {
@@ -17,7 +18,7 @@ export type AgentInfo = {
 	usageCount: number;
 };
 
-export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "aider"] as const;
+export const DEFAULT_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode-v2", "opencode", "aider"] as const;
 export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
@@ -48,6 +49,24 @@ export function unknownAgentReadiness(id: string, label: string): AgentInfo {
 		usageCount: 0,
 		lastUsedAt: null,
 	};
+}
+
+/** Both OpenCode versions read as one agent: OpenCode 1 is its own entry only where both are installed. */
+export function withOneOpenCode<T extends AgentInfo>(agents: readonly T[]): T[] {
+	const installed = (id: string) => agents.some((agent) => agent.id === id && agent.installation.state === "installed");
+	const shown = agents.map((agent) => agent.id).filter((id) =>
+		id === "opencode" ? installed(id) || !agents.some((agent) => agent.id === "opencode-v2")
+		: id === "opencode-v2" ? installed(id) || !installed("opencode")
+		: true);
+	return agents.filter((agent) => shown.includes(agent.id))
+		.map((agent) => agent.id === "opencode" || agent.id === "opencode-v2" ? { ...agent, label: agentLabel(agent.id, shown) } : agent);
+}
+
+/** The entry a saved agent is listed under: a missing OpenCode version runs, and shows, as the listed one. */
+export function listedAgentId(id: string, agents: readonly AgentInfo[] | undefined): string {
+	const other = otherOpenCode(id);
+	if (!agents || !other || agents.some((agent) => agent.id === id && agent.installation.state !== "not_installed")) return id;
+	return withOneOpenCode(agents).some((agent) => agent.id === other) ? other : id;
 }
 
 export function agentLabelCompare(a: AgentInfo, b: AgentInfo): number {
@@ -197,7 +216,7 @@ export function buildRankedAgentOptions({
 	fallbackAgents: AgentInfo[];
 	filter?: (agent: AgentInfo) => boolean;
 }): RankedAgentOption[] {
-	return (agents ?? fallbackAgents)
+	return withOneOpenCode(agents ?? fallbackAgents)
 		.filter((agent) => (filter ? filter(agent) : true))
 		.map((agent) => {
 			const isInstallationUnknown = agent.installation.state === "unknown";

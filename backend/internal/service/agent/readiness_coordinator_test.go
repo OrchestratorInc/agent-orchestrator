@@ -676,6 +676,67 @@ func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *
 	}
 }
 
+func TestLaunchReadinessRunsSavedOpenCodeOnInstalledVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		saved         string
+		v1, v2        bool
+		launch, label string
+	}{
+		{"saved 1.x with only 2.x", "opencode", false, true, "opencode-v2", "OpenCode"},
+		{"saved 2.x with only 1.x", "opencode-v2", true, false, "opencode", "OpenCode"},
+		{"saved 1.x with both", "opencode", true, true, "opencode", "OpenCode 1"},
+		{"saved 1.x with neither", "opencode", false, false, "opencode", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			version := func(installed bool) *readinessTestAgent {
+				return &readinessTestAgent{
+					resolve: func(context.Context) (string, error) {
+						if !installed {
+							return "", ports.ErrAgentBinaryNotFound
+						}
+						return "opencode", nil
+					},
+					auth: func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusAuthorized, nil },
+				}
+			}
+			svc := NewWithAgents([]agentregistry.HarnessAgent{
+				readinessHarness("opencode", "opencode", version(tc.v1)),
+				readinessHarness("opencode-v2", "OpenCode 2", version(tc.v2)),
+			})
+			launch, err := svc.EnsureReadiness(context.Background(), []string{tc.saved}, domain.AgentReadinessPurposeLaunch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launch.Agents[0].ID; got != tc.launch {
+				t.Fatalf("launch agent = %q, want %q", got, tc.launch)
+			}
+			display, err := svc.EnsureReadiness(context.Background(), []string{tc.saved}, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := display.Agents[0].ID; got != tc.saved {
+				t.Fatalf("display agent = %q, want the saved %q", got, tc.saved)
+			}
+			all, err := svc.EnsureReadiness(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			label := ""
+			for _, listed := range projectInventory(all.Agents).Installed {
+				if listed.ID == tc.launch {
+					label = listed.Label
+				}
+			}
+			if label != tc.label {
+				t.Fatalf("listed label = %q, want %q", label, tc.label)
+			}
+		})
+	}
+}
+
 func TestReadinessCoordinatorClassifiesAuthenticationTimeout(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{"codex", "opencode-v2"} {

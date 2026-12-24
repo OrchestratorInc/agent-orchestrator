@@ -71,7 +71,40 @@ func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpos
 		}
 		return Readiness{}, err
 	}
+	if purpose == domain.AgentReadinessPurposeLaunch && len(agentIDs) > 0 {
+		s.useInstalledOpenCode(ctx, items, requested)
+	}
 	return s.withReadinessUsage(ctx, items)
+}
+
+// useInstalledOpenCode answers a launch check for a missing OpenCode version with the installed one, which is what then runs.
+func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.AgentReadinessSnapshot, requested readinessInvalidation) {
+	for i, item := range items {
+		other := domain.OtherOpenCode(domain.AgentHarness(item.ID))
+		if other == "" || item.Installation.State != domain.AgentInstallationNotInstalled {
+			continue
+		}
+		installed, err := s.readiness.ensure(ctx, []string{string(other)}, domain.AgentReadinessPurposeLaunch, requested)
+		if err == nil && installed[0].Installation.State == domain.AgentInstallationInstalled {
+			items[i] = installed[0]
+		}
+	}
+}
+
+// installedAgentID names the agent whose models a saved one offers: the other OpenCode version when only that is installed.
+func (s *Service) installedAgentID(agentID string) string {
+	other := domain.OtherOpenCode(domain.AgentHarness(agentID))
+	if other == "" || s.readiness == nil {
+		return agentID
+	}
+	states := map[string]domain.AgentInstallationState{}
+	for _, snapshot := range s.readiness.Snapshot() {
+		states[snapshot.ID] = snapshot.Installation.State
+	}
+	if states[agentID] == domain.AgentInstallationNotInstalled && states[string(other)] == domain.AgentInstallationInstalled {
+		return string(other)
+	}
+	return agentID
 }
 
 // EnsureInstallationReadiness refreshes installation observations older than
@@ -266,7 +299,7 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 		return ProbeResult{}, err
 	}
 	snapshot := readiness.Agents[0]
-	if agentID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
+	if snapshot.ID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
 		snapshot.Authentication.State = domain.AgentAuthenticationUnknown
 	}
 	return ProbeResult{
@@ -279,7 +312,16 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 
 func projectInventory(snapshots []domain.AgentReadinessSnapshot) Inventory {
 	inventory := Inventory{Supported: make([]Info, 0, len(snapshots)), Installed: []Info{}, Authorized: []Info{}}
+	installed := map[domain.AgentHarness]bool{}
 	for _, snapshot := range snapshots {
+		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == domain.AgentInstallationInstalled
+	}
+	for _, snapshot := range snapshots {
+		label, listed := domain.ListedAgentLabel(domain.AgentHarness(snapshot.ID), snapshot.Label, installed)
+		if !listed {
+			continue
+		}
+		snapshot.Label = label
 		info := readinessInfo(snapshot)
 		inventory.Supported = append(inventory.Supported, info)
 		if snapshot.Installation.State == domain.AgentInstallationInstalled {

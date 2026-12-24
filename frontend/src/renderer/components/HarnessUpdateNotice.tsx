@@ -320,10 +320,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			// A login runs in a terminal on the Harness page, which starts it once on open.
 			openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true, startLogin: true });
 		};
-		return <SwipeCard key={key} variant={variant} label={agentLabel(agentId)} onDismiss={() => dismiss(key)}
-			dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
+		return <SwipeCard key={key} variant={variant} label={agentLabel(agentId, [...installed])} onDismiss={() => dismiss(key)}
+			dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId, [...installed]) })}
 			icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
-			title={variant === "row" ? agentLabel(agentId) : t("settings.harness.updateCardTitle", { agent: agentLabel(agentId) })}
+			title={variant === "row" ? agentLabel(agentId, [...installed]) : t("settings.harness.updateCardTitle", { agent: agentLabel(agentId, [...installed]) })}
 			help={variant === "card" ? help : undefined}>
 			<div className="mt-2 flex items-center gap-2">
 				<VersionChange from={advisory.currentVersion!} to={advisory.latestVersion!} />
@@ -344,16 +344,16 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			</div> : null}
 		</SwipeCard>;
 	};
-	const syncItems = [...syncResults].map(([agentId, results]) => <SwipeCard key={`sync:${agentId}`} variant="card" label={agentLabel(agentId)} role="status"
+	const syncItems = [...syncResults].map(([agentId, results]) => <SwipeCard key={`sync:${agentId}`} variant="card" label={agentLabel(agentId, [...installed])} role="status"
 		onDismiss={() => setSyncResults((current) => {
 			const next = new Map(current);
 			next.delete(agentId);
 			return next;
 		})}
-		dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
+		dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId, [...installed]) })}
 		icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
-		title={t("settings.harness.sync.title", { agent: agentLabel(agentId) })}>
-		<ul tabIndex={0} aria-label={t("settings.harness.sync.title", { agent: agentLabel(agentId) })} className="mt-2 max-h-[min(280px,calc(100dvh-240px))] space-y-0.5 overflow-y-auto overscroll-contain">
+		title={t("settings.harness.sync.title", { agent: agentLabel(agentId, [...installed]) })}>
+		<ul tabIndex={0} aria-label={t("settings.harness.sync.title", { agent: agentLabel(agentId, [...installed]) })} className="mt-2 max-h-[min(280px,calc(100dvh-240px))] space-y-0.5 overflow-y-auto overscroll-contain">
 			{results.map((result) => <li key={result.hostId} className={cn("break-words text-caption", result.outcome === "skipped" && result.reason !== "not_installed" && result.reason !== "current" && result.reason !== "active" ? "text-warning" : "text-muted-foreground")}>
 				{result.outcome === "started"
 					? t("settings.harness.sync.started", { host: result.label, version: versionLabel(result.version) })

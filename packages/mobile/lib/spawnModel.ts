@@ -1,5 +1,6 @@
 import { findModelVariant, listsModelVariants, pickModelVariant } from "../../shared/models/model-variants";
 import { splitModelChoices, type TurnSettingChoice } from "./chat/turnSettingsModel";
+import { offeredAgentId } from "./agentPicker";
 import type { AgentModelCatalog, AgentModelInfo } from "./api";
 import { modelFamilies } from "./modelAvailability";
 
@@ -19,7 +20,8 @@ export type SpawnAgentDefaults = {
 
 export function resolveSpawnAgent(input: SpawnAgentDefaults): string {
 	for (const candidate of [input.projectWorkerAgent, input.projectAgent]) {
-		if (candidate && input.availableAgents.includes(candidate)) return candidate;
+		const offered = candidate && offeredAgentId(candidate, input.availableAgents);
+		if (offered && input.availableAgents.includes(offered)) return offered;
 	}
 	return input.availableAgents[0] ?? "";
 }

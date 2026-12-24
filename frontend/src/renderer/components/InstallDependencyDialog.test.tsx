@@ -67,8 +67,8 @@ describe("InstallDependencyDialog", () => {
 
 		const notice = await screen.findByText("The daemon says this replaces OpenCode 1.");
 		expect(notice).toHaveAttribute("role", "status");
-		// Every agent row carries its own Install; the notice sits under OpenCode 2's.
-		const row = screen.getByText("OpenCode 2").closest(".settings-row-bar")?.parentElement as HTMLElement;
+		// Every agent row carries its own Install; the notice sits under OpenCode's.
+		const row = screen.getByText("OpenCode").closest(".settings-row-bar")?.parentElement as HTMLElement;
 		expect(row).toContainElement(notice);
 		await userEvent.click(within(row).getByRole("button", { name: "Install" }));
 

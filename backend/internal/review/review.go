@@ -118,6 +118,8 @@ type Deps struct {
 	Projects   Projects
 	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
+	// InstalledReviewer names the reviewer that runs for a saved one; nil runs the saved one.
+	InstalledReviewer func(stdctx.Context, domain.ReviewerHarness) domain.ReviewerHarness
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
 	// RunLifecycle sets the review runs' time limits; zero fields take
@@ -143,6 +145,7 @@ type Engine struct {
 	projects   Projects
 	ruleFiles  ProjectRuleFiles
 	launcher   Launcher
+	installed  func(stdctx.Context, domain.ReviewerHarness) domain.ReviewerHarness
 	clock      func() time.Time
 	newID      func() string
 
@@ -177,6 +180,7 @@ func New(d Deps) *Engine {
 		projects:     d.Projects,
 		ruleFiles:    d.RuleFiles,
 		launcher:     d.Launcher,
+		installed:    d.InstalledReviewer,
 		clock:        clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
@@ -446,6 +450,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	hasHarnessOverride := override != ""
 	hasConfigOverride := false
 	if hasHarnessOverride {
+		override = e.installedReviewer(ctx, override)
 		harness = override
 		if override == resolvedHarness {
 			config = mergeReviewerAgentConfig(resolvedConfig, overrideConfig)
@@ -2260,6 +2265,21 @@ func (e *Engine) terminateReviewer(ctx stdctx.Context, workerID domain.SessionID
 // the project's default worker config, then the worker's own harness when
 // supported, otherwise claude-code.
 func (e *Engine) reviewerSelection(
+	ctx stdctx.Context,
+	worker domain.SessionRecord,
+) (domain.ReviewerHarness, domain.AgentConfig, error) {
+	harness, config, err := e.savedReviewerSelection(ctx, worker)
+	return e.installedReviewer(ctx, harness), config, err
+}
+
+func (e *Engine) installedReviewer(ctx stdctx.Context, harness domain.ReviewerHarness) domain.ReviewerHarness {
+	if e.installed == nil {
+		return harness
+	}
+	return e.installed(ctx, harness)
+}
+
+func (e *Engine) savedReviewerSelection(
 	ctx stdctx.Context,
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {

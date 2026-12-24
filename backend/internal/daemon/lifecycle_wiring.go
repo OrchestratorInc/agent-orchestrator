@@ -509,7 +509,8 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
 			reviewcore.WithReviewerChat(reviewerChat)),
 
-		ChatRecoveryDone: reviewerRecoveryDone,
+		InstalledReviewer: installedReviewer(agentReadiness),
+		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
 	})
@@ -735,6 +736,20 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	}
 	agent, ok := adapter.(ports.Agent)
 	return agent, ok
+}
+
+// installedReviewer runs an OpenCode reviewer on the installed version when the saved one is missing.
+func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness) domain.ReviewerHarness {
+	return func(ctx context.Context, harness domain.ReviewerHarness) domain.ReviewerHarness {
+		if readiness == nil || domain.OtherOpenCode(domain.AgentHarness(harness)) == "" {
+			return harness
+		}
+		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
+		if err != nil || snapshot.ID == "" {
+			return harness
+		}
+		return domain.ReviewerHarness(snapshot.ID)
+	}
 }
 
 type reviewerAgentAuth struct {

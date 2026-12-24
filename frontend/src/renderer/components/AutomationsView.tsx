@@ -74,6 +74,7 @@ import { CloudCpError, type CloudCpUpdateAutomationRequest } from "../lib/cloud-
 import { useUiStore } from "../stores/ui-store";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isReadyAgent,
 } from "../lib/agent-select-options";
@@ -1371,7 +1372,7 @@ function AutomationFormDialog({
 		.filter((id) => cloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !cloudHarnesses?.length))
 		// A run uses the login of the person it runs as, so offer only harnesses logged in to AO Cloud.
 		.filter((id) => connectedCloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !connectedCloudHarnesses))
-		.map((id) => ({ value: id, label: harnesses.find((agent) => agent.id === id)?.label ?? agentLabel(id) }));
+		.map((id) => ({ value: id, label: agentLabel(id) }));
 	const cloudHarness = cloudHarnessOptions.find((option) => option.value === harness)?.value ?? cloudHarnessOptions[0]?.value;
 	// Any saved change makes a cloud automation run as its editor (the contract's updateAutomation).
 	const rebindsToEditor = Boolean(cloudAutomation && cloudUserId && cloudAutomation.runAs.userId !== cloudUserId);
@@ -1385,7 +1386,7 @@ function AutomationFormDialog({
 	// Prefer an explicit choice, then the project's resolved worker, then the
 	// first ready harness so Model isn't stuck on "Select agent" before a
 	// project is picked.
-	const selectedHarness = harness || projectDefaultWorker || agentChoices[0]?.id || "";
+	const selectedHarness = listedAgentId(harness || projectDefaultWorker, harnesses) || agentChoices[0]?.id || "";
 	const queryClient = useQueryClient();
 	// Another agent, alone or with one of its models, is taken at once, as on the new chat page.
 	const switchAgent = (next: PendingAgentSwitch | undefined) => {

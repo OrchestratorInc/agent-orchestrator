@@ -3,7 +3,9 @@ title: OpenCode
 description: Built-in Terminal UI and native ACP Chat support for the user's OpenCode installation.
 ---
 
-Orchestrator resolves your local `opencode` executable and reuses its authentication. Choose `opencode` for OpenCode 1 or `opencode-v2` for OpenCode 2; both have terminal, Chat, and reviewer adapters. They share the executable name but have distinct Orchestrator identities. The v2 adapter validates major version 2, so selecting it with a v1 binary fails preflight.
+Orchestrator resolves your local `opencode` executable and reuses its authentication. The app lists one **OpenCode** agent, which runs the version you have installed. If both versions are installed, **OpenCode** is OpenCode 2 and **OpenCode 1** is listed separately. If neither is installed, **Install** gives you OpenCode 2.
+
+In the CLI, `opencode` is OpenCode 1 and `opencode-v2` is OpenCode 2. If you start a session or a review with a version that is not installed, Orchestrator uses the installed one. Each version keeps its own history.
 
 ```bash
 ao agent ls --refresh
