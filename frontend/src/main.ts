@@ -127,6 +127,7 @@ import { createUserBrowser } from "./main/user-browser";
 import { openChromeExtensionsPage } from "./main/chrome-extensions-page";
 import { appShortcutDelivery, attachAppShortcuts, attachShellReloadGuard } from "./main/app-shortcuts";
 import { relayScrollPhases } from "./main/scroll-phase";
+import { showSpellingSuggestions } from "./main/spelling-menu";
 import {
 	KEYBOARD_SHORTCUTS_HELP_CHANNEL,
 	OPEN_SETTINGS_SHORTCUT_CHANNEL,
@@ -1488,6 +1489,7 @@ async function createWindowInternal(): Promise<void> {
 		if (++shellDocuments > 1) shellLaunchStarts.delete(shellWebContents.id);
 	});
 	relayScrollPhases(shellWebContents);
+	showSpellingSuggestions(shellWebContents);
 	shellWebContents.once("destroyed", () => {
 		trustedShellWebContents.delete(shellWebContents.id);
 		shellLaunchStarts.delete(shellWebContents.id);
@@ -4406,7 +4408,7 @@ ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> =>
 		return null;
 	}
 });
-// Live sessions per display status, for the ao.app.active heartbeat. Counts only.
+// Live session counts and Orchestrator mode for the ao.app.active heartbeat.
 ipcMain.handle("telemetry:getSessionStates", async (): Promise<Record<string, unknown> | null> => {
 	// The heartbeat fires at launch, often before the daemon answers: wait a
 	// little for it rather than send no counts.

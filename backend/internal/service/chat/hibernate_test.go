@@ -1076,7 +1076,8 @@ func TestSendDuringPromptRestartIsDeliveredAfterAFailedStart(t *testing.T) {
 				want = domain.TurnStateFailed
 			}
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return s.Turns[len(s.Turns)-1].State == want
+				last := s.Turns[len(s.Turns)-1]
+				return last.State == want && (failures > 1 || last.ProviderTurnID != "")
 			})
 			if failures > 1 {
 				if got := attempts.Load(); got != 3 {
