@@ -75,6 +75,29 @@ export function parseViewport(raw) {
 	return { width, height };
 }
 
+function splitFillArg(raw) {
+	let bracketDepth = 0;
+	let quote = null;
+	for (let i = 0; i < raw.length; i += 1) {
+		const ch = raw[i];
+		if (quote) {
+			if (ch === "\\" && i + 1 < raw.length) {
+				i += 1;
+				continue;
+			}
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "\"" || ch === "'") quote = ch;
+		else if (ch === "[") bracketDepth += 1;
+		else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+		else if (ch === "=" && bracketDepth === 0 && i > 0) {
+			return { selector: raw.slice(0, i), value: raw.slice(i + 1) };
+		}
+	}
+	throw new Error(`--fill expects selector=value, got "${raw}"`);
+}
+
 export function parseCliArgs(argv) {
 	const options = {
 		serve: false,
@@ -204,9 +227,8 @@ export function parseCliArgs(argv) {
 			i += 1;
 		} else if (arg === "--fill") {
 			const raw = nextValue(i, arg);
-			const sep = raw.indexOf("=");
-			if (sep <= 0) throw new Error(`--fill expects selector=value, got "${raw}"`);
-			options.steps.push({ type: "fill", selector: raw.slice(0, sep), value: raw.slice(sep + 1) });
+			const parsed = splitFillArg(raw);
+			options.steps.push({ type: "fill", selector: parsed.selector, value: parsed.value });
 			i += 1;
 		} else if (arg === "--press") {
 			options.steps.push({ type: "press", key: nextValue(i, arg) });
@@ -500,6 +522,9 @@ async function main() {
 		process.stdout.write(HELP_TEXT);
 		return;
 	}
+	if (options.url && options.daemon) {
+		throw new Error("--daemon cannot be combined with --url; pass --daemon when starting web:preview instead.");
+	}
 	if (!options.serve && !options.screenshot && !options.gif && options.steps.every((s) => s.type !== "screenshot")) {
 		throw new Error("Specify --serve, --out <file.png|file.gif>, --screenshot <file.png>, or --gif <file.gif>. Run with --help for usage.");
 	}
@@ -548,6 +573,7 @@ async function main() {
 		const serverPromise = options.url
 			? Promise.resolve({ server: null, url: options.url, port: Number(new URL(options.url).port), mode: "external" })
 			: startVitePreviewServer(options).then((res) => {
+					viteHandle = res;
 					trace(`vite ready at ${res.url}`);
 					return res;
 				});
@@ -558,14 +584,16 @@ async function main() {
 					executablePath: options.browser,
 					viewport: options.viewport,
 				}).then((res) => {
+					browser = res;
 					trace("browser launched");
 					return res;
 				})
 			: Promise.resolve(null);
 
-		const [startedServer, launchedBrowser] = await Promise.all([serverPromise, browserPromise]);
-		if (startedServer.server) viteHandle = startedServer;
-		browser = launchedBrowser;
+		const [serverResult, browserResult] = await Promise.allSettled([serverPromise, browserPromise]);
+		if (serverResult.status === "rejected") throw serverResult.reason;
+		if (browserResult.status === "rejected") throw browserResult.reason;
+		const startedServer = serverResult.value;
 		const serverReadyMs = Date.now() - startedAt;
 		sampleMemory();
 		trace("creating page and navigating");
@@ -604,6 +632,18 @@ async function main() {
 			deviceScaleFactor: options.dpr,
 			colorScheme: options.theme,
 		});
+		if (options.url) {
+			await context.addInitScript(
+				({ theme, style }) => {
+					try {
+						localStorage.setItem("ao.theme", theme);
+						localStorage.setItem("ao.theme-style", style);
+						localStorage.setItem("ao.windowTranslucency", "false");
+					} catch {}
+				},
+				{ theme: options.theme, style: options.style },
+			);
+		}
 		const page = await context.newPage();
 		const pageErrors = [];
 		page.on("pageerror", (error) => {

@@ -104,6 +104,7 @@ async function fetchJsonGet(url) {
 	const response = await fetch(url, {
 		method: "GET",
 		headers: { Accept: "application/json" },
+		redirect: "error",
 		signal: AbortSignal.timeout(5_000),
 	});
 	if (!response.ok) return null;
@@ -159,9 +160,7 @@ export async function fetchReadOnlyDaemonSnapshot(rawDaemonUrl) {
 		});
 	}
 
-	const fallback = buildSampleApiFixtures();
 	const apiFixtures = {
-		...fallback,
 		...(settingsData ? { "/api/v1/settings": settingsData } : {}),
 		...(notificationsData ? { "/api/v1/notifications": notificationsData } : {}),
 		...(readinessData ? { "/api/v1/agents/readiness": readinessData } : {}),
@@ -370,6 +369,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 					title: "Resolve reviewer feedback on terminal polish",
 					harness: "claude-code",
 					costNanos: 3_860_000_000,
+					tokens: 1_828_000,
 					inputTokens: 240_000,
 					cacheReadTokens: 1_420_000,
 					cacheWriteTokens: 120_000,
@@ -384,6 +384,7 @@ export function buildSampleApiFixtures(now = new Date()) {
 					title: "Build screenshot-ready dashboard data",
 					harness: "codex",
 					costNanos: 1_800_000_000,
+					tokens: 1_342_000,
 					inputTokens: 310_000,
 					cacheReadTokens: 980_000,
 					cacheWriteTokens: 0,
@@ -545,6 +546,7 @@ export function buildPreviewInitScript({
 	} catch {}
 
 	if (cfg.workspaces && !window.__aoFakeAgent) {
+		window.__aoDaemonSnapshot = true;
 		window.__aoFakeAgent = {
 			snapshot: () => cfg.workspaces,
 		};
