@@ -2640,7 +2640,7 @@ function sessionRowDetailShown(session: WorkspaceSession, project?: SessionRowPr
 
 function sessionRowExpansionParts(session: WorkspaceSession, shown?: SessionRowDetailShown) {
 	return {
-		message: shown === "message" ? undefined : (session.latestMessage?.trim() || null),
+		message: shown === "message" ? undefined : session.latestMessage?.trim() || undefined,
 		prLine: shown === "pr" ? undefined : sessionPRLine(session.prs ?? []),
 		branch: shown === "branch" ? undefined : sessionBranchPresentation(session).branch,
 	};
@@ -2651,11 +2651,11 @@ function SessionRowExpansion({ session, shown }: { session: WorkspaceSession; sh
 	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
 	return (
 		<span className="flex min-w-0 flex-col gap-0.5 text-caption text-muted-foreground" data-session-expansion="">
-			{message === undefined ? null : (
-				<span className="h-4 min-w-0 truncate" data-session-expansion-message="" title={message ?? undefined}>
-					{message ?? t("shell.noMessagesYet")}
+			{message ? (
+				<span className="h-4 min-w-0 truncate" data-session-expansion-message="" title={message}>
+					{message}
 				</span>
-			)}
+			) : null}
 			{prLine ? (
 				<span className="flex h-4 min-w-0 items-center gap-1.5" data-session-expansion-pr="">
 					<GitPullRequest aria-hidden="true" className={cn("size-icon-xs shrink-0", prLineTone(prLine.key))} />
@@ -2674,12 +2674,12 @@ function SessionRowExpansion({ session, shown }: { session: WorkspaceSession; sh
 
 function sessionRowHasExpansion(session: WorkspaceSession, shown?: SessionRowDetailShown): boolean {
 	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
-	return message !== undefined || Boolean(prLine) || Boolean(branch);
+	return Boolean(message || prLine || branch);
 }
 
-function sessionRowExpansionLines(session: WorkspaceSession): number {
-	const { prLine, branch } = sessionRowExpansionParts(session);
-	return 1 + (prLine ? 1 : 0) + (branch ? 1 : 0);
+function sessionRowExpansionLines(session: WorkspaceSession, shown?: SessionRowDetailShown): number {
+	const { message, prLine, branch } = sessionRowExpansionParts(session, shown);
+	return (message ? 1 : 0) + (prLine ? 1 : 0) + (branch ? 1 : 0);
 }
 
 /** A detailed row's activity, in words, where the time otherwise sits. */
@@ -2824,7 +2824,7 @@ const SessionRow = memo(function SessionRow({
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const expansionKey = sessionUiKey(session.id, session.hostId);
 	const detailShown = detailed ? sessionRowDetailShown(session, project) : undefined;
-	const expandable = !detailed || sessionRowHasExpansion(session, detailShown);
+	const expandable = sessionRowHasExpansion(session, detailShown);
 	const expanded = useSidebarViewStore((state) => state.expandedSessionKeys.includes(expansionKey)) && expandable;
 	const setSessionExpanded = useSidebarViewStore((state) => state.setSessionExpanded);
 	const toggleExpanded = useCallback(() => setSessionExpanded(expansionKey, !expanded), [expanded, expansionKey, setSessionExpanded]);
@@ -3027,7 +3027,7 @@ const SessionRow = memo(function SessionRow({
 				<SidebarMenuSubItem
 					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
-					data-session-expanded={expanded ? sessionRowExpansionLines(session) : undefined}
+					data-session-expanded={expanded ? sessionRowExpansionLines(session, detailShown) : undefined}
 					ref={rowNodeRef}
 					style={reorder ? sortableRowStyle(reorder) : undefined}
 					{...preview.triggerProps}
@@ -3115,7 +3115,7 @@ const SessionRow = memo(function SessionRow({
 							}}
 							onKeyDown={(event) => {
 								reorder?.listeners?.onKeyDown?.(event);
-								if (expandable && !reorder?.isDragging && ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded))) {
+								if (expandable && !reorder?.isDragging && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded))) {
 									event.preventDefault();
 									toggleExpanded();
 									return;
