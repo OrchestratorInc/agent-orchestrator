@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,10 +133,13 @@ func TestBrowserRelayReportsTheBrowserError(t *testing.T) {
 func TestBrowserRelayUnavailableDeployment(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
-	cloudRelayEnv(t, srv.URL)
+	dir := cloudRelayEnv(t, srv.URL)
 	_, _, err := executeCLIRoot(t, Deps{}, "browser", "target", "chrome")
 	if err == nil || !strings.Contains(err.Error(), "chrome_relay_unavailable") {
 		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, chromeRelayTargetFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a failed selection left Chrome selected: %v", err)
 	}
 }
 

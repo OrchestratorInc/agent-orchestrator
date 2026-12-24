@@ -108,7 +108,7 @@ export class ConsentManager {
 		const timer = setTimeout(() => {
 			if (this.pending.get(sessionId) !== pending) return;
 			this.pending.delete(sessionId);
-			if (pending.windowId !== undefined) void this.chrome.windows.remove(pending.windowId).catch(() => undefined);
+			void this.closePrompt(pending);
 			reject(new BridgeError("BROWSER_CHROME_CONSENT_TIMEOUT", "Nobody answered the Orchestrator consent prompt in Chrome"));
 		}, CONSENT_TIMEOUT_MS);
 		promise.then(
@@ -124,6 +124,7 @@ export class ConsentManager {
 				focused: true,
 			});
 			pending.windowId = window.id;
+			if (this.pending.get(sessionId) !== pending) await this.closePrompt(pending);
 		} catch (error) {
 			this.pending.delete(sessionId);
 			reject(new BridgeError("BROWSER_CHROME_CONSENT_UNAVAILABLE", `Could not ask for consent: ${String(error)}`));
@@ -151,7 +152,7 @@ export class ConsentManager {
 			await this.chrome.storage.local.set({ [DENIALS_KEY]: denials });
 			pending?.reject(new BridgeError("BROWSER_CHROME_CONSENT_DENIED", "The user denied this Orchestrator-managed session access to Chrome"));
 		}
-		if (pending?.windowId !== undefined) await this.chrome.windows.remove(pending.windowId).catch(() => undefined);
+		if (pending) await this.closePrompt(pending);
 	}
 
 	/** The approval a session runs under, if any. */
@@ -175,7 +176,12 @@ export class ConsentManager {
 			if (sessionId && id !== sessionId) continue;
 			this.pending.delete(id);
 			pending.reject(stopped());
+			await this.closePrompt(pending);
 		}
+	}
+
+	private async closePrompt(pending: Pending): Promise<void> {
+		if (pending.windowId !== undefined) await this.chrome.windows.remove(pending.windowId).catch(() => undefined);
 	}
 
 	private generationOf(sessionId: string): number {

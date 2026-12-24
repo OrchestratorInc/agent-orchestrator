@@ -15,8 +15,9 @@ import (
 
 // RelaySessionPrefix names the local browser session a relayed cloud session
 // runs as. The prefix keeps cloud sessions apart from local ones in the
-// extension's consent list, its tab groups and the daemon's audit log.
-const RelaySessionPrefix = "cloud-"
+// extension's consent list, its tab groups and the daemon's audit log. No
+// local session id holds a colon, so a cloud id never matches one.
+const RelaySessionPrefix = "cloud:"
 
 var relaySessionPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -129,7 +130,15 @@ func (s *Service) ExecuteRelayed(ctx context.Context, cloudSessionID, action str
 		return browserruntime.Result{}, apierr.Unavailable("BROWSER_CHROME_UNAVAILABLE", "Chrome mode is not available on the user's machine")
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
-	if _, ok := actions[action]; !ok {
+	_, known := actions[action]
+	audited := action
+	if !known {
+		audited = "unsupported"
+	}
+	// The user's real identity acts: one audit line per command, refused ones
+	// too, never its arguments, which can hold typed text.
+	s.log.Info("browser chrome relay command", "session", sessionID, "action", audited)
+	if !known {
 		return browserruntime.Result{}, apierr.Invalid("BROWSER_ACTION_UNSUPPORTED", "Unsupported browser action", nil)
 	}
 	if _, refused := relayRefused[action]; refused {
@@ -151,9 +160,6 @@ func (s *Service) ExecuteRelayed(ctx context.Context, cloudSessionID, action str
 	s.relay.mu.Unlock()
 	defer s.finishRelayed(sessionID, rs, id)
 
-	// The user's real identity acts: one audit line per command, never its
-	// arguments, which can hold typed text.
-	s.log.Info("browser chrome relay command", "session", sessionID, "action", action)
 	if settling, ok := s.chrome.(settlingRuntime); ok {
 		return settling.ExecuteSettled(ctx, relaySettle, sessionID, action, args)
 	}

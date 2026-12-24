@@ -450,7 +450,8 @@ own machine and runs them in their Chrome, with the same consent, tab group
 and site policy as above. It works only while the user's machine is
 on, running Orchestrator with the relay on and Chrome mode set up; otherwise
 `ao browser target` reports it not connected and commands fail with
-`chrome_relay_host_offline`. Saved credentials and `devtools` are not
+`chrome_relay_host_offline`. `chrome_relay_unavailable` means this Orchestrator
+Cloud has no relay at all: use the Browser panel. Saved credentials and `devtools` are not
 available through the relay.
 
 ```bash

@@ -212,22 +212,32 @@ func (r *chromeRelay) run(ctx context.Context, action string, args map[string]an
 // target reads or changes this session's browser target. It answers only
 // for the Chrome relay; ok is false when the panel path should answer.
 func (r *chromeRelay) target(ctx context.Context, args map[string]any) (browserCommandResponseDTO, bool, error) {
+	selecting := false
 	if requested, has := args["target"]; has {
 		target, _ := requested.(string)
 		target = strings.ToLower(strings.TrimSpace(target))
 		if target != "panel" && target != "chrome" {
 			return browserCommandResponseDTO{}, true, usageError{errors.New("target must be panel or chrome")}
 		}
-		if err := r.setTarget(target); err != nil {
-			return browserCommandResponseDTO{}, true, err
+		if target == "panel" {
+			if err := r.setTarget(target); err != nil {
+				return browserCommandResponseDTO{}, true, err
+			}
+			return browserCommandResponseDTO{}, false, nil
 		}
+		selecting = true
 	}
-	if !r.usesChrome() {
+	if !selecting && !r.usesChrome() {
 		return browserCommandResponseDTO{}, false, nil
 	}
 	status, err := r.status(ctx)
 	if err != nil {
 		return browserCommandResponseDTO{}, true, err
+	}
+	if selecting {
+		if err := r.setTarget("chrome"); err != nil {
+			return browserCommandResponseDTO{}, true, err
+		}
 	}
 	return browserCommandResponseDTO{SessionID: r.sessionID, Action: "target", Result: map[string]any{
 		"target":        "chrome",

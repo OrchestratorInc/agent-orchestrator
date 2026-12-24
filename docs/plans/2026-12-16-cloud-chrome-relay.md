@@ -9,7 +9,7 @@ cloud session: ao browser click @e3
   -> AO Cloud   POST /api/cloud/v1/worker/chrome-relay/commands   (worker token)
   -> machine    command frame on its relay WebSocket                (outbound, host-signed)
   -> daemon     browser.Service.ExecuteRelayed: Chrome-mode checks, audit line
-  -> Chrome     AO Browser Bridge extension: consent, tab group "Orchestrator · cloud-<id>"
+  -> Chrome     AO Browser Bridge extension: consent, tab group "Orchestrator · cloud:<id>"
 ```
 
 ## Status
@@ -30,14 +30,14 @@ cloud session: ao browser click @e3
 - The machine authenticates with its host digest and host-key signature, the
   same proof as its other AO Cloud calls. AO Cloud must send a machine only
   the commands of sessions owned by the accounts that list it.
-- Each cloud session runs as local browser session `cloud-<id>`: Chrome asks
+- Each cloud session runs as local browser session `cloud:<id>`: Chrome asks
   the user to allow it on its first command, it stays in its own tab group,
   and site policy applies. Like local Chrome mode since #11025, actions are
   not held for per-action approval; the consent prompt and the extension's
   stop button are the user's controls.
 - Refused through the relay: `target`, `profile`, `fill-secret`, `login`,
   `devtools-open`, `devtools-close`. Saved credentials never leave the machine.
-- One audit log line per relayed command, never its arguments. At most 16
+- One audit log line per relayed command, refused ones too, never its arguments. At most 16
   commands run at once; more are refused, not queued.
 - `end-session` is ordered against the session's own commands: from then on
   the session takes no new commands, its running ones are cancelled, and its
@@ -70,7 +70,7 @@ ao browser relay latency --count 50 --chrome   # plus a real `get url` in the us
   nearest, since that hop dominates.
 - Large results: screenshots travel up the user's uplink as base64 in one
   frame. Compress (JPEG/WebP) before relaying if p95 suffers.
-- Chrome's consent prompt for a `cloud-<id>` session shows only that id. The
+- Chrome's consent prompt for a `cloud:<id>` session shows only that id. The
   `command` frame already carries `sessionName`; show it in a follow-up.
 - Related: #10515 lends a Mac's Browser panel to self-hosted hosts over a
   direct link (`/api/v1/lend`). The relay instead serves AO Cloud sessions,

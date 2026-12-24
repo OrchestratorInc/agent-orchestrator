@@ -174,4 +174,27 @@ describe("ConsentManager cancellation", () => {
 		await revoked;
 		expect(fake.created.map((url) => new URL(url).searchParams.get("session"))).toEqual(["s2"]);
 	});
+
+	it.each(["before", "after"])("closes the prompt of a session revoked %s its window opened", async (when) => {
+		const fake = fakeChrome();
+		const closed: number[] = [];
+		let open!: () => void;
+		const opened = new Promise<void>((resolve) => { open = resolve; });
+		const create = fake.chrome.windows.create;
+		fake.chrome.windows.create = async (options) => {
+			const window = await create(options);
+			await opened;
+			return window;
+		};
+		fake.chrome.windows.remove = async (id) => { closed.push(id); };
+		const consent = new ConsentManager(fake.chrome);
+		const asked = expect(consent.ensure("s1")).rejects.toMatchObject({ code: "BROWSER_CHROME_STOPPED" });
+		await waitForPrompt(fake.created, 1);
+		if (when === "after") open();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await consent.revoke("s1");
+		open();
+		await asked;
+		await vi.waitFor(() => expect(closed).toEqual([7]));
+	});
 });

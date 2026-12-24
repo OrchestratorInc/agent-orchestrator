@@ -265,6 +265,7 @@ func (s *session) start(ctx context.Context, frame cloudFrame) {
 	}
 	if busy {
 		cancel()
+		s.client.log().Info("chrome relay: command refused, too many running", "session", fmt.Sprintf("%.64s", frame.SessionID))
 		_ = s.answer(ctx, frame.RequestID, nil, &Error{Code: "BROWSER_RELAY_BUSY", Message: "The user's machine is running too many cloud browser commands; try again"}, 0)
 		return
 	}

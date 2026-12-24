@@ -102,7 +102,7 @@ func TestEndRelayedClosesTheCloudSessionInChrome(t *testing.T) {
 	if err := svc.EndRelayed(context.Background(), "abc"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(chrome.destroyed, []domain.SessionID{"cloud-abc"}) {
+	if !slices.Equal(chrome.destroyed, []domain.SessionID{"cloud:abc"}) {
 		t.Fatalf("destroyed %v", chrome.destroyed)
 	}
 }
@@ -178,7 +178,7 @@ func TestEndRelayedWaitsForRunningCommandsToStopInChrome(t *testing.T) {
 		t.Fatalf("end: %v", err)
 	}
 	<-done
-	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud-abc"}) {
+	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud:abc"}) {
 		t.Fatalf("events = %v", got)
 	}
 	// Ending again only waits for the teardown that already ran.
@@ -206,7 +206,7 @@ func TestEndRelayedTearsDownLaterWhenItsWaitRunsOut(t *testing.T) {
 	}
 	close(chrome.release)
 	<-done
-	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud-abc"}) {
+	if got := chrome.events(); !slices.Equal(got, []string{"stopped wait", "destroy cloud:abc"}) {
 		t.Fatalf("events = %v", got)
 	}
 }
@@ -230,7 +230,7 @@ func TestEndRelayedUsesTheRetryableTeardown(t *testing.T) {
 	if err := svc.EndRelayed(context.Background(), "abc"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud-abc"}) || len(chrome.destroyed) != 0 {
+	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud:abc"}) || len(chrome.destroyed) != 0 {
 		t.Fatalf("forced %v destroyed %v", chrome.forced, chrome.destroyed)
 	}
 }
@@ -258,7 +258,7 @@ func TestEndRelayedTearsDownEvenWhenTheCallerIsGone(t *testing.T) {
 	}
 	chrome.mu.Lock()
 	defer chrome.mu.Unlock()
-	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud-abc"}) {
+	if !slices.Equal(chrome.forced, []domain.SessionID{"cloud:abc"}) {
 		t.Fatalf("forced %v", chrome.forced)
 	}
 }
