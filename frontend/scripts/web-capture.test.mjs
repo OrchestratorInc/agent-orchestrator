@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { claimPreviewServer, inspectStateRecord, stopRecordedPreviews } from "./web-capture.mjs";
+
+const children = [];
+let ownerDir;
+let otherDir;
+let stateDir;
+
+async function startFakePreview(cwd) {
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "web-capture.mjs"], {
+		cwd,
+		stdio: "ignore",
+	});
+	children.push(child);
+	await once(child, "spawn");
+	return child;
+}
+
+function isAlive(child) {
+	return child.exitCode === null && child.signalCode === null;
+}
+
+function writeRecord(name, record) {
+	mkdirSync(stateDir, { recursive: true });
+	writeFileSync(path.join(stateDir, name), JSON.stringify({ frontendDir: ownerDir, ...record }));
+}
+
+describe.skipIf(process.platform === "win32")("web preview ownership", () => {
+	beforeEach(() => {
+		ownerDir = mkdtempSync(path.join(tmpdir(), "ao-web-preview-owner-"));
+		otherDir = mkdtempSync(path.join(tmpdir(), "ao-web-preview-other-"));
+		stateDir = path.join(ownerDir, ".web-preview");
+	});
+
+	afterEach(() => {
+		for (const child of children.splice(0)) if (isAlive(child)) child.kill("SIGKILL");
+		rmSync(ownerDir, { recursive: true, force: true });
+		rmSync(otherDir, { recursive: true, force: true });
+	});
+
+	it("stops the recorded preview running in this worktree and removes its record", async () => {
+		const child = await startFakePreview(ownerDir);
+		writeRecord("server.json", { kind: "serve", pid: child.pid, url: "http://127.0.0.1:5999" });
+		const exited = once(child, "exit");
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		await exited;
+		expect(child.signalCode).toBe("SIGTERM");
+		expect(result.stopped).toEqual([{ file: "server.json", pid: child.pid, url: "http://127.0.0.1:5999" }]);
+		expect(existsSync(path.join(stateDir, "server.json"))).toBe(false);
+	});
+
+	it("never signals a live process that belongs to another worktree", async () => {
+		const foreign = await startFakePreview(otherDir);
+		writeRecord("capture-1.json", { kind: "capture", pid: foreign.pid });
+
+		expect(inspectStateRecord({ pid: foreign.pid, frontendDir: ownerDir }, ownerDir)).toBe("stale");
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		expect(result.stale.map((entry) => entry.pid)).toEqual([foreign.pid]);
+		expect(result.stopped).toEqual([]);
+		expect(isAlive(foreign)).toBe(true);
+		expect(existsSync(path.join(stateDir, "capture-1.json"))).toBe(false);
+	});
+
+	it("drops records whose process has exited, and garbage records", async () => {
+		const gone = await startFakePreview(ownerDir);
+		gone.kill("SIGKILL");
+		await once(gone, "exit");
+		writeRecord("server.json", { kind: "serve", pid: gone.pid });
+		writeFileSync(path.join(stateDir, "capture-2.json"), "not json");
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir });
+
+		expect(result.stopped).toEqual([]);
+		expect(result.stale).toHaveLength(2);
+		expect(existsSync(path.join(stateDir, "server.json"))).toBe(false);
+		expect(existsSync(path.join(stateDir, "capture-2.json"))).toBe(false);
+	});
+
+	it("leaves a live process and its record alone when ownership cannot be verified", async () => {
+		const child = await startFakePreview(ownerDir);
+		writeRecord("server.json", { kind: "serve", pid: child.pid });
+
+		const result = await stopRecordedPreviews({ stateDir, ownerDir, inspect: () => null });
+
+		expect(result.unverified.map((entry) => entry.pid)).toEqual([child.pid]);
+		expect(isAlive(child)).toBe(true);
+		expect(existsSync(path.join(stateDir, "server.json"))).toBe(true);
+	});
+
+	it("reuses this worktree's running server and replaces a stale record", async () => {
+		const running = await startFakePreview(ownerDir);
+		writeRecord("server.json", { kind: "serve", pid: running.pid, url: "http://127.0.0.1:5998", port: 5998 });
+		const mine = { kind: "serve", pid: process.pid, frontendDir: ownerDir };
+
+		const reuse = await claimPreviewServer(mine, { stateDir, ownerDir, timeoutMs: 1_000 });
+		expect(reuse.existing).toMatchObject({ pid: running.pid, url: "http://127.0.0.1:5998" });
+
+		running.kill("SIGKILL");
+		await once(running, "exit");
+		const claim = await claimPreviewServer(mine, { stateDir, ownerDir, timeoutMs: 1_000 });
+		expect(claim.file).toBe(path.join(stateDir, "server.json"));
+		expect(JSON.parse(readFileSync(claim.file, "utf8")).pid).toBe(process.pid);
+	});
+});

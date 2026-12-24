@@ -1,5 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	linkSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -14,6 +26,9 @@ import {
 
 const scriptPath = fileURLToPath(import.meta.url);
 const frontendDir = path.resolve(path.dirname(scriptPath), "..");
+const previewStateDir = path.join(frontendDir, ".web-preview");
+const SERVER_STATE_FILE = "server.json";
+const STOP_COMMAND = "npm run web:preview -- --stop";
 
 const HELP_TEXT = `Usage: node scripts/web-capture.mjs [options]
 
@@ -21,7 +36,10 @@ Start the desktop renderer in a headless or interactive browser on a free port
 against sample workspaces or a read-only snapshot from an isolated dev daemon.
 
 Server & data:
-  --serve                 Keep the Vite preview server running until Ctrl+C
+  --serve                 Keep the Vite preview server running until Ctrl+C,
+                          or reuse the one already running for this worktree
+  --stop                  Stop the preview server and captures recorded for
+                          this worktree (never pkill or kill by name)
   --open                  With --serve, open a visible browser window
   --url <url>             Reuse an already-running web:preview server
   --port <n>              Bind a specific loopback port (default: free port)
@@ -129,6 +147,7 @@ function parseNumberOption(raw, flag, { min, max, integer = false }) {
 export function parseCliArgs(argv) {
 	const options = {
 		serve: false,
+		stop: false,
 		open: false,
 		help: false,
 		url: null,
@@ -167,6 +186,7 @@ export function parseCliArgs(argv) {
 		const arg = argv[i];
 		if (arg === "-h" || arg === "--help") options.help = true;
 		else if (arg === "--serve") options.serve = true;
+		else if (arg === "--stop") options.stop = true;
 		else if (arg === "--open") options.open = true;
 		else if (arg === "--full-page") options.fullPage = true;
 		else if (arg === "--metrics") options.metrics = true;
@@ -555,11 +575,205 @@ async function startVitePreviewServer(options) {
 	return { server, url: `http://127.0.0.1:${port}`, port, mode };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function realpathOrSelf(target) {
+	try {
+		return realpathSync(target);
+	} catch {
+		return target;
+	}
+}
+
+function readStateRecord(file) {
+	try {
+		const record = JSON.parse(readFileSync(file, "utf8"));
+		return record && Number.isInteger(record.pid) && record.pid > 0 ? record : null;
+	} catch {
+		return null;
+	}
+}
+
+function writeStateRecord(file, record) {
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(record)}\n`);
+	renameSync(tmp, file);
+}
+
+function removeStateRecordIfPid(file, pid) {
+	if (file && readStateRecord(file)?.pid === pid) rmSync(file, { force: true });
+}
+
+function processExists(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error?.code === "EPERM";
+	}
+}
+
+export function readProcessInfo(pid) {
+	try {
+		if (process.platform === "linux") {
+			return {
+				command: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim(),
+				cwd: readlinkSync(`/proc/${pid}/cwd`),
+			};
+		}
+		if (process.platform === "darwin") {
+			const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
+			const cwdLine = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8" })
+				.split("\n")
+				.find((line) => line.startsWith("n"));
+			return { command, cwd: cwdLine ? cwdLine.slice(1) : "" };
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+export function inspectStateRecord(record, ownerDir, inspect = readProcessInfo) {
+	const owner = realpathOrSelf(ownerDir);
+	if (!record || realpathOrSelf(String(record.frontendDir)) !== owner || !processExists(record.pid)) return "stale";
+	const info = inspect(record.pid);
+	if (!info) return processExists(record.pid) ? "unverified" : "stale";
+	const ownsCwd = Boolean(info.cwd) && realpathOrSelf(info.cwd) === owner;
+	const ownsCommand = info.command.includes(path.join(owner, "scripts", "web-capture.mjs"));
+	return info.command.includes("web-capture.mjs") && (ownsCwd || ownsCommand) ? "owned" : "stale";
+}
+
+async function waitForProcessExit(pid, timeoutMs) {
+	const deadline = Date.now() + timeoutMs;
+	while (processExists(pid)) {
+		if (Date.now() >= deadline) return false;
+		await sleep(100);
+	}
+	return true;
+}
+
+function sendSignal(pid, signal) {
+	try {
+		process.kill(pid, signal);
+		return true;
+	} catch (error) {
+		if (error?.code === "ESRCH") return true;
+		return false;
+	}
+}
+
+export async function stopRecordedPreviews({
+	stateDir = previewStateDir,
+	ownerDir = frontendDir,
+	inspect = readProcessInfo,
+	graceMs = 10_000,
+} = {}) {
+	const result = { stopped: [], stale: [], unverified: [] };
+	let names = [];
+	try {
+		names = readdirSync(stateDir).filter((name) => name.endsWith(".json"));
+	} catch {
+		return result;
+	}
+	for (const name of names) {
+		const file = path.join(stateDir, name);
+		const record = readStateRecord(file);
+		if (record?.pid === process.pid) continue;
+		const entry = { file: name, pid: record?.pid ?? null, ...(record?.url ? { url: record.url } : {}) };
+		const status = inspectStateRecord(record, ownerDir, inspect);
+		if (status === "owned") {
+			const signalled = sendSignal(record.pid, "SIGTERM");
+			if (signalled && !(await waitForProcessExit(record.pid, graceMs))) {
+				if (inspectStateRecord(record, ownerDir, inspect) === "owned") sendSignal(record.pid, "SIGKILL");
+				await waitForProcessExit(record.pid, 2_000);
+			}
+			if (processExists(record.pid) && inspectStateRecord(record, ownerDir, inspect) !== "stale") {
+				result.unverified.push(entry);
+				continue;
+			}
+			result.stopped.push(entry);
+		} else if (status === "unverified") {
+			result.unverified.push(entry);
+			continue;
+		} else {
+			result.stale.push(entry);
+		}
+		if (record) removeStateRecordIfPid(file, record.pid);
+		else rmSync(file, { force: true });
+	}
+	return result;
+}
+
+export async function claimPreviewServer(
+	record,
+	{ stateDir = previewStateDir, ownerDir = frontendDir, inspect = readProcessInfo, timeoutMs = 90_000 } = {},
+) {
+	mkdirSync(stateDir, { recursive: true });
+	const file = path.join(stateDir, SERVER_STATE_FILE);
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const tmp = `${file}.${process.pid}.tmp`;
+		writeFileSync(tmp, `${JSON.stringify(record)}\n`);
+		try {
+			linkSync(tmp, file);
+			return { file };
+		} catch (error) {
+			if (error?.code !== "EEXIST") throw error;
+		} finally {
+			rmSync(tmp, { force: true });
+		}
+		const existing = readStateRecord(file);
+		const status = inspectStateRecord(existing, ownerDir, inspect);
+		if (status === "stale") {
+			if (existing) removeStateRecordIfPid(file, existing.pid);
+			else rmSync(file, { force: true });
+			continue;
+		}
+		if (status === "unverified") {
+			throw new Error(
+				`${file} names PID ${existing.pid}, which could not be verified as this worktree's preview. ` +
+					`Stop that server with Ctrl+C, or delete the file if no preview is running.`,
+			);
+		}
+		if (existing.url) return { existing };
+		if (Date.now() >= deadline) {
+			throw new Error(`Timed out waiting for this worktree's web preview (PID ${existing.pid}) to start.`);
+		}
+		await sleep(250);
+	}
+}
+
+function assertReusablePreview(existing, options) {
+	const differences = [];
+	if (options.port !== null && existing.port !== options.port) differences.push(`port ${existing.port}`);
+	if ((options.daemon ?? null) !== (existing.daemon ?? null)) {
+		differences.push(existing.daemon ? `--daemon ${existing.daemon}` : "sample data");
+	}
+	if (options.theme !== existing.theme) differences.push(`--theme ${existing.theme}`);
+	if (options.style !== existing.style) differences.push(`--style ${existing.style}`);
+	if (differences.length > 0) {
+		throw new Error(
+			`This worktree already has a web preview at ${existing.url} with ${differences.join(", ")}. ` +
+				`Reuse it, or stop it first with \`${STOP_COMMAND}\`.`,
+		);
+	}
+}
+
 async function main() {
 	clearProcessAoEnv();
 	const options = parseCliArgs(process.argv.slice(2));
 	if (options.help) {
 		process.stdout.write(HELP_TEXT);
+		return;
+	}
+	if (options.stop) {
+		const result = await stopRecordedPreviews();
+		console.log(JSON.stringify(result));
+		if (result.unverified.length > 0) {
+			console.error("Some recorded previews could not be verified as this worktree's and were left running.");
+			process.exitCode = 1;
+		}
 		return;
 	}
 	if (options.url && options.daemon) {
@@ -569,6 +783,50 @@ async function main() {
 		throw new Error("Specify --serve, --out <file.png|file.gif>, --screenshot <file.png>, or --gif <file.gif>. Run with --help for usage.");
 	}
 	if (options.gif) assertFfmpegAvailable();
+
+	process.chdir(frontendDir);
+	const stateRecord = {
+		kind: options.serve && !options.url ? "serve" : "capture",
+		pid: process.pid,
+		frontendDir,
+		startedAt: new Date().toISOString(),
+		daemon: options.daemon,
+		theme: options.theme,
+		style: options.style,
+		port: options.port,
+	};
+	let stateFile = null;
+	if (stateRecord.kind === "serve") {
+		const claim = await claimPreviewServer(stateRecord, { timeoutMs: options.timeout });
+		if (claim.existing) {
+			assertReusablePreview(claim.existing, options);
+			if (!options.open) {
+				console.log(
+					JSON.stringify({
+						url: claim.existing.url,
+						routeUrl: `${claim.existing.url}/#${options.route}`,
+						port: claim.existing.port,
+						mode: claim.existing.mode,
+						theme: claim.existing.theme,
+						style: claim.existing.style,
+						reused: true,
+						stopCommand: STOP_COMMAND,
+					}),
+				);
+				return;
+			}
+			options.url = claim.existing.url;
+			stateRecord.kind = "capture";
+		} else {
+			stateFile = claim.file;
+		}
+	}
+	if (!stateFile) {
+		mkdirSync(previewStateDir, { recursive: true });
+		stateFile = path.join(previewStateDir, `capture-${process.pid}.json`);
+		writeStateRecord(stateFile, stateRecord);
+	}
+	process.on("exit", () => removeStateRecordIfPid(stateFile, process.pid));
 
 	const startedAt = Date.now();
 	const trace = (msg) => {
@@ -618,6 +876,7 @@ async function main() {
 			? Promise.resolve({ server: null, url: options.url, port: Number(new URL(options.url).port), mode: "external" })
 			: startVitePreviewServer(options).then((res) => {
 					viteHandle = res;
+					writeStateRecord(stateFile, { ...stateRecord, url: res.url, port: res.port, mode: res.mode });
 					trace(`vite ready at ${res.url}`);
 					return res;
 				});
@@ -674,6 +933,7 @@ async function main() {
 					mode: startedServer.mode,
 					theme: options.theme,
 					style: options.style,
+					stopCommand: STOP_COMMAND,
 				}),
 			);
 			if (browser) {

@@ -200,11 +200,14 @@ cd frontend
 npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png   # Headless screenshot (default for UI captures)
 npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
 npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark + sample bridge)
+npm run web:preview -- --stop   # Stop this worktree's preview server and captures
 npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
 npm run dev            # Full Electron dev app + daemon (only when Electron/native/daemon behavior is needed)
 ```
 
 `web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.
+
+Each run records its PID and port in `frontend/.web-preview/` (gitignored). A second `web:preview` in the same worktree reuses the running server, and fails with a hint if you asked for a different port, `--daemon`, theme or style. `npm run web:preview -- --stop` (or `npm run web:capture -- --stop`) stops only the server and captures recorded for this worktree: it checks that each PID is still a `web-capture.mjs` process running in this worktree's `frontend/` before signalling it, and deletes records whose process is gone. Never stop a preview with `pkill`, `killall` or `kill` by name or port; other worktrees run the same command.
 
 Bare `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
 `AO_DEV_API_TARGET` forwards them to one, for example
