@@ -308,13 +308,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	//
 	// A desktop takeover spawns this daemon as soon as the old one's /healthz
 	// goes dark, which happens when its shutdown starts. With T = ShutdownTimeout
-	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+18s:
+	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+19s:
 	//   - the HTTP drain and six stages capped at T each: failure dispatcher,
 	//     background workers, agent-switch workers, Codex account-switch workers,
 	//     chat StopAll, LAN listener; the harness installer gets I;
 	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
-	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
+	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), 1s
+	//     for pull request claims, and a 2s Sentry flush.
 	// Wait 8T+I+18s (382s by default), one stage of margin. Run's uncapped waits
 	// (startup reconcile, preview servers, chat side stops, usage, pricing,
 	// lifecycle stack) are not covered: a predecessor stuck in one past the
@@ -2158,6 +2158,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// runs before the cancel: a non-signal exit path would hang otherwise.
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
+	stopStarted := time.Now()
 	stop()
 	if usageLimitResumeDone != nil {
 		<-usageLimitResumeDone
@@ -2244,7 +2245,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := lan.Stop(lanStopCtx); err != nil {
 		log.Error("mobile LAN listener shutdown", "err", err)
 	}
-	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	// Claims keep running during the steps above, so that time counts.
+	claimStopCtx, claimStopCancel := context.WithTimeout(context.Background(), max(cfg.ShutdownTimeout-time.Since(stopStarted), time.Second))
 	defer claimStopCancel()
 	if err := sessionSvc.WaitCreatedPRClaims(claimStopCtx); err != nil {
 		log.Error("created pull request claim shutdown", "err", err)
