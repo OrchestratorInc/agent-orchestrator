@@ -220,3 +220,24 @@ func TestOpenCodeV1FingerprintWithoutGitRootReadsAncestors(t *testing.T) {
 		t.Error("v1 ignored an ancestor config outside a repository")
 	}
 }
+
+func TestOpenCodeFingerprintTracksDaemonInlineConfigOnlyForV2(t *testing.T) {
+	const key = "OPENCODE_CONFIG_CONTENT"
+	for agentID, want := range map[string]bool{"opencode": false, "opencode-v2": true} {
+		t.Run(agentID, func(t *testing.T) {
+			isolateHome(t)
+			workDir := t.TempDir()
+			t.Setenv(key, providerModelsJSON("a"))
+			before := CatalogFingerprint(context.Background(), agentID, "", workDir, nil)
+			override := map[string]string{key: ""}
+			overridden := CatalogFingerprint(context.Background(), agentID, "", workDir, override)
+			t.Setenv(key, providerModelsJSON("a", "b"))
+			if changed := CatalogFingerprint(context.Background(), agentID, "", workDir, nil) != before; changed != want {
+				t.Errorf("daemon inline config changed fingerprint = %v, want %v", changed, want)
+			}
+			if CatalogFingerprint(context.Background(), agentID, "", workDir, override) != overridden {
+				t.Error("daemon inline config outranked the request's own value")
+			}
+		})
+	}
+}
