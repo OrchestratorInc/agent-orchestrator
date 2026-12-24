@@ -532,6 +532,11 @@ func (f *fakeStore) ListAllSessions(_ context.Context) ([]domain.SessionRecord, 
 	return out, nil
 }
 
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
+}
+
 func (f *fakeStore) RenameSession(_ context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -4180,6 +4185,11 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"native conversation unverified", fmt.Errorf("switch interface: %w", sessionmanager.ErrNativeConversationUnverified), apierr.KindConflict, "NATIVE_SESSION_UNVERIFIED"},
 		{"unsupported effort", fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort), apierr.KindInvalid, "UNSUPPORTED_EFFORT"},
 		{"model capabilities unavailable", fmt.Errorf("spawn: %w", ports.ErrModelCapabilitiesUnavailable), apierr.KindInvalid, "MODEL_CAPABILITIES_UNAVAILABLE"},
+		{"standing instructions unsupported on spawn", fmt.Errorf("spawn mer-1: %w: freebuff: %w", sessionmanager.ErrSpawnPromptDelivery, ports.ErrStandingInstructionsUnsupported),
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
+		{"standing instructions unsupported on restore", &sessionmanager.RelaunchError{Step: "launch command", Err: fmt.Errorf(
+			"restore mer-1: restore command: freebuff: %w", ports.ErrStandingInstructionsUnsupported)},
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

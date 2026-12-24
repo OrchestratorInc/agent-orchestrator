@@ -80,7 +80,13 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  * the promise instead and remains fail-closed in the composer.
  */
 export type ChatSteerOutcome =
-	| { status: "accepted"; /** The steer was sent as this queued message, which is to be steered in from the queue. */ queuedTurnId?: string }
+	| {
+		status: "accepted";
+		/** The steer was sent as this queued message, which is to be steered in from the queue. */
+		queuedTurnId?: string;
+		/** AO Cloud recorded the steer; the agent's answer follows on the chat's events. */
+		pending?: true;
+	}
 	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
@@ -552,9 +558,6 @@ export interface McpToolDetail {
 	progressTruncated?: boolean;
 }
 
-/** How much of a risk the provider judged an action to be. */
-export type ReviewRiskLevel = "low" | "medium" | "high" | "critical";
-
 /**
  * A decision the provider made on the user's behalf.
  *
@@ -780,6 +783,10 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
+	pending?: boolean;
+	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
+	queuedTurnId?: string;
 	/** steer: files it brought to an AO Cloud agent. */
 	cloudAttachments?: CloudAttachment[];
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
@@ -1224,16 +1231,6 @@ export interface ConversationBranchMaterialization {
  */
 export function can(snapshot: ConversationSnapshot, capability: string): boolean {
 	return (snapshot.capabilities ?? []).includes(capability);
-}
-
-/**
- * Which model actually produced the answers.
- *
- * The reroute wins over the selection, because it is a correction to a claim the
- * selection already made.
- */
-export function answeringModel(snapshot: ConversationSnapshot): string | undefined {
-	return snapshot.modelReroute?.toModel ?? snapshot.settings.model;
 }
 
 /** Tool servers that will not answer, so the agent silently lacks their tools. */

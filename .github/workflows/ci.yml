@@ -92,8 +92,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json') }}
+          restore-keys: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-
 
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
