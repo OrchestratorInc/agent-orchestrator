@@ -18,7 +18,7 @@ vi.mock("@expo/ui", async () => {
 vi.mock("@expo/ui/swift-ui", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { HStack: host("HStack"), Image: host("Image"), Label: host("Label"), Menu: host("Menu"), Section: host("Section"), Text: host("Text"), Toggle: host("Toggle") };
+	return { Button: host("Button"), HStack: host("HStack"), Image: host("Image"), Label: host("Label"), Menu: host("Menu"), Section: host("Section"), Text: host("Text"), Toggle: host("Toggle") };
 });
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
@@ -53,9 +53,10 @@ afterEach(async () => {
 
 const options = (overrides: Partial<Parameters<typeof workerFilterMenu>[0]> = {}) => ({
 	selectedEnvironmentId: "all",
-	projects: [{ id: "ao", name: "AO", hostId: "mac" }],
+	projects: [{ id: "ao", name: "AO", hostId: "mac" }, { id: "web", name: "Web", hostId: "mac" }],
 	selectedProjectId: "all",
 	onSelectProject: vi.fn(),
+	onSearch: vi.fn(),
 	badgeColor: "#accent",
 	...overrides,
 });
@@ -102,4 +103,16 @@ it("lists the projects directly, with no machine section", async () => {
 	// Projects are keyed by their machine too.
 	expect(props.onSelectProject).toHaveBeenCalledWith(JSON.stringify(["mac", "ao"]));
 	expect(fixtures.select).toHaveBeenCalledTimes(1);
+});
+
+it("leads with Search, and holds Search alone with one project", async () => {
+	const props = options();
+	await act(async () => { renderer = create(workerFilterMenu(props)); });
+	const search = renderer!.root.findAllByType("Button" as never).find((node) => node.props.label === "Search")!;
+	expect(search.props.systemImage).toBe("magnifyingglass");
+	await act(async () => { search.props.onPress(); });
+	expect(props.onSearch).toHaveBeenCalledTimes(1);
+	await act(async () => { renderer!.update(workerFilterMenu(options({ projects: [{ id: "ao", name: "AO", hostId: "mac" }] }))); });
+	expect(renderer!.root.findAllByType("Section" as never)).toHaveLength(0);
+	expect(renderer!.root.findAllByType("Button" as never).map((node) => node.props.label)).toEqual(["Search"]);
 });

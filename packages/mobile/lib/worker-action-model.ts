@@ -14,7 +14,7 @@
  */
 import { symbols, type PlatformSymbol } from "./symbols";
 
-export type WorkerActionId = "open" | "pin" | "unpin" | "rename" | "resume" | "restore" | "openPr" | "delete";
+export type WorkerActionId = "open" | "pin" | "unpin" | "markRead" | "markUnread" | "rename" | "resume" | "restore" | "openPr" | "delete";
 
 export type WorkerAction = {
 	id: WorkerActionId;
@@ -34,6 +34,14 @@ export type WorkerActionState = {
 	hasPr: boolean;
 	/** An Orchestrator Cloud session. */
 	cloud?: boolean;
+	readable?: boolean;
+	unread?: boolean;
+	/**
+	 * Shared with this person from another organization: the session is its
+	 * owner's to pin, rename, archive, resume or restore, so its menu offers
+	 * none of them, as the desktop's sidebar doesn't.
+	 */
+	shared?: boolean;
 };
 
 /**
@@ -44,6 +52,10 @@ export type WorkerActionState = {
  */
 export function workerContextActions(state: WorkerActionState): WorkerAction[] {
 	const actions: WorkerAction[] = [{ id: "open", title: "Open" }];
+	if (state.shared) {
+		if (state.hasPr) actions.push({ id: "openPr", title: "Review pull request" });
+		return actions;
+	}
 
 	if (state.terminated) {
 		if (state.restorable !== false) actions.push({ id: "restore", title: "Restore session" });
@@ -51,6 +63,7 @@ export function workerContextActions(state: WorkerActionState): WorkerAction[] {
 	else if (state.stopped) actions.push({ id: "resume", title: "Resume agent" });
 
 	actions.push(state.pinned ? { id: "unpin", title: "Unpin" } : { id: "pin", title: "Pin" });
+	if (state.readable) actions.push(state.unread ? { id: "markRead", title: "Mark as read" } : { id: "markUnread", title: "Mark as unread" });
 	actions.push({ id: "rename", title: "Rename" });
 
 	// A cloud worker's pull request has the same review page as a machine's.
@@ -106,6 +119,8 @@ export const workerActionSymbols = {
 	open: { ios: "arrow.forward", android: "arrow_forward" },
 	pin: symbols.pin,
 	unpin: symbols.unpin,
+	markRead: { ios: "envelope.open", android: "mark_email_read" },
+	markUnread: { ios: "envelope.badge", android: "mark_email_unread" },
 	rename: symbols.rename,
 	resume: symbols.refresh,
 	restore: symbols.refresh,

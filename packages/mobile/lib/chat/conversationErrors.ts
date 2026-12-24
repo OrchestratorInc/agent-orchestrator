@@ -25,6 +25,7 @@ export function conversationErrorIsPermanent(code: string | undefined, reviewer 
 		"SESSION_MODE_UNSUPPORTED",
 		"CHAT_DRIVER_UNAVAILABLE",
 		"CHAT_DRIVER_INCOMPATIBLE",
+		"CHAT_AGENT_UPDATE_REQUIRED",
 		"CHAT_AUTH_REQUIRED",
 		"CHAT_RESUME_FAILED",
 		"CHAT_CONTROLLER_NOT_READY",
@@ -59,6 +60,7 @@ export function conversationActionError(error: unknown): string {
 		case "CHAT_CONTROLLER_NOT_READY": return "The agent controller is not running. Resume it before trying again.";
 		case "CHAT_AUTH_REQUIRED": return "Sign in with the agent CLI on the Orchestrator host, then resume this session.";
 		case "CHAT_DRIVER_UNAVAILABLE": return "The agent CLI is unavailable on the Orchestrator host. Install it or open the worktree shell.";
+		case "CHAT_AGENT_UPDATE_REQUIRED": return `${daemonDetail(error) ?? "The installed agent CLI is too old for Orchestrator Chat."} Then resume this session.`;
 		case "CHAT_DRIVER_INCOMPATIBLE": return "The installed agent CLI is not compatible with Orchestrator Chat. Update it, then resume this session.";
 		case "CHAT_RESUME_FAILED": return "Orchestrator could not resume this agent. The conversation and worktree are preserved.";
 		case "CHAT_PROVIDER_REFUSED": return daemonDetail(error) ?? "The provider refused this action.";

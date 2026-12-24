@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -83,12 +84,16 @@ export function assertPanelPainted(session: BrowserSessionEntry): void {
 // agent-browser owns the debugger attachment, so a tab it has not attached
 // yet is left alone.
 export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
+  if (entry.focusEmulation) return;
   const debug = entry.view.webContents.debugger;
   if (!debug?.isAttached()) return;
+  // Agent actions are queued, but detach or release can happen mid-command.
+  const attempt = Symbol();
+  entry.focusEmulation = attempt;
   try {
     await debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    entry.focusEmulated = true;
   } catch {
+    if (entry.focusEmulation === attempt) entry.focusEmulation = undefined;
     // The page still works without it; only focus-sensitive sites differ.
   }
 }
@@ -99,6 +104,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  openSessionLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -123,6 +129,10 @@ export function hardenWebContents(
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
+      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
+        openSessionLink(url);
+        return;
+      }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;
@@ -149,8 +159,26 @@ export function wireNavEvents(
     syncTabs();
     if (isActive()) pushNavState(options, entry);
   };
+  contents.on("did-start-navigation", (event, legacyUrl, legacyInPlace, legacyMainFrame) => {
+    if (entry.agentTab !== undefined) return;
+    const details = event as unknown as {
+      url?: string;
+      isInPlace?: boolean;
+      isMainFrame?: boolean;
+    };
+    const isMainFrame = details.isMainFrame ?? legacyMainFrame;
+    const isInPlace = details.isInPlace ?? legacyInPlace;
+    const url = details.url ?? legacyUrl;
+    if (isMainFrame === false || isInPlace) return;
+    if (typeof url === "string" && url && url !== "about:blank" && isAllowedBrowserURL(url, options.rendererOrigin)) {
+      entry.navigatingUrl = url;
+      update();
+    }
+  });
   contents.on("did-navigate", (_event, url) => {
     resetFind();
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     entry.documentGeneration += 1;
     entry.navigationGeneration += 1;
     clearStaleFavicon(entry, url);
@@ -187,11 +215,14 @@ export function wireNavEvents(
     update();
   });
   contents.on("did-stop-loading", () => {
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (entry.annotationEnabled) contents.focus();
     pushAnnotationState(options, entry, annotationSession);
@@ -200,14 +231,31 @@ export function wireNavEvents(
   });
   contents.on(
     "did-fail-load",
-    (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
-      if (errorCode === -3) return;
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (errorCode === -3) {
+        if (isMainFrame !== false) {
+          let changed = false;
+          if (entry.navigatingUrl && (!validatedURL || entry.navigatingUrl === validatedURL)) {
+            entry.navigatingUrl = undefined;
+            changed = true;
+          }
+          if (entry.pendingNavigation?.adopted && (!validatedURL || entry.pendingNavigation.url === validatedURL)) {
+            entry.pendingNavigation = undefined;
+            changed = true;
+          }
+          if (changed) update();
+        }
+        return;
+      }
       // A page can contain third-party images, frames, or scripts that fail
       // independently. Only a main-frame failure means the browser page itself
       // should be replaced with AO's error state.
       if (isMainFrame === false) return;
+      entry.navigatingUrl = undefined;
+      if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (isActive()) entry.view.setVisible?.(false);
+      syncTabs();
       entry.state = {
         ...readNavState(entry),
         error: String(errorDescription || "Unable to load page"),
@@ -249,6 +297,9 @@ export function wireAutomationEvents(
   contents: BrowserWebContents,
   entry: BrowserEntry,
 ): void {
+  contents.debugger?.on("detach", () => {
+    entry.focusEmulation = undefined;
+  });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
       entry,

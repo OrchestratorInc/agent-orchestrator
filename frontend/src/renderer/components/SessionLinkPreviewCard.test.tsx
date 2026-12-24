@@ -85,25 +85,6 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("Remote worker")).toBeInTheDocument();
 	});
 
-	// A worker whose start failed says why on its card, with the error ID under
-	// the reason. The whole card opens the session, so the ID has no copy button.
-	it("shows a failed start's reason and error ID, without a copy button", () => {
-		const failed = session({ provisionState: "failed" });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(failed)] }));
-
-		const { unmount } = render(
-			<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" errorId="1418000121" />,
-		);
-		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
-		expect(screen.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
-		expect(screen.queryByRole("button", { name: "Copy error ID" })).not.toBeInTheDocument();
-		unmount();
-
-		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" />);
-		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
-	});
-
 	it("keeps stale session data visible when the source refresh fails", () => {
 		const stale = session({ title: "Cached worker" });
 		mocks.source.mockReturnValue(source({ isError: true, ready: false, workspaces: [workspace(stale)] }));
@@ -169,7 +150,7 @@ describe("SessionLinkPreviewCard", () => {
 
 		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
 		const card = container.firstElementChild as HTMLElement;
-		expect(card).toHaveClass("cursor-pointer");
+		expect(card).toHaveClass("hover:bg-accent");
 
 		await userEvent.click(card);
 		expect(onOpen).toHaveBeenCalledTimes(1);
@@ -182,7 +163,7 @@ describe("SessionLinkPreviewCard", () => {
 	it("keeps the card inert without a handler", () => {
 		mocks.source.mockReturnValue(source({ workspaces: [workspace(session())] }));
 		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
-		expect(container.firstElementChild).not.toHaveClass("cursor-pointer");
+		expect(container.firstElementChild).not.toHaveClass("hover:bg-accent");
 	});
 
 	it("localizes the PR count instead of adding an English suffix", () => {

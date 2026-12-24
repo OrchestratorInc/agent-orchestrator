@@ -10,7 +10,7 @@ vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: async () => ne
 const ROOT = "https://cp.test/api/cloud/v1/artifact-files/token/";
 
 describe("CloudArtifactFrame", () => {
-	let navigate: (navigation: { url: string; status: number }) => void = () => {};
+	let navigate: (navigation: { url: string; status: number; frameName?: string }) => void = () => {};
 
 	beforeEach(() => {
 		mocks.status = 200;
@@ -87,6 +87,7 @@ describe("CloudArtifactFrame", () => {
 		const framed: string[] = [];
 		const first = renderThumbnail((state) => framed.push(state));
 		const frame = await screen.findByTitle("index.html");
+		expect(frame.getAttribute("name")).toMatch(/^ao-cloud-frame-/);
 		// Framed but not loaded yet: the card keeps waiting.
 		expect(framed.at(-1)).toBe("loading");
 		fireEvent.load(frame);
@@ -108,6 +109,68 @@ describe("CloudArtifactFrame", () => {
 		await screen.findByTitle("index.html");
 		act(() => navigate({ url: "https://cp.test/api/cloud/v1/artifact-files/other/page.html", status: 200 }));
 		expect(onNavigate).not.toHaveBeenCalled();
+	});
+
+	it("ignores navigation events from a different iframe name", async () => {
+		const onAccessRefused = vi.fn();
+		const onNavigate = vi.fn();
+		renderFrame({ onAccessRefused, onNavigate });
+		await screen.findByTitle("index.html");
+		act(() => navigate({ url: `${ROOT}other.html`, status: 401, frameName: "ao-artifact-frame-other" }));
+		expect(onAccessRefused).not.toHaveBeenCalled();
+		expect(onNavigate).not.toHaveBeenCalled();
+	});
+
+	it("mints a fresh tracked frame name when a renewed thumbnail iframe remounts", async () => {
+		const queryClient = new QueryClient();
+		const url1 = "https://cp.test/api/cloud/v1/artifact-files/token-1/index.html";
+		const url2 = "https://cp.test/api/cloud/v1/artifact-files/token-2/index.html";
+		const { rerender } = render(
+			<QueryClientProvider client={queryClient}>
+				<CloudArtifactFrame thumbnail={{ width: 200, fallback: <span>fallback</span> }} title="index.html" url={url1} />
+			</QueryClientProvider>,
+		);
+		const first = (await screen.findByTitle("index.html")) as HTMLIFrameElement;
+		const firstName = first.name;
+		expect(firstName).toMatch(/^ao-cloud-frame-/);
+
+		rerender(
+			<QueryClientProvider client={queryClient}>
+				<CloudArtifactFrame thumbnail={{ width: 200, fallback: <span>fallback</span> }} title="index.html" url={url2} />
+			</QueryClientProvider>,
+		);
+		await vi.waitFor(() => {
+			const second = screen.getByTitle("index.html") as HTMLIFrameElement;
+			expect(second.name).toMatch(/^ao-cloud-frame-/);
+			expect(second.name).not.toBe(firstName);
+		});
+	});
+
+	it("answers guarded ao/clipboard-write fallback requests for remote-host frames", async () => {
+		const proxied = "http://ao-preview-abc123.localhost:4100/studio.html?raw=true";
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<CloudArtifactFrame source="host" title="studio.html" url={proxied} />
+				</QueryClientProvider>,
+			);
+			const iframe = (await screen.findByTitle("studio.html")) as HTMLIFrameElement;
+			const reply = vi.spyOn(iframe.contentWindow!, "postMessage");
+			act(() => iframe.focus());
+			act(() => {
+				window.dispatchEvent(new MessageEvent("message", {
+					source: iframe.contentWindow,
+					data: { jsonrpc: "2.0", id: "ao-copy-host-1", method: "ao/clipboard-write", params: { text: "remote-settings" } },
+				}));
+			});
+			await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("remote-settings"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-host-1", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+			vi.unstubAllGlobals();
+		}
 	});
 });
 

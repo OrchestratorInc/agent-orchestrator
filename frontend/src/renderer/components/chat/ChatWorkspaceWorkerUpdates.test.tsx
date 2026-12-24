@@ -6,17 +6,21 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { daemonTurnIds } from "./background-turns";
+import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
+import { BotEraLook, BubbleReplies, ChatBotIdentity } from "./ChatTimelineItems";
+import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, OrchestratorMessageDetail } from "../../types/conversation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -60,13 +64,15 @@ function snapshot(items: ConversationItem[], turnState: "completed" | "running" 
 	};
 }
 
-function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void) {
+function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void, subagentPanel?: SubagentPanelHost, bubbles = false) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(workspaceQueryKey, workspaces);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} />
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} subagentPanel={subagentPanel} />
+				</BubbleReplies.Provider>
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -114,6 +120,92 @@ describe("orchestrator worker updates", () => {
 		expect(idle.parentElement?.querySelector('[data-testid="lattice-loader"]')).toBeNull();
 		await userEvent.click(link);
 		expect(openSession).toHaveBeenCalledWith("ao://sessions/proj/proj-288");
+	});
+
+	it.each([["a worker's", false], ["a bot's", true]])("opens a worker %s chat spawned in its own session, not in the Subagents tab", async (_chat, bubbles) => {
+		const openSession = vi.fn();
+		const panel = { container: null, reveal: vi.fn(), onAvailableChange: vi.fn() };
+		renderOrchestrator([
+			automation("t1", 1, "Check current usage."), spawnRecord(),
+			{ ...startedReply, text: "Started [the audit](ao://sessions/proj/proj-288)." },
+		], vi.fn(), worker({ activity: { state: "active" } }), "worker", "completed", openSession, panel, bubbles);
+
+		expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
+		expect(panel.onAvailableChange).not.toHaveBeenCalledWith(true);
+		expect(screen.getByTestId("spawned-agent")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("link", { name: /Audit usage/ }));
+		await userEvent.click(screen.getByRole("link", { name: /the audit/ }));
+		expect(openSession.mock.calls).toEqual([["ao://sessions/proj/proj-288"], ["ao://sessions/proj/proj-288"]]);
+		expect(panel.reveal).not.toHaveBeenCalled();
+	});
+
+	it("keeps the card of a worker a bot's chat spawned after it answers", () => {
+		renderOrchestrator([
+			automation("t1", 1, "Check current usage."), spawnRecord(), startedReply,
+			report("t2", 3, "[done] [Audit usage](ao://sessions/proj/proj-288)\nFound 9 issues."),
+			reply("t2", 4, "Noted."),
+		], vi.fn(), worker(), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
+	});
+
+	it("shows no state on a bot chat's worker card, only its name", () => {
+		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+	});
+
+	it("draws a mentioned bot's later answer below the reply the turn already gave", () => {
+		const answer: ConversationActivity = {
+			kind: "activity", id: "bot", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: "Found it.", detail: { event: "bot_reply", botReply: { name: "Bo", projectId: "web", sessionId: "web-1", status: "answered", text: "Found it." } },
+		};
+		renderOrchestrator([human("t1", 1, "Ask Bo."), reply("t1", 1, "Passed on."), answer], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Passed on.").compareDocumentPosition(screen.getByText("Found it."))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+
+	it("replaces a mentioned bot's working notice with its answer, and draws a failure as one line rather than its message", () => {
+		const notice = (id: string, sequence: number, name: string, status: "working" | "answered" | "failed", text: string): ConversationActivity => ({
+			kind: "activity", id, turnId: "t1", sequence, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: text, detail: { event: "bot_reply", botReply: { name, projectId: name, sessionId: `${name}-1`, status, text, mention: name } },
+		});
+		renderOrchestrator([
+			human("t1", 1, "Ask Bo and Dee."),
+			notice("bo-working", 2, "Bo", "working", "Bo is working on it."),
+			notice("dee-working", 3, "Dee", "working", "Dee is working on it."),
+			reply("t1", 1, "Passed on."),
+			notice("bo-final", 13, "Bo", "answered", "Found it."),
+		], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getAllByText("Working on it…")).toHaveLength(1);
+		expect(screen.getByText("Passed on.").compareDocumentPosition(screen.getByText("Working on it…"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(screen.getByText("Found it.")).toBeInTheDocument();
+		cleanup();
+
+		renderOrchestrator([human("t1", 1, "Ask Dee."), notice("dee-final", 4, "Dee", "failed", "Dee could not answer: its turn failed. 500")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Dee didn't answer")).toBeInTheDocument();
+		expect(screen.queryByText(/its turn failed/)).not.toBeInTheDocument();
+		cleanup();
+
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value>
+						<ChatWorkspace
+							snapshot={{
+								...chatFixtureEmpty, latestSequence: 30,
+								items: [human("t1", 1, "Work on it."), human("t2", 2, "@Bo look too."), { ...notice("bo-final", 30, "Bo", "answered", "Found it."), turnId: "t2" }],
+								turns: [
+									{ id: "t1", state: "running", providerTurnId: "provider-t1", requestedAt: at(1) },
+									{ id: "t2", state: "queued", requestedAt: at(2) },
+								],
+							}}
+							sessionRole="orchestrator"
+						/>
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Found it.")).toBeInTheDocument();
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {
@@ -263,7 +355,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
 	});
 
-	it("shows the termination of a worker that has already answered", async () => {
+	it("shows the kill of a worker that has already answered once, as its call", async () => {
 		const terminated = { ...spawnRecord("proj-288", "t3", 52), id: "ao-action:session.terminated:proj-288", summary: "Terminated an agent", detail: { action: "session.terminated", operationId: "proj-288:generation:0", targetSessionId: "proj-288" } };
 		renderOrchestrator([
 			automation("t1", 1, "Check usage."), spawnRecord(), startedReply,
@@ -273,7 +365,40 @@ describe("orchestrator worker updates", () => {
 		], vi.fn(), worker({ status: "terminated", isTerminated: true }));
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ }).at(-1)!);
-		expect(await screen.findByRole("button", { name: /Terminated an agent/ })).toBeInTheDocument();
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		// The daemon's record of the same kill would only repeat the call.
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("drops the record of a kill when a steer splits the turn between them", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "t1", sequence: 11, revision: 0, activityKind: "system", status: "completed",
+			summary: "Steer", createdAt: at(1), detail: { event: "steer", text: "Also tidy up." },
+		};
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session kill proj-300"), steer, terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		for (const row of screen.getAllByRole("button", { name: /^Worked for/ })) await userEvent.click(row);
+		expect(await screen.findByText("Terminated")).toBeInTheDocument();
+		expect(screen.queryByText("Terminated an agent")).not.toBeInTheDocument();
+	});
+
+	it("shows a termination no call in the turn made as a bare row, with only its session link", async () => {
+		const terminated: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.terminated:proj-300", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+			status: "completed", summary: "Terminated an agent", createdAt: at(1),
+			detail: { action: "session.terminated", operationId: "proj-300:generation:0", targetSessionId: "proj-300", displayName: "Audit usage", harness: "claude-code", href: "ao://sessions/proj/proj-300" },
+		};
+		renderOrchestrator([automation("t1", 1, "Stop the audit."), command("t1", 1, "ao session ls"), terminated, { ...reply("t1", 1, "Stopped it."), sequence: 13 }]);
+		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		await userEvent.click(await screen.findByRole("button", { name: /^Ran 1 tool call/ }));
+		const row = await screen.findByRole("button", { name: /^Terminated an agent,/ });
+		expect(row).not.toHaveAttribute("aria-expanded");
+		expect(screen.queryByText("claude-code")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open worker" })).toBeInTheDocument();
 	});
 
 	it("keeps a termination of a worker this chat did not spawn, and a failed one", () => {
@@ -359,6 +484,16 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 		expect(screen.getByText("#7054").closest("[data-chat-message-role]")).toHaveAttribute("data-chat-message-role", "assistant");
+	});
+
+	it("opens a subagent's report in an ordinary chat", async () => {
+		renderOrchestrator([
+			report("t1", 1, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."),
+			reply("t1", 2, "Fixed both."),
+		], vi.fn(), [], "worker");
+
+		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
+		expect(screen.getByTestId("worker-update")).toHaveTextContent("Two bugs");
 	});
 
 	it("keeps an answer that asks the user something as the full reply", () => {
@@ -565,6 +700,53 @@ describe("background turns in the orchestrator chat", () => {
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
 	});
 
+	// A worker's report often finishes the user's plan: the turn it opens shows the
+	// checklist ticked off, which is how the user sees the task is done.
+	it("keeps the worker turn that completes the plan in view", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Worker paperclip-42 is idle; close-out sent."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "in_progress", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		render(orchestratorView()(value));
+
+		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
+		expect(screen.getByText("Worker paperclip-42 is idle; close-out sent.")).toBeInTheDocument();
+		expect(screen.getByText("Strip the palette")).toBeInTheDocument();
+	});
+
+	it("folds a worker turn that only moves the plan along", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }, { text: "Update the docs", status: "pending" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
+	});
+
+	it("still folds a worker turn whose plan copy only repeats finished steps", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Done."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
+	});
+
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {
 		renderOrchestrator([
 			report("t1", 1, "[needs_input] [iOS pages](ao://sessions/proj/proj-286)\nTunnel or loopback?"),
@@ -650,7 +832,14 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("spawned-agent")).not.toBeInTheDocument();
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		await userEvent.click(screen.getAllByRole("button", { name: /^Worked for/ })[0]!);
-		expect(await screen.findByText("Spawned an agent")).toBeInTheDocument();
+		// The same row it had under the reply, not the record's name, harness and status.
+		const row = await screen.findByTestId("spawned-agent");
+		expect(within(row).getByRole("link", { name: /Fix CI/ })).toBeInTheDocument();
+		expect(within(row).getByText("Terminated")).toBeInTheDocument();
+		expect(row.tagName).toBe("DIV");
+		expect(row.querySelector("svg.icon-corner-down-right")).not.toBeNull();
+		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Open worker" })).not.toBeInTheDocument();
 	});
 
 	it("keeps an ended worker's row while its turn is still the last", () => {
@@ -1333,10 +1522,14 @@ describe("agent messages in a worker chat", () => {
 		expect(within(message).getByRole("link", { name: "Sibling worker" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	});
 
-	it("leaves a message whose sender this chat cannot find as it was", () => {
+	it("leaves a message whose sender this chat cannot find as it was", async () => {
+		const user = userEvent.setup();
 		renderOrchestrator([sent("Rebased on main.", "proj-404"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Rebased on main.")).toBeInTheDocument();
 	});
 });
@@ -1377,9 +1570,391 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
 	});
 
+	it("keeps the image on a steer it sent", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "Look at this.", createdAt: at(1),
+				detail: { event: "steer", text: "Look at this.", origin: "human", senderDisplayName: "Grok Bot", content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+			},
+			reply("t1", 2, "Looked."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
+	});
+
+	it("names the sender of a steered command that has no text prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "/compact", createdAt: at(1),
+				detail: { event: "steer", text: "/compact", origin: "automation", senderDisplayName: "Grok Bot" },
+			},
+			reply("t1", 2, "Compacted."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+	});
+
+	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
+		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
+
+		const message = screen.getByTestId("agent-message");
+		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message.querySelector("img")).not.toBeNull();
+	});
+
+	it("reads the sender name AO stored, with or without the prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
+			reply("t1", 2, "Shipped."),
+			{ ...automation("t2", 3, "/compact"), origin: "human", senderDisplayName: "ao send on mac-pro" },
+			reply("t2", 4, "Compacted."),
+		]);
+
+		const [named, slash] = screen.getAllByTestId("agent-message");
+		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
+		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("leaves a named AO Cloud automation to its own row", () => {
+		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+
+		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+});
+
+describe("the V1 → V2 marker", () => {
+	const marker: ConversationActivity = {
+		kind: "activity", id: "ao-orchestrator-v2", sequence: 10, revision: 0, activityKind: "system",
+		status: "completed", summary: "V1 → V2", createdAt: at(5), detail: { event: "orchestrator.v2" },
+	};
+	const items = (): ConversationItem[] => [
+		{ ...automation("t1", 1, "Check usage."), sequence: 1 }, { ...reply("t1", 1, "Usage is fine."), sequence: 3 },
+		marker,
+		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
+	];
+	const renderBotChat = (chat: ConversationItem[]) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		return render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BubbleReplies.Provider value>
+							<ChatWorkspace snapshot={snapshot(chat, "completed")} sessionRole="orchestrator" />
+						</BubbleReplies.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	};
+
+	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
+		renderOrchestrator(items());
+		const line = screen.getByRole("separator", { name: "Switched to bot" });
+		expect(screen.getAllByRole("separator", { name: /^Switched to/ })).toHaveLength(1);
+		expect(screen.queryByText("V1 → V2")).not.toBeInTheDocument();
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("drops repeated empty round trips without changing the replies on either side", () => {
+		const back: ConversationActivity = { ...marker, id: "back", sequence: 13, detail: { event: "orchestrator.v1" } };
+		renderBotChat([
+			...items(), back, { ...marker, id: "again", sequence: 14 },
+			{ ...back, id: "back-again", sequence: 15 }, { ...marker, id: "again-2", sequence: 16 },
+			{ ...reply("t3", 9, "Shipped."), sequence: 17 },
+		]);
+		expect(screen.queryByRole("separator", { name: "Switched back to Orchestrator" })).toBeNull();
+		expect(screen.getAllByRole("separator", { name: "Switched to Juno" })).toHaveLength(1);
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipped.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("keeps the original reply style when the only switches cancel each other", () => {
+		const back: ConversationActivity = { ...marker, id: "back", sequence: 11, detail: { event: "orchestrator.v1" } };
+		renderBotChat([...items().slice(0, 3), back]);
+		expect(screen.queryByRole("separator", { name: /^Switched/ })).toBeNull();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+	});
+
+	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
+		renderBotChat(items());
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(within(line).getByTestId("bot-face")).toBeInTheDocument();
+		// The words on the line are the bot's name alone: no "bot", no dot.
+		expect(line).toHaveTextContent(/^Switched to Juno$/);
+		// Above the line the V1 reply keeps its look; below it the reply is a bubble.
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("puts a time over the person's messages below the line only, not over the orchestrator's history above it", () => {
+		const said = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+		renderBotChat([
+			{ ...said("t1", 1, "resolve conflicts here"), sequence: 1 }, { ...reply("t1", 1, "On it."), sequence: 3 },
+			marker,
+			{ ...said("t2", 30, "run this locally"), sequence: 11 }, { ...reply("t2", 30, "Running it."), sequence: 12 },
+		]);
+		const stamps = [...document.querySelectorAll("[data-message-time-stamp]")];
+		expect(stamps).toHaveLength(1);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(line.compareDocumentPosition(stamps[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps the bot's chat as it was once Orchestrator V2 is off, with a line where it switched back", () => {
+		const back: ConversationActivity = { ...marker, id: "ao-orchestrator-v1", sequence: 20, summary: "V2 → V1", createdAt: at(8), detail: { event: "orchestrator.v1" } };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
+						<BotEraLook.Provider value={{ face: <span data-testid="era-face" />, bubbles: true }}>
+							<ChatWorkspace
+								snapshot={snapshot([...items(), back, { ...automation("t3", 9, "And now?"), sequence: 21 }, { ...reply("t3", 9, "Back to normal."), sequence: 22 }], "completed")}
+								sessionRole="orchestrator"
+							/>
+						</BotEraLook.Provider>
+					</ChatBotIdentity.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const toBot = screen.getByRole("separator", { name: "Switched to Juno" });
+		const toOrchestrator = screen.getByRole("separator", { name: "Switched back to Orchestrator" });
+		// Only the stretch between the two lines is the bot's: bubbles there, the orchestrator's look around it.
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+		expect(screen.getByText("Back to normal.").closest(".chat-bubble")).toBeNull();
+		expect(toBot.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Shipping the fix.").compareDocumentPosition(toOrchestrator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(toOrchestrator.compareDocumentPosition(screen.getByText("Back to normal.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("keeps the V1 look on a turn drawn above the line whose reply came after it", () => {
+		renderBotChat([
+			{ ...automation("t1", 1, "Check usage."), sequence: 1 },
+			marker,
+			{ ...reply("t1", 1, "Usage is fine."), sequence: 11 },
+			{ ...automation("t2", 6, "What next?"), sequence: 12 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 13 },
+		]);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("opens the bot's name on a line only seconds old, once, and not on one stamped ahead of this clock", async () => {
+		const withLine = (line: ConversationActivity) => items().map((item) => (item === marker ? line : item));
+		const reveal = () => screen.getByText("Switched to Juno").closest(".grid");
+		const fresh = { ...marker, id: "v2-fresh", createdAt: new Date(Date.now() - 1000).toISOString() };
+		const first = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[0fr]");
+		await waitFor(() => expect(reveal()).toHaveClass("grid-cols-[1fr]"));
+		first.unmount();
+		// Mounted again, as a windowed chat does on scrolling back, it stays open.
+		const again = renderBotChat(withLine(fresh));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
+		again.unmount();
+		renderBotChat(withLine({ ...marker, id: "v2-ahead", createdAt: new Date(Date.now() + 60_000).toISOString() }));
+		expect(reveal()).toHaveClass("grid-cols-[1fr]");
+	});
+});
+
+describe("Orchestrator V2 chat", () => {
+	const human = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+	const items: ConversationItem[] = [
+		human("t1", 1, "What is happening?"), reply("t1", 1, "All quiet so far."),
+		report("t2", 2, "[done] [Audit usage](ao://sessions/proj/proj-288)\nusage audit merged"), reply("t2", 2, "Noted the merge."),
+		automation("t3", 3, "Your follow-up fu_1 is due: check CI"), reply("t3", 3, "CI is green."),
+	];
+	function renderInMode(orchestratorMode: "v1" | "v2", list: ConversationItem[] = items, bubbles = false) {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value={bubbles}>
+						<ChatWorkspace snapshot={snapshot(list)} sessionRole="orchestrator" orchestratorV2={orchestratorMode === "v2"} />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("shows only the user's turns: no reports, wakes or replies to them", () => {
+		renderInMode("v2");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		for (const hidden of ["Noted the merge.", "usage audit merged", "Your follow-up fu_1 is due: check CI", "CI is green."]) {
+			expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+		}
+	});
+
+	it("never shows a wake turn's own reply, even one that asks or concerns a worker needing the user; a turn that failed on the user's account still shows", () => {
+		const needing: ConversationItem[] = [
+			report("t4", 4, "[done] [Audit usage](ao://sessions/proj/proj-288)\nmerged"), reply("t4", 4, "Merged. Should I start the release now?"),
+			report("t5", 5, "[needs_input] [Checkout](ao://sessions/proj/proj-290)\nwhich region?"), reply("t5", 5, "Checkout is waiting on a region."),
+			automation("t6", 6, "Your follow-up fu_2 is due: check the deploy"), reply("t6", 6, "Looked at the deploy."),
+			automation("t7", 7, "Your follow-up fu_3 is due: nothing to say"), reply("t7", 7, "Nothing new."),
+		];
+		const value = snapshot(needing);
+		value.turns = value.turns.map((turn) => turn.id === "t6" ? { ...turn, state: "failed", failureCode: "auth_required", error: "Sign in again" } : turn);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={value} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Merged. Should I start the release now?")).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout is waiting on a region.")).not.toBeInTheDocument();
+		expect(screen.getByText("Looked at the deploy.")).toBeInTheDocument();
+		expect(screen.queryByText("Nothing new.")).not.toBeInTheDocument();
+	});
+
+	it("shows a wake turn that told the user, as the message alone, and keeps silent wakes hidden", () => {
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system",
+			status: "completed", summary: message.text, detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: B needs input.\nWake key: wk_1"), reply("t4", 4, "Telling the user."),
+			told("t4", 4, { kind: "tell", text: "B needs a database choice. I recommend Postgres.", detail: "The schema needs JSON columns.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Timer 'check CI' fired.\nWake key: wk_2"), reply("t5", 5, "CI is still green."),
+			automation("t6", 6, "Why you woke: Routine 'brief' is due.\nWake key: wk_3"),
+			told("t6", 6, { kind: "digest", text: "While you were away", items: ["A merged the schema", "C started on the API"] }),
+		]);
+		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
+		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
+		for (const told of ["B needs a database choice. I recommend Postgres.", "A merged the schema"]) {
+			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
+		}
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+		expect(screen.queryByText("While you were away")).not.toBeInTheDocument();
+		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
+			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
+		}
+	});
+
+	it.each([
+		["an approval", { kind: "activity", id: "t4-approval", turnId: "t4", sequence: 41, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(4) }],
+		["the user's steer", { kind: "activity", id: "t4-steer", turnId: "t4", sequence: 41, revision: 0, activityKind: "system", status: "completed", summary: "Also check the docs.", createdAt: at(4), detail: { event: "steer", text: "Also check the docs." } }],
+	] satisfies [string, ConversationActivity][])("shows the reply of a wake turn once when %s keeps the turn whole, and still shows a digest there", (_, yours) => {
+		const told = (id: string, sequence: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id, turnId: "t4", sequence, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(4),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Audit usage finished.\nWake key: wk_1"), yours,
+			reply("t4", 4, "The audit is merged. Nothing else needs you."),
+			told("t4-told", 43, { kind: "tell", text: "The audit is merged. Nothing else needs you.", wakeKey: "wk_1" }),
+			told("t4-digest", 44, { kind: "digest", text: "While you were away", items: ["C started on the API"] }),
+		]);
+		expect(screen.getAllByText("The audit is merged. Nothing else needs you.")).toHaveLength(1);
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+	});
+
+	it("keeps a tell that says more than the reply of a whole wake turn, and one no reply matches", () => {
+		const approval = (turnId: string, minute: number): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-approval`, turnId, sequence: minute * 10 + 1, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(minute),
+		});
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Routine 'brief' is due.\nWake key: wk_1"), approval("t4", 4), reply("t4", 4, "The brief is ready."),
+			told("t4", 4, { kind: "tell", text: "The brief is ready.", detail: "Three pull requests merged overnight.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Deploy finished.\nWake key: wk_2"), approval("t5", 5), reply("t5", 5, "Checking the deploy."),
+			told("t5", 5, { kind: "tell", text: "The audit from the earlier chat is merged.", wakeKey: "wk_0" }),
+		]);
+		expect(screen.getAllByText("The brief is ready.")).toHaveLength(1);
+		expect(screen.getByText("Three pull requests merged overnight.")).toBeInTheDocument();
+		expect(screen.getByText("Checking the deploy.")).toBeInTheDocument();
+		expect(screen.getByText("The audit from the earlier chat is merged.")).toBeInTheDocument();
+	});
+
+	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
+		const turn = "t9";
+		renderInMode("v2", [
+			...items,
+			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nWhat you write after your last command reaches the user as a notification. Start it with [digest] to put it in their digest instead, or end with no text if nothing here needs them."),
+			{ kind: "activity", id: "t9-spawn-cmd", turnId: turn, sequence: 91, revision: 0, activityKind: "command", status: "completed", summary: "ao spawn --orchestrator proj --name 'Green preview'", detail: { command: "ao spawn --orchestrator proj --name 'Green preview'", output: "spawned session proj-9" }, createdAt: at(9) },
+			{ kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: turn, sequence: 92, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" }, createdAt: at(9) },
+			{ ...reply(turn, 9, "The seconds fix is ready for review in PR #28. Phone keypads have no colon key."), sequence: 93 },
+			{ kind: "activity", id: "t9-told", turnId: turn, sequence: 94, revision: 0, activityKind: "system", status: "completed", summary: "While you were away", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items: ["Seconds fix is up for review."] } }, createdAt: at(10) },
+		], bubbles);
+		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
+		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
+	});
+
+	it("draws the link of a tell that an older daemon cut inside it", () => {
+		const turn = "t8";
+		const orchestratorMessage = { kind: "tell" as const, text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).\n\nThe V2 pickers changed." };
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: orchestratorMessage.text, detail: { event: "orchestrator_message", orchestratorMessage }, createdAt: at(8) },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const told = container.querySelector("[data-orchestrator-message]")!;
+		expect(told.textContent).toContain("before and after");
+		expect(told.textContent).not.toMatch(/\]\(|ao:\/\/|…/);
+		expect(screen.getByText("The V2 pickers changed.")).toBeInTheDocument();
+	});
+
+	it("hides a wake's reply in the orchestrator page's chat, which drops AO's prompts before grouping", () => {
+		const turn = "t8";
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: "Green preview is ready.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Green preview is ready. Add more colors?" } }, createdAt: at(8) },
+			{ ...reply(turn, 8, "The green preview is ready to compare with the current blue."), sequence: 83 },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value>
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Green preview is ready. Add more colors?")).toBeInTheDocument();
+		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
+	});
+
+	it("keeps today's view in V1", async () => {
+		const user = userEvent.setup();
+		renderInMode("v1");
+		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
+		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
 	});
 });

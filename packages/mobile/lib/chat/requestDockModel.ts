@@ -1,6 +1,6 @@
 import { requestPresentation } from "./chatPresentation";
-import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions } from "./elicitationModel";
-import { pendingApproval, pendingInput, type ConversationSnapshot, type InputProperty } from "./types";
+import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL } from "./elicitationModel";
+import { pendingApproval, pendingInput, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
 
 /**
  * The pending request, shaped so it can take the composer's place.
@@ -19,6 +19,8 @@ export type RequestDockOption = {
 	id: string;
 	label: string;
 	description?: string;
+	/** An approval decision's meaning, when the agent sends one (see DecisionOption). */
+	kind?: string;
 };
 
 export type RequestDockFreeText = {
@@ -27,6 +29,8 @@ export type RequestDockFreeText = {
 	placeholder: string;
 	numeric: boolean;
 	maxLength?: number;
+	/** The limits the answer is held to before it is sent. */
+	property: InputProperty;
 };
 
 export type RequestDockPage = {
@@ -41,6 +45,8 @@ export type RequestDockPage = {
 	required: boolean;
 };
 
+export type RequestDockField = { name: string; property: InputProperty; required: boolean };
+
 export type RequestDockModel = {
 	kind: "approval" | "input";
 	/** "Approval needed" / "Agent needs input". */
@@ -49,11 +55,19 @@ export type RequestDockModel = {
 	requestId?: string;
 	/** Where the full card sits, for the cases the dock hands back to it. */
 	sequence: number;
+	/** Why an approval is asked, beside what it asks to run. */
+	reason?: string;
+	/** The command an approval would run, verbatim. */
+	command?: string;
+	/** The address a link request asks to open. */
+	url?: string;
+	/** A short form's fields, in the schema's order. */
+	fields?: RequestDockField[];
 	/**
-	 * False when the schema is richer than a question with options can express —
-	 * booleans, arrays of objects, several fields at once, a URL handshake. The
-	 * card then names the request and sends you to the inline form, which owns
-	 * the fields and the validation. Better to defer than to answer it wrongly.
+	 * False when the request is richer than the card can express: a long form,
+	 * arrays of objects, an unsafe address. The card then names the request and
+	 * sends you to the inline form, which owns the fields and the validation.
+	 * Better to defer than to answer it wrongly.
 	 */
 	canAnswerInline: boolean;
 	busy: boolean;
@@ -72,18 +86,7 @@ export function requestDockModel(
 		return {
 			kind: "approval",
 			title: requestPresentation("approval", true).title,
-			pages: [{
-				// The reason reads as a question; the command is the fallback and is
-				// shown verbatim because it is what will actually run.
-				// A file change has no command to show; without a summary of its
-				// own it asks the desktop's question for one.
-				question: approval.detail?.reason?.trim() || approval.detail?.command
-					|| (approval.detail?.subjectKind === "file_change" && (!approval.summary || approval.summary === "Permission required")
-						? "Do you want to allow these file changes?" : approval.summary) || "",
-				options: decisions.map((decision) => ({ id: decision.id, label: decision.label })),
-				multi: false,
-				required: true,
-			}],
+			...approvalCopy(approval, decisions.map((decision) => ({ id: decision.id, label: decision.label, kind: decision.kind }))),
 			requestId: approval.requestId,
 			sequence: approval.sequence,
 			// An approval with no decisions cannot be answered from anywhere; the
@@ -107,24 +110,34 @@ export function requestDockModel(
 	const prompt = elicitationPromptCopy(input.detail?.message || input.detail?.schema?.description || input.summary) ?? "";
 	const defer = { ...base, pages: [{ question: prompt, options: [], multi: false, required: true }], canAnswerInline: false };
 
-	// A URL handshake opens a link and is nothing like a question.
-	if (input.detail?.inputMode === "url") return defer;
 	if (!input.requestId) return defer;
+	if (input.detail?.inputMode === "url") {
+		const url = safeHttpURL(input.detail.url)?.href;
+		return url ? { ...defer, pages: [{ ...defer.pages[0], question: prompt || "Open this link?" }], url, canAnswerInline: true } : defer;
+	}
 
 	const properties = Object.entries(input.detail?.schema?.properties ?? {});
 	if (!properties.length) return defer;
 
 	const required = input.detail?.schema?.required ?? [];
+	const form = (): RequestDockModel => properties.length <= SHORT_FORM_FIELDS && properties.every(([, property]) => formField(property))
+		? {
+			...defer,
+			pages: [{ ...defer.pages[0], question: prompt || input.detail?.schema?.title?.trim() || title, required: required.length > 0 }],
+			fields: properties.map(([name, property]) => ({ name, property, required: required.includes(name) })),
+			canAnswerInline: true,
+		}
+		: defer;
 	// Only the question_N / question_N_custom convention pages cleanly; anything
-	// else is a form, and forms belong in the card.
+	// else is a form.
 	const groups = groupedQuestionInputs(properties);
-	if (!groups) return defer;
+	if (!groups) return form();
 
 	const pages: RequestDockPage[] = [];
 	for (const group of groups) {
 		const [name, property] = group[0];
 		const custom = group[1];
-		if (!answerableProperty(property)) return defer;
+		if (!answerableProperty(property)) return form();
 		pages.push({
 			question: property.description?.trim() || property.title?.trim() || humanizeInputName(name),
 			options: inputOptions(property).map((option) => ({ id: option.value, label: option.label, description: option.description })),
@@ -139,6 +152,41 @@ export function requestDockModel(
 	if (pages.some((page) => !page.options.length && !page.freeText)) return defer;
 
 	return { ...base, pages, canAnswerInline: true };
+}
+
+/** The most fields the card takes; a longer form has no room above the keyboard. */
+const SHORT_FORM_FIELDS = 3;
+
+function formField(property: InputProperty): boolean {
+	return property.type !== "array" || inputOptions(property).length > 0;
+}
+
+const GENERIC_APPROVAL_SUMMARY = "Permission required";
+
+function approvalCopy(approval: ConversationActivity, options: RequestDockOption[]): Pick<RequestDockModel, "pages" | "reason" | "command"> {
+	const command = approval.detail?.command?.trim() || undefined;
+	const reason = approval.detail?.reason?.trim() || undefined;
+	const summary = approval.summary && approval.summary !== GENERIC_APPROVAL_SUMMARY ? approval.summary : undefined;
+	const subject = approval.detail?.subjectKind;
+	const question = command && (!subject || subject === "command") ? "Allow this command?"
+		: summary ?? (subject === "file_change" ? "Do you want to allow these file changes?" : reason ?? requestPresentation("approval", true).title);
+	return {
+		pages: [{ question, options, multi: false, required: true }],
+		reason: reason === question ? undefined : reason,
+		command,
+	};
+}
+
+/**
+ * An approval's decisions, laid out by what the agent says they mean: the plain
+ * no and yes side by side, anything longer-lasting on a row of its own. Without
+ * those meanings nothing is guessed: every decision gets a row, none stands out.
+ */
+export function approvalLayout(options: RequestDockOption[]): { rows: RequestDockOption[]; deny?: RequestDockOption; allow?: RequestDockOption } {
+	const deny = options.find((option) => option.kind === "reject_once") ?? options.find((option) => option.kind?.startsWith("reject"));
+	const allow = options.find((option) => option.kind === "allow_once");
+	if (!deny || !allow) return { rows: options };
+	return { rows: options.filter((option) => option !== deny && option !== allow), deny, allow };
 }
 
 /**
@@ -160,6 +208,7 @@ function freeTextFor(name: string, property: InputProperty): RequestDockFreeText
 		placeholder: property.title?.trim() || "Type your answer…",
 		numeric: property.type === "number" || property.type === "integer",
 		maxLength: property.maxLength,
+		property,
 	};
 }
 

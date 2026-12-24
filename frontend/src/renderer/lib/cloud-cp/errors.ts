@@ -53,3 +53,8 @@ export class CloudCpAuthError extends CloudCpError {
 		this.name = "CloudCpAuthError";
 	}
 }
+
+/** The message an error carries when the control plane's answer said nothing itself. */
+export function statusOnlyCloudCpMessage(status: number): string {
+	return `Cloud control plane request failed with status ${status}.`;
+}

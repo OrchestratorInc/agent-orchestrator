@@ -24,6 +24,10 @@
 const fs = require("fs");
 const path = require("path");
 
+if (process.env.EAS_BUILD_PROFILE === "production") {
+	require("./scripts/check-production-telemetry.cjs")();
+}
+
 const target = path.join(__dirname, "google-services.json");
 const provided = process.env.GOOGLE_SERVICES_JSON;
 

@@ -27,8 +27,10 @@ type fakeDriver struct {
 	startErr error
 	calls    [][]string
 	onCall   func(args []string) ([]byte, []byte, error)
-	started  int
-	startsUp bool
+	// onCallCtx, when set, runs instead of onCall and sees the call's context.
+	onCallCtx func(ctx context.Context, args []string) ([]byte, []byte, error)
+	started   int
+	startsUp  bool
 }
 
 func (f *fakeDriver) Locate(context.Context) (string, error) {
@@ -38,7 +40,7 @@ func (f *fakeDriver) Locate(context.Context) (string, error) {
 	return "/opt/cua-driver", nil
 }
 
-func (f *fakeDriver) Run(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+func (f *fakeDriver) Run(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, args)
 	up := f.daemonUp
@@ -55,6 +57,9 @@ func (f *fakeDriver) Run(_ context.Context, _ string, args ...string) ([]byte, [
 		return []byte(`{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/notes"}`), nil, nil
 	case "permissions":
 		return []byte(`{"accessibility":true,"screen_recording":false}`), nil, nil
+	}
+	if f.onCallCtx != nil {
+		return f.onCallCtx(ctx, args)
 	}
 	if f.onCall != nil {
 		return f.onCall(args)
@@ -1319,4 +1324,610 @@ func TestRunStepsGetsTheDriverBatchBudget(t *testing.T) {
 	if batch := driver.budgets["run_steps"]; batch <= 60*time.Second {
 		t.Fatalf("run_steps budget = %v, want more than the driver's 60 s batch limit", batch)
 	}
+}
+
+type panicDriver struct{}
+
+func (panicDriver) Locate(context.Context) (string, error) {
+	panic("SummaryStatus must not call Locate")
+}
+
+func (panicDriver) Run(context.Context, string, ...string) ([]byte, []byte, error) {
+	panic("SummaryStatus must not call Run")
+}
+
+func (panicDriver) StartDaemon(context.Context, string) error {
+	panic("SummaryStatus must not call StartDaemon")
+}
+
+func TestSummaryStatusSkipsDriverProbesAndReportsRunsOn(t *testing.T) {
+	s := newTestService(t, panicDriver{}, "darwin")
+	summary := s.SummaryStatus(context.Background())
+	if summary.Platform != "darwin" || summary.Daemon != DaemonUnknown || summary.RunsOn != "" || summary.Installed {
+		t.Fatalf("summary = %+v", summary)
+	}
+
+	lender := &fakeScreenLender{mac: "Studio Mac", macID: "host-mac", on: true}
+	s.UseLender(lender)
+	summary = s.SummaryStatus(context.Background())
+	if summary.RunsOn != "Studio Mac" || summary.Platform != "darwin" {
+		t.Fatalf("summary with lender = %+v, want RunsOn=Studio Mac", summary)
+	}
+}
+
+type countingProbeDriver struct {
+	mu                sync.Mutex
+	binaryPath        string
+	versionOutput     string
+	updateOutput      string
+	daemonUp          bool
+	versionCalls      int
+	updateCalls       int
+	statusCalls       int
+	blockVersionOnce  chan struct{}
+	enteredVersion    chan struct{}
+	blockUpdateOnce   chan struct{}
+	enteredUpdate     chan struct{}
+	blockPermOnce     chan struct{}
+	enteredPerm       chan struct{}
+	blockGrant        chan struct{}
+	waitForStatusSeen chan struct{}
+}
+
+func waitGate(ctx context.Context, gate <-chan struct{}) error {
+	if gate == nil {
+		return nil
+	}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *countingProbeDriver) Locate(context.Context) (string, error) {
+	return d.binaryPath, nil
+}
+
+func (d *countingProbeDriver) Run(ctx context.Context, _ string, args ...string) ([]byte, []byte, error) {
+	d.mu.Lock()
+	switch args[0] {
+	case "--version":
+		d.versionCalls++
+		out := d.versionOutput
+		if out == "" {
+			out = "cua-driver 0.28.2\n"
+		}
+		block := d.blockVersionOnce
+		entered := d.enteredVersion
+		d.blockVersionOnce = nil
+		d.enteredVersion = nil
+		d.mu.Unlock()
+		if entered != nil {
+			close(entered)
+		}
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
+		}
+		return []byte(out), nil, nil
+	case "check-update":
+		d.updateCalls++
+		out := d.updateOutput
+		if out == "" {
+			out = `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/notes"}`
+		}
+		block := d.blockUpdateOnce
+		entered := d.enteredUpdate
+		d.blockUpdateOnce = nil
+		d.enteredUpdate = nil
+		waitStatus := d.waitForStatusSeen
+		d.mu.Unlock()
+		if err := waitGate(ctx, waitStatus); err != nil {
+			return nil, nil, err
+		}
+		if entered != nil {
+			close(entered)
+		}
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
+		}
+		return []byte(out), nil, nil
+	case "status":
+		d.statusCalls++
+		up := d.daemonUp
+		waitStatus := d.waitForStatusSeen
+		d.waitForStatusSeen = nil
+		d.mu.Unlock()
+		if waitStatus != nil {
+			close(waitStatus)
+		}
+		if up {
+			return []byte("Cua Driver daemon is running\n"), nil, nil
+		}
+		return []byte("Cua Driver daemon is not running\n"), nil, errors.New("exit status 1")
+	case "permissions":
+		if len(args) > 1 && args[1] == "grant" {
+			block := d.blockGrant
+			d.mu.Unlock()
+			if err := waitGate(ctx, block); err != nil {
+				return nil, nil, err
+			}
+			return nil, nil, nil
+		}
+		block := d.blockPermOnce
+		entered := d.enteredPerm
+		d.blockPermOnce = nil
+		d.enteredPerm = nil
+		d.mu.Unlock()
+		if entered != nil {
+			close(entered)
+		}
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
+		}
+		return []byte(`{"accessibility":true,"screen_recording":true}`), nil, nil
+	default:
+		d.mu.Unlock()
+		return []byte(`{}`), nil, nil
+	}
+}
+
+func (d *countingProbeDriver) StartDaemon(context.Context, string) error {
+	d.mu.Lock()
+	d.daemonUp = true
+	d.mu.Unlock()
+	return nil
+}
+
+func waitForStatusJoined(t *testing.T, s *Service, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		joined := 0
+		if s.statusInFlight != nil {
+			joined = s.statusInFlight.joined
+		}
+		s.mu.Unlock()
+		if joined >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d callers joined status probe, want %d", joined, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestStatusSingleflightsAndCachesVersionAndUpdate(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "cua-driver")
+	if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	block := make(chan struct{})
+	entered := make(chan struct{})
+	driver := &countingProbeDriver{binaryPath: binPath, daemonUp: true, blockVersionOnce: block, enteredVersion: entered}
+	s := newTestService(t, driver, "darwin")
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	s.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+
+	var wg sync.WaitGroup
+	results := make([]Status, 2)
+	errs := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = s.Status(context.Background())
+	}()
+	<-entered
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = s.Status(context.Background())
+	}()
+	waitForStatusJoined(t, s, 2)
+	close(block)
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil || results[i].Version != "0.28.2" || results[i].LatestVersion != "0.37.0" {
+			t.Fatalf("caller %d: status=%+v err=%v", i, results[i], errs[i])
+		}
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 1 {
+		t.Fatalf("concurrent calls = version:%d update:%d status:%d, want 1/1/1", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	driver.mu.Unlock()
+
+	if _, err := s.Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 2 {
+		t.Fatalf("cached calls = version:%d update:%d status:%d, want 1/1/2", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	driver.mu.Unlock()
+
+	s.InvalidateProbeCache()
+	if _, err := s.Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 2 || driver.updateCalls != 2 {
+		t.Fatalf("after invalidate = version:%d update:%d, want 2/2", driver.versionCalls, driver.updateCalls)
+	}
+	driver.mu.Unlock()
+
+	nowMu.Lock()
+	now = now.Add(probeCacheTTL + time.Second)
+	nowMu.Unlock()
+	if _, err := s.Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 3 || driver.updateCalls != 3 {
+		t.Fatalf("after TTL = version:%d update:%d, want 3/3", driver.versionCalls, driver.updateCalls)
+	}
+	driver.mu.Unlock()
+
+	if err := os.WriteFile(binPath, []byte("v2-upgraded"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Minute)
+	_ = os.Chtimes(binPath, future, future)
+	if _, err := s.Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 4 || driver.updateCalls != 4 {
+		t.Fatalf("after binary mtime change = version:%d update:%d, want 4/4", driver.versionCalls, driver.updateCalls)
+	}
+	driver.mu.Unlock()
+}
+
+func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
+	t.Run("StartDaemon", func(t *testing.T) {
+		binPath := filepath.Join(t.TempDir(), "cua-driver")
+		if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		blockUpdate := make(chan struct{})
+		enteredUpdate := make(chan struct{})
+		statusSeen := make(chan struct{})
+		driver := &countingProbeDriver{
+			binaryPath:        binPath,
+			daemonUp:          false,
+			updateOutput:      `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`,
+			blockUpdateOnce:   blockUpdate,
+			enteredUpdate:     enteredUpdate,
+			waitForStatusSeen: statusSeen,
+		}
+		s := newTestService(t, driver, "darwin")
+
+		staleDone := make(chan Status, 1)
+		staleErr := make(chan error, 1)
+		go func() {
+			st, err := s.Status(context.Background())
+			staleDone <- st
+			staleErr <- err
+		}()
+		<-enteredUpdate
+
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.38.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
+
+		started, err := s.StartDaemon(context.Background())
+		if err != nil {
+			t.Fatalf("StartDaemon: %v", err)
+		}
+		if started.Daemon != DaemonRunning || started.LatestVersion != "0.38.0" {
+			t.Fatalf("StartDaemon = %+v, want running and latestVersion=0.38.0", started)
+		}
+
+		close(blockUpdate)
+		if err := <-staleErr; err != nil {
+			t.Fatalf("stale Status: %v", err)
+		}
+		if stale := <-staleDone; stale.Daemon != DaemonStopped || stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status = %+v, want stopped and latestVersion=0.37.0", stale)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.38.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.38.0", after.LatestVersion)
+		}
+		driver.mu.Lock()
+		if driver.updateCalls != 2 {
+			t.Fatalf("updateCalls = %d, want 2 (cached replacement)", driver.updateCalls)
+		}
+		driver.mu.Unlock()
+	})
+
+	t.Run("GrantPermissions", func(t *testing.T) {
+		binPath := filepath.Join(t.TempDir(), "cua-driver")
+		if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		blockPerm := make(chan struct{})
+		enteredPerm := make(chan struct{})
+		blockUpdate := make(chan struct{})
+		enteredUpdate := make(chan struct{})
+		blockGrant := make(chan struct{})
+		t.Cleanup(func() { close(blockGrant) })
+		driver := &countingProbeDriver{
+			binaryPath:      binPath,
+			daemonUp:        true,
+			updateOutput:    `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`,
+			blockPermOnce:   blockPerm,
+			enteredPerm:     enteredPerm,
+			blockUpdateOnce: blockUpdate,
+			enteredUpdate:   enteredUpdate,
+			blockGrant:      blockGrant,
+		}
+		s := newTestService(t, driver, "darwin")
+
+		staleDone := make(chan Status, 1)
+		staleErr := make(chan error, 1)
+		go func() {
+			st, err := s.Status(context.Background())
+			staleDone <- st
+			staleErr <- err
+		}()
+		<-enteredPerm
+		<-enteredUpdate
+
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.38.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
+
+		granted, err := s.GrantPermissions(context.Background())
+		if err != nil {
+			t.Fatalf("GrantPermissions: %v", err)
+		}
+		if granted.Permissions == nil || !granted.Permissions.Granting || granted.LatestVersion != "0.38.0" {
+			t.Fatalf("GrantPermissions = %+v, want granting=true and latestVersion=0.38.0", granted)
+		}
+
+		close(blockPerm)
+		close(blockUpdate)
+		if err := <-staleErr; err != nil {
+			t.Fatalf("stale Status: %v", err)
+		}
+		if stale := <-staleDone; stale.Permissions == nil || stale.Permissions.Granting || stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status = %+v, want granting=false and latestVersion=0.37.0", stale)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.38.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.38.0", after.LatestVersion)
+		}
+	})
+
+	t.Run("GrantCompletion", func(t *testing.T) {
+		binPath := filepath.Join(t.TempDir(), "cua-driver")
+		if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		blockGrant := make(chan struct{})
+		driver := &countingProbeDriver{
+			binaryPath: binPath,
+			daemonUp:   true,
+			blockGrant: blockGrant,
+		}
+		s := newTestService(t, driver, "darwin")
+
+		if st, err := s.GrantPermissions(context.Background()); err != nil || st.Permissions == nil || !st.Permissions.Granting {
+			t.Fatalf("GrantPermissions = %+v, err = %v", st, err)
+		}
+		s.InvalidateProbeCache()
+
+		blockUpdate := make(chan struct{})
+		enteredUpdate := make(chan struct{})
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`
+		driver.blockUpdateOnce = blockUpdate
+		driver.enteredUpdate = enteredUpdate
+		driver.mu.Unlock()
+
+		staleDone := make(chan Status, 1)
+		staleErr := make(chan error, 1)
+		go func() {
+			st, err := s.Status(context.Background())
+			staleDone <- st
+			staleErr <- err
+		}()
+		<-enteredUpdate
+
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.39.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
+		close(blockGrant)
+
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			s.mu.Lock()
+			granting := s.granting
+			s.mu.Unlock()
+			if !granting {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("grant did not finish")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		fresh, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("post-grant Status: %v", err)
+		}
+		if fresh.Permissions == nil || fresh.Permissions.Granting || fresh.LatestVersion != "0.39.0" {
+			t.Fatalf("post-grant Status = %+v, want granting=false and latestVersion=0.39.0", fresh)
+		}
+
+		close(blockUpdate)
+		if err := <-staleErr; err != nil {
+			t.Fatalf("stale Status: %v", err)
+		}
+		if stale := <-staleDone; stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status LatestVersion = %q, want 0.37.0", stale.LatestVersion)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.39.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.39.0", after.LatestVersion)
+		}
+	})
+
+	t.Run("InvalidateProbeCache", func(t *testing.T) {
+		binPath := filepath.Join(t.TempDir(), "cua-driver")
+		if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		blockVersion := make(chan struct{})
+		enteredVersion := make(chan struct{})
+		driver := &countingProbeDriver{
+			binaryPath:       binPath,
+			versionOutput:    "cua-driver 0.28.2\n",
+			daemonUp:         true,
+			blockVersionOnce: blockVersion,
+			enteredVersion:   enteredVersion,
+		}
+		s := newTestService(t, driver, "darwin")
+
+		staleDone := make(chan Status, 1)
+		staleErr := make(chan error, 1)
+		go func() {
+			st, err := s.Status(context.Background())
+			staleDone <- st
+			staleErr <- err
+		}()
+		<-enteredVersion
+
+		driver.mu.Lock()
+		driver.versionOutput = "cua-driver 0.37.0\n"
+		driver.mu.Unlock()
+		s.InvalidateProbeCache()
+
+		fresh, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("post-invalidate Status: %v", err)
+		}
+		if fresh.Version != "0.37.0" {
+			t.Fatalf("post-invalidate version = %q, want 0.37.0", fresh.Version)
+		}
+
+		close(blockVersion)
+		if err := <-staleErr; err != nil {
+			t.Fatalf("stale Status: %v", err)
+		}
+		if stale := <-staleDone; stale.Version != "0.28.2" {
+			t.Fatalf("stale Status version = %q, want 0.28.2", stale.Version)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.Version != "0.37.0" {
+			t.Fatalf("subsequent version = %q, want 0.37.0", after.Version)
+		}
+	})
+}
+
+func TestStatusCoalescedCallerSeesInFlightLendingChange(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "cua-driver")
+	if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blockVersion := make(chan struct{})
+	enteredVersion := make(chan struct{})
+	driver := &countingProbeDriver{
+		binaryPath:       binPath,
+		daemonUp:         true,
+		blockVersionOnce: blockVersion,
+		enteredVersion:   enteredVersion,
+	}
+	s := newTestService(t, driver, "darwin")
+	setTargetAs(t, s, "https://old.example", "Old Mac", "")
+
+	var wg sync.WaitGroup
+	results := make([]Status, 2)
+	errs := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = s.Status(context.Background())
+	}()
+	<-enteredVersion
+
+	s.UseLender(&fakeScreenLender{mac: "Studio Mac", macID: "host-mac", on: true})
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = s.Status(context.Background())
+	}()
+	waitForStatusJoined(t, s, 2)
+	close(blockVersion)
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil || results[i].RunsOn != "Studio Mac" {
+			t.Fatalf("UseLender caller %d: status=%+v err=%v, want RunsOn=Studio Mac", i, results[i], errs[i])
+		}
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 1 {
+		t.Fatalf("after UseLender probes = version:%d update:%d status:%d, want 1/1/1", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	blockPerm := make(chan struct{})
+	enteredPerm := make(chan struct{})
+	driver.blockPermOnce = blockPerm
+	driver.enteredPerm = enteredPerm
+	driver.mu.Unlock()
+
+	offLender := &fakeScreenLender{mac: "Studio Mac", macID: "host-mac", on: false}
+	s.UseLender(offLender)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = s.Status(context.Background())
+	}()
+	<-enteredPerm
+
+	offLender.onScreen()
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = s.Status(context.Background())
+	}()
+	waitForStatusJoined(t, s, 2)
+	close(blockPerm)
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil || results[i].RunsOn != "" {
+			t.Fatalf("dropStoredTarget caller %d: status=%+v err=%v, want empty RunsOn", i, results[i], errs[i])
+		}
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 2 {
+		t.Fatalf("after dropStoredTarget probes = version:%d update:%d status:%d, want 1/1/2", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	driver.mu.Unlock()
 }

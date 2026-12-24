@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -40,7 +41,7 @@ func openOpenCodeStore(ctx context.Context, path string) (*openCodeStore, error)
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("opencode store is not a regular file")
+		return nil, errors.Errorf("opencode store is not a regular file")
 	}
 	dsn := "file:" + url.PathEscape(path) + "?mode=ro&_pragma=busy_timeout(2000)"
 	db, err := sql.Open("sqlite", dsn)
@@ -118,7 +119,7 @@ func (s *openCodeStore) messages(ctx context.Context, sessionID string, afterSeq
 		lines, highest, err := s.legacyMessages(ctx, sessionID)
 		return openCodeRead{lines: lines, cursor: highest}, err
 	}
-	return openCodeRead{}, fmt.Errorf("opencode store has no message table")
+	return openCodeRead{}, errors.Errorf("opencode store has no message table")
 }
 
 // openCodeRead is what one pass read from an OpenCode session.

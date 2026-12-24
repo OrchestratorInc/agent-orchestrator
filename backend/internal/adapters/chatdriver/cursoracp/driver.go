@@ -4,7 +4,6 @@ package cursoracp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -36,7 +36,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		ClientExtensionAliases: map[string]string{
 			askQuestionMethod: "_cursor/ask_question",
 			createPlanMethod:  "_cursor/create_plan",
+			taskMethod:        "_cursor/task",
 		},
+		// Subagents are announced over ACP; see subagents.go.
+		SpawnedSubagents:     spawnedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
 		VersionProbe:         versionProbe,
 		// Cursor has no session/close and ignores stdin closing; it exits on
@@ -45,49 +48,26 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnSettings) error {
-	if err := validateCursorFastParam(settings.Model); err != nil {
-		return err
-	}
-	if settings.Approval == "" {
-		return nil
-	}
-	initial = ports.NormalizePermissionMode(initial)
-	requested := ports.NormalizePermissionMode(settings.Approval)
-	if initial == requested {
-		return nil
-	}
-	if cursorProcessPermissionMode(initial) || cursorProcessPermissionMode(requested) {
-		return fmt.Errorf(
-			"cursor ACP permission mode change from %q to %q requires restarting Chat",
-			initial, requested,
-		)
-	}
-	return nil
+func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
+	return validateCursorFastParam(settings.Model)
 }
 
 func validateCursorFastParam(model string) error {
 	_, params, _ := cursorModelParams(model)
 	value, ok := params["fast"]
 	if ok && value != "true" && value != "false" {
-		return fmt.Errorf("cursor model parameter \"fast\" must be true or false, got %q", value)
+		return errors.Errorf("cursor model parameter \"fast\" must be true or false, got %q", value)
 	}
 	return nil
 }
 
-func cursorProcessPermissionMode(mode ports.PermissionMode) bool {
-	return mode == ports.PermissionModeAuto || mode == ports.PermissionModeBypassPermissions
-}
+var permissionPolicy = acpdriver.StandardPermissionPolicy(
+	ports.PermissionModeAuto,
+	ports.PermissionModeBypassPermissions,
+)
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	args := make([]string, 0, 4)
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAuto:
-		args = append(args, "--auto-review")
-	case ports.PermissionModeBypassPermissions:
-		args = append(args, "--force")
-	}
-	args = append(args, "acp")
+	args := []string{"acp"}
 	var env map[string]string
 	if strings.TrimSpace(cfg.DataDir) != "" {
 		// Earlier builds left each session's standing rules, its full system
@@ -113,42 +93,6 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 		return []acpsdk.ContentBlock{acpdriver.StandingInstructionsBlock(standing)}
 	}
 	return nil
-}
-
-func permissionPolicy(
-	mode ports.PermissionMode,
-	params acpsdk.RequestPermissionRequest,
-) (acpsdk.PermissionOptionId, bool) {
-	mode = ports.NormalizePermissionMode(mode)
-	if mode == ports.PermissionModeAcceptEdits {
-		kind := acpsdk.ToolKind("")
-		if params.ToolCall.Kind != nil {
-			kind = *params.ToolCall.Kind
-		}
-		if kind != acpsdk.ToolKindEdit && kind != acpsdk.ToolKindDelete && kind != acpsdk.ToolKindMove {
-			return "", false
-		}
-		return permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-	}
-	if mode == ports.PermissionModeBypassPermissions {
-		if id, ok := permissionOption(params.Options, acpsdk.PermissionOptionKindAllowAlways); ok {
-			return id, true
-		}
-		return permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-	}
-	return "", false
-}
-
-func permissionOption(
-	options []acpsdk.PermissionOption,
-	kind acpsdk.PermissionOptionKind,
-) (acpsdk.PermissionOptionId, bool) {
-	for _, option := range options {
-		if option.Kind == kind {
-			return option.OptionId, true
-		}
-	}
-	return "", false
 }
 
 // sessionOptions splits a model id that folds in effort, thinking and speed (the

@@ -1,7 +1,7 @@
 export type PRDisplayTone = "neutral" | "passive" | "success" | "review" | "warning" | "error";
 
 export type PRSummaryPartKey = "ci" | "review" | "merge";
-export type PRNoun = "check" | "comment" | "file" | "line" | "reason" | "reviewer";
+export type PRNoun = "check" | "comment" | "commit" | "file" | "line" | "reason" | "reviewer";
 
 export type PRStatusRow = {
 	key: PRSummaryPartKey;
@@ -116,6 +116,12 @@ export type PRSummaryMetadata = {
 	openedBy?: PROpener;
 	sourceBranch?: string;
 	targetBranch?: string;
+	/**
+	 * The provider's count of the PR's own commits. Hosts leave it unset until
+	 * the PR's details have been read: a PR always has a commit, so 0 means
+	 * "not known yet" and is never shown.
+	 */
+	commitCount?: number;
 	changedFiles: number;
 	additions: number;
 	deletions: number;

@@ -462,7 +462,7 @@ func TestSessionGet_TranscriptEdges(t *testing.T) {
 func TestTranscriptSmallCapKeepsTextAndAccurateOmission(t *testing.T) {
 	const fieldCap = 80
 	source := strings.Repeat("H", 500) + strings.Repeat("T", 500)
-	command := transcriptCommand("demo-1", 1, 2, intPtr(0), "")
+	command := transcriptCommand("demo-1", 1, 2, intPtr(0), "", "")
 	got, receipt := elideField(source, fieldCap, "text", command)
 	if utf8.RuneCountInString(got) != fieldCap {
 		t.Fatalf("capped length = %d, want %d: %q", utf8.RuneCountInString(got), fieldCap, got)
@@ -534,7 +534,7 @@ func TestTranscriptCapsStreamedActivityFields(t *testing.T) {
 		}
 		activities = append(activities, raw)
 	}
-	doc := buildTranscriptView("demo", "", transcriptRequest{n: len(fields), cap: transcriptCapDefault}, conversationSnapshotWire{
+	doc := buildTranscriptView("demo", "", "", transcriptRequest{n: len(fields), cap: transcriptCapDefault}, conversationSnapshotWire{
 		ConversationID: "cnv", Activities: activities,
 	})
 	raw, err := json.Marshal(doc)
@@ -644,7 +644,7 @@ func TestTranscriptCapsNestedToolArrays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := buildTranscriptView("demo", "", transcriptRequest{n: 1, cap: transcriptCapDefault}, conversationSnapshotWire{
+	doc := buildTranscriptView("demo", "", "", transcriptRequest{n: 1, cap: transcriptCapDefault}, conversationSnapshotWire{
 		ConversationID: "cnv", Activities: []json.RawMessage{activity},
 	})
 	raw, err := json.Marshal(doc)
@@ -793,4 +793,17 @@ func transcriptFixtureServer(t *testing.T) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestSplitWorkerReportFieldDropsBotContext(t *testing.T) {
+	entry := map[string]any{"text": "add docs\n\n<ao-worker-reports>\nbody\n</ao-worker-reports>\n\n<ao-bot-context>\nsettings\n</ao-bot-context>"}
+	splitWorkerReportField(entry)
+	if entry["text"] != "add docs" || entry["workerReports"] != "body" {
+		t.Fatalf("entry = %#v", entry)
+	}
+	only := map[string]any{"text": "add docs\n\n<ao-bot-context>\nsettings\n</ao-bot-context>"}
+	splitWorkerReportField(only)
+	if only["text"] != "add docs" || only["workerReports"] != nil {
+		t.Fatalf("entry = %#v", only)
+	}
 }

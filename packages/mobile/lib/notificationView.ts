@@ -81,8 +81,12 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 			return { icon: "git-pull-request-arrow", color: t.green, label: "Review completed" };
 		case "review_changes_requested":
 			return { icon: "message-square-dot", color: t.amber, label: "Review changes requested" };
-		case "browser_approval":
-			return { icon: "bell", color: t.amber, label: "Approval needed" };
+		case "turn_finished":
+			return { icon: "bell", color: t.green, label: "Replied" };
+		// An orchestrator speaking for itself: a question it needs answered, or a
+		// routine's result it passes on.
+		case "orchestrator_message":
+			return { icon: "message-square-dot", color: t.blue, label: "Orchestrator" };
 		// Orchestrator Cloud's types, which share this list.
 		case "agent_failed":
 			return { icon: "bell", color: t.red, label: "Agent failed" };
@@ -104,12 +108,18 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 }
 
 /**
+ * Types whose session is the place to answer them. An orchestrator message's
+ * session is the orchestrator itself, so a tap opens its chat.
+ */
+const OPENS_SESSION: ReadonlySet<string> = new Set(["needs_input", "turn_finished", "orchestrator_message"]);
+
+/**
  * Where tapping a notification should land. Mirrors the routing PushManager
  * already applies to a notification tap, so opening an item from history and
  * opening it from the tray agree — the rule lives here rather than being written
  * twice.
  */
-export function notificationTarget(n: { type: string; sessionId?: string; hostId?: string; prUrl?: string; approvalId?: string }, knownHosts: string | ReadonlySet<string> | undefined): string {
+export function notificationTarget(n: { type: string; sessionId?: string; hostId?: string; prUrl?: string }, knownHosts: string | ReadonlySet<string> | undefined): string {
 	// An older push has no machine identity. It cannot safely open (or mark read)
 	// a same-ID session on whichever machine is currently selected. History passes
 	// its current host; push taps can name any paired host.
@@ -119,12 +129,7 @@ export function notificationTarget(n: { type: string; sessionId?: string; hostId
 	if ((n.type === "review_completed" || n.type === "review_changes_requested") && sessionId && n.prUrl) {
 		return `/review/${encodeURIComponent(sessionId)}?prUrl=${encodeURIComponent(n.prUrl)}&hostId=${hostId}`;
 	}
-	if (n.type === "browser_approval" && sessionId) {
-		// The session's browser, with the approval's card over it.
-		const approval = n.approvalId ? `&approval=${encodeURIComponent(n.approvalId)}` : "";
-		return `/preview/${encodeURIComponent(sessionId)}?hostId=${hostId}${approval}`;
-	}
-	return n.type === "needs_input" && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
+	return OPENS_SESSION.has(n.type) && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
 }
 
 /** Compact "3m" / "4h" / "2d" stamp. Returns "" for an unparseable timestamp. */

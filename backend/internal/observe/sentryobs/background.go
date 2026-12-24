@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 
@@ -27,6 +28,10 @@ var backgroundComponents = map[string]struct{}{
 	"scm":             {},
 	"systeminstall":   {},
 	"trackerintake":   {},
+	"chat_host":       {},
+	"mcp":             {},
+	"review":          {},
+	"agent_accounts":  {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -45,6 +50,10 @@ var backgroundOperationLabels = map[string]string{
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",
+	"helper_exit":          "Helper process exited with an error",
+	"helper_panic":         "Helper process panicked",
+	"review_trigger":       "Automatic review start failed",
+	"default_account":      "Default agent account unusable",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,
@@ -73,8 +82,7 @@ func isBackgroundComponent(value string) bool {
 //
 // extra may carry only registered tags; anything else is dropped at the
 // scrubber. The fingerprint groups by component, operation, error type and
-// code, so one failing path is one Sentry issue, and by the error ID when err
-// has one, so each ID is its own issue.
+// code, so one failing path is one Sentry issue.
 func CaptureBackground(ctx context.Context, err error, component, operation string, extra map[string]string) {
 	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
@@ -107,13 +115,16 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 			tags[key] = value
 		}
 	}
-	fingerprint := telemetrymeta.FingerprintWithID(err, "background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
+	// Used only when err carries no stack of its own (a driver or stdlib
+	// error returned as it is): the event then shows who reported it.
+	site := telemetrymeta.CallerFailureSite()
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.
-// Admission pins consent; only owned metadata crosses the goroutine boundary.
-func captureAsync(ctx context.Context, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
+// Admission pins consent. Errors and owned metadata cross the goroutine boundary.
+func captureAsync(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -137,7 +148,7 @@ func captureAsync(ctx context.Context, tags map[string]string, fingerprint strin
 	go func() {
 		defer leaveCapture()
 		defer func() { <-backgroundSends }()
-		capture(sentry.LevelError, tags, fingerprint, route, site, false)
+		capture(sentry.LevelError, err, tags, fingerprint, route, site, false)
 	}()
 }
 
@@ -145,6 +156,8 @@ func captureAsync(ctx context.Context, tags map[string]string, fingerprint strin
 // failures that have no error type of their own (a tripped breaker, a
 // quarantine, a provider-reported error event).
 var backgroundReasons = map[string]struct{}{
+	"signed_out":         {},
+	"another_login":      {},
 	"mass_death":         {},
 	"durable_completion": {},
 	"state_record":       {},

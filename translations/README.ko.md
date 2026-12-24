@@ -137,6 +137,7 @@
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -155,7 +156,7 @@
 
 ### Cloud Agents
 
-워커를 내 컴퓨터가 아닌 호스팅된 작업 공간에서 실행하세요. **Clone to the cloud**를 선택하고 GitHub 저장소를 고르면 시작됩니다.
+워커를 내 컴퓨터가 아닌 호스팅된 작업 공간에서 실행하세요. **New cloud project**를 선택하고 GitHub 저장소를 고르면 시작됩니다.
 
 - **계속 실행.** 노트북을 덮어도 작업이 계속됩니다.
 - **진행 상황 확인.** 데스크톱 앱에서 채팅, 파일, 터미널을 여세요.

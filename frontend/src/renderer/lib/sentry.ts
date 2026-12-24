@@ -1,7 +1,7 @@
 // Renderer Sentry intake is deliberately transport-free. Trusted preload adds
 // the latest main-owned generation before forwarding to Electron main.
 import { classifyError, type ClassifyInput, type Triage } from "../../shared/observability";
-import { SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
+import { SAFE_APP_ASSET, SAFE_FUNCTION, SAFE_QUERY_KEY_HASH, safeRequestIdTag, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
 import { isExpectedSentryError, sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error";
 import { rendererErrorClass } from "../../shared/renderer-error-class";
 import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
@@ -15,7 +15,7 @@ function forwardCapture(input: RendererTelemetryCaptureInput): void {
 }
 
 export type ObservabilityContext = { release?: string; channel?: string; platform?: string; distinctId?: string };
-export type CaptureMeta = ClassifyInput & { operation?: string; surface?: string; domain?: string; requestId?: string };
+export type CaptureMeta = ClassifyInput & { operation?: string; surface?: string; domain?: string; requestId?: string; queryKeyHash?: string };
 let context: ObservabilityContext = {};
 export async function initSentry(next: ObservabilityContext): Promise<void> { context = next; }
 
@@ -25,7 +25,7 @@ function domainOf(operation?: string): string | undefined {
 	const index = parts.indexOf("v1"); return index >= 0 ? parts[index + 1] : parts[0];
 }
 function tagsFor(meta: CaptureMeta, triage: Triage): Record<string, string> {
-	return Object.fromEntries(Object.entries({ platform: context.platform ?? "desktop", surface: meta.surface, domain: meta.domain, operation: meta.operation, category: meta.category, code: meta.code, http_status: meta.httpStatus?.toString(), apierr_kind: meta.kind, severity: triage.severity, owner: triage.owner, flow: onboardingSentryFlow() }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+	return Object.fromEntries(Object.entries({ platform: context.platform ?? "desktop", surface: meta.surface, domain: meta.domain, operation: meta.operation, category: meta.category, code: meta.code, http_status: meta.httpStatus?.toString(), apierr_kind: meta.kind, severity: triage.severity, owner: triage.owner, flow: onboardingSentryFlow(), request_id: safeRequestIdTag(meta.requestId), query_key_hash: meta.queryKeyHash && SAFE_QUERY_KEY_HASH.test(meta.queryKeyHash) ? meta.queryKeyHash : undefined }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
 type RendererFrame = { function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string };
@@ -47,11 +47,13 @@ function debugIdsByAsset(): Map<string, string> {
 // kept when the location is an app asset. Function text crosses only when it is
 // an allowlisted name; anything else becomes "renderer_frame", and Electron
 // main titles the event by bundle file and line instead.
-function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[] {
+function safeRendererFrames(error: unknown, event?: ErrorEvent, skipFrames = 0): RendererFrame[] {
 	const frames: RendererFrame[] = [];
 	const debugIds = debugIdsByAsset();
-	const stack = (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
-	for (const line of stack.split("\n")) {
+	const stack = typeof error === "string" ? error : (error instanceof Error || error instanceof DOMException) && typeof error.stack === "string" ? error.stack : "";
+	const lines = stack.split("\n");
+	const firstFrame = lines.findIndex((line) => /^\s*at\s/.test(line));
+	for (const line of firstFrame < 0 ? [] : lines.slice(firstFrame + skipFrames)) {
 		const match = /^\s*at\s+(?:(.+?)\s+\((\S+)\)|((?:async )?\S+))\s*$/.exec(line);
 		if (!match) continue;
 		const name = match[1]?.replace(/^(?:async|new)\s+/, "");
@@ -66,7 +68,6 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[]
 		const colno = position ? Number(position[2]) : undefined;
 		const fn = name && name.length <= 128 && SAFE_FUNCTION.test(name) ? safeSentryFunctionName(name, "renderer_frame") : "renderer_frame";
 		frames.push({ function: fn, ...(filename ? { filename } : {}), ...(lineno && Number.isSafeInteger(lineno) && lineno <= 1_000_000 ? { lineno } : {}), ...(colno && Number.isSafeInteger(colno) && colno <= 10_000_000 ? { colno } : {}), ...(debugId ? { debug_id: debugId } : {}) });
-		if (frames.length === 8) break;
 	}
 	if (!frames.length && event?.filename?.startsWith("app://renderer/")) {
 		const filename = event.filename.slice("app://renderer/".length).split(/[?#]/, 1)[0];
@@ -82,6 +83,16 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[]
 	return frames.reverse();
 }
 
+function currentStack(): string {
+	const site: { stack?: string } = {};
+	(Error as { captureStackTrace?: (target: object, omitAbove?: unknown) => void }).captureStackTrace?.(site, currentStack);
+	return site.stack ?? "";
+}
+
+function callerException(): { type: string; frames: RendererFrame[] } {
+	return { type: "Error", frames: safeRendererFrames(currentStack(), undefined, 2) };
+}
+
 export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {}, event?: ErrorEvent): void {
 	if (isExpectedSentryError(error)) return;
 	const triage = classifyError(meta);
@@ -89,12 +100,24 @@ export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {},
 	const isError = error instanceof Error || error instanceof DOMException;
 	const message = isError ? error.message : event?.message ?? error;
 	const type = isError ? error.name : typeof message === "string" ? /^(?:Uncaught(?: \(in promise\))? )?(\w+): /.exec(message)?.[1] : undefined;
+	const frames = safeRendererFrames(error, event);
+	const causes: Array<{ type: string; frames: RendererFrame[] }> = [];
+	const seen = new Set<unknown>([error]);
+	let current: unknown = error;
+	for (let i = 0; i < 5; i++) {
+		if (!(current instanceof Error || current instanceof DOMException)) break;
+		try { current = (current as Error & { cause?: unknown }).cause; } catch { break; }
+		if (!(current instanceof Error || current instanceof DOMException) || seen.has(current)) break;
+		seen.add(current);
+		causes.push({ type: safeSentryExceptionType(current.name), frames: safeRendererFrames(current) });
+	}
+	const frameLoss = frames.length ? undefined : !isError ? "no_error_object" : !error.stack ? "no_stack" : "no_app_frames";
 	forwardCapture({
 		kind: triage.report ? "exception" : "breadcrumb",
 		message: triage.report && typeof message === "string" && message.length <= 4096 ? message : "",
 		level: triage.level,
-		tags: { ...tagsFor(meta, triage), ...(errorCode ? { error_code: errorCode } : {}), ...(meta.code === "WINDOW_ERROR" || meta.code === "UNHANDLED_REJECTION" ? { error_class: rendererErrorClass(message, isError) } : {}) },
-		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames: safeRendererFrames(error, event) } } : {}),
+		tags: { ...tagsFor(meta, triage), ...(frameLoss ? { frame_loss: frameLoss } : {}), ...(errorCode ? { error_code: errorCode } : {}), ...(meta.code === "WINDOW_ERROR" || meta.code === "UNHANDLED_REJECTION" ? { error_class: rendererErrorClass(message, isError) } : {}) },
+		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames, ...(causes.length ? { causes } : {}) } } : {}),
 	});
 }
 export function captureApiErrorToSentry(operation: string, category: string, status?: number, code?: string, requestId?: string, message?: string): void {
@@ -104,7 +127,7 @@ export function captureApiErrorToSentry(operation: string, category: string, sta
 	// never a raw URL. Main's operation tag only takes short identifiers, so the
 	// route travels as its own tag; without it every failing endpoint is one
 	// anonymous "Renderer API error (http_5xx)" issue.
-	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: { ...tagsFor(meta, triage), ...(operation && operation.length <= 120 ? { route: operation } : {}) } });
+	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: { ...tagsFor(meta, triage), ...(operation && operation.length <= 120 ? { route: operation } : {}) }, ...(triage.report ? { exception: callerException() } : {}) });
 }
 
 /**
@@ -120,5 +143,5 @@ export function captureOnboardingFailureToSentry(action: OnboardingAction, reaso
 	const meta: CaptureMeta = { category: "onboarding", code: onboardingFailureCode(action, reason) };
 	const triage = classifyError(meta);
 	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}) };
-	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags });
+	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags, exception: callerException() });
 }

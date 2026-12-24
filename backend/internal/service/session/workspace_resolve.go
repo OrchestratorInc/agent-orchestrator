@@ -6,9 +6,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -49,7 +51,7 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	if trimmed == "" {
 		return WorkspacePathResolution{}, apierr.Invalid("INVALID_WORKSPACE_PATH", "path is required", nil)
 	}
-	target := expandHomePath(trimmed)
+	target := trimSlashBeforeDrive(runtime.GOOS, expandHomePath(trimmed))
 	if !filepath.IsAbs(target) {
 		// A rooted path that is not absolute here (a Unix path on a Windows
 		// daemon, a Windows drive or UNC path on a Unix one, or a drive-relative
@@ -95,9 +97,22 @@ func expandHomePath(raw string) string {
 	return home + strings.TrimPrefix(raw, "~")
 }
 
+const absoluteDrivePrefix = `[A-Za-z]:[\\/]`
+
+var slashPrefixedDrivePath = regexp.MustCompile(`^/` + absoluteDrivePrefix)
+
+// trimSlashBeforeDrive drops the slash a URL path puts before a Windows drive
+// (/C:/x). On other hosts /C:/x is an ordinary rooted path and is kept.
+func trimSlashBeforeDrive(goos, p string) string {
+	if goos == "windows" && slashPrefixedDrivePath.MatchString(p) {
+		return p[1:]
+	}
+	return p
+}
+
 // foreignAbsolutePath matches Windows drive (C:\x, C:/x) and UNC (\\host\share)
 // spellings, which filepath does not treat as absolute on other platforms.
-var foreignAbsolutePath = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\)`)
+var foreignAbsolutePath = regexp.MustCompile(`^(?:` + absoluteDrivePrefix + `|\\\\)`)
 
 // relativeWithinRoot reports target relative to root when target is strictly
 // inside it. Both are resolved the way the filesystem reads them, so a link
@@ -119,28 +134,9 @@ func relativeWithinRoot(root, target string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// resolveInFilesystemOrder resolves an absolute path one component at a time,
-// following each symlink before applying the ".." after it. Cleaning first
-// would be wrong: with link -> /elsewhere/dir, "root/link/../file" names
-// /elsewhere/file, not root/file. Once a component does not exist the rest is
-// joined as written, since a missing directory holds no links to follow.
-func resolveInFilesystemOrder(absolute string) string {
-	volume := filepath.VolumeName(absolute)
-	resolved := volume + string(filepath.Separator)
-	parts := strings.FieldsFunc(absolute[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
-	for i, part := range parts {
-		switch part {
-		case ".":
-			continue
-		case "..":
-			resolved = filepath.Dir(resolved)
-			continue
-		}
-		next, err := resolvedFilesystemPath(filepath.Join(resolved, part))
-		if err != nil {
-			return filepath.Join(append([]string{resolved}, parts[i:]...)...)
-		}
-		resolved = next
-	}
-	return resolved
-}
+// resolveInFilesystemOrder and resolvedFilesystemPath are shared with the chat
+// service, which marks turn-diff paths outside the worktree the same way.
+var (
+	resolveInFilesystemOrder = fspath.ResolveInOrder
+	resolvedFilesystemPath   = fspath.Resolved
+)

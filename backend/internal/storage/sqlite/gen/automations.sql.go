@@ -67,32 +67,61 @@ SELECT EXISTS (
     SELECT 1 FROM sessions s
     WHERE s.id = ?1
       AND s.is_terminated = 0 AND s.activity_state = 'idle'
-      AND NOT EXISTS (
+      AND (CAST(?2 AS BOOLEAN) OR (NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-            AND r.state IN ('needs_input', 'stuck')
+            AND r.state IN ('needs_input', 'stuck', 'blocked')
       )
-      AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))
+      AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))))
       AND NOT EXISTS (
           SELECT 1 FROM conversation_turns t
           JOIN conversations c ON c.id = t.conversation_id
           WHERE (t.handled_by_session_id = s.id OR c.session_id = s.id OR c.current_session_id = s.id)
             AND t.state IN ('queued', 'running')
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM sessions child
+          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM reports r
+                WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')
+                  AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+                      SELECT m.turn_id FROM conversations c
+                      JOIN conversation_messages m ON m.conversation_id = c.id
+                      JOIN conversation_turns t ON t.id = m.turn_id
+                      WHERE c.session_id = child.id
+                        AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+                      GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
+                  ))
+            )
+      )
       AND (
-          (s.session_mode = 'chat' AND (
+          (s.session_mode = 'chat' AND COALESCE((
+              SELECT t.state FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = ?3
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND t.handled_by_session_id = s.id AND m.client_message_id <> ''
+              LIMIT 1
+          ), CASE WHEN CAST(?2 AS BOOLEAN) THEN (
+              SELECT t.state FROM conversation_turns t
+              JOIN conversations c ON c.id = t.conversation_id
+              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+                AND t.branch_id = c.active_branch_id
+              ORDER BY t.requested_at, t.rowid LIMIT 1
+          ) ELSE (
               SELECT t.state FROM conversation_turns t
               JOIN conversations c ON c.id = t.conversation_id
               WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
                 AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
                 AND t.branch_id = c.active_branch_id
               ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
-          ) = 'completed')
+          ) END) = 'completed')
           OR (s.session_mode = 'tui' AND EXISTS (
               SELECT 1 FROM reports r
               WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
                 AND r.state = 'done' AND r.settlement_deadline IS NOT NULL
-                AND r.settlement_deadline <= ?2
+                AND r.settlement_deadline <= ?4
                 AND r.created_at >= s.created_at
                 AND (s.latest_user_prompt_at IS NULL OR r.created_at >= s.latest_user_prompt_at)
           ))
@@ -102,13 +131,22 @@ SELECT EXISTS (
 
 type AutomationSessionReadyToCompleteParams struct {
 	SessionID domain.SessionID
+	TurnOnly  bool
+	RunID     string
 	Now       sql.NullTime
 }
 
 // Idle alone is not completion: a successful durable turn (Chat) or a settled
-// done report (TUI) is required, with no outstanding work or open PR.
+// done report (TUI) is required, with no outstanding work or open PR. With
+// turn_only, a kept session's run completes when its own turn does; the run
+// that started the session owns its first turn.
 func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg AutomationSessionReadyToCompleteParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete, arg.SessionID, arg.Now)
+	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete,
+		arg.SessionID,
+		arg.TurnOnly,
+		arg.RunID,
+		arg.Now,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -152,8 +190,8 @@ func (q *Queries) ClaimAutomationRun(ctx context.Context, arg ClaimAutomationRun
 const completeAutomationRun = `-- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
-    lease_expires_at = NULL, error_message = NULL, updated_at = ?
-WHERE id = ? AND status = 'running'
+    lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND status = 'running' AND error_message IS NULL
 `
 
 type CompleteAutomationRunParams struct {
@@ -287,7 +325,7 @@ func (q *Queries) FailPendingAutomationRuns(ctx context.Context, arg FailPending
 const getAutomation = `-- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE id = ?
 `
@@ -320,6 +358,9 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.HookSignatureHeader,
 		&i.HookFilters,
 		&i.HookDedupeKey,
+		&i.ContinueSession,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -327,7 +368,7 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 const getAutomationByHookKey = `-- name: GetAutomationByHookKey :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE hook_key = ?
 `
@@ -360,6 +401,9 @@ func (q *Queries) GetAutomationByHookKey(ctx context.Context, hookKey sql.NullSt
 		&i.HookSignatureHeader,
 		&i.HookFilters,
 		&i.HookDedupeKey,
+		&i.ContinueSession,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -367,7 +411,7 @@ func (q *Queries) GetAutomationByHookKey(ctx context.Context, hookKey sql.NullSt
 const getAutomationRun = `-- name: GetAutomationRun :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE id = ?
 `
@@ -391,6 +435,7 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 		&i.UpdatedAt,
 		&i.Prompt,
 		&i.DedupeKey,
+		&i.Manual,
 	)
 	return i, err
 }
@@ -398,7 +443,7 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id domain.AutomationRunI
 const getAutomationRunByOccurrence = `-- name: GetAutomationRunByOccurrence :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ?
 `
@@ -427,18 +472,33 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 		&i.UpdatedAt,
 		&i.Prompt,
 		&i.DedupeKey,
+		&i.Manual,
 	)
 	return i, err
+}
+
+const getLatestAutomationRunSessionID = `-- name: GetLatestAutomationRunSessionID :one
+SELECT session_id FROM automation_runs
+WHERE automation_id = ? AND session_id IS NOT NULL
+ORDER BY scheduled_for DESC, id DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLatestAutomationRunSessionID(ctx context.Context, automationID domain.AutomationID) (*domain.SessionID, error) {
+	row := q.db.QueryRowContext(ctx, getLatestAutomationRunSessionID, automationID)
+	var session_id *domain.SessionID
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const getNextClaimableAutomationRun = `-- name: GetNextClaimableAutomationRun :one
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
-  AND a.enabled = 1
+  AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
       WHERE active.automation_id = r.automation_id
@@ -467,6 +527,42 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 		&i.UpdatedAt,
 		&i.Prompt,
 		&i.DedupeKey,
+		&i.Manual,
+	)
+	return i, err
+}
+
+const getOpenAutomationRun = `-- name: GetOpenAutomationRun :one
+SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
+    claimed_at, lease_expires_at, started_at, finished_at, error_message,
+    created_at, updated_at, prompt, dedupe_key, manual
+FROM automation_runs
+WHERE automation_id = ? AND status IN ('pending', 'spawning', 'running')
+ORDER BY scheduled_for, id
+LIMIT 1
+`
+
+// The oldest run of one automation that is waiting, starting or running.
+func (q *Queries) GetOpenAutomationRun(ctx context.Context, automationID domain.AutomationID) (AutomationRun, error) {
+	row := q.db.QueryRowContext(ctx, getOpenAutomationRun, automationID)
+	var i AutomationRun
+	err := row.Scan(
+		&i.ID,
+		&i.AutomationID,
+		&i.ScheduledFor,
+		&i.SessionID,
+		&i.Status,
+		&i.AttemptCount,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Prompt,
+		&i.DedupeKey,
+		&i.Manual,
 	)
 	return i, err
 }
@@ -475,8 +571,8 @@ const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAutomationParams struct {
@@ -504,6 +600,9 @@ type InsertAutomationParams struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 }
 
 func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationParams) error {
@@ -532,6 +631,9 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 		arg.HookSignatureHeader,
 		arg.HookFilters,
 		arg.HookDedupeKey,
+		arg.ContinueSession,
+		arg.OwnerID,
+		arg.OwnerName,
 	)
 	return err
 }
@@ -540,8 +642,8 @@ const insertAutomationRun = `-- name: InsertAutomationRun :execrows
 INSERT INTO automation_runs (
     id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    created_at, updated_at, prompt, dedupe_key, manual
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (automation_id, scheduled_for) DO NOTHING
 `
 
@@ -561,6 +663,7 @@ type InsertAutomationRunParams struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationRunParams) (int64, error) {
@@ -580,6 +683,7 @@ func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationR
 		arg.UpdatedAt,
 		arg.Prompt,
 		arg.DedupeKey,
+		arg.Manual,
 	)
 	if err != nil {
 		return 0, err
@@ -590,7 +694,7 @@ func (q *Queries) InsertAutomationRun(ctx context.Context, arg InsertAutomationR
 const listActiveAutomationRuns = `-- name: ListActiveAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id
@@ -621,6 +725,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 			&i.UpdatedAt,
 			&i.Prompt,
 			&i.DedupeKey,
+			&i.Manual,
 		); err != nil {
 			return nil, err
 		}
@@ -638,7 +743,7 @@ func (q *Queries) ListActiveAutomationRuns(ctx context.Context) ([]AutomationRun
 const listAutomationRuns = `-- name: ListAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = ?1
   AND (?2 = '' OR status = ?2)
@@ -683,6 +788,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 			&i.UpdatedAt,
 			&i.Prompt,
 			&i.DedupeKey,
+			&i.Manual,
 		); err != nil {
 			return nil, err
 		}
@@ -700,7 +806,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 const listAutomations = `-- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE (?1 = '' OR project_id = ?1)
   AND (?2 < 0 OR enabled = ?2)
@@ -754,6 +860,9 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.HookSignatureHeader,
 			&i.HookFilters,
 			&i.HookDedupeKey,
+			&i.ContinueSession,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -771,10 +880,10 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 const listDueAutomations = `-- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
-  AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
+  AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
 ORDER BY next_run_at, id
 LIMIT ?
 `
@@ -818,6 +927,9 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.HookSignatureHeader,
 			&i.HookFilters,
 			&i.HookDedupeKey,
+			&i.ContinueSession,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -835,7 +947,7 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 const listLatestAutomationRuns = `-- name: ListLatestAutomationRuns :many
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 WHERE r.automation_id IN (/*SLICE:automation_ids*/?)
   AND r.id = (
@@ -883,6 +995,7 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 			&i.UpdatedAt,
 			&i.Prompt,
 			&i.DedupeKey,
+			&i.Manual,
 		); err != nil {
 			return nil, err
 		}
@@ -895,6 +1008,29 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAutomationRunManual = `-- name: MarkAutomationRunManual :execrows
+UPDATE automation_runs
+SET manual = 1, updated_at = ?
+WHERE automation_runs.id = ? AND automation_runs.status = 'pending' AND automation_runs.manual = 0
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs o
+      WHERE o.automation_id = automation_runs.automation_id AND o.id <> automation_runs.id
+        AND o.status IN ('pending', 'spawning', 'running'))
+`
+
+type MarkAutomationRunManualParams struct {
+	UpdatedAt time.Time
+	ID        domain.AutomationRunID
+}
+
+func (q *Queries) MarkAutomationRunManual(ctx context.Context, arg MarkAutomationRunManualParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markAutomationRunManual, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const markAutomationRunRunning = `-- name: MarkAutomationRunRunning :execrows
@@ -972,11 +1108,12 @@ UPDATE automation_runs
 SET status = 'failed', finished_at = ?1, updated_at = ?1,
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
-WHERE status = 'pending' AND scheduled_for <= ?1
+WHERE status = 'pending' AND manual = 0 AND scheduled_for <= ?1
   AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
       WHERE newer.automation_id = automation_runs.automation_id
+        AND newer.manual = 0
         AND newer.scheduled_for > automation_runs.scheduled_for
         AND newer.scheduled_for <= ?1
   )
@@ -990,10 +1127,12 @@ func (q *Queries) SupersedePendingAutomationRuns(ctx context.Context, now sql.Nu
 
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?
-WHERE id = ?
+SET display_name = ?1, prompt = ?2, kind = ?3, harness = ?4, model = ?5, mode = ?6, effort = ?7, rrule_text = ?8,
+    timezone = ?9, enabled = ?10, next_run_at = ?11, last_run_at = ?12, updated_at = ?13, use_case = ?14,
+    hook_secret = ?15, hook_signature_header = ?16, hook_filters = ?17, hook_dedupe_key = ?18, continue_session = ?19,
+    owner_id = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?20 ELSE owner_id END,
+    owner_name = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?21 ELSE owner_name END
+WHERE id = ?22
 `
 
 type UpdateAutomationParams struct {
@@ -1015,6 +1154,9 @@ type UpdateAutomationParams struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 	ID                  domain.AutomationID
 }
 
@@ -1038,6 +1180,9 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		arg.HookSignatureHeader,
 		arg.HookFilters,
 		arg.HookDedupeKey,
+		arg.ContinueSession,
+		arg.OwnerID,
+		arg.OwnerName,
 		arg.ID,
 	)
 	if err != nil {

@@ -25,6 +25,8 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionOptions: sessionOptions,
 		SteerRequest:   steerRequest,
 		VersionProbe:   versionProbe,
+		// Subagents are announced over ACP; see subagents.go.
+		AnnouncedSubagents: announcedSubagents(),
 	}, log)
 }
 

@@ -25,7 +25,7 @@ const fixtures = vi.hoisted(() => ({
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
 	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
 	platform: { OS: "android" },
-	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number }[],
+	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number; unidentifiedKey?: string }[],
 	theme: new Proxy({}, { get: () => "#000000" }),
 	config: null as { host: string; httpPort: string } | null,
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },
@@ -44,6 +44,7 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
 		useRouter: () => router,
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
+		useIsFocused: () => true,
 	};
 });
 vi.mock("react-native", () => ({
@@ -74,6 +75,7 @@ vi.mock("./emulatedMachines", () => ({
 	useEmulatedMachines: () => fixtures.emulating,
 }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
@@ -268,6 +270,15 @@ describe("Settings", () => {
 		const root = await renderSettings();
 		act(() => row(root, "Dev").props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified" } });
+	});
+
+	// It may adopt an id while Settings stays open with the list read before:
+	// the key tells its page which saved machine the stand-in route means.
+	it("sends the key of a machine that has no id yet with its page", async () => {
+		fixtures.hosts = [{ ...DEV, id: "", unidentifiedKey: "key-dev" }];
+		const root = await renderSettings();
+		act(() => row(root, "Dev").props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "unidentified", key: "key-dev" } });
 	});
 
 	it("marks the default only beside another machine, and names it on its repair row", async () => {
@@ -559,8 +570,8 @@ describe("Settings", () => {
 	it.each(["ios", "android"])("leaves Settings by the header's back button on %s", async (platform) => {
 		fixtures.platform.OS = platform;
 		const root = await renderSettings();
-		const buttons = root.findAllByType("NativeHeaderButton" as never);
-		expect(buttons.map((button) => button.props.label)).toEqual(platform === "ios" ? ["Back"] : []);
+		const buttons = root.findAllByType("StackToolbarButton" as never).filter((button) => button.props.accessibilityLabel === "Back");
+		expect(buttons).toHaveLength(platform === "ios" ? 1 : 0);
 		if (platform === "ios") {
 			act(() => buttons[0].props.onPress());
 			expect(fixtures.back).toHaveBeenCalledOnce();

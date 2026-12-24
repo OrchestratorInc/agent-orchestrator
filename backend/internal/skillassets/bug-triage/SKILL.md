@@ -82,7 +82,7 @@ source. Label source findings approximate when the affected build cannot be matc
 
 Do not run `doctor` or `agent ls` as routine evidence collectors: doctor writes files
 and checks remote authentication; agent listing triggers readiness checks.
-`remote-host status --show-password` prints the pairing password; run `status`
+`remote --show-password` prints the pairing password; run `remote`
 without that flag. Desktop status refresh may start
 a replacement daemon; prefer the CLI status check or already available evidence.
 
@@ -110,7 +110,7 @@ affected host. They name the executable, the credential source, and the check th
 failed, which usually decides where the bug is.
 
 Ask the reporter for the in-app report first; it reflects their own app and host:
-Settings → Harness → the harness → Health → **Copy diagnostics**. For a failed install
+Settings → Agents → the agent → Health → **Copy diagnostics**. For a failed install
 or update, Account → **Show diagnostics** → **Copy diagnostics** adds the install
 method, expected destination, error, and installer output. The text covers the host,
 installation and authentication state, each auth check step, installed and latest

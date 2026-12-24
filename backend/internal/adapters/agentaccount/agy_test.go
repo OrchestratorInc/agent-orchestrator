@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestAgyLimitsParsing(t *testing.T) {
@@ -106,6 +105,9 @@ func TestAgyLimitsParsing(t *testing.T) {
 		w.UsedPercent != 0 || w.ResetsAt != nil {
 		t.Fatalf("window[3] = %+v, want nil ResetsAt for epoch zero", w)
 	}
+	if limits.AutoResumeResetsAt == nil || limits.AutoResumeResetsAt.Format(time.RFC3339) != "2026-11-30T17:00:00Z" {
+		t.Fatalf("AutoResumeResetsAt = %v, want 2026-11-30T17:00:00Z", limits.AutoResumeResetsAt)
+	}
 }
 
 func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
@@ -129,11 +131,24 @@ func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
 	if len(limits.Windows) != 2 {
 		t.Fatalf("len(Windows) = %d, want 2: %+v", len(limits.Windows), limits.Windows)
 	}
-	if limits.Windows[0].Label != "2h" || limits.Windows[0].DurationMinutes != 120 || limits.Windows[0].UsedPercent != 50 {
-		t.Fatalf("window[0] = %+v, want 2h at 50%% without single-group prefix", limits.Windows[0])
+	if limits.Windows[0].Label != "2h" || limits.Windows[0].DurationMinutes != 120 || limits.Windows[0].UsedPercent != 50 || limits.Windows[0].Scope != "Gemini" {
+		t.Fatalf("window[0] = %+v, want 2h at 50%% without single-group prefix and Gemini scope", limits.Windows[0])
 	}
-	if limits.Windows[1].Label != "Weekly" || limits.Windows[1].UsedPercent != 0 {
-		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%%", limits.Windows[1])
+	if limits.Windows[1].Label != "Weekly" || limits.Windows[1].UsedPercent != 0 || limits.Windows[1].Scope != "Gemini" {
+		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%% with Gemini scope", limits.Windows[1])
+	}
+	zero := 0.0
+	singleFull := agyUsageData{
+		Groups: []agyUsageGroup{{
+			Name:    "Gemini Models",
+			Buckets: []agyUsageBucket{{ID: "gemini-weekly", Window: "weekly", RemainingFraction: &zero, ResetTime: "2026-12-02T00:00:00Z"}},
+		}},
+	}.limits(now)
+	if singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "claude-opus-5-5-high", now) != nil {
+		t.Fatalf("single Gemini group leaked reset to Claude model: %+v", singleFull.Windows)
+	}
+	if got := singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "gemini-4-neon-xhigh", now); got == nil || got.Format(time.RFC3339) != "2026-12-02T00:00:00Z" {
+		t.Fatalf("single Gemini group reset = %v, want 2026-12-02T00:00:00Z", got)
 	}
 }
 
@@ -269,6 +284,49 @@ exit 1
 		}
 	})
 
+	t.Run("a token renewal that cannot reach Google is a failed check, not a sign-out", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.24"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  cat > "$2" <<'EOF'
+I1205 13:49:38.000000 1 printmode.go:410] Print mode: not authenticated, trying silent auth
+W1205 13:49:38.100000 84 browser.go:256] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host
+EOF
+fi
+echo "Error: authentication required. Run 'agy' to log in." >&2
+printf '%s\n' '{"status":"ERROR","error":"authentication failed or timed out"}'
+exit 1
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "no such host") {
+			t.Fatalf("offline probe = %+v, want a network error, not a sign-out", probe)
+		}
+		if strings.Contains(probe.IdentityErr.Error(), "timed out") {
+			t.Fatalf("offline probe error %q must not read as a slow check", probe.IdentityErr)
+		}
+	})
+
+	t.Run("signed out stays signed out when only unrelated calls fail offline", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.24"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  cat > "$2" <<'EOF'
+E1205 13:49:38.000000 16 client.go:148] Post "https://play.googleapis.com/log": dial tcp: lookup play.googleapis.com: no such host
+E1205 13:49:38.100000 82 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+EOF
+fi
+echo "Error: authentication required. Run 'agy' to log in." >&2
+printf '%s\n' '{"status":"ERROR","error":"authentication failed or timed out"}'
+exit 1
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || probe.Identity.SignedIn || probe.Identity.LoggedIn {
+			t.Fatalf("signed-out offline probe = %+v, want clean signed-out", probe)
+		}
+	})
+
 	t.Run("api key exit 2 reports metered logged-in without subscription", func(t *testing.T) {
 		bin := writeStub(t, `
 if [ "$1" = "--version" ]; then echo "1.5.20"; exit 0; fi
@@ -325,17 +383,14 @@ exit 1
 		}
 	})
 
-	t.Run("rejects isolated home folders", func(t *testing.T) {
-		a := &Agy{Binary: func(context.Context) (string, error) { return "/bin/true", nil }}
-		probe := a.ReadAccount(context.Background(), "/some/isolated/home")
-		if !errors.Is(probe.IdentityErr, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("isolated home probe = %+v, want ErrAgentAccountProviderMismatch", probe)
-		}
-		if _, err := a.LoginArgv(context.Background()); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("LoginArgv err = %v", err)
-		}
-		if err := a.Logout(context.Background(), ""); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("Logout err = %v", err)
+	t.Run("a folder without a sign-in is signed out without running agy", func(t *testing.T) {
+		a := &Agy{Binary: func(context.Context) (string, error) {
+			t.Fatal("agy ran for a folder with no sign-in")
+			return "", nil
+		}}
+		probe := a.ReadAccount(context.Background(), t.TempDir())
+		if probe.IdentityErr != nil || probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Limits != nil {
+			t.Fatalf("unsigned folder probe = %+v, want signed out", probe)
 		}
 		if a.Provider() != domain.AgentAccountProviderAgy {
 			t.Fatalf("Provider = %q", a.Provider())

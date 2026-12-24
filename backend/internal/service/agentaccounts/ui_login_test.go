@@ -23,12 +23,13 @@ type fakeUIStart struct {
 	method  string
 	secret  string
 	env     map[string]string
+	folder  ports.AgentAccountFolder
 }
 
-func (f *fakeUILogin) StartAccountLogin(_ context.Context, harness domain.AgentHarness, method, secret string, env map[string]string) (string, error) {
+func (f *fakeUILogin) StartAccountLogin(_ context.Context, harness domain.AgentHarness, method, secret string, folder ports.AgentAccountFolder) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.started = append(f.started, fakeUIStart{harness, method, secret, env})
+	f.started = append(f.started, fakeUIStart{harness, method, secret, folder.Env, folder})
 	return "auth-" + method, nil
 }
 

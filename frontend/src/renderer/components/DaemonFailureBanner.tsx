@@ -93,11 +93,11 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 			<div className="flex items-start gap-3">
 				{slowStartup ? (
 					<Clock3
-						className="mt-0.5 size-icon-base shrink-0 text-[var(--color-text-import-muted)]"
+						className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]"
 						aria-hidden="true"
 					/>
 				) : (
-					<AlertTriangle className="mt-0.5 size-icon-base shrink-0 text-error" aria-hidden="true" />
+					<AlertTriangle className="size-icon-md shrink-0 text-error" aria-hidden="true" />
 				)}
 				<div className="min-w-0 flex-1">
 					<p className="font-medium text-(--color-text-import-title)">{title}</p>
@@ -109,16 +109,16 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 						<Button
 							type="button"
 							className="mt-2"
-							disabled={restarting}
+							loading={restarting} loadingLabel={t("daemon.restarting")}
 							data-telemetry-id="daemon_banner.retry"
 							onClick={() => void restartDaemon()}
 							size="sm"
 							variant="primary"
 						>
-							{restarting ? t("daemon.restarting") : t("daemon.restart")}
+							{t("daemon.restart")}
 						</Button>
 					) : null}
-					<Button variant="ghost" size="sm" disabled={reporting} onClick={() => void report()}>{t(reporting ? "report.opening" : "report.action")}</Button>
+					<Button variant="ghost" size="sm" loading={reporting} loadingLabel={t("report.opening")} onClick={() => void report()}>{t("report.action")}</Button>
 					{reportError ? <p className="mt-2 text-error">{reportError}</p> : null}
 					{restartError ? <p className="mt-2 text-error">{restartError}</p> : null}
 					{details ? (
@@ -143,7 +143,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 					) : null}
 				</div>
 				{status.code ? (
-					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-micro text-[var(--color-text-import-muted)]">
+					<code className="shrink-0 rounded-md bg-(--color-bg-import-chip) px-1.5 py-0.5 font-mono text-caption text-[var(--color-text-import-muted)]">
 						{status.code}
 					</code>
 				) : null}

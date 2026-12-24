@@ -68,13 +68,15 @@ export type BrowseTarget = "folder" | "destination";
  * one step at a time as the desktop runs it, and only then is it added. Each
  * machine remembers where its last projects went, and the browser starts there.
  */
-export function useNewLocalProject({ onCreated }: {
+export function useNewLocalProject({ initialHostId, onCreated }: {
+	/** The machine to start on, when the caller already picked one. */
+	initialHostId?: string;
 	/** The project made on `hostId`: open it. */
 	onCreated(hostId: string, projectId: string): void;
 }) {
 	const { hostStates, currentHostId, configForHost, refreshHost } = useApp();
 	const machines = useMemo(() => connectedSpawnHosts(hostStates), [hostStates]);
-	const [chosenHostId, setChosenHostId] = useState<string | null>(null);
+	const [chosenHostId, setChosenHostId] = useState<string | null>(initialHostId ?? null);
 	// The chosen machine while it stays connected; otherwise the default one, or the first.
 	const hostId = machines.find((machine) => machine.id === chosenHostId)?.id
 		?? machines.find((machine) => machine.id === currentHostId)?.id

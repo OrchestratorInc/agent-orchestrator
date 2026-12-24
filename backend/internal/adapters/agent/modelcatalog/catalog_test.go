@@ -832,7 +832,7 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 		{agent: "claude-code", mode: ports.ModelSelectionCatalog},
 		{agent: "codex", mode: ports.ModelSelectionCatalog},
 		{agent: "amp", mode: ports.ModelSelectionModeList, count: 4},
-		{agent: "muse", mode: ports.ModelSelectionCatalog, count: 3},
+		{agent: "muse", mode: ports.ModelSelectionCatalog},
 		{agent: "aider", mode: ports.ModelSelectionCatalog},
 		{agent: "autohand", mode: ports.ModelSelectionCatalog},
 		{agent: "kimchi", mode: ports.ModelSelectionCatalog},
@@ -854,21 +854,40 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 	}
 }
 
-func TestMuseReturnsStaticCatalogWithoutStartingAgent(t *testing.T) {
-	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
-		AgentID: "muse",
-		Binary:  "/missing/muse",
-	})
+// Muse's models are account-scoped and change between releases (Ember and
+// Wonder replaced the Spark line), so they come from `muse acp` session/new.
+func TestMuseDiscoveryUsesACPModelOptions(t *testing.T) {
+	discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{"muse": func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "mode", Name: "Mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
+				Choices: []ports.ChatConfigOptionChoice{{Value: "allowAll", Name: "Allow all"}},
+			},
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "muse-ember-1.1"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "muse-wonder-1.0", Name: "muse-wonder-1.0"},
+					{Value: "muse-ember-1.1", Name: "muse-ember-1.1"},
+					{Value: "muse-spark-1.3", Name: "muse-spark-1.3"},
+				},
+			},
+		}, nil
+	}}}
+	got, err := discoverer.Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "muse", Binary: "muse"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []ports.AgentModelInfo{
-		{ID: "muse-spark", Label: "Muse Spark", IsDefault: true},
-		{ID: "muse-spark-1.1", Label: "Muse Spark 1.1"},
-		{ID: "muse-spark-1.2", Label: "Muse Spark 1.2"},
+		{ID: "muse-ember-1.1", Label: "muse-ember-1.1", IsDefault: true},
+		{ID: "muse-spark-1.3", Label: "muse-spark-1.3"},
+		{ID: "muse-wonder-1.0", Label: "muse-wonder-1.0"},
 	}
-	if got.Source != "official-catalog" || !reflect.DeepEqual(got.Models, want) {
-		t.Fatalf("catalog = %#v, want models %#v", got, want)
+	if !reflect.DeepEqual(got.Models, want) || got.Source != "acp" {
+		t.Fatalf("catalog = %#v, want models %#v from ACP", got, want)
+	}
+	if got.CustomModelEntry != ports.CustomModelEntryDirect || !got.AllowCustom {
+		t.Fatalf("customModelEntry = %q, allowCustom = %v; want direct entry kept for models the account does not list", got.CustomModelEntry, got.AllowCustom)
 	}
 }
 
@@ -1143,6 +1162,212 @@ func TestDevinDiscoveryUsesACPModelOptions(t *testing.T) {
 	}
 }
 
+// TestACPOptionCatalogKeepsTheSelectedModelsEfforts guards the OpenCode 2 task
+// setup: session/new advertises the effort levels of the current model beside
+// the model list, and dropping them hides the reasoning control until the chat
+// has started.
+func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Group: "anthropic"},
+					{Value: "openai/gpt-5.4", Name: "GPT-5.4", Group: "openai"},
+				},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "default", Name: "Default"},
+					{Value: "low", Name: "Low"},
+					{Value: "low", Name: "Low (duplicate)"},
+					{Value: "high", Name: "High"},
+				},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", IsDefault: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+		{ID: "openai/gpt-5.4", Label: "GPT-5.4", Provider: "openai"},
+	}
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
+	var probed string
+	discoverer := Discoverer{ACPModelEffortProbes: map[string]ACPModelEffortProbeFunc{
+		"opencode-v2": func(_ context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			probed = request.Model
+			return []ports.ChatConfigOption{
+				{
+					ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "opencode-go/deepseek-v4.1-flash"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"},
+						{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"},
+					},
+				},
+				{
+					ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "high"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "default", Name: "Default"},
+						{Value: "low", Name: "Low"},
+						{Value: "high", Name: "High"},
+						{Value: "max", Name: "Max"},
+					},
+				},
+			}, nil
+		},
+	}}
+	got, err := discoverer.ProbeModelEfforts(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected non-default model", probed)
+	}
+	if !reflect.DeepEqual(got.Efforts, []string{"low", "high", "max"}) || got.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high max] and high", got.Efforts, got.DefaultEffort)
+	}
+}
+
+func TestProbeModelEffortsUnavailableForUnsupportedHarness(t *testing.T) {
+	discoverer := Discoverer{}
+	for _, request := range []ports.AgentModelDiscoveryRequest{
+		{AgentID: "codex", Model: "gpt-5"},
+		{AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash", CredentialType: "anthropic_api_key"},
+	} {
+		_, err := discoverer.ProbeModelEfforts(context.Background(), request)
+		if !errors.Is(err, ports.ErrModelEffortProbeUnavailable) {
+			t.Fatalf("%s effort probe error = %v, want ErrModelEffortProbeUnavailable", request.AgentID, err)
+		}
+	}
+}
+
+// Only harnesses whose ACP driver sends Effort may advertise levels. Docker
+// Agent rejects any effort and Hermes, Cline and Devin drop it, so a picker
+// there would offer a choice the launch refuses or ignores.
+func TestACPOptionCatalogAdvertisesEffortsOnlyWhereTheyApply(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "selected-model"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "selected-model", Name: "Selected"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "high"}},
+			},
+		}, nil
+	}
+	for _, tc := range []struct {
+		agentID    string
+		advertised bool
+	}{
+		{agentID: "opencode", advertised: true},
+		{agentID: "opencode-v2", advertised: true},
+		{agentID: "docker-agent"},
+		{agentID: "devin"},
+		{agentID: "hermes"},
+		{agentID: "cline"},
+	} {
+		t.Run(tc.agentID, func(t *testing.T) {
+			got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: tc.agentID}, list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, model := range got.Models {
+				if advertised := len(model.Efforts) > 0 || model.DefaultEffort != ""; advertised != tc.advertised {
+					t.Fatalf("model %q efforts = %v, default = %q; advertised = %t, want %t",
+						model.ID, model.Efforts, model.DefaultEffort, advertised, tc.advertised)
+				}
+			}
+		})
+	}
+}
+
+// A fresh OpenCode session reports its effort as "default", the provider's own
+// choice rather than a level. The levels stay offered and DefaultEffort stays
+// empty, so AO's fallback policy picks the level the picker shows.
+func TestACPOptionCatalogKeepsLevelsWhenTheCurrentEffortIsDefault(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "default"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "default", Name: "Default"},
+					{Value: "low", Name: "Low"},
+					{Value: "high", Name: "High"},
+				},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", IsDefault: true, Efforts: []string{"low", "high"}},
+	}
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
+// A session advertises one effort option for the selected model. A second one
+// must not append its choices or replace the default.
+func TestACPOptionCatalogReadsOnlyTheFirstEffortOption(t *testing.T) {
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-4-6"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6"}},
+			},
+			{
+				ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "high"}},
+			},
+			{
+				ID: "second-effort", Name: "Other effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "max"},
+				Choices: []ports.ChatConfigOptionChoice{{Value: "max"}},
+			},
+		}, nil
+	}
+	got, err := discoverACPOptionCatalog(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 {
+		t.Fatalf("models = %#v, want one", got.Models)
+	}
+	if model := got.Models[0]; !reflect.DeepEqual(model.Efforts, []string{"low", "high"}) || model.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high] and high", model.Efforts, model.DefaultEffort)
+	}
+}
+
 func TestParseIDLinesAcceptsOnlyWholeModelIDs(t *testing.T) {
 	got := parseIDLines([]byte("\x1b[32mModels\x1b[0m\nanthropic/claude-sonnet\nopenai/gpt-5.4\nTip: use --model <id>\nopenai/gpt-5.4 duplicate\n"))
 	if len(got) != 2 || got[0].ID != "anthropic/claude-sonnet" || got[1].ID != "openai/gpt-5.4" {
@@ -1165,6 +1390,71 @@ gpt-oss-120b-medium  GPT-OSS 120B (Medium)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %#v, want %#v", got, want)
+	}
+}
+
+func TestDiscoverAgyModelsPassesGeminiDirFlag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if [ "$1" = "--gemini_dir=/accounts/pro" ] && [ "$2" = "models" ]; then
+  printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
+  printf 'gemini-4-carbon-high  Gemini 4 Carbon (High)\n'
+  printf 'gemini-pro-orchestrator-neon  Orchestrator (Neon)\n'
+  exit 0
+fi
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)\n'
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GEMINI_HOME", "/accounts/pro")
+	fromProcessEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir,
+	})
+	if err != nil {
+		t.Fatalf("Discover with process GEMINI_HOME: %v", err)
+	}
+	if len(fromProcessEnv.Models) != 3 {
+		t.Fatalf("process GEMINI_HOME models = %#v, want 3 models", fromProcessEnv.Models)
+	}
+
+	t.Setenv("GEMINI_HOME", "")
+	fromRequestEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir, Env: map[string]string{"GEMINI_HOME": "/accounts/pro"},
+	})
+	if err != nil {
+		t.Fatalf("Discover with request GEMINI_HOME: %v", err)
+	}
+	if len(fromRequestEnv.Models) != 3 {
+		t.Fatalf("request GEMINI_HOME models = %#v, want 3 models", fromRequestEnv.Models)
+	}
+
+	t.Setenv("GEMINI_HOME", "/accounts/pro")
+	clearedEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir, Env: map[string]string{"GEMINI_HOME": ""},
+	})
+	if err != nil {
+		t.Fatalf("Discover with cleared GEMINI_HOME: %v", err)
+	}
+	if len(clearedEnv.Models) != 1 || clearedEnv.Models[0].ID != "gemini-4-hydrogen-high" {
+		t.Fatalf("cleared GEMINI_HOME models = %#v, want default single model", clearedEnv.Models)
+	}
+
+	fpDefault := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": ""})
+	fpPro := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": "/accounts/pro"})
+	fpOther := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": "/accounts/other"})
+	if fpDefault == fpPro || fpPro == fpOther || fpDefault == fpOther {
+		t.Fatalf("fingerprints did not distinguish GEMINI_HOME: default=%q pro=%q other=%q", fpDefault, fpPro, fpOther)
 	}
 }
 
@@ -1633,7 +1923,7 @@ func TestTauCatalogFingerprintTracksProjectHome(t *testing.T) {
 // survive instead.
 func TestACPOnlyHarnessReportsDiscoveryFailure(t *testing.T) {
 	boom := errors.New("workspace path must be absolute")
-	for _, agentID := range []string{"deepseek-harness", "devin"} {
+	for _, agentID := range []string{"deepseek-harness", "devin", "muse"} {
 		t.Run(agentID, func(t *testing.T) {
 			discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
 				agentID: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {

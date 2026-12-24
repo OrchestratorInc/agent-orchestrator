@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
+import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../../hooks/useFilesReviewSelection";
 import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
@@ -86,9 +86,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const split = controlledSplit ?? internalSplit;
 	const repository = useUiStore((state) => state.inspectorSessions[session.id]?.cloudReviewRepository ?? "");
 	const setRepository = useUiStore((state) => state.setCloudReviewRepository);
-	const mainSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true }),
-	});
+	const mainSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true });
+	const mainSummaryQuery = useQuery({ ...mainSummaryOptions });
 	const repositories = mainSummaryQuery.data?.repositories ?? [];
 	const switchable = repositories.length > 1;
 	const activeRepository = switchable && repositories.some((entry) => !entry.main && entry.present && entry.name === repository) ? repository : "";
@@ -100,10 +99,14 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const setShowChanges = (value: boolean) => setReviewUi(session.id, activeRepository, { showChanges: value });
 	const setFilter = (value: string) => setReviewUi(session.id, activeRepository, { filter: value });
 	const scopedClient = withWorkspaceRepository(client, activeRepository || undefined);
-	const siblingSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true }),
-	});
+	const siblingSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true });
+	const siblingSummaryQuery = useQuery({ ...siblingSummaryOptions });
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
+	// A summary that failed too many times in a row is no longer polled: the
+	// panel says so beside its Retry.
+	const summaryPollingStopped = reviewSummaryPollingStopped(queryClient.getQueryCache().find({
+		queryKey: activeRepository !== "" ? siblingSummaryOptions.queryKey : mainSummaryOptions.queryKey, exact: true,
+	}));
 	// The branch or PR under review, picked from the same menus and rules as a
 	// local review. A worker without views lists no branches, so the menu stays
 	// hidden and the review shows the worktree as before.
@@ -162,8 +165,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 				    another branch or a PR. */}
 				{!showChanges && review.branchMenu ? <ReviewBranchMenu {...review.branchMenu} /> : null}
 				{changedFiles.length > 0 && !viewing ? <div aria-label={t("files.viewMode")} className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="tablist">
-					<Button aria-selected={showChanges} data-active={showChanges} role="tab" className="text-2xs" onClick={() => setShowChanges(true)} size="xs" variant="ghost">{t("files.reviewChanges")}</Button>
-					<Button aria-selected={!showChanges} data-active={!showChanges} role="tab" className="text-2xs" onClick={() => setShowChanges(false)} size="xs" variant="ghost">{t("files.allFiles")}</Button>
+					<Button aria-selected={showChanges} data-active={showChanges} role="tab" className="text-caption" onClick={() => setShowChanges(true)} size="xs" variant="ghost">{t("files.reviewChanges")}</Button>
+					<Button aria-selected={!showChanges} data-active={!showChanges} role="tab" className="text-caption" onClick={() => setShowChanges(false)} size="xs" variant="ghost">{t("files.allFiles")}</Button>
 				</div> : null}
 				{showChanges ? <Tooltip><TooltipTrigger asChild><Button aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")} aria-pressed={split} onClick={() => { const next = !split; if (controlledSplit === undefined) setInternalSplit(next); onSplitChange?.(next); }} size="icon-sm" variant="ghost">{split ? <Columns2 className="size-icon-sm" /> : <Rows3 className="size-icon-sm" />}</Button></TooltipTrigger><TooltipContent>{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent></Tooltip> : null}
 				{onToggleMaximized ? <Tooltip><TooltipTrigger asChild><Button aria-label={isMaximized ? t("common.returnToPanel") : t("common.maximize")} onClick={() => onToggleMaximized(!isMaximized)} size="icon-sm" variant="ghost">{isMaximized ? <Minimize2 className="size-icon-sm" /> : <Maximize2 className="size-icon-sm" />}</Button></TooltipTrigger><TooltipContent>{isMaximized ? t("common.returnToPanel") : t("common.maximize")}</TooltipContent></Tooltip> : null}
@@ -174,12 +177,17 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 					// The main checkout's folder is the provider's fixed name; label it with the repository's own.
 					const label = entry.label || entry.name;
 					const selected = value === activeRepository;
-					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-2xs" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
+					return <Button aria-selected={selected} data-active={selected} role="tab" className="font-mono text-caption" disabled={!entry.present} key={entry.name} onClick={() => { setRepository(session.id, value); setReviewUi(session.id, value, { filter: "" }); }} size="xs" title={entry.present ? entry.repository ?? label : t("files.repositoryMissing", { defaultValue: "{{name}} is not checked out in this session", name: label })} variant="ghost">{label}</Button>;
 				})}
 			</div> : null}
 			{!enabled || (summaryQuery.isPending && !workerGone) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
 				<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>{restartError ?? startupProblem?.message ?? t("inspector.filesUnavailable")}</PanelMessage>
-			) : summaryQuery.isError ? <PanelMessage action={<RetryButton onClick={() => void summaryQuery.refetch()} />}>{summaryQuery.error.message}</PanelMessage> : showChanges ? (
+			) : summaryQuery.isError ? (
+				<PanelMessage action={<RetryButton disabled={summaryQuery.isFetching} onClick={() => void summaryQuery.refetch()} />}>
+					{summaryQuery.error.message}
+					{summaryPollingStopped ? <span className="mt-1 block" data-testid="cloud-review-polling-stopped">{t("files.reviewPollingStopped")}</span> : null}
+				</PanelMessage>
+			) : showChanges ? (
 				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
 			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
 		</section>

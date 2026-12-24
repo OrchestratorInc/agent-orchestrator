@@ -14,8 +14,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -42,7 +40,11 @@ type spawnOptions struct {
 	noTakeover      bool
 	review          bool
 	skipAgentCheck  bool
+	json            bool
 	trackerProvider string
+	// removedRepo catches the removed --repo flag, so using it is a clear
+	// usage error rather than an unknown flag.
+	removedRepo []string
 }
 
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
@@ -74,13 +76,12 @@ type spawnRequest struct {
 
 type spawnedSession struct {
 	ID             string `json:"id"`
+	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
 	DisplayName    string `json:"displayName"`
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
-	// ProvisionErrorID is the error ID of a start that failed in the background.
-	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
-	IsTerminated     bool   `json:"isTerminated,omitempty"`
+	IsTerminated   bool   `json:"isTerminated,omitempty"`
 }
 
 type spawnResult struct {
@@ -129,6 +130,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.output != "" && opts.kind == "orchestrator" {
 				return usageError{fmt.Errorf("--output is supported for worker sessions only")}
+			}
+			if cmd.Flags().Changed("repo") {
+				return usageError{errRepoFlagRemoved}
 			}
 			if opts.standalone {
 				if opts.kind == "orchestrator" {
@@ -257,6 +261,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if displayName == "" {
 				displayName = name
 			}
+			if opts.json {
+				res.Session.DisplayName = displayName
+				return writeJSON(out, struct {
+					spawnResult
+					ClaimedPR     string `json:"claimedPr,omitempty"`
+					BranchChanged bool   `json:"branchChanged,omitempty"`
+				}{res, claimed, claim.BranchChanged})
+			}
 			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
 				return err
 			}
@@ -275,9 +287,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		}
 		return pflag.NormalizedName(name)
 	})
-	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id to spawn the session in; --orchestrator is an alias (default: AO_PROJECT_ID or the current registered repo)")
+	aliasOrchestratorFlag(f)
+	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: a worker gets every one of its project's repos")
+	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
@@ -285,16 +300,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
-	f.StringVar(&opts.account, "account", "", "Claude Code or Codex account id to start on, from ao account ls; empty uses the agent's default account")
+	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
-	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab (default: github)")
+	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab")
 	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (required, max 100 characters)")
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -327,7 +343,6 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		if reason == "" {
 			reason = "unknown error"
 		}
-		reason = withProvisionErrorID(reason, sess.ProvisionErrorID)
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
 	}
 	return sess, nil
@@ -543,12 +558,5 @@ type rollbackSessionResponse struct {
 	Killed    bool   `json:"killed,omitempty"`
 }
 
-// withProvisionErrorID appends a failed start's error ID to its reason in the
-// form an error body's ID takes ("[error 1-418-0001-21]"). A missing or
-// malformed ID leaves the reason as it is.
-func withProvisionErrorID(reason, errorID string) string {
-	if id, ok := errid.Parse(errorID); ok {
-		return reason + " [error " + id.Display() + "]"
-	}
-	return reason
-}
+// errRepoFlagRemoved is the usage error for the removed --repo flag.
+var errRepoFlagRemoved = errors.New("--repo was removed: a worker gets a worktree, on its own branch, in every one of its project's repos; run `ao spawn --name <title> --prompt <task>` without --repo")

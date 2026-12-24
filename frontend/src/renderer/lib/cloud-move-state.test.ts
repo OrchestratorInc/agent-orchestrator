@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "./cloud-cp";
 import { moveErrorText, moveStateText, withMoveStateText } from "./cloud-move-state";
@@ -9,10 +10,10 @@ describe("withMoveStateText", () => {
 		expect(shown).toBeInstanceOf(CloudCpError);
 		expect(shown).toMatchObject({
 			status: 409, code: "SESSION_MOVING", requestId: "r-1",
-			message: "This session is moving to another computer, so it takes no messages and its agent stays stopped. Restart its agent to keep it in Orchestrator Cloud.",
+			message: "This session is moving to another computer, so it takes no messages and its agent stays stopped. Restart its agent to keep it in the cloud.",
 		});
 		expect(withMoveStateText(new CloudCpError("old worker (CP text)", { status: 409, code: "MOVE_WORKER_TOO_OLD" }))).toMatchObject({
-			message: "This session's Orchestrator Cloud worker is too old to move it. Restart the session to update it, then move it.",
+			message: "This session's cloud worker is too old to move it. Restart the session to update it, then move it.",
 		});
 		expect(withMoveStateText(new CloudCpError("still running (CP text)", { status: 409, code: "MOVE_AGENT_STILL_RUNNING" }))).toMatchObject({
 			code: "MOVE_AGENT_STILL_RUNNING",
@@ -21,7 +22,7 @@ describe("withMoveStateText", () => {
 		expect(withMoveStateText(new CloudCpError("turns queued (CP text)", { status: 409, code: "MOVE_TURNS_QUEUED" }))).toMatchObject({
 			status: 409,
 			code: "MOVE_TURNS_QUEUED",
-			message: "Messages are still queued for this session in Orchestrator Cloud. Let them run or remove them, then move it.",
+			message: "Messages are still queued for this session in the cloud. Let them run or remove them, then move it.",
 		});
 		expect(withMoveStateText(new CloudCpError("move in progress (CP text)", { status: 409, code: "MOVE_IN_PROGRESS" }))).toMatchObject({
 			status: 409,

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2 } from "@/components/app-icons";
+import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -11,7 +11,7 @@ import { useRequestUpdateInstall } from "../../hooks/useRequestUpdateInstall";
 import { useUpdateStatus, requestUpdateDownload } from "../../hooks/useUpdateStatus";
 import type { UpdateChannel, UpdateSettings, UpdateState, UpdateStatus } from "../../../main/update-settings";
 import { localizedUpdateError } from "../../lib/update-error-copy";
-import { Button } from "../ui/button";
+import { Button, WorkingContent } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { DesktopReleaseNotes } from "../DesktopReleaseNotes";
@@ -162,9 +162,13 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 	const channelOptions: { value: PrimaryValue; label: string }[] = [
 		{ value: "latest", label: t("settings.updates.channel.stable") },
 		{ value: "nightly", label: t("settings.updates.channel.nightly") },
+		{ value: "rc", label: t("settings.updates.channel.rc") },
 		{ value: "feature", label: t("settings.updates.channel.feature") },
 	];
-	const primaryValue: PrimaryValue = developerMode && (form.feature !== null || showFeature) ? "feature" : form.channel;
+	// Release Candidate and feature builds exist only in Developer Mode. Main
+	// saves RC as Stable once Developer Mode is off; mirror that until it refetches.
+	const homeChannel: UpdateChannel = form.channel === "rc" && !developerMode ? "latest" : form.channel;
+	const primaryValue: PrimaryValue = developerMode && (form.feature !== null || showFeature) ? "feature" : homeChannel;
 
 	const setEnabled = (enabled: boolean) => {
 		setSavingField("automatic");
@@ -272,7 +276,9 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 						description={t("settings.updates.featureTracking", { pr: featurePr })}
 					>
 						<Button type="button" variant="quiet" size="sm" onClick={() => void handleReturnToHome()}>
-							{form.channel === "nightly" ? t("settings.updates.returnToNightly") : t("settings.updates.returnToStable")}
+							{homeChannel === "nightly" ? t("settings.updates.returnToNightly")
+								: homeChannel === "rc" ? t("settings.updates.returnToRc")
+								: t("settings.updates.returnToStable")}
 						</Button>
 					</SettingsRow>
 				)}
@@ -301,6 +307,8 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 							// kept for states that are actually broken and actionable.
 							// It stands in for the generic help so the row keeps one line.
 							<span className="nightly-warning">{t("settings.updates.nightlyWarning")}</span>
+						) : primaryValue === "rc" ? (
+							t("settings.updates.rcHelp")
 						) : (
 							t("settings.updates.channelHelp")
 						)
@@ -309,7 +317,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 					<SettingsOptionMenu
 						aria-label={t("settings.updates.channel")}
 						value={primaryValue}
-						options={developerMode ? channelOptions : channelOptions.filter((option) => option.value !== "feature")}
+						options={developerMode ? channelOptions : channelOptions.filter((option) => option.value !== "feature" && option.value !== "rc")}
 						onChange={handlePrimaryChannel}
 						disabled={savingField === "channel"}
 					/>
@@ -388,7 +396,8 @@ function UpdateActions({
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage ?? i18n.language;
 	const version = useQuery({ queryKey: ["app-version"], queryFn: () => aoBridge.app.getVersion() });
-	const requestUpdateInstall = useRequestUpdateInstall();
+	const [installPending, setInstallPending] = useState(false);
+	const requestUpdateInstall = useRequestUpdateInstall(setInstallPending);
 	const installed = parseNightlyVersion(version.data);
 	const downloadButtonRef = useRef<HTMLButtonElement | null>(null);
 	const restartButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -455,7 +464,9 @@ function UpdateActions({
 		? t("settings.updates.channelSwitchUpdate", {
 			// Short form: "Restart to switch to Nightly (Pre-release)." reads as a
 			// parenthetical stuck mid-sentence. The suffix belongs in the picker.
-			channel: channelSwitch.channel === "nightly" ? t("settings.updates.channel.nightlyShort") : t("settings.updates.channel.stable"),
+			channel: channelSwitch.channel === "nightly" ? t("settings.updates.channel.nightlyShort")
+				: channelSwitch.channel === "rc" ? t("settings.updates.channel.rcShort")
+				: t("settings.updates.channel.stable"),
 		})
 		: null;
 
@@ -523,6 +534,7 @@ function UpdateActions({
 				    dead button and no way to re-check. */}
 				{showCheck ? (
 					<Button
+						loading={manualCheckPending} loadingLabel={t("settings.updates.checking")}
 						ref={setCheckButtonRef}
 						type="button"
 						aria-label={checking ? t("settings.updates.checking") : t("settings.updates.check")}
@@ -533,8 +545,7 @@ function UpdateActions({
 						onClick={() => void checkNow()}
 						disabled={busy}
 					>
-						{checking ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-						{checking ? t("settings.updates.checking") : t("settings.updates.check")}
+						{checking && !manualCheckPending ? <WorkingContent label={t("settings.updates.checking")} /> : t("settings.updates.check")}
 					</Button>
 				) : (
 					// Holds the button's height so the row never shrinks when Check
@@ -631,7 +642,16 @@ function UpdateActions({
 						// Opens the restart confirmation rather than installing outright:
 						// installing quits the app, which costs a turn on any chat session
 						// running a daemon-owned driver.
-						<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
+						<Button
+							ref={restartButtonRef}
+							loading={installPending}
+							loadingLabel={t("update.restart.preparing")}
+							type="button"
+							variant="primary"
+							size="sm"
+							className="min-w-30"
+							onClick={requestUpdateInstall}
+						>
 							{t("settings.updates.restartInstall")}
 						</Button>
 					)}
@@ -647,7 +667,7 @@ function UpdateActions({
 					<p className="text-sm font-medium text-settings-label">{t("update.restart.whatsNew")}</p>
 					<DesktopReleaseNotes
 						notes={status.releaseNotes}
-						textClassName="settings-thin-scrollbar max-h-40 overflow-y-auto overscroll-contain text-pretty text-sm leading-5 text-settings-label"
+						textClassName="harness-list-scrollbar max-h-40 overflow-y-auto overscroll-contain pr-2 pb-1 text-pretty text-sm leading-5 text-settings-label"
 					/>
 				</div>
 			) : null}
@@ -659,7 +679,7 @@ function UpdateActions({
 function UpdateNotice({ tone, text }: { tone: "warning" | "error"; text: string }) {
 	return (
 		<p className={cn("flex items-start gap-1.5 text-xs leading-4", tone === "warning" ? "text-warning" : "text-error")}>
-			<AlertTriangle className="mt-px size-icon-sm shrink-0" aria-hidden="true" />
+			<AlertTriangle className="mt-[1.5px] size-icon-sm shrink-0" aria-hidden="true" />
 			<span className="min-w-0">{text}</span>
 		</p>
 	);

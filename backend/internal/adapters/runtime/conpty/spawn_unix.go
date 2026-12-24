@@ -3,6 +3,8 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"bufio"
 	"context"
 	"fmt"
@@ -24,7 +26,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", 0, fmt.Errorf("%s pty spawn: resolve executable: %w", runtime.GOOS, err)
+		return "", 0, errors.Errorf("%s pty spawn: resolve executable: %w", runtime.GOOS, err)
 	}
 
 	envAssignments, argv := stripEnvAssignments(argv)
@@ -45,13 +47,13 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	// without leaving a pathname behind.
 	stdout, childStdout, err := os.Pipe()
 	if err != nil {
-		return "", 0, fmt.Errorf("%s pty spawn: stdout pipe: %w", runtime.GOOS, err)
+		return "", 0, errors.Errorf("%s pty spawn: stdout pipe: %w", runtime.GOOS, err)
 	}
 	stderrFile, err := os.CreateTemp("", "ao-pty-host-stderr-*.log")
 	if err != nil {
 		_ = stdout.Close()
 		_ = childStdout.Close()
-		return "", 0, fmt.Errorf("%s pty spawn: stderr file: %w", runtime.GOOS, err)
+		return "", 0, errors.Errorf("%s pty spawn: stderr file: %w", runtime.GOOS, err)
 	}
 	_ = os.Remove(stderrFile.Name())
 	cmd.Stdout = childStdout
@@ -60,7 +62,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 		_ = stdout.Close()
 		_ = childStdout.Close()
 		_ = stderrFile.Close()
-		return "", 0, fmt.Errorf("%s pty spawn: start: %w", runtime.GOOS, err)
+		return "", 0, errors.Errorf("%s pty spawn: start: %w", runtime.GOOS, err)
 	}
 	_ = childStdout.Close()
 
@@ -86,7 +88,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 		if diag := strings.TrimSpace(readUnixSpawnDiagnostics(stderrFile)); diag != "" {
 			msg += ": " + diag
 		}
-		readyC <- readyResult{err: fmt.Errorf("%s", msg)}
+		readyC <- readyResult{err: errors.Errorf("%s", msg)}
 	}()
 
 	timer := time.NewTimer(spawnReadyTimeout)
@@ -107,7 +109,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 		return result.addr, pid, nil
 	case <-timer.C:
 		stopFailedUnixSpawn(cmd, stdout, stderrFile)
-		return "", 0, fmt.Errorf("%s pty spawn: pty-host startup timeout (%s)", runtime.GOOS, spawnReadyTimeout)
+		return "", 0, errors.Errorf("%s pty spawn: pty-host startup timeout (%s)", runtime.GOOS, spawnReadyTimeout)
 	case <-ctx.Done():
 		stopFailedUnixSpawn(cmd, stdout, stderrFile)
 		return "", 0, ctx.Err()

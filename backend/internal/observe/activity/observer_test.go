@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/continueagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/crush"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
@@ -31,8 +31,18 @@ type fakeSessions struct {
 	err  error
 }
 
-func (f fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f fakeSessions) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return f.rows, f.err
+}
+
+func (f fakeSessions) ListRunningHarnesses(context.Context) ([]domain.AgentHarness, error) {
+	var harnesses []domain.AgentHarness
+	for _, row := range f.rows {
+		if !row.IsTerminated && row.Activity.State != domain.ActivityExited && !slices.Contains(harnesses, row.Harness) {
+			harnesses = append(harnesses, row.Harness)
+		}
+	}
+	return harnesses, f.err
 }
 
 type fakeSink struct {
@@ -506,26 +516,6 @@ func TestPollPreservesClaudeWaitingInputWithoutContinuousCapability(t *testing.T
 	}
 	if runtime.calls != 0 || len(sink.signals) != 0 {
 		t.Fatalf("sticky Claude waiting state was sampled: output calls=%d signals=%+v", runtime.calls, sink.signals)
-	}
-}
-
-func TestPollLeavesOtherHarnessesUntouched(t *testing.T) {
-	now := time.Unix(500, 0).UTC()
-	sink := &fakeSink{}
-	runtime := &fakeRuntime{output: "› prompt\nmodel · ~/project\n"}
-	observer := New(
-		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessDroid)}},
-		sink,
-		runtime,
-		fakeAgents{domain.HarnessDroid: droid.New()},
-		Config{Clock: func() time.Time { return now }, Logger: testLogger()},
-	)
-
-	if err := observer.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.calls != 0 || len(sink.signals) != 0 {
-		t.Fatalf("unaffected harness: output calls=%d signals=%+v", runtime.calls, sink.signals)
 	}
 }
 

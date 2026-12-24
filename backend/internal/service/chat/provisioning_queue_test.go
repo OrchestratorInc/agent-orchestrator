@@ -622,10 +622,10 @@ func TestRetryAfterControllerStartedButBeforeDrainKeepsOpeningPrompt(t *testing.
 	if _, err := first.Start(ctx, start); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionFailed, "drain interrupted", "", time.Now()); err != nil {
+	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionFailed, "drain interrupted", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionProvisioning, "", "", time.Now()); err != nil {
+	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionProvisioning, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// Model daemon replacement: the old controller did not dispatch or clean up.
@@ -1036,5 +1036,63 @@ func TestControllerPublishedWhileProvisioningCannotOvertakeQueuedPrompt(t *testi
 	}
 	if got := conv.sentTexts(); len(got) != 1 || got[0] != "opening prompt" {
 		t.Fatalf("provider received %v, want only the opening prompt first", got)
+	}
+}
+
+func TestQueueUserMessageWithLiveControllerDispatchesAsynchronously(t *testing.T) {
+	st, provisioningSession := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	conv := newFakeConversation()
+	sendEntered := make(chan struct{})
+	releaseSend := make(chan struct{})
+	conv.onSend = func(string) {
+		close(sendEntered)
+		<-releaseSend
+	}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   sequentialIDs("async-drain"),
+	})
+	ctx := context.Background()
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), provisioningSession) })
+
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: provisioningSession, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ControllerReady: func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			return chatsvc.ControllerCommit{}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.QueueUserMessage(ctx, provisioningSession, ports.ChatUserMessage{
+			Text: "opening prompt", Origin: domain.MessageOriginHuman,
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("QueueUserMessage: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		close(releaseSend)
+		t.Fatal("QueueUserMessage blocked on SendTurn instead of draining asynchronously")
+	}
+
+	select {
+	case <-sendEntered:
+	case <-time.After(2 * time.Second):
+		close(releaseSend)
+		t.Fatal("background drain did not start SendTurn")
+	}
+	close(releaseSend)
+	waitForTurnState(t, svc, provisioningSession, domain.TurnStateRunning)
+	if got := conv.sentTexts(); len(got) != 1 || got[0] != "opening prompt" {
+		t.Fatalf("provider received %v, want [opening prompt]", got)
 	}
 }

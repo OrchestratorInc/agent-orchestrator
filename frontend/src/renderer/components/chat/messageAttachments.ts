@@ -6,25 +6,29 @@ import { fileMediaKind } from "../../lib/file-media";
 // its durable history.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
 export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
-	const match = ATTACHMENT_REFERENCE_BLOCK.exec(text);
-	if (!match?.[1]) return { body: text, attachments: [] };
-
-	const attachments = match[1]
-		.trimEnd()
-		.split("\n")
-		.map((line) => line.slice(2));
-	// Only reinterpret paths AO itself stages. A user can write an identically
-	// worded example about docs/screenshot.png; that prose must remain untouched.
-	if (attachments.length === 0 || attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) {
-		return { body: text, attachments: [] };
+	let body = text;
+	let attachments: string[] = [];
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
+		const paths = match[1]
+			.trimEnd()
+			.split("\n")
+			.map((line) => line.slice(2));
+		// Only reinterpret paths AO itself stages. A user can write an identically
+		// worded example about docs/screenshot.png; that prose must remain untouched.
+		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
+		attachments = [...paths, ...attachments];
+		// The match begins at the generated separator, so slicing at its index
+		// removes only AO-owned text and preserves the authored body byte-for-byte.
+		body = body.slice(0, match.index);
 	}
-	// The match begins at the generated separator, so slicing at its index
-	// removes only AO-owned text and preserves the authored body byte-for-byte.
-	return { body: text.slice(0, match.index), attachments };
+	return { body, attachments };
 }
 
 /**
@@ -36,6 +40,64 @@ export function withAttachmentReferences(text: string, paths: string[]): string 
 	if (paths.length === 0) return text;
 	const lead = text.trim() === "" ? "" : `${text}\n\n`;
 	return `${lead}Attached files (read these files in the workspace):\n${paths.map((path) => `- ${path}`).join("\n")}`;
+}
+
+// The extension the daemon gives a file sent with a new task, by MIME type
+// (extensionForMimeType in the session controller): its preferred ones, then a
+// common one from Go's table, then ".<subtype>". Go's table comes partly from the
+// OS, so only types whose answer is the same everywhere are listed; any other
+// file's tile takes the daemon's name once its message lands.
+const SPAWN_ATTACHMENT_EXTENSIONS: Record<string, string> = {
+	"image/jpeg": ".jpg",
+	"image/jpg": ".jpg",
+	"text/plain": ".txt",
+	"video/quicktime": ".mov",
+	"video/mp4": ".mp4",
+	"image/png": ".png",
+	"image/gif": ".gif",
+	"image/webp": ".webp",
+	"image/svg+xml": ".svg",
+	"image/bmp": ".bmp",
+	"image/heic": ".heic",
+	"application/pdf": ".pdf",
+	"application/json": ".json",
+	"application/zip": ".zip",
+	"text/csv": ".csv",
+	"text/markdown": ".md",
+	"text/x-markdown": ".md",
+	"text/html": ".html",
+	"text/css": ".css",
+	"text/javascript": ".js",
+	"application/javascript": ".js",
+	"application/xml": ".xml",
+	"text/xml": ".xml",
+	"application/gzip": ".gz",
+	"application/x-gzip": ".gz",
+	"application/x-tar": ".tar",
+};
+
+function spawnAttachmentExtension(mimeType: string): string {
+	const type = mimeType.trim().toLowerCase();
+	const known = SPAWN_ATTACHMENT_EXTENSIONS[type];
+	if (known) return known;
+	const subtype = type.split("/")[1]?.split("+")[0];
+	return subtype ? `.${subtype}` : ".bin";
+}
+
+/**
+ * The workspace paths the daemon gives files sent with a new task, in order:
+ * .ao/attachments/attachment-1.png, attachment-2.pdf… A new chat's first
+ * message lists them before the session exists, so its tiles show at once.
+ */
+export function spawnAttachmentPaths(mimeTypes: readonly string[]): string[] {
+	return mimeTypes.map((mimeType, index) => `.ao/attachments/attachment-${index + 1}${spawnAttachmentExtension(mimeType)}`);
+}
+
+/** A new task's brief as the daemon records it, with the files sent along listed under it. */
+export function withSpawnAttachmentReferences(text: string, paths: readonly string[]): string {
+	if (paths.length === 0) return text;
+	const lead = text.trim() === "" ? text : `${text}\n\n`;
+	return `${lead}Attached files (read these files in the workspace for context):${paths.map((path) => `\n- ${path}`).join("")}`;
 }
 
 export function attachmentName(path: string): string {
@@ -60,7 +122,7 @@ export function formatAttachmentSize(bytes: number): string {
 export const ATTACHMENT_TILE_CLASS = "relative flex h-16 w-32 min-w-0 select-none flex-col justify-between overflow-hidden break-all rounded-md border border-border bg-interactive-hover p-2 text-left text-caption leading-tight text-muted-foreground";
 
 /** A tile's type tag: a tiny control, so slightly rounded rather than a pill (DESIGN.md radius). */
-export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-micro whitespace-nowrap";
+export const ATTACHMENT_TILE_PILL_CLASS = "inline-flex h-4 shrink-0 items-center rounded-xs border border-border px-1.5 text-caption whitespace-nowrap";
 
 /**
  * An opaque fill for whatever covers a tile. `bg-background` is clear in a

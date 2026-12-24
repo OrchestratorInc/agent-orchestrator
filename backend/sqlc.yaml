@@ -17,6 +17,26 @@ sql:
           - pr
           - ci
         overrides:
+          - column: "bot_mentions.origin_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.origin_project_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_project_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ProjectID"
+          - column: "bot_mentions.target_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_mentions.state"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotMentionState"
           - column: "change_log.project_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -247,11 +267,21 @@ sql:
             go_type: "bool"
           - column: "app_settings.commit_attribution"
             go_type: "bool"
+          - column: "app_settings.notifications_revamp"
+            go_type: "bool"
+          - column: "app_settings.orchestrator_needs_you_notifications"
+            go_type: "bool"
+          - column: "app_settings.orchestrator_routine_notifications"
+            go_type: "bool"
           - column: "app_settings.skill_sharing"
+            go_type: "bool"
+          - column: "app_settings.canvas"
             go_type: "bool"
           - column: "app_settings.limit_history"
             go_type: "bool"
           - column: "app_settings.account_handoff"
+            go_type: "bool"
+          - column: "app_settings.archive_on_merge"
             go_type: "bool"
           - column: "sessions.provision_state"
             go_type:
@@ -345,49 +375,6 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
-              pointer: true
-          - column: "cues.id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueID"
-          - column: "cues.project_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "ProjectID"
-          - column: "cues.type"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueType"
-          - column: "bots.id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotID"
-          - column: "bots.runtime"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotRuntime"
-          - column: "bots.home_session_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "SessionID"
-              pointer: true
-          - column: "bot_repos.id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotRepoID"
-          - column: "bot_repos.bot_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotID"
-          - column: "sessions.bot_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotID"
-              pointer: true
-          - column: "sessions.bot_repo_id"
-            go_type:
-              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "BotRepoID"
               pointer: true
           - column: "sessions.parent_session_id"
             go_type:

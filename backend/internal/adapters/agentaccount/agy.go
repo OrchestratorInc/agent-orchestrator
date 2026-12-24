@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +17,7 @@ import (
 
 	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -27,15 +27,18 @@ var agyNow = time.Now
 
 const agyUsageTimeout = 30 * time.Second
 
-// Agy reads the computer's own `agy` CLI usage limits via
-// `agy --print /usage --output-format json`. Agy stores its Google sign-in in a
-// single OS keyring entry rather than per-folder config, so only the computer's
-// own login exists.
+// Agy runs the `agy` CLI as the computer's own login, which agy keeps in the OS
+// keyring, or as a saved account: an agy folder passed as its --gemini_dir=
+// that keeps its own sign-in in a file (see agy_folders.go). Both read their
+// usage limits via `agy --print /usage --output-format json`.
 type Agy struct {
 	// Binary resolves the agy executable.
 	Binary func(context.Context) (string, error)
 	// Version reports the installed agy CLI version. Nil defaults to agy.CLIVersion.
 	Version func(context.Context, string) (string, error)
+	// DeviceHome is the computer's own agy folder (~/.gemini), which saved
+	// accounts share their history with.
+	DeviceHome string
 }
 
 var _ ports.AgentAccountProviderCLI = (*Agy)(nil)
@@ -44,24 +47,11 @@ var _ ports.AgentAccountCombinedReader = (*Agy)(nil)
 // Provider names Agy.
 func (*Agy) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderAgy }
 
-// LaunchEnv returns nil: Agy always launches with the computer's own login.
-func (*Agy) LaunchEnv(string) map[string]string { return nil }
+// OptionalCLI is true: many computers have no agy, so its "This computer"
+// account is listed only once agy is installed.
+func (*Agy) OptionalCLI() bool { return true }
 
-// Prepare is a no-op because Agy has no isolated account folders.
-func (*Agy) Prepare(string) error { return nil }
-
-// LoginArgv refuses multi-account terminal sign-in for Agy.
-func (*Agy) LoginArgv(context.Context) ([]string, error) {
-	return nil, ports.ErrAgentAccountProviderMismatch
-}
-
-// Logout refuses multi-account sign-out for Agy.
-func (*Agy) Logout(context.Context, string) error {
-	return ports.ErrAgentAccountProviderMismatch
-}
-
-// Identity reports whether the computer's Agy login is signed in with a
-// subscription account.
+// Identity reports who home is signed in to; see ReadAccount.
 func (a *Agy) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
 	probe := a.ReadAccount(ctx, home)
 	return probe.Identity, probe.IdentityErr
@@ -88,10 +78,39 @@ func (a *Agy) Limits(ctx context.Context, home string) (domain.AgentAccountLimit
 // ReadAccount runs `agy --print /usage --output-format json` once and derives
 // both sign-in state and quota windows without spending tokens or creating a
 // conversation.
+//
+// A saved account's sign-in is the file in its folder, which also names its
+// email. A folder without one is signed out and agy is not run: agy would wait
+// for a browser sign-in until killed. A signed-in folder's limits come from
+// /usage run in it; when that fails, the folder stays signed in and only its
+// limits are unknown.
 func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
-	if strings.TrimSpace(home) != "" {
-		return ports.AgentAccountProbe{IdentityErr: ports.ErrAgentAccountProviderMismatch}
+	if home == "" {
+		return a.readUsage(ctx, "")
 	}
+	identity, _, err := readAgySignIn(home)
+	if err != nil || !identity.SignedIn {
+		return ports.AgentAccountProbe{Identity: identity, IdentityErr: err}
+	}
+	usage := a.readUsage(ctx, home)
+	probe := ports.AgentAccountProbe{Identity: identity, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
+	switch {
+	case usage.IdentityErr != nil:
+		probe.LimitsErr = usage.IdentityErr
+	case !usage.Identity.SignedIn:
+		probe.LimitsErr = ports.ErrAgentAccountSignedOut
+	default:
+		if probe.Identity.Email == "" {
+			probe.Identity.Email = usage.Identity.Email
+		}
+		probe.Identity.Plan = usage.Identity.Plan
+	}
+	return probe
+}
+
+// readUsage runs /usage as the computer's own login, or in home's folder with
+// its file sign-in.
+func (a *Agy) readUsage(ctx context.Context, home string) ports.AgentAccountProbe {
 	if a.Binary == nil {
 		return ports.AgentAccountProbe{IdentityErr: ports.ErrAgentBinaryNotFound}
 	}
@@ -109,7 +128,7 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	}
 	if !agyagent.SupportsPrintUsage(version) {
 		return ports.AgentAccountProbe{
-			IdentityErr: fmt.Errorf("agy %s cannot report usage limits non-interactively (requires 1.1.11 or newer)", version),
+			IdentityErr: errors.Errorf("agy %s cannot report usage limits non-interactively (requires 1.1.11 or newer)", version),
 		}
 	}
 
@@ -124,13 +143,13 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	}
 
 	useVModule := logPath != ""
-	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath, useVModule)
+	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, home, logPath, useVModule)
 	if runErr != nil && runCtx.Err() == nil && useVModule && isAgyUnknownFlag(string(stderr), "vmodule") {
-		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, logPath, false)
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, home, logPath, false)
 	}
 	if runErr != nil && runCtx.Err() == nil && logPath != "" && isAgyUnknownFlag(string(stderr), "log-file") {
 		logPath = ""
-		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, "", false)
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, home, "", false)
 	}
 	if runErr != nil && runCtx.Err() != nil {
 		return ports.AgentAccountProbe{IdentityErr: runCtx.Err()}
@@ -150,22 +169,27 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: true}}
 	}
 	if (runErr != nil || (parsed && strings.EqualFold(resp.Status, "ERROR"))) && isAgySignedOutError(errDetail, stderrText) {
+		// agy also reports an expired token it could not renew offline as
+		// unauthenticated; that login is still there, so the check failed.
+		if cause := agyTokenRefreshNetworkError(logPath, stderrText); cause != "" {
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy could not reach Google to renew its sign-in: %s", cause)}
+		}
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: false}}
 	}
 	if runErr != nil {
 		if errDetail != "" {
-			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %s", errDetail)}
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %s", errDetail)}
 		}
-		return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %w", runErr)}
+		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %w", runErr)}
 	}
 	if !parsed {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("read agy /usage: invalid JSON response")}
 	}
 	if !strings.EqualFold(resp.Status, "SUCCESS") {
 		if errDetail != "" {
-			return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage: %s", errDetail)}
+			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage: %s", errDetail)}
 		}
-		return ports.AgentAccountProbe{IdentityErr: fmt.Errorf("agy /usage returned status %q", resp.Status)}
+		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("agy /usage returned status %q", resp.Status)}
 	}
 	if resp.Command == nil || (!strings.EqualFold(resp.Command.Name, "usage") && !strings.EqualFold(resp.Command.Name, "quota")) {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("agy did not return structured usage limits")}
@@ -180,8 +204,13 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 
 const agyPlanVModule = "http_helpers=2"
 
-func runAgyPrintUsage(ctx context.Context, bin, logPath string, useVModule bool) ([]byte, []byte, error) {
-	args := make([]string, 0, 7)
+// runAgyPrintUsage runs /usage. A non-empty home runs it in that account
+// folder with the folder's file sign-in, as the account's launches do.
+func runAgyPrintUsage(ctx context.Context, bin, home, logPath string, useVModule bool) ([]byte, []byte, error) {
+	args := make([]string, 0, 8)
+	if home != "" {
+		args = append(args, agyagent.GeminiDirFlag(home))
+	}
 	if logPath != "" {
 		args = append(args, "--log-file", logPath)
 		if useVModule {
@@ -193,6 +222,9 @@ func runAgyPrintUsage(ctx context.Context, bin, logPath string, useVModule bool)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = bytes.NewReader(nil)
+	if home != "" {
+		cmd.Env = append(os.Environ(), agyagent.FileTokenEnv+"=true")
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -438,6 +470,45 @@ func isAgySignedOutError(texts ...string) bool {
 	return false
 }
 
+// agyTokenRefreshNetworkError returns the line of agy's log or stderr showing
+// that renewing its sign-in token failed because Google's token server could
+// not be reached, or "" when there is none. A login with no token never tries
+// to renew one, so a real sign-out is not mistaken for a network failure.
+func agyTokenRefreshNetworkError(logPath, stderr string) string {
+	text := stderr
+	if logPath != "" {
+		if f, err := os.Open(logPath); err == nil { //nolint:gosec // logPath is a private temp file created by readUsage.
+			data, _ := io.ReadAll(io.LimitReader(f, maxAgyLogBytes))
+			_ = f.Close()
+			text = string(data) + "\n" + stderr
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		lower := strings.ToLower(line)
+		refresh := strings.Contains(lower, "token refresh failed due to network error") ||
+			strings.Contains(lower, "oauth2.googleapis.com")
+		if refresh && isNetworkFailure(lower) {
+			if _, cause, ok := strings.Cut(line, "] "); ok {
+				return strings.TrimSpace(cause)
+			}
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
+func isNetworkFailure(lower string) bool {
+	for _, marker := range []string{
+		"network error", "no such host", "network is unreachable", "connection refused",
+		"connection reset", "i/o timeout", "tls handshake timeout", "no route to host",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func isAgyMeteredUsageError(text string) bool {
 	lower := strings.ToLower(text)
 	return strings.Contains(lower, "gemini_api_key") ||
@@ -459,9 +530,10 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: now}
 	multiGroup := len(d.Groups) > 1
 	for _, group := range d.Groups {
+		scope := agyGroupPrefix(group.Name)
 		prefix := ""
 		if multiGroup {
-			prefix = agyGroupPrefix(group.Name)
+			prefix = scope
 		}
 		groupWindows := make([]domain.AgentAccountLimitWindow, 0, len(group.Buckets))
 		for _, bucket := range group.Buckets {
@@ -507,7 +579,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				Label:           label,
 				UsedPercent:     used,
 				DurationMinutes: durationMinutes,
-				Scope:           prefix,
+				Scope:           scope,
 			}
 			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
 				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
@@ -534,6 +606,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		})
 		out.Windows = append(out.Windows, groupWindows...)
 	}
+	out.AutoResumeResetsAt = out.AutoResumeResetFor(domain.AgentAccountProviderAgy, "", now)
 	return out
 }
 

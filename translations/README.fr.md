@@ -137,6 +137,7 @@ La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -155,7 +156,7 @@ Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. I
 
 ### Cloud Agents
 
-Exécutez des workers dans des espaces de travail hébergés plutôt que sur votre machine. Choisissez **Clone to the cloud** puis un dépôt GitHub pour commencer.
+Exécutez des workers dans des espaces de travail hébergés plutôt que sur votre machine. Choisissez **New cloud project** puis un dépôt GitHub pour commencer.
 
 - **Toujours actif.** Les tâches continuent, même ordinateur portable fermé.
 - **Suivi en direct.** Ouvrez le chat, les fichiers et le terminal depuis l'application de bureau.

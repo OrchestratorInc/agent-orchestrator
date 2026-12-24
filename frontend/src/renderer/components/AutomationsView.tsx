@@ -5,15 +5,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { ScrollArea } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, Cloud, Folder, ChevronDown, Clock, GitPullRequest, Laptop, ListChecks, FileText, Filter, Pause, Pencil, Play, Plus, Repeat, Trash2, TriangleAlert, type AppIcon, StickyNote } from "@/components/app-icons";
+import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, Cloud, Folder, ChevronDown, Clock, GitPullRequest, Laptop, ListChecks, FileText, Filter, History, Monitor, Pause, Pencil, Play, Plus, Repeat, Trash2, TriangleAlert, type AppIcon, StickyNote } from "@/components/app-icons";
 import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { ResizeHandle } from "./ResizeHandle";
+import { EmptyState } from "./EmptyState";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import {
 	Dialog,
-	DialogClose,
 	DialogContent,
 	DialogDescription,
 	DialogTitle,
@@ -21,6 +21,7 @@ import {
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
@@ -45,7 +46,7 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useAgentReadinessQuery, type AgentReadinessSnapshot } from "../hooks/useAgentReadinessQuery";
 import { useProjectWorkerDefaults } from "../hooks/useProjectDefaultWorker";
 import { useResizable } from "../hooks/useResizable";
-import { useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { agentLabel } from "../lib/agent-options";
 import {
@@ -66,8 +67,10 @@ import {
 } from "../hooks/useCloudAutomations";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useProviderConnections } from "../hooks/useProviderConnections";
+import { labelForHost } from "../lib/host-clients";
+import { refKey, type HostId } from "../lib/hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { CloudCpError } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpUpdateAutomationRequest } from "../lib/cloud-cp";
 import { useUiStore } from "../stores/ui-store";
 import {
 	buildRankedAgentOptions,
@@ -97,6 +100,8 @@ import {
 	useAutomations,
 	useCreateAutomation,
 	useDeleteAutomation,
+	useRemoteAutomations,
+	useRunAutomation,
 	useUpdateAutomation,
 	type Automation,
 	type CreateAutomationInput,
@@ -145,7 +150,7 @@ function localTimezone() {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-/** One row of the list: an automation of this computer's daemon, or one that runs in AO Cloud. */
+/** One row of the list: an automation of this computer's daemon or a connected remote machine's (hostId), or one that runs in AO Cloud. */
 type ListedAutomation = {
 	key: string;
 	displayName: string;
@@ -153,12 +158,17 @@ type ListedAutomation = {
 	nextRunAt?: string;
 	createdAt: string;
 	projectId: string;
+	hostId?: HostId;
 	local?: Automation;
 	cloud?: CloudAutomation;
 };
 
-function listLocal(item: Automation): ListedAutomation {
-	return { key: `local:${item.id}`, displayName: item.displayName, enabled: item.enabled, nextRunAt: item.trigger === "call" ? undefined : item.nextRunAt, createdAt: item.createdAt, projectId: item.projectId, local: item };
+function listLocal(item: Automation, hostId?: HostId): ListedAutomation {
+	return { key: hostId ? `host:${refKey({ host: hostId, id: item.id })}` : `local:${item.id}`, displayName: item.displayName, enabled: item.enabled, nextRunAt: item.trigger === "call" ? undefined : item.nextRunAt, createdAt: item.createdAt, projectId: item.projectId, hostId, local: item };
+}
+
+function hostDisplayName(hostId: HostId) {
+	return labelForHost(hostId) ?? hostId;
 }
 
 function listCloud(item: CloudAutomation): ListedAutomation {
@@ -212,7 +222,9 @@ function useScheduleLabel() {
 export function AutomationsView() {
 	const { t } = useTranslation();
 	const query = useAutomations();
+	const remote = useRemoteAutomations();
 	const workspaces = useWorkspaceQuery().data ?? [];
+	const remoteWorkspaces = useRemoteWorkspaces().data;
 	// Whether each listed session has ended: a cloud run's session may outlive
 	// its run (an automation that keeps it) or end before it (deleted mid-run).
 	const sessionTerminated = useMemo(() => new Map(workspaces.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, Boolean(session.isTerminated)] as const))), [workspaces]);
@@ -220,6 +232,7 @@ export function AutomationsView() {
 	const create = useCreateAutomation();
 	const update = useUpdateAutomation();
 	const remove = useDeleteAutomation();
+	const runNow = useRunAutomation();
 	const cloud = useCloudAutomations();
 	const chatHarnesses = useCloudOffering().chatHarnesses;
 	const providerConnections = useProviderConnections().data;
@@ -230,24 +243,29 @@ export function AutomationsView() {
 	const createCloud = useCreateCloudAutomation();
 	const updateCloud = useUpdateCloudAutomation();
 	const removeCloud = useDeleteCloudAutomation();
-	const [createOpen, setCreateOpen] = useState(false);
-	const [starter, setStarter] = useState<AutomationTemplateID>("custom");
+	const [createDraft, setCreateDraft] = useState<{ template: AutomationTemplateID } | null>(null);
 	const [search, setSearch] = useState("");
 	const [status, setStatus] = useState<StatusFilter>("all");
 	const [projectId, setProjectId] = useState("");
 	const [sort, setSort] = useState<SortOrder>("nextRun");
 	function openCreate(template: AutomationTemplateID = "custom") {
-		setStarter(template);
-		setCreateOpen(true);
+		setCreateDraft({ template });
 	}
 	const [editTarget, setEditTarget] = useState<Automation | null>(null);
 	const [cloudEditTarget, setCloudEditTarget] = useState<CloudAutomation | null>(null);
+	useLayoutEffect(() => {
+		setCloudEditTarget(null);
+	}, [cloud.accountId, cloud.orgId]);
 	const [deleteTarget, setDeleteTarget] = useState<ListedAutomation | null>(null);
-	// The selected row's key: local:<id> or cloud:<id>.
+	// The selected row's key: local:<id>, host:<host ref> or cloud:<id>.
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const cloudItems = cloud.available ? cloud.data : undefined;
-	const automations = useMemo(() => [...(query.data ?? []).map(listLocal), ...(cloudItems ?? []).map(listCloud)], [query.data, cloudItems]);
+	const automations = useMemo(() => [
+		...(query.data ?? []).map((item) => listLocal(item)),
+		...remote.flatMap((host) => (host.data ?? []).map((item) => listLocal(item, host.hostId))),
+		...(cloudItems ?? []).map(listCloud),
+	], [query.data, remote, cloudItems]);
 	// A cloud automation's project that the loaded project list lacks (deleted:
 	// its automation stays, turned off, until someone deletes it) reads as not
 	// found rather than as its id.
@@ -267,16 +285,20 @@ export function AutomationsView() {
 		}
 		previousProjectIds.current = listedProjectIds;
 	}, [listedProjectIds, queryClient]);
-	const projectName = (id: string) => id === STANDALONE_WORKSPACE_ID ? t("standalone.workspaceName") : workspaces.find((workspace) => workspace.id === id)?.name
+	const projectName = (id: string, hostId?: HostId) => id === STANDALONE_WORKSPACE_ID ? t("standalone.workspaceName") : hostId
+		? remoteWorkspaces.find((workspace) => workspace.hostId === hostId && workspace.id === id)?.name ?? id
+		: workspaces.find((workspace) => workspace.id === id)?.name
 		?? (cloudProjectsLoaded && cloudProjectIds.has(id) ? t("automations.cloud.projectNotFound") : id);
+	const projectKey = (item: ListedAutomation) => item.hostId ? refKey({ host: item.hostId, id: item.projectId }) : item.projectId;
+	const projectLabel = (item: ListedAutomation) => item.hostId ? `${projectName(item.projectId, item.hostId)} · ${hostDisplayName(item.hostId)}` : projectName(item.projectId);
 	// Projects that own at least one automation, so the filter never offers an empty choice.
-	const projectOptions = [...new Set(automations.map((item) => item.projectId))].map((id) => ({ id, name: projectName(id) }));
+	const projectOptions = [...new Map(automations.map((item) => [projectKey(item), { id: projectKey(item), name: projectLabel(item) }])).values()];
 	const needle = search.trim().toLocaleLowerCase();
 	const visibleAutomations = sortAutomations(
 		automations.filter((item) =>
 			(status === "all" || (status === "enabled" ? item.enabled : !item.enabled)) &&
-			(!projectId || item.projectId === projectId) &&
-			`${item.displayName} ${projectName(item.projectId)}`.toLocaleLowerCase().includes(needle)),
+			(!projectId || projectKey(item) === projectId) &&
+			`${item.displayName} ${projectLabel(item)}`.toLocaleLowerCase().includes(needle)),
 		sort,
 	);
 	const hasAutomations = automations.length > 0;
@@ -298,12 +320,20 @@ export function AutomationsView() {
 		flushSync(() => setSelectedId(null));
 		if (id) document.getElementById(automationRowId(id))?.focus();
 	}
-	async function toggle(item: Automation, enabled: boolean) {
+	async function toggle(item: Automation, enabled: boolean, hostId?: HostId) {
 		setActionError(null);
 		try {
-			await update.mutateAsync({ id: item.id, body: { enabled } });
+			await update.mutateAsync({ id: item.id, hostId, body: { enabled } });
 		} catch (error) {
 			setActionError(error instanceof Error ? error.message : t("automations.updateError"));
+		}
+	}
+	async function runAutomationNow(item: Automation, hostId?: HostId) {
+		setActionError(null);
+		try {
+			await runNow.mutateAsync({ id: item.id, hostId });
+		} catch (error) {
+			setActionError(error instanceof Error ? error.message : String(error));
 		}
 	}
 	const clearFilters = () => {
@@ -313,32 +343,42 @@ export function AutomationsView() {
 	};
 	const statusCounts: Record<StatusFilter, number> = { all: automations.length, enabled: automations.filter((item) => item.enabled).length, paused: automations.filter((item) => !item.enabled).length };
 	const filterLabel = t("automations.filter.label");
+	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectName(projectId);
+
+	const remoteFailed = remote.some((host) => host.error);
+	const emptyShown = !query.isLoading && !query.error && !hasAutomations;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-md" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<CalendarClock className="size-icon-sm" aria-hidden="true" />}>{t("automations.title")}</PageTopbarTitle>} />
 			<main className="@container/automations relative flex min-h-0 flex-1 overflow-hidden">
 			{/* A narrow window shows the list or the open details, never both squeezed. */}
 			<ScrollArea.Root type="hover" scrollHideDelay={500} className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", selected && "@max-3xl/automations:hidden")}>
-				<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60" tabIndex={0}>
-				<div className="@container pt-4 pr-4 pb-4 pl-(--space-4_5)">
+				{/* With no automations the empty state fills what the templates leave, so it sits
+				    in the middle of that space; Radix's inner box has to stretch for that. */}
+				<ScrollArea.Viewport className={cn("h-full w-full overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60", emptyShown && "[&>div]:flex! [&>div]:min-h-full [&>div]:flex-col")} tabIndex={0}>
+				<div className={cn("@container pt-4 pr-4 pb-4 pl-(--space-4_5)", emptyShown && "flex flex-1 flex-col")}>
 					{actionError ? <p role="alert" className="mb-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</p> : null}
 					{query.isLoading ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("automations.loading")}</p> : null}
 					{query.error ? <p role="alert" className="text-sm text-destructive">{query.error.message}</p> : null}
+					{remote.map((host) => host.error ? <p key={host.hostId} role="alert" className="text-sm text-destructive">{hostDisplayName(host.hostId)}: {host.error.message}</p> : null)}
 					{cloud.error ? <p role="alert" className="text-sm text-destructive">{cloudAutomationErrorMessage(cloud.error, t)}</p> : null}
-					{!query.isLoading && !query.error && !hasAutomations ? (
+					{emptyShown ? (
 						<section aria-labelledby="automation-templates">
 							<h2 id="automation-templates" className="text-control font-medium text-foreground">{t("automations.templates.title")}</h2>
 							<p className="mt-1 mb-3 text-xs text-muted-foreground">{t("automations.templates.description")}</p>
 							<TemplateGrid onSelect={openCreate} />
 						</section>
 					) : null}
-					{!query.isLoading && !query.error && !hasAutomations ? (
-						<div className="mt-6 flex flex-col items-center gap-3 border-t border-border pt-12 pb-8 text-center">
-							<Clock aria-hidden="true" className="size-5 text-passive" />
-							<p className="text-control text-muted-foreground">{t("automations.empty.title")}</p>
-							<Button type="button" size="sm" variant="secondary" onClick={() => openCreate()}>{t("automations.new")}</Button>
-						</div>
+					{emptyShown ? (
+						<EmptyState
+							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}><Plus aria-hidden="true" className="size-icon-sm" />{t("automations.new")}</Button>}
+							className="mt-8 flex-1 justify-center border-t border-border pt-10 pb-8"
+							description={t("automations.empty.description")}
+							// A failed list keeps its error above; no drawing in a failed state.
+							scene={cloud.error || remoteFailed ? undefined : "automations"}
+							title={t("automations.empty.title")}
+						/>
 					) : null}
 					{hasAutomations ? (
 						<section aria-label={t("automations.title")}>
@@ -399,8 +439,8 @@ export function AutomationsView() {
 									<div className="mt-2 flex flex-wrap items-center gap-1.5">
 										<FilterChip
 											label={t("automations.filter.project")}
-											value={projectName(projectId)}
-											removeLabel={t("automations.filter.remove", { filter: `${t("automations.filter.project")}: ${projectName(projectId)}` })}
+											value={projectFilterName}
+											removeLabel={t("automations.filter.remove", { filter: `${t("automations.filter.project")}: ${projectFilterName}` })}
 											onRemove={() => setProjectId("")}
 										/>
 									</div>
@@ -413,7 +453,7 @@ export function AutomationsView() {
 										const onSelect = () => setSelectedId(isSelected ? null : entry.key);
 										return entry.cloud
 											? <CloudAutomationRow key={entry.key} rowKey={entry.key} item={entry.cloud} projectName={projectName(entry.projectId)} selected={isSelected} onSelect={onSelect} />
-											: entry.local ? <AutomationRow key={entry.key} rowKey={entry.key} item={entry.local} projectName={projectName(entry.projectId)} selected={isSelected} onSelect={onSelect} /> : null;
+											: entry.local ? <AutomationRow key={entry.key} rowKey={entry.key} item={entry.local} projectName={projectName(entry.projectId, entry.hostId)} hostLabel={entry.hostId && hostDisplayName(entry.hostId)} selected={isSelected} onSelect={onSelect} /> : null;
 									})}
 								</div>
 							) : (
@@ -432,22 +472,24 @@ export function AutomationsView() {
 			</ScrollArea.Root>
 			{selected?.cloud ? (
 				<CloudAutomationDetails key={selected.key} item={selected.cloud} userId={cloud.userId} sessionTerminated={sessionTerminated} projectName={projectName(selected.projectId)} busy={updateCloud.isPending}
-					onClose={closeDetails} onEdit={() => setCloudEditTarget(selected.cloud ?? null)} onDelete={() => setDeleteTarget(selected)} onError={setActionError}
+					onClose={closeDetails} onEdit={() => setCloudEditTarget({ ...selected.cloud! })} onDelete={() => setDeleteTarget(selected)} onError={setActionError}
 					onToggle={(enabled) => updateCloud.mutateAsync({ id: selected.cloud!.id, body: { enabled } })} />
 			) : selected?.local ? (
-				<AutomationDetails key={selected.key} item={selected.local} projectName={projectName(selected.projectId)} busy={update.isPending}
-					onClose={closeDetails} onEdit={() => setEditTarget(selected.local ?? null)} onDelete={() => setDeleteTarget(selected)} onToggle={(enabled) => toggle(selected.local!, enabled)} />
+				<AutomationDetails key={selected.key} item={selected.local} hostId={selected.hostId} hostLabel={selected.hostId && hostDisplayName(selected.hostId)} projectName={projectName(selected.projectId, selected.hostId)} busy={update.isPending}
+					onClose={closeDetails} onEdit={selected.hostId ? undefined : () => setEditTarget(selected.local ?? null)} onDelete={() => setDeleteTarget(selected)} onToggle={(enabled) => toggle(selected.local!, enabled, selected.hostId)}
+					runNowPending={runNow.isPending} onRunNow={() => void runAutomationNow(selected.local!, selected.hostId)} />
 			) : null}
 			</main>
-			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
+			<AutomationFormDialog initialTemplateId={createDraft?.template} open={Boolean(createDraft)} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudAccountId={cloud.accountId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { if (!open) { setCreateDraft(null); createCloud.reset(); } }} onSubmit={async (input) => {
 				if (input.runsOn === "cloud") {
 					// A cloud run is unattended: trusted mode, the default time limit.
-					await createCloud.mutateAsync({ projectId: input.projectId!, displayName: input.displayName!, prompt: input.prompt!, harness: input.harness!, timezone: input.timezone!, rrule: input.rrule, mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: input.deleteSessionOnComplete ?? false, enabled: true });
+					const { runsOn: _runsOn, projectId, displayName, prompt, harness, timezone, deleteSessionOnComplete, ...rest } = input;
+					await createCloud.mutateAsync({ ...rest, projectId: projectId!, displayName: displayName!, prompt: prompt!, harness: harness!, timezone: timezone!, mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: deleteSessionOnComplete ?? true, enabled: true });
 				} else {
 					const { runsOn: _runsOn, ...body } = input;
 					await create.mutateAsync(body as CreateAutomationInput);
 				}
-				setCreateOpen(false);
+				setCreateDraft((current) => current === createDraft ? null : current);
 			}} />
 			<AutomationFormDialog open={Boolean(editTarget)} automation={editTarget ?? undefined} workspaces={workspaces} harnesses={harnesses} busy={update.isPending} error={update.error?.message ?? null} onOpenChange={(open) => { if (!open) setEditTarget(null); }} onSubmit={async (input) => { if (!editTarget || input.runsOn !== "local") return; const { runsOn: _runsOn, ...body } = input; await update.mutateAsync({ id: editTarget.id, body }); setEditTarget(null); }} />
 			<AutomationFormDialog open={Boolean(cloudEditTarget)} cloudAutomation={cloudEditTarget ?? undefined} cloudProjectName={cloudEditTarget ? projectName(cloudEditTarget.projectId) : undefined} cloudOrgId={cloud.orgId} cloudUserId={cloud.userId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} workspaces={workspaces} harnesses={harnesses} busy={updateCloud.isPending} error={cloudAutomationErrorMessage(updateCloud.error, t, { harness: updateCloud.variables?.body.harness ?? cloudEditTarget?.harness, saving: true })} onOpenChange={(open) => { if (!open) { setCloudEditTarget(null); updateCloud.reset(); } }} onSubmit={async (input) => {
@@ -456,12 +498,12 @@ export function AutomationsView() {
 				// an unchanged save must not rebind it.
 				const { runsOn: _runsOn, projectId: _projectId, timezone: _timezone, ...body } = input;
 				if (Object.keys(body).length > 0) await updateCloud.mutateAsync({ id: cloudEditTarget.id, body });
-				setCloudEditTarget(null);
+				setCloudEditTarget((current) => current === cloudEditTarget ? null : current);
 			}} />
 			<ConfirmDialog open={Boolean(deleteTarget)} title={t("automations.delete.title")} description={t("automations.delete.description", { name: deleteTarget?.displayName })} confirmLabel={t("automations.delete.confirm")} destructive busy={remove.isPending || removeCloud.isPending} error={deleteTarget?.cloud ? cloudAutomationErrorMessage(removeCloud.error, t) : remove.error?.message ?? null} onOpenChange={(open) => { if (!open) { setDeleteTarget(null); removeCloud.reset(); } }} onConfirm={() => {
 				if (!deleteTarget) return;
 				if (deleteTarget.cloud) removeCloud.mutate(deleteTarget.cloud.id, { onSuccess: () => setDeleteTarget(null) });
-				else if (deleteTarget.local) remove.mutate(deleteTarget.local.id, { onSuccess: () => setDeleteTarget(null) });
+				else if (deleteTarget.local) remove.mutate({ id: deleteTarget.local.id, hostId: deleteTarget.hostId }, { onSuccess: () => setDeleteTarget(null) });
 			}} />
 		</div>
 	);
@@ -478,22 +520,23 @@ function NewAutomationMenu({ onCreate }: { onCreate: (template?: AutomationTempl
 					<ChevronDown aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-52" data-browser-native-overlay="true">
+			<DropdownMenuContent align="end" className="menu-keeps-icons min-w-52" data-browser-native-overlay="true">
 				<DropdownMenuItem onSelect={() => onCreate()}>
 					<Plus aria-hidden="true" className="size-icon-sm" />
 					{t("automations.new.scratch")}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("automations.templates.label")}</DropdownMenuLabel>
-				{AUTOMATION_TEMPLATES.map((template) => {
-					const Icon = TEMPLATE_ICONS[template.id];
-					return (
-						<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
-							<Icon aria-hidden="true" className="size-icon-sm" />
-							{t(`automations.template.${template.id}`)}
-						</DropdownMenuItem>
-					);
-				})}
+				<DropdownMenuGroup aria-label={t("automations.templates.label")} className="flex flex-col gap-px">
+					{AUTOMATION_TEMPLATES.map((template) => {
+						const Icon = TEMPLATE_ICONS[template.id];
+						return (
+							<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
+								<Icon aria-hidden="true" className="size-icon-sm" />
+								{t(`automations.template.${template.id}`)}
+							</DropdownMenuItem>
+						);
+					})}
+				</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -543,7 +586,7 @@ function StatusDot({ state }: { state: "failed" | "ran" | "waiting" }) {
 	);
 }
 
-function AutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowKey: string; item: Automation; projectName: string; selected: boolean; onSelect: () => void }) {
+function AutomationRow({ rowKey, item, projectName, hostLabel, selected, onSelect }: { rowKey: string; item: Automation; projectName: string; hostLabel?: string; selected: boolean; onSelect: () => void }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
@@ -554,7 +597,10 @@ function AutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowK
 			className={cn("flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2.5 text-start", selected ? "bg-interactive-hover" : "hover:bg-interactive-hover")}>
 			<StatusMark state={!item.enabled ? "paused" : failed ? "failed" : item.latestRun ? "ran" : "waiting"} />
 			<div className="min-w-0 flex-1">
-				<h2 className="truncate text-control font-medium leading-5 text-foreground">{item.displayName}</h2>
+				<h2 className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
+					<span className="truncate">{item.displayName}</span>
+					{hostLabel ? <>{" "}<HostMark label={hostLabel} className="max-w-1/2 text-caption font-normal" /></> : null}
+				</h2>
 				<p className="flex min-w-0 items-center gap-1.5 text-caption leading-5 text-muted-foreground">
 					<span className="truncate">{item.trigger === "call" ? t("automations.whenCalled") : scheduleLabel(item.rrule)}</span>
 					<span aria-hidden="true" className="text-passive">·</span>
@@ -570,6 +616,15 @@ function AutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowK
 			</span>
 		</Pressable>
 	</article>;
+}
+
+function HostMark({ label, className }: { label: string; className: string }) {
+	return (
+		<span className={cn("flex min-w-0 shrink items-center gap-1 text-muted-foreground", className)}>
+			<Monitor aria-hidden="true" className="size-icon-xs shrink-0" />
+			<span className="truncate">{label}</span>
+		</span>
+	);
 }
 
 /** A cloud automation's latest run did not finish: it failed or reached its time limit. */
@@ -591,7 +646,9 @@ function runStatusLabel(status: string, reason: string) {
 function useCloudScheduleLabel() {
 	const { t } = useTranslation();
 	const scheduleLabel = useScheduleLabel();
-	return (item: Pick<CloudAutomation, "rrule" | "timezone">) => item.timezone === localTimezone()
+	return (item: Pick<CloudAutomation, "rrule" | "timezone" | "trigger">) => item.trigger === "call"
+		? t("automations.whenCalled")
+		: item.timezone === localTimezone()
 		? scheduleLabel(item.rrule)
 		: t("automations.cloud.scheduleInZone", { schedule: scheduleLabel(item.rrule), timezone: item.timezone });
 }
@@ -706,10 +763,33 @@ function DetailsPrompt({ prompt }: { prompt: string }) {
 	);
 }
 
+function RunNowButton({ name, running, pending, onRun }: { name: string; running: boolean; pending: boolean; onRun: () => void }) {
+	const { t } = useTranslation();
+	const button = (
+		<Button type="button" size="sm" variant="secondary" aria-label={t("automations.cloud.runNow.aria", { name })} disabled={running || pending} onClick={onRun}>
+			<Play aria-hidden="true" className="size-icon-sm" />
+			{t("automations.cloud.runNow")}
+		</Button>
+	);
+	if (!running && !pending) return button;
+	return (
+		// The button names itself; a tooltip only says why it is off (DESIGN.md).
+		// A disabled button takes no pointer or focus, so a focusable wrapper
+		// carries that tooltip (Radix's disabled-trigger pattern).
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">{button}</span>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t(running ? "automations.cloud.runNow.running" : "automations.runStatus.starting")}</TooltipContent>
+		</Tooltip>
+	);
+}
+
 /** The selected automation beside the list: its actions, schedule, runs and prompt. */
-function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete, onToggle }: { item: Automation; projectName: string; busy: boolean; onClose: () => void; onEdit: () => void; onDelete: () => void; onToggle: (enabled: boolean) => Promise<void> }) {
-	const runs = useAutomationRuns(item.id);
+function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowPending, onClose, onEdit, onDelete, onToggle, onRunNow }: { item: Automation; hostId?: HostId; hostLabel?: string; projectName: string; busy: boolean; runNowPending: boolean; onClose: () => void; onEdit?: () => void; onDelete: () => void; onToggle: (enabled: boolean) => Promise<void>; onRunNow: () => void }) {
+	const runs = useAutomationRuns(item.id, hostId);
 	const navigate = useNavigate();
+	const openSession = (sessionId: string) => void navigate(hostId ? sessionNavigateTarget(item.projectId, sessionId, hostId) : { to: "/sessions/$sessionId", params: { sessionId } });
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
@@ -717,6 +797,7 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 	// The two are read apart, so a run that started between the reads can be both: it waits for nothing.
 	const blockingRun = item.enabled && item.latestRun?.status === "pending" && item.activeRun?.id !== item.latestRun.id ? item.activeRun : undefined;
 	const blockingSessionId = blockingRun?.sessionId;
+	const runOpen = Boolean(item.activeRun) || (item.latestRun?.status === "pending" && (item.enabled || Boolean(item.latestRun.manual)));
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	return (
@@ -726,14 +807,18 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 						<div className="min-w-0 flex-1">
 							<h2 className="truncate text-subtitle font-semibold leading-6 text-foreground">{item.displayName}</h2>
 							<p className="truncate text-xs text-muted-foreground">{projectName} · {item.harness ? agentLabel(item.harness) : t("automations.projectDefault")}</p>
+							{hostLabel ? <HostMark label={hostLabel} className="text-xs" /> : null}
 						</div>
 						<CloseButton ref={closeRef} aria-label={t("common.close")} onClick={onClose} />
 					</div>
 					<div className="flex items-center gap-1">
-						<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>
-							<Pencil aria-hidden="true" className="size-icon-sm" />
-							{t("automations.details.edit")}
-						</Button>
+						{item.trigger === "call" ? null : <RunNowButton name={item.displayName} running={runOpen} pending={runNowPending} onRun={onRunNow} />}
+						{onEdit ? (
+							<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>
+								<Pencil aria-hidden="true" className="size-icon-sm" />
+								{t("automations.details.edit")}
+							</Button>
+						) : null}
 						<Button type="button" size="sm" variant="quiet" aria-label={t("automations.delete.aria", { name: item.displayName })} onClick={onDelete}>
 							<Trash2 aria-hidden="true" className="size-icon-sm" />
 							{t("automations.details.delete")}
@@ -747,7 +832,7 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 					{item.trigger === "call" ? (
 						<>
 							<p className="text-sm text-foreground">{t("automations.whenCalled")}</p>
-							<HookAddress hookKey={item.hookKey} />
+							{hostId ? null : <HookAddress hookKey={item.hookKey} />}
 						</>
 					) : (
 						<>
@@ -763,7 +848,7 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 								<div className="flex min-w-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
 									<span className="min-w-0 truncate">{t("automations.waitingForRun", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(blockingRun.scheduledFor)) })}</span>
 									{blockingSessionId ? (
-										<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: blockingSessionId } })}>
+										<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => openSession(blockingSessionId)}>
 											<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
 										</Button>
 									) : null}
@@ -773,56 +858,61 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 					)}
 				</section>
 				<section className="flex flex-col gap-1">
-					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-					{runs.isLoading ? (
-						<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
-					) : runs.error ? (
-						<p role="alert" className="py-2 text-xs text-destructive">{runs.error.message}</p>
-					) : runs.data?.length ? (
-						<>
-							<ul className="divide-y divide-border">
-								{runs.data.slice(0, visibleRuns).map((run) => {
-									const failed = run.status === "failed";
-									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-									return (
-										<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
-											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">{displayRelativeTime(new Date(run.scheduledFor), t, locale)}</p>
-											{run.errorMessage ? (
-												// The error stays one hover or focus away, so a long message never stretches the row.
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<button type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn(GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-															{status}
-															<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
-														</button>
-													</TooltipTrigger>
-													<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
-												</Tooltip>
-											) : (
-												<span className={statusClass}>{status}</span>
-											)}
-											{run.sessionId ? (
-												<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: run.sessionId! } })}>
-													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-												</Button>
-											) : null}
-										</li>
-									);
-								})}
-							</ul>
-							{runs.data.length > visibleRuns ? (
-								<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-									{t("automations.runs.showMore")}
-								</Button>
-							) : null}
-						</>
-					) : (
-						<p className="py-2 text-xs text-muted-foreground">{t("automations.runs.empty")}</p>
-					)}
+					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+					<p className="text-sm text-foreground">{t(item.continueSession ? "automations.eachRun.continue" : "automations.eachRun.fresh")}</p>
 				</section>
+				{runs.error || runs.data?.length ? (
+					<section className="flex flex-col gap-1">
+						<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
+						{runs.error ? (
+							<p role="alert" className="py-2 text-xs text-destructive">{runs.error.message}</p>
+						) : runs.data?.length ? (
+							<>
+								<ul className="divide-y divide-border">
+									{runs.data.slice(0, visibleRuns).map((run) => {
+										const failed = run.status === "failed";
+										const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+										const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+										const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
+										return (
+											<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
+												<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
+												<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+													{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+													{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+												</p>
+												{run.errorMessage ? (
+													// The error stays one hover or focus away, so a long message never stretches the row.
+													<Tooltip>
+														<TooltipTrigger asChild>
+															<Pressable type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+																{status}
+																<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
+															</Pressable>
+														</TooltipTrigger>
+														<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
+													</Tooltip>
+												) : (
+													<span className={statusClass}>{status}</span>
+												)}
+												{run.sessionId ? (
+													<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => openSession(run.sessionId!)}>
+														<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+													</Button>
+												) : null}
+											</li>
+										);
+									})}
+								</ul>
+								{runs.data.length > visibleRuns ? (
+									<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
+										{t("automations.runs.showMore")}
+									</Button>
+								) : null}
+							</>
+						) : null}
+					</section>
+				) : null}
 				<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);
@@ -846,8 +936,15 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	const runAs = item.runAs.displayName || item.runAs.email || t("automations.cloud.runAsUnknown");
 	const latestError = item.latestRun ? cloudRunErrorMessage(item.latestRun, t) : undefined;
-	// A run in flight leads, even when an occurrence skipped since is the latest run.
-	const running = Boolean(cloudAutomationActiveRun(item));
+	const called = item.trigger === "call";
+	const activeRun = cloudAutomationActiveRun(item);
+	const history = runs.data ?? [];
+	const calls = called && activeRun && !history.some((run) => run.id === activeRun.id)
+		? [activeRun, ...history]
+		: history;
+	const activeStatus = called
+		? (["running", "starting", "pending"] as const).find((status) => calls.some((run) => run.status === status))
+		: activeRun && "running";
 	async function act(action: () => Promise<unknown>) {
 		onError(null);
 		try { await action(); } catch (error) { onError(cloudAutomationErrorMessage(error, t, { harness: item.harness })); }
@@ -867,13 +964,6 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 		}
 	}
 	const toggleSwitch = <Switch checked={item.enabled} disabled={busy || !item.canEdit} aria-label={t(item.enabled ? "automations.disable" : "automations.enable", { name: item.displayName })} onCheckedChange={(checked) => void toggle(checked)} />;
-	const runNowDisabled = running || runNow.isPending;
-	const runNowButton = (
-		<Button type="button" size="sm" variant="secondary" aria-label={t("automations.cloud.runNow.aria", { name: item.displayName })} disabled={runNowDisabled} onClick={() => void act(() => runNow.mutateAsync(item.id))}>
-			<Play aria-hidden="true" className="size-icon-sm" />
-			{t("automations.cloud.runNow")}
-		</Button>
-	);
 	return (
 		<DetailsPanel label={item.displayName} closeRef={closeRef}>
 			<header className="flex flex-col gap-3">
@@ -891,17 +981,7 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					<CloseButton ref={closeRef} aria-label={t("common.close")} onClick={onClose} />
 				</div>
 				<div className="flex flex-wrap items-center gap-1">
-					{runNowDisabled ? (
-						// The button names itself; a tooltip only says why it is off (DESIGN.md).
-						// A disabled button takes no pointer or focus, so a focusable wrapper
-						// carries that tooltip (Radix's disabled-trigger pattern).
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">{runNowButton}</span>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">{t(running ? "automations.cloud.runNow.running" : "automations.runStatus.starting")}</TooltipContent>
-						</Tooltip>
-					) : runNowButton}
+					{called ? null : <RunNowButton name={item.displayName} running={Boolean(activeRun)} pending={runNow.isPending} onRun={() => void act(() => runNow.mutateAsync(item.id))} />}
 					{item.canEdit ? (
 						<>
 							<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>
@@ -934,90 +1014,101 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 			</header>
 			<section className="flex flex-col gap-1">
 				<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.schedule")}</h3>
-				<p className="text-sm text-foreground">
-					{scheduleLabel(item.rrule)}
-					<span aria-hidden="true" className="text-passive"> · </span>
-					<span className="text-muted-foreground">{item.timezone}</span>
-				</p>
-				{/* A run in flight leads, even when an occurrence skipped since is the latest run. */}
-				{running ? <p className="text-xs text-foreground">{t("automations.runStatus.running")}</p> : null}
-				<p className="text-xs tabular-nums text-muted-foreground">
-					{item.enabled
-						? t("automations.nextRunAt", { time: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : "—" })
-						: item.disabledReason || t("automations.paused")}
-				</p>
-				<p className="text-xs text-muted-foreground">{t("automations.cloud.branch")}: <span className="font-mono text-foreground">{item.branch}</span></p>
-			</section>
-			<section className="flex flex-col gap-1">
-				<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-				{runs.isLoading ? (
-					<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
-				) : runs.error ? (
-					<p role="alert" className="py-2 text-xs text-destructive">{cloudAutomationErrorMessage(runs.error, t)}</p>
-				) : runs.data?.length ? (
+				{called ? (
 					<>
-						<ul className="divide-y divide-border">
-							{runs.data.slice(0, visibleRuns).map((run) => {
-								const failed = cloudRunFailed(run.status);
-								const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-								const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-								const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-								const runError = cloudRunErrorMessage(run, t);
-								const sessionId = run.sessionId;
-								// An ended session is still readable (and restorable), never live. The
-								// session list says which have ended; one it does not carry ended with
-								// its settled run only when the automation deletes its runs' sessions.
-								// Otherwise the session stays, paused, and the next run continues in it.
-								const sessionEnded = Boolean(sessionId) && (sessionTerminated.get(sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete));
-								return (
-									<li key={run.id} data-testid="automation-run" data-session={sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
-										<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-										<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
-											{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
-											{run.trigger === "manual" ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
-											{sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
-										</p>
-										{runError ? (
-											// The reason stays one hover or focus away, so a long message never stretches the row.
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<button type="button" aria-label={runStatusLabel(status, runError)} className={cn(GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-														{status}
-														<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
-													</button>
-												</TooltipTrigger>
-												<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
-											</Tooltip>
-										) : (
-											<span className={statusClass}>{status}</span>
-										)}
-										{sessionId ? (
-											<Button type="button" size="icon-xs" variant="quiet" aria-label={t(sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => void navigate(sessionNavigateTarget(item.projectId, sessionId))}>
-												<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-											</Button>
-										) : null}
-									</li>
-								);
-							})}
-						</ul>
-						{runs.data.length > visibleRuns ? (
-							<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-								{t("automations.runs.showMore")}
-							</Button>
-						) : null}
+						<p className="text-sm text-foreground">{t("automations.whenCalled")}</p>
+						{item.hookUrl ? <HookUrl url={item.hookUrl} /> : null}
 					</>
 				) : (
-					<p className="py-2 text-xs text-muted-foreground">{t("automations.runs.empty")}</p>
+					<p className="text-sm text-foreground">
+						{scheduleLabel(item.rrule)}
+						<span aria-hidden="true" className="text-passive"> · </span>
+						<span className="text-muted-foreground">{item.timezone}</span>
+					</p>
 				)}
+				{/* A run in flight leads, even when an occurrence skipped since is the latest run. */}
+				{activeStatus ? <p className="text-xs text-foreground">{t(`automations.runStatus.${activeStatus}`)}</p> : null}
+				{called && item.enabled ? null : (
+					<p className="text-xs tabular-nums text-muted-foreground">
+						{item.enabled
+							? t("automations.nextRunAt", { time: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : "—" })
+							: item.disabledReason || t("automations.paused")}
+					</p>
+				)}
+				{called ? null : <p className="text-xs text-muted-foreground">{t("automations.cloud.branch")}: <span className="font-mono text-foreground">{item.branch}</span></p>}
 			</section>
+			{called ? null : (
+				<section className="flex flex-col gap-1">
+					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+					<p className="text-sm text-foreground">{t(item.deleteSessionOnComplete ? "automations.eachRun.fresh" : "automations.eachRun.continue")}</p>
+				</section>
+			)}
+			{runs.error || runs.data?.length ? (
+				<section className="flex flex-col gap-1">
+					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
+					{runs.error ? (
+						<p role="alert" className="py-2 text-xs text-destructive">{cloudAutomationErrorMessage(runs.error, t)}</p>
+					) : runs.data?.length ? (
+						<>
+							<ul className="divide-y divide-border">
+								{runs.data.slice(0, visibleRuns).map((run) => {
+									const failed = cloudRunFailed(run.status);
+									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
+									const runError = cloudRunErrorMessage(run, t);
+									const sessionId = run.sessionId;
+									// An ended session is still readable (and restorable), never live. The
+									// session list says which have ended; one it does not carry ended with
+									// its settled run only when the automation deletes its runs' sessions.
+									// Otherwise the session stays, paused, and the next run continues in it.
+									const sessionEnded = Boolean(sessionId) && (sessionTerminated.get(sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete));
+									return (
+										<li key={run.id} data-testid="automation-run" data-session={sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
+											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
+											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+												{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+												{run.trigger === "manual" ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+												{sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
+											</p>
+											{runError ? (
+												// The reason stays one hover or focus away, so a long message never stretches the row.
+												<Tooltip>
+													<TooltipTrigger asChild>
+														<Pressable type="button" aria-label={runStatusLabel(status, runError)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+															{status}
+															<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
+														</Pressable>
+													</TooltipTrigger>
+													<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
+												</Tooltip>
+											) : (
+												<span className={statusClass}>{status}</span>
+											)}
+											{sessionId ? (
+												<Button type="button" size="icon-xs" variant="quiet" aria-label={t(sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => void navigate(sessionNavigateTarget(item.projectId, sessionId))}>
+													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+												</Button>
+											) : null}
+										</li>
+									);
+								})}
+							</ul>
+							{runs.data.length > visibleRuns ? (
+								<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
+									{t("automations.runs.showMore")}
+								</Button>
+							) : null}
+						</>
+					) : null}
+				</section>
+			) : null}
 			<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);
 }
 
-
 type WorkspaceOption = { id: string; name: string; kind?: string; standaloneAgent?: boolean; cloudOrgId?: string; shared?: unknown };
-type RunsOn = "local" | "cloud";
 /** A cloud automation's create, or only the fields an edit changed. */
 type CloudAutomationFormSubmit = {
 	runsOn: "cloud";
@@ -1026,9 +1117,23 @@ type CloudAutomationFormSubmit = {
 	displayName?: string;
 	prompt?: string;
 	harness?: CloudAutomation["harness"];
+	/** The model a run starts on; empty runs the agent's default. */
+	model?: string;
+	reasoningEffort?: CloudAutomationEffort;
 	rrule?: string;
 	deleteSessionOnComplete?: boolean;
+	trigger?: "call";
+	hookSecret?: string;
+	hookSignatureHeader?: string;
+	hookFilters?: string[];
+	hookDedupeKey?: string;
 };
+type CloudAutomationEffort = NonNullable<CloudCpUpdateAutomationRequest["reasoningEffort"]>;
+/** The control plane's reasoning efforts: "default" is the picker's empty choice (the model's own). */
+const CLOUD_AUTOMATION_EFFORTS: ReadonlySet<string> = new Set<CloudAutomationEffort>(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+function cloudAutomationEffort(effort: string): CloudAutomationEffort {
+	return CLOUD_AUTOMATION_EFFORTS.has(effort) ? effort as CloudAutomationEffort : "default";
+}
 type AutomationFormSubmit = CloudAutomationFormSubmit | {
 	/** Where the automation runs: this computer's daemon. */
 	runsOn: "local";
@@ -1049,6 +1154,7 @@ type AutomationFormSubmit = CloudAutomationFormSubmit | {
 	hookSignatureHeader?: string;
 	hookFilters?: string[];
 	hookDedupeKey?: string;
+	continueSession?: boolean;
 };
 type AutomationFormDialogProps = {
 	open: boolean;
@@ -1060,6 +1166,8 @@ type AutomationFormDialogProps = {
 	cloudProjectName?: string;
 	/** The organization whose cloud projects may run automations; unset when AO Cloud automations are not offered. */
 	cloudOrgId?: string;
+	cloudCalls?: boolean;
+	cloudAccountId?: string;
 	/** The signed-in Cloud user; editing an automation that runs as someone else makes it run as them. */
 	cloudUserId?: string;
 	/** Harnesses AO Cloud runs in Chat (`/me` chatHarnesses). */
@@ -1073,7 +1181,6 @@ type AutomationFormDialogProps = {
 	onOpenChange: (open: boolean) => void;
 	onSubmit: (input: AutomationFormSubmit) => Promise<void>;
 };
-const DELETE_SESSION_FIELD_ID = "automation-delete-session";
 
 type AutomationField = "projectId" | "name" | "prompt" | "time" | "hour" | "minute" | "monthDay";
 type AutomationValidationErrors = Partial<Record<AutomationField, string>>;
@@ -1095,6 +1202,8 @@ function AutomationFormDialog({
 	cloudAutomation,
 	cloudProjectName,
 	cloudOrgId,
+	cloudCalls = false,
+	cloudAccountId,
 	cloudUserId,
 	cloudHarnesses,
 	connectedCloudHarnesses,
@@ -1111,8 +1220,8 @@ function AutomationFormDialog({
 	const timezone = edited?.timezone || localTimezone();
 	// Runs on: this computer's daemon, or AO Cloud (with a Cloud project; the
 	// Scratchpad is this computer's, so it is a local choice only).
-	const [runsOn, setRunsOn] = useState<RunsOn>("local");
-	const isCloud = runsOn === "cloud";
+	const [cloudDraft, setCloudDraft] = useState<{ accountId?: string; orgId?: string } | null>(null);
+	const isCloud = Boolean(cloudAutomation || cloudDraft);
 	const [projectId, setProjectId] = useState("");
 	const projectDefaults = useProjectWorkerDefaults(open && !isCloud ? daemonProjectId(automation?.projectId || projectId) : "");
 	const projectDefaultWorker = projectDefaults.harness;
@@ -1127,9 +1236,12 @@ function AutomationFormDialog({
 	const [model, setModel] = useState("");
 	const [mode, setMode] = useState("");
 	const [effort, setEffort] = useState("");
-	// Off, a cloud run's session stays (paused while idle) and the next run continues in it.
-	const [deleteSessionOnComplete, setDeleteSessionOnComplete] = useState(false);
+	const [continueSession, setContinueSession] = useState(false);
 	const [modelValid, setModelValid] = useState(true);
+	// Whether the person picked a cloud automation's agent, model or effort: the
+	// picker clearing a saved effort on its own is no change, so an untouched
+	// save sends no tuning (any change rebinds who it runs as).
+	const [cloudTuningTouched, setCloudTuningTouched] = useState(false);
 	const [schedule, setSchedule] = useState<ScheduleFields>(() => ({
 		preset: "daily",
 		time: nowLocalHHMM(),
@@ -1147,6 +1259,14 @@ function AutomationFormDialog({
 	const [hookFilters, setHookFilters] = useState("");
 	const [hookDedupeKey, setHookDedupeKey] = useState("");
 	const [validationErrors, setValidationErrors] = useState<AutomationValidationErrors>({});
+
+	useLayoutEffect(() => {
+		if (!cloudDraft || (cloudDraft.accountId === cloudAccountId && cloudDraft.orgId === cloudOrgId)) return;
+		setCloudDraft(null);
+		setHookSecret("");
+		setProjectId("");
+		if (open) onOpenChange(false);
+	}, [cloudDraft, cloudAccountId, cloudOrgId, open, onOpenChange]);
 
 	function patchSchedule(patch: Partial<ScheduleFields>) {
 		setSchedule((current) => {
@@ -1172,21 +1292,23 @@ function AutomationFormDialog({
 	useEffect(() => {
 		if (!open) return;
 		if (!edited) void captureRendererEvent("ao.automations.create_opened");
-		setRunsOn(cloudAutomation ? "cloud" : "local");
+		setCloudDraft(null);
 		setProjectId(edited?.projectId ?? "");
 		setName(edited?.displayName ?? "");
 		setPrompt(edited?.prompt ?? "");
 		setHarness(edited?.harness ?? "");
-		setModel(automation?.model ?? "");
+		setModel(automation?.model ?? cloudAutomation?.model ?? "");
 		setMode(automation?.mode ?? "");
-		setEffort(automation?.effort ?? "");
-		setDeleteSessionOnComplete(cloudAutomation?.deleteSessionOnComplete ?? false);
+		// A cloud automation's "default" effort is the picker's unset one: the model's own.
+		setEffort(automation?.effort ?? (cloudAutomation?.reasoningEffort === "default" ? "" : cloudAutomation?.reasoningEffort) ?? "");
+		setContinueSession(cloudAutomation ? !(cloudAutomation.deleteSessionOnComplete ?? false) : automation?.continueSession ?? false);
 		setModelValid(true);
-		setCalling(automation?.trigger === "call");
+		setCloudTuningTouched(false);
+		setCalling(edited?.trigger === "call");
 		setHookSecret("");
-		setHookHeader(automation?.hookSignatureHeader ?? "");
-		setHookFilters((automation?.hookFilters ?? []).join("\n"));
-		setHookDedupeKey(automation?.hookDedupeKey ?? "");
+		setHookHeader(edited?.hookSignatureHeader ?? "");
+		setHookFilters((edited?.hookFilters ?? []).join("\n"));
+		setHookDedupeKey(edited?.hookDedupeKey ?? "");
 		const defaultTime = nowLocalHHMM();
 		const [defaultHour, defaultMinute] = defaultTime.split(":");
 		const nextSchedule = edited
@@ -1244,9 +1366,11 @@ function AutomationFormDialog({
 		projectOptions.unshift({ value: edited.projectId, label: cloudAutomation ? cloudProjectName ?? t("automations.cloud.projectNotFound") : edited.projectId });
 	}
 	const cloudHarnessOptions = CLOUD_AUTOMATION_HARNESSES
-		.filter((id) => !cloudHarnesses?.length || cloudHarnesses.includes(id))
+		// Older control planes omit these lists; Agy needs explicit capability and login support.
+		// The saved harness stays, so an edit before /me loads cannot rebind the automation to another agent.
+		.filter((id) => cloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !cloudHarnesses?.length))
 		// A run uses the login of the person it runs as, so offer only harnesses logged in to AO Cloud.
-		.filter((id) => !connectedCloudHarnesses || connectedCloudHarnesses.includes(id) || id === cloudAutomation?.harness)
+		.filter((id) => connectedCloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !connectedCloudHarnesses))
 		.map((id) => ({ value: id, label: harnesses.find((agent) => agent.id === id)?.label ?? agentLabel(id) }));
 	const cloudHarness = cloudHarnessOptions.find((option) => option.value === harness)?.value ?? cloudHarnessOptions[0]?.value;
 	// Any saved change makes a cloud automation run as its editor (the contract's updateAutomation).
@@ -1268,9 +1392,12 @@ function AutomationFormDialog({
 		if (!next) return;
 		setHarness(next.harness);
 		setModel(""); setMode(""); setEffort(""); setModelValid(true);
+		setCloudTuningTouched(true);
+		// The model and effort picked with the agent are its own: the reset on an agent change must keep them.
+		if (previousHarness.current) previousHarness.current.harness = next.harness;
 		if (next.model) {
-			// Some agents list launch modes in place of models.
-			const catalog = queryClient.getQueryData(agentModelsQueryOptions(next.harness, daemonProjectId(projectId)).queryKey);
+			// Some agents list launch modes in place of models; AO Cloud's catalog lists only models.
+			const catalog = isCloud ? undefined : queryClient.getQueryData(agentModelsQueryOptions(next.harness, daemonProjectId(projectId)).queryKey);
 			if (catalog?.selectionMode === "mode") setMode(next.model);
 			else setModel(next.model);
 		}
@@ -1286,19 +1413,27 @@ function AutomationFormDialog({
 	const displayedModel = model || (!mode ? inheritedModel : "");
 	const displayedMode = mode || (!model ? inheritedMode : "");
 	const displayedEffort = effort || (!model && !mode ? inheritedEffort : "");
-	const previousHarness = useRef<{ automation?: Automation; harness: string } | null>(null);
+	// AO Cloud validates a model at the harness boundary and runs the agent's
+	// default in place of one it lacks, so a cloud form is held only by a model or
+	// effort the person changed: never by an unreadable list or a saved pick.
+	// An agent alone (no model or effort) runs its defaults, which need no readable list.
+	const cloudTuningUnchanged = isCloud && (!cloudTuningTouched || (!model && !effort));
+	const tuningBlocks = !modelValid && !cloudTuningUnchanged;
+	// The agent the picker shows: AO Cloud's (one logged in to AO Cloud), or this computer's.
+	const pickerHarness = isCloud ? cloudHarness ?? "" : selectedHarness;
+	const previousHarness = useRef<{ automation?: Automation | CloudAutomation; harness: string } | null>(null);
 	useEffect(() => {
 		if (!open || awaitingInheritedHarness) { previousHarness.current = null; return; }
-		if (!previousHarness.current || previousHarness.current.automation !== automation) {
+		if (!previousHarness.current || previousHarness.current.automation !== edited) {
 			// Opening an edit hydrates its saved harness in the preceding effect.
-			previousHarness.current = { automation, harness: automation?.harness || selectedHarness };
+			previousHarness.current = { automation: edited, harness: edited?.harness || pickerHarness };
 			return;
 		}
-		if (previousHarness.current.harness !== selectedHarness) {
+		if (previousHarness.current.harness !== pickerHarness) {
 			setModel(""); setMode(""); setEffort(""); setModelValid(true);
-			previousHarness.current.harness = selectedHarness;
+			previousHarness.current.harness = pickerHarness;
 		}
-	}, [open, automation, selectedHarness, awaitingInheritedHarness]);
+	}, [open, edited, pickerHarness, awaitingInheritedHarness]);
 
 	function clearValidationError(field: AutomationField) {
 		setValidationErrors((current) => {
@@ -1311,12 +1446,11 @@ function AutomationFormDialog({
 
 	async function submit(event: FormEvent) {
 		event.preventDefault();
-		if (isCloud ? !cloudHarness : !modelValid || awaitingInheritedHarness) return;
+		if (tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)) return;
 		const nextErrors: AutomationValidationErrors = {};
 		if (!editing && !projectId) nextErrors.projectId = t("automations.validation.project");
 		if (!name.trim()) nextErrors.name = t("automations.validation.name");
 		if (!prompt.trim()) nextErrors.prompt = t("automations.validation.prompt");
-		else if (new TextEncoder().encode(prompt.trim()).length > 4096) nextErrors.prompt = t("automations.validation.promptBytes");
 		if (!calling && schedule.preset !== "custom") {
 			if (!parseTimeValue(schedule.time)) nextErrors.time = t("automations.validation.time");
 		} else if (!calling) {
@@ -1336,6 +1470,7 @@ function AutomationFormDialog({
 			return;
 		}
 		const nextRRule = buildRRuleFromSchedule(schedule);
+		const filterLines = hookFilters.split("\n").map((line) => line.trim()).filter(Boolean);
 		const scheduleChanged = !(editing && initialSchedule && schedulesEqual(schedule, initialSchedule));
 		const tuning = {
 			...(!editing || model !== (automation?.model ?? "") ? { model } : {}),
@@ -1353,17 +1488,32 @@ function AutomationFormDialog({
 				};
 		try {
 			if (isCloud) {
-				// A cloud automation runs the harness's default model in trusted mode.
-				// An edit sends only what changed: any change rebinds who it runs as.
+				// A cloud automation runs in trusted mode, on the picked model and effort
+				// (unset: the agent's own). An edit sends only what changed: any change
+				// rebinds who it runs as.
+				const cloudEffort = cloudAutomationEffort(effort);
 				await onSubmit({
 					runsOn: "cloud",
 					...(editing ? {} : { projectId, timezone }),
 					...(!cloudAutomation || name !== cloudAutomation.displayName ? { displayName: name } : {}),
 					...(!cloudAutomation || prompt !== cloudAutomation.prompt ? { prompt } : {}),
 					...(!cloudAutomation || cloudHarness !== cloudAutomation.harness ? { harness: cloudHarness } : {}),
-					...(scheduleChanged ? { rrule: nextRRule } : {}),
-					// Compared with the default it opened with, so an unchanged save never rebinds.
-					...(!cloudAutomation || deleteSessionOnComplete !== (cloudAutomation.deleteSessionOnComplete ?? false) ? { deleteSessionOnComplete } : {}),
+					// A new one omits the agent's defaults; an edit sends a changed model ("" returns to the default).
+					...((cloudAutomation ? cloudTuningTouched && model !== (cloudAutomation.model ?? "") : model) ? { model } : {}),
+					...((cloudAutomation ? cloudTuningTouched && cloudEffort !== (cloudAutomation.reasoningEffort ?? "default") : cloudEffort !== "default") ? { reasoningEffort: cloudEffort } : {}),
+					...(calling
+						? {
+								...(editing ? {} : { trigger: "call" as const, deleteSessionOnComplete: false }),
+								...(hookHeader.trim() !== (cloudAutomation?.hookSignatureHeader ?? "") ? { hookSignatureHeader: hookHeader.trim() } : {}),
+								...(filterLines.join("\n") !== (cloudAutomation?.hookFilters ?? []).join("\n") ? { hookFilters: filterLines } : {}),
+								...(hookDedupeKey.trim() !== (cloudAutomation?.hookDedupeKey ?? "") ? { hookDedupeKey: hookDedupeKey.trim() } : {}),
+								...(hookSecret || (!hookHeader.trim() && cloudAutomation?.hookSecretSet) ? { hookSecret } : {}),
+							}
+						: {
+								...(scheduleChanged ? { rrule: nextRRule } : {}),
+								// Compared with the default it opened with, so an unchanged save never rebinds.
+								...(!cloudAutomation || continueSession === (cloudAutomation.deleteSessionOnComplete ?? false) ? { deleteSessionOnComplete: !continueSession } : {}),
+							}),
 				});
 			} else await onSubmit({
 				runsOn: "local",
@@ -1375,10 +1525,11 @@ function AutomationFormDialog({
 				...tuning,
 				// A new pin resets omitted backend fields, so persist the complete tuple.
 				...(harnessChanged && selectedHarness ? { harness: selectedHarness, model, mode, effort } : {}),
+				...(continueSession !== (automation?.continueSession ?? false) ? { continueSession } : {}),
 				...(calling
 					? {
 							hookSignatureHeader: hookHeader.trim(),
-							hookFilters: hookFilters.split("\n").map((line) => line.trim()).filter(Boolean),
+							hookFilters: filterLines,
 							hookDedupeKey: hookDedupeKey.trim(),
 							...(hookSecret || !hookHeader.trim() ? { hookSecret } : {}),
 						}
@@ -1397,7 +1548,7 @@ function AutomationFormDialog({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false} className={cn(centeredOnboardingDialogClass, "h-[min(640px,calc(100svh-24px))] max-h-none w-[min(960px,calc(100vw-24px))] rounded-panel")}>
+			<DialogContent showCloseButton={false} className={cn(centeredOnboardingDialogClass, "h-[min(640px,calc(100svh-24px))] max-h-none w-[min(960px,calc(100vw-24px))]")}>
 				<div className="flex shrink-0 items-center gap-2 border-b border-border py-2 ps-4 pe-2">
 					<DialogTitle className="min-w-0 flex-1 truncate text-heading-sm font-normal text-muted-foreground">
 						{t(editing ? "automations.edit" : "automations.new")}
@@ -1405,16 +1556,13 @@ function AutomationFormDialog({
 					<DialogDescription className="sr-only">
 						{t(editing ? "automations.edit.description" : "automations.create.description")}
 					</DialogDescription>
-					<DialogClose asChild>
-						<CloseButton disabled={busy} aria-label={t("automations.create.close")} />
-					</DialogClose>
 				</div>
 				<form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={(event) => void submit(event)}>
 					<div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_380px] md:overflow-hidden">
 					<div className="flex min-h-0 flex-col gap-4 p-6 md:overflow-y-auto">
 						{Object.keys(validationErrors).length > 0 ? (
 							<div role="alert" className={cn(onboardingAlertErrorClass, "flex items-start gap-2")}>
-								<TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+								<TriangleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
 								<span>{t("automations.validation.summary")}</span>
 							</div>
 						) : null}
@@ -1434,7 +1582,6 @@ function AutomationFormDialog({
 							<textarea
 								id={AUTOMATION_FIELD_IDS.prompt}
 								required
-								maxLength={4096}
 								value={prompt}
 								aria-invalid={Boolean(validationErrors.prompt) || undefined}
 								aria-describedby={validationErrors.prompt ? `${AUTOMATION_FIELD_IDS.prompt}-error` : undefined}
@@ -1452,8 +1599,8 @@ function AutomationFormDialog({
 								<AutomationSelect
 									icon={isCloud ? Cloud : Laptop}
 									label={t("automations.field.runsOn")}
-									value={runsOn}
-									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
+									value={isCloud ? "cloud" : "local"}
+									onValueChange={(value) => { setCloudDraft(value === "cloud" ? { accountId: cloudAccountId, orgId: cloudOrgId } : null); setHookSecret(""); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
 									options={[
 										{ value: "local", label: t("automations.runsOn.local") },
 										{ value: "cloud", label: t("automations.runsOn.cloud") },
@@ -1462,7 +1609,7 @@ function AutomationFormDialog({
 								{isCloud ? <p className={onboardingFieldHintClass}>{t("automations.runsOn.cloudHint")}</p> : null}
 							</Field>
 						) : null}
-						{/* The composer's project picker, then its one agent, model and effort picker (AO Cloud: the agent, whose default model a run uses). */}
+						{/* The composer's project picker, then its one agent, model and effort picker: AO Cloud's lists its own models for the agents logged in to it. */}
 						<div className="-ms-3 flex min-w-0 items-center gap-1">
 							<SettingsOptionMenu
 								triggerRef={projectRef}
@@ -1482,7 +1629,7 @@ function AutomationFormDialog({
 								showCaret={false}
 								renderTrigger={(selected, placeholder) => (
 									<span className="inline-flex min-w-0 items-center gap-1.5">
-										<ProjectMark projectId={selected?.value} cloud={isCloud} className="size-3.5 text-muted-foreground" />
+										<ProjectMark projectId={selected?.value} cloud={isCloud} className="size-icon-sm text-muted-foreground" />
 										<span className="min-w-0 truncate">{selected?.label ?? placeholder}</span>
 									</span>
 								)}
@@ -1493,7 +1640,27 @@ function AutomationFormDialog({
 									</>
 								)}
 							/>
-							{isCloud ? (
+							{isCloud && cloudHarness && open ? (
+								<div className="flex shrink-0 items-center" inert={busy}>
+									<AgentModelField
+										key={cloudHarness + ":" + projectId}
+										role="worker"
+										variant="task"
+										agentId={cloudHarness}
+										projectId={projectId}
+										cloudOrgId={cloudOrgId}
+										model={model}
+										mode=""
+										effort={effort}
+										onModelChange={(value) => { setModel(value); setCloudTuningTouched(true); }}
+										onModeChange={() => {}}
+										onEffortChange={(value) => { setEffort(value); setCloudTuningTouched(true); }}
+										onEffortReset={setEffort}
+										onValidityChange={setModelValid}
+										agentSwitch={{ projectId, cloudOrgId, harnessView: "cloud", agents: cloudHarnessOptions.map((option) => ({ id: option.value, label: option.label })), disabled: busy, onPendingChange: switchAgent }}
+									/>
+								</div>
+							) : isCloud ? (
 								<SettingsOptionMenu
 									aria-label={`${t("automations.agent")}: ${cloudHarnessOptions.find((option) => option.value === cloudHarness)?.label ?? t("automations.cloud.noConnectedAgent")}`}
 									aria-describedby={cloudHarness ? undefined : "automation-agent-login"}
@@ -1558,7 +1725,7 @@ function AutomationFormDialog({
 										{ value: "weekdays", label: t("automations.customFrequency.weekdays") },
 										{ value: "weekly", label: t("automations.schedule.weekly") },
 										{ value: "custom", label: t("automations.schedule.custom") },
-										...(editing || isCloud ? [] : [{ value: "call", label: t("automations.whenCalled") }]),
+										...(editing || (isCloud && !cloudCalls) ? [] : [{ value: "call", label: t("automations.whenCalled") }]),
 									]}
 								/>
 							</Field>
@@ -1604,12 +1771,12 @@ function AutomationFormDialog({
 						{calling ? (
 							<>
 								<Field label={t("automations.hook.address")}>
-									<HookAddress hookKey={automation?.hookKey} inForm />
+									{isCloud ? <HookUrl url={cloudAutomation?.hookUrl} /> : <HookAddress hookKey={automation?.hookKey} inForm />}
 								</Field>
 								<p className={onboardingFieldHintClass}>{t("automations.hook.promptHint", { example: "{{body.issue.title}}" })}</p>
 								<div className="grid grid-cols-2 gap-3">
 									<Field label={t("automations.hook.secret")} id="automation-hook-secret">
-										<Input id="automation-hook-secret" type="password" autoComplete="off" value={hookSecret} placeholder={automation?.hookSecretSet ? t("automations.hook.secretKept") : undefined} onChange={(event) => setHookSecret(event.target.value)} />
+										<Input id="automation-hook-secret" type="password" autoComplete="off" value={hookSecret} placeholder={edited?.hookSecretSet ? t("automations.hook.secretKept") : undefined} onChange={(event) => setHookSecret(event.target.value)} />
 									</Field>
 									<Field label={t("automations.hook.signatureHeader")} id="automation-hook-header">
 										<Input id="automation-hook-header" autoComplete="off" spellCheck={false} className="font-mono" placeholder="X-Hub-Signature-256" value={hookHeader} onChange={(event) => setHookHeader(event.target.value)} />
@@ -1723,17 +1890,22 @@ function AutomationFormDialog({
 						) : null}
 						{calling ? null : <p className={onboardingFieldHintClass}>{t("automations.timezone", { timezone })}</p>}
 						</section>
-						{isCloud ? (
-							// What the switch does is visible help it is described by, as a Settings
-							// row's description: a tooltip only names a control (DESIGN.md).
-							<section className="flex flex-col gap-1">
-								<div className="flex items-center justify-between gap-3">
-									<label htmlFor={DELETE_SESSION_FIELD_ID} className={onboardingFormLabelClass}>{t("automations.cloud.deleteSession")}</label>
-									<Switch id={DELETE_SESSION_FIELD_ID} checked={deleteSessionOnComplete} disabled={busy} aria-describedby={`${DELETE_SESSION_FIELD_ID}-help`} onCheckedChange={setDeleteSessionOnComplete} />
-								</div>
-								<p id={`${DELETE_SESSION_FIELD_ID}-help`} className={onboardingFieldHintClass}>{t("automations.cloud.deleteSession.help")}</p>
-							</section>
-						) : null}
+						{isCloud && calling ? null : <section className="flex flex-col gap-2" aria-labelledby="automation-each-run">
+							<h3 id="automation-each-run" className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
+							<Field label={t("automations.field.eachRun")} hideLabel>
+								<AutomationSelect
+									icon={History}
+									label={t("automations.field.eachRun")}
+									value={continueSession ? "continue" : "fresh"}
+									onValueChange={(value) => setContinueSession(value === "continue")}
+									options={[
+										{ value: "fresh", label: t("automations.eachRun.fresh") },
+										{ value: "continue", label: t("automations.eachRun.continue") },
+									]}
+								/>
+							</Field>
+							<p className={onboardingFieldHintClass}>{t(continueSession ? "automations.eachRun.continueHint" : "automations.eachRun.freshHint")}</p>
+						</section>}
 						{rebindsToEditor && cloudHarness ? <p className={onboardingFieldHintClass}>{t("automations.cloud.rebindNotice", { agent: agentLabel(cloudHarness) })}</p> : null}
 						{error ? <p role="alert" className={onboardingFieldErrorClass}>{error}</p> : null}
 						{nextRun ? (
@@ -1745,12 +1917,12 @@ function AutomationFormDialog({
 					</div>
 					</div>
 
-					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 border-t border-border px-4 py-3")}>
+					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 flex-wrap border-t border-border px-4 py-3")}>
 						<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 							{t("automations.cancel")}
 						</Button>
-						<Button type="submit" variant="primary" disabled={busy || (isCloud ? !cloudHarness : !modelValid || awaitingInheritedHarness)}>
-							{busy ? t(editing ? "automations.saving" : "automations.creating") : t(editing ? "automations.save" : "automations.create")}
+						<Button loading={busy} loadingLabel={t(editing ? "automations.saving" : "automations.creating")} type="submit" variant="primary" disabled={tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)}>
+							{t(editing ? "automations.save" : "automations.create")}
 						</Button>
 					</div>
 				</form>
@@ -1772,8 +1944,12 @@ function HookAddress({ hookKey, inForm = false }: { hookKey?: string; inForm?: b
 			</span>
 		);
 	}
-	if (!hookKey) return <span className="text-caption text-muted-foreground">{t("automations.hook.addressAfterCreate")}</span>;
-	const url = `${base}/hooks/${hookKey}`;
+	return <HookUrl url={hookKey ? `${base}/hooks/${hookKey}` : undefined} />;
+}
+
+function HookUrl({ url }: { url?: string }) {
+	const { t } = useTranslation();
+	if (!url) return <span className="text-caption text-muted-foreground">{t("automations.hook.addressAfterCreate")}</span>;
 	return (
 		<span className="flex min-w-0 items-center gap-1">
 			<code className="truncate font-mono text-caption text-foreground">{url}</code>
