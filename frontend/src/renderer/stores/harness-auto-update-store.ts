@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AgentUpdateAdvisory } from "../hooks/useHarnessUpdates";
+import { aoBridge } from "../lib/bridge";
 import type { AgentId } from "../lib/agent-options";
 
 export const harnessAutoUpdateStorageKey = "ao.harnessAutoUpdate";
@@ -15,7 +16,9 @@ function storage() {
 	return window.localStorage;
 }
 
+// A side-by-side instance never updates the user's harnesses on its own; its Settings toggle still works for the launch.
 function initialEnabled(): boolean {
+	if (aoBridge.appState?.sideBySide?.() === true) return false;
 	try {
 		return storage()?.getItem(harnessAutoUpdateStorageKey) !== "false";
 	} catch {
