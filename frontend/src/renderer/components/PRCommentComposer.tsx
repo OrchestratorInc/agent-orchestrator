@@ -300,8 +300,8 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 				</div>
 			</div>
 			{fileInput}
-			{uploadError ? <p className="m-0 text-xs text-error" role="status">{uploadError}</p> : null}
-			{error ? <p className="m-0 text-xs text-error" role="status">{error}</p> : null}
+			{uploadError ? <p className="m-0 text-xs text-error [overflow-wrap:anywhere]" role="status">{uploadError}</p> : null}
+			{error ? <p className="m-0 text-xs text-error [overflow-wrap:anywhere]" role="status">{error}</p> : null}
 		</div>
 	);
 }
