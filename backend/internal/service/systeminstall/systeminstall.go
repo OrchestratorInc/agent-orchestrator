@@ -426,10 +426,16 @@ type Deps struct {
 	// with, for installers that write only under $HOME and would otherwise
 	// replace another harness's executable there (OpenCode 2 over OpenCode 1).
 	PrivateInstallerHomes map[Target]string
+
+	// ClaudeChatUpdateRequired returns the release Chat needs when the given
+	// Claude Code version is older, or "".
+	ClaudeChatUpdateRequired func(installed string) string
 }
 
 // Service runs real install commands for the fixed Target allowlist.
 type Service struct {
+	claudeChatUpdateRequired func(installed string) string
+
 	mu                sync.Mutex
 	jobs              map[Target]*Job
 	backgroundContext context.Context
@@ -563,6 +569,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 	pathWritable, _ := executables.(ports.PathWritableProbe)
 	backgroundContext, stop := context.WithCancel(context.Background())
 	return &Service{
+		claudeChatUpdateRequired:   deps.ClaudeChatUpdateRequired,
 		jobs:                       make(map[Target]*Job),
 		harnessGates:               make(map[domain.AgentHarness]*sync.RWMutex),
 		executables:                executables,

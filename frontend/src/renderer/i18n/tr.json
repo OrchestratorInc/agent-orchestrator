@@ -238,6 +238,7 @@
 	"settings.harness.manualUpdate": "Elle güncelle",
 	"settings.harness.updateNoticeTitle": "Aracı güncellemeleri mevcut",
 	"settings.harness.updateNoticeHelp": "Yeni sürümler hata düzeltmeleri, yeni modeller ve özellikler sunar.",
+	"settings.harness.updateRequiredForChat": "Sohbet için {{agent}} {{version}} veya daha yeni bir sürüm gerekir. Sohbeti kullanmak için güncelleyin.",
 	"settings.harness.updateCardTitle": "{{agent}} güncellemesi mevcut",
 	"settings.harness.sync.title": "Diğer makinelerindeki {{agent}}",
 	"settings.harness.sync.started": "{{host}}: {{version}} sürümüne güncelleniyor",

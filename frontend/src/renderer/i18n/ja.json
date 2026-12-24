@@ -277,6 +277,7 @@
 	"settings.harness.manualUpdate": "手動で更新",
 	"settings.harness.updateNoticeTitle": "エージェントの更新があります",
 	"settings.harness.updateNoticeHelp": "新しいバージョンには不具合の修正、新しいモデル、新機能が含まれます。",
+	"settings.harness.updateRequiredForChat": "チャットには {{agent}} {{version}} 以降が必要です。チャットを使うには更新してください。",
 	"settings.harness.updateCardTitle": "{{agent}} のアップデートがあります",
 	"settings.harness.sync.title": "他のホストの {{agent}}",
 	"settings.harness.sync.started": "{{host}}: {{version}} に更新中",

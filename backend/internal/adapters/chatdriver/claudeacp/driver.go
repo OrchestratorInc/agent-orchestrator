@@ -230,6 +230,14 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 	}, log)}
 }
 
+// ChatUpdateRequired returns the release Chat needs when installed is older, or "".
+func ChatUpdateRequired(installed string) string {
+	if claudecode.VersionOlderThan(installed, minimumClaudeChatVersion) {
+		return minimumClaudeChatVersion
+	}
+	return ""
+}
+
 // requireClaudeChatVersion refuses a Claude Code too old for Chat with an
 // update request. A version AO cannot read leaves the start to decide.
 func requireClaudeChatVersion(ctx context.Context, binary string) error {

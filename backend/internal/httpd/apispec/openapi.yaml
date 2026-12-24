@@ -26044,6 +26044,10 @@ components:
           type: string
         binaryPath:
           type: string
+        chatMinimumVersion:
+          description: Oldest release that runs Chat, set only when the installed
+            one is older.
+          type: string
         checkedAt:
           format: date-time
           type: string

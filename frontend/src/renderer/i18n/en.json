@@ -314,6 +314,7 @@
 	"settings.harness.manualUpdate": "Update manually",
 	"settings.harness.updateNoticeTitle": "Agent updates available",
 	"settings.harness.updateNoticeHelp": "Newer versions bring bug fixes, new models and features.",
+	"settings.harness.updateRequiredForChat": "Chat needs {{agent}} {{version}} or newer. Update to use Chat.",
 	"settings.harness.autoUpdate": "Update agents automatically",
 	"settings.harness.autoUpdateShort": "Auto-update",
 	"settings.harness.autoUpdateHelp": "Install new versions on this computer as they come out. Agents with open sessions update once those sessions end. Progress shows in the sidebar.",

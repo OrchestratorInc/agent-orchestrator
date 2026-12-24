@@ -67,6 +67,8 @@ type UpdateAdvisory struct {
 	// since the release check ran.
 	InUse *UpdateInUse `json:"inUse,omitempty"`
 
+	ChatMinimumVersion string `json:"chatMinimumVersion,omitempty" description:"Oldest release that runs Chat, set only when the installed one is older."`
+
 	// maintenanceCask records that MaintenanceMethod upgrades a Homebrew cask,
 	// which replaces the running release instead of keeping it like a formula.
 	maintenanceCask bool
@@ -286,6 +288,9 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		return advisory, nil
 	}
 	advisory.CurrentVersion = current.display
+	if target == TargetClaudeCode && s.claudeChatUpdateRequired != nil {
+		advisory.ChatMinimumVersion = s.claudeChatUpdateRequired(current.display)
+	}
 	if source.Package != "" {
 		advisory.MaintenanceMethod = source.Method
 		advisory.maintenanceCask = source.PackageCask

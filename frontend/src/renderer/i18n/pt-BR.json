@@ -282,6 +282,7 @@
 	"settings.harness.manualUpdate": "Atualizar manualmente",
 	"settings.harness.updateNoticeTitle": "Atualizações de agentes disponíveis",
 	"settings.harness.updateNoticeHelp": "Versões novas trazem correções, novos modelos e recursos.",
+	"settings.harness.updateRequiredForChat": "O chat precisa do {{agent}} {{version}} ou mais recente. Atualize para usar o chat.",
 	"settings.harness.updateCardTitle": "Atualização do {{agent}} disponível",
 	"settings.harness.sync.title": "{{agent}} nos seus outros hosts",
 	"settings.harness.sync.started": "{{host}}: atualizando para {{version}}",

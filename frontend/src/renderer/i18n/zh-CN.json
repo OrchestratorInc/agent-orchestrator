@@ -277,6 +277,7 @@
 	"settings.harness.manualUpdate": "手动更新",
 	"settings.harness.updateNoticeTitle": "有可用的智能体更新",
 	"settings.harness.updateNoticeHelp": "新版本带来错误修复、新模型和新功能。",
+	"settings.harness.updateRequiredForChat": "聊天需要 {{agent}} {{version}} 或更高版本。请更新后使用聊天。",
 	"settings.harness.updateCardTitle": "{{agent}} 有可用更新",
 	"settings.harness.sync.title": "其他主机上的 {{agent}}",
 	"settings.harness.sync.started": "{{host}}：正在更新到 {{version}}",

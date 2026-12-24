@@ -846,6 +846,30 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(0);
 	});
 
+	it("still asks for an update Chat needs when it was dismissed before or automatic updates cannot run it", async () => {
+		localStorage.setItem("ao.harness-update-dismissals.v1", JSON.stringify([JSON.stringify(["local", "claude-code", "2.1.292"])]));
+		advisories["claude-code"] = { ...claudeAdvisory, chatMinimumVersion: "2.1.327" };
+		const dismissedBefore = mountNotice();
+		expect(await screen.findByText("Chat needs Claude Code v2.1.327 or newer. Update to use Chat.")).toBeInTheDocument();
+		dismissedBefore.unmount();
+
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		advisories["claude-code"] = { ...advisories["claude-code"], inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
+		const blocked = mountNotice();
+		expect(await screen.findByText("Chat needs Claude Code v2.1.327 or newer. Update to use Chat.")).toBeInTheDocument();
+		expect(installs).toHaveLength(0);
+		blocked.unmount();
+
+		advisories["claude-code"] = { ...advisories["claude-code"], inUse: undefined };
+		installResponse = (agent) => {
+			jobs = [{ target: agent, status: "installing", startedAt: "2026-12-18T10:00:00Z" }];
+			return { data: jobs[0] };
+		};
+		mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		expect(screen.queryByRole("region")).toBeNull();
+	});
+
 	it("runs automatic updates one at a time and stops when they are turned off", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		advisories = { "claude-code": claudeAdvisory, codex: { ...claudeAdvisory, agentId: "codex" }, cursor: { ...claudeAdvisory, agentId: "cursor" } };
