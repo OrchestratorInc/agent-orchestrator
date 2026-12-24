@@ -1,3 +1,4 @@
+import type { BotReply } from "./botMentions";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
@@ -225,6 +226,8 @@ export type ActivityDetail = {
 	userAuthorization?: string;
 	host?: string;
 	commandSource?: string;
+	/** bot_reply: how an orchestrator mentioned in this chat answered. */
+	botReply?: BotReply;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
 	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
 	category?: string;

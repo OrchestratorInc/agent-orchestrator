@@ -19,6 +19,9 @@ import {
 	type NativeSyntheticEvent,
 	type ScrollViewProps,
 	type ViewInstance,
+	type StyleProp,
+	type TextStyle,
+	type ViewStyle,
 } from "react-native";
 import { KeyboardEvents, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
@@ -45,6 +48,8 @@ import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChat
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { botReplyOf } from "./botMentions";
+import { BotReplyRow } from "./BotReplyRow";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
 import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
@@ -172,7 +177,7 @@ import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -612,12 +617,12 @@ function Timeline({
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
-		const all = readableConversationItems(snapshot, sentTurnId);
+		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
 		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.v2, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.v2, sentTurnId, snapshot]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const beforeOrchestrator = useMemo(() => {
 		if (!orchestrator.face) return undefined;
@@ -1569,6 +1574,8 @@ const TimelineItem = memo(function TimelineItem({
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
+		const shared = orchestratorOn ? sharedFrom(item) : null;
+		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1595,6 +1602,8 @@ const TimelineItem = memo(function TimelineItem({
 		return <ProviderSwitchMarker activity={item} />;
 	}
 	if (orchestratorOn && orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
+	const botReply = orchestratorOn ? botReplyOf(item) : undefined;
+	if (botReply) return <BotReplyRow reply={botReply} createdAt={item.createdAt} />;
 	const era = orchestratorOn ? orchestratorEraMarker(item) : undefined;
 	if (era) return <OrchestratorEraMarker era={era} />;
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
@@ -1603,6 +1612,8 @@ const TimelineItem = memo(function TimelineItem({
 		const files = (spaced: boolean) => detail.attachedFiles ? <MessageFiles files={detail.attachedFiles} spaced={spaced} /> : null;
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
+		const shared = orchestratorOn ? sharedFrom(item) : null;
+		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
@@ -1808,6 +1819,15 @@ function deliveryCopy(state?: string): string | undefined {
 		case "failed": return "Not sent";
 		default: return undefined;
 	}
+}
+
+/** The user's own message, brought from their chat with another orchestrator. */
+function SharedMessage({ name, body, bubble, text }: { name: string; body: string; bubble: StyleProp<ViewStyle>; text: StyleProp<TextStyle> }) {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={styles.userRow}>
+		<Text numberOfLines={1} style={styles.author}>{`via ${name}`}</Text>
+		<View style={bubble}><Text selectable style={text}>{body}</Text></View>
+	</View>;
 }
 
 function OriginMessage({ label, text }: { label: string; text: string }) {

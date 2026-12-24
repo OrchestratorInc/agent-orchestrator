@@ -1,3 +1,4 @@
+import { botReplyOf, replacedBotNotices } from "./botMentions";
 import type {
 	ActivityDetail,
 	ConversationActivity,
@@ -79,16 +80,17 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
  * turn's PR review comments and failing CI stay: they draw as the PR's line
  * that says it goes "after this turn", as on the desktop.
  */
-export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
+export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false): ConversationItem[] {
+	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
+	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
-		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
-		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
+		// Without its bubble, a mentioned bot's progress would read as stuck.
+		!(replaced ? replaced.has(item.id) : botReplyOf(item)?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
 		!(item.activityKind === "plan" && item.detail?.superseded) &&

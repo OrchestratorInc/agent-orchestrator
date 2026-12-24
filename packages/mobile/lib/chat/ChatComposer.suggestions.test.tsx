@@ -208,3 +208,16 @@ it("falls back to the current paths when a reload fails after an earlier load", 
 	expect(next.onLoadFiles).toHaveBeenCalledTimes(1);
 	expect(labels()).toEqual(["new.ts"]);
 });
+
+it("mentions an orchestrator from the @ list, as a message of its own rather than a steer", async () => {
+	const p = { ...props(), bots: [{ projectId: "p-bo", name: "Bo", look: "blue" }] } as ComponentProps<typeof ChatComposer>;
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	await type("ask @");
+	expect(labels()).toEqual(["Bo", "README.md", "app.ts"]);
+	await act(async () => panels()[0].props.onSelect("Bo", true));
+	expect(renderer.root.findByType(TextInput).props.value).toBe("ask @Bo ");
+	expect(panels()).toHaveLength(0);
+	await act(async () => { await renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	expect(p.onSend).toHaveBeenCalledWith("ask @Bo", undefined, undefined, undefined);
+	expect(p.onSteer).not.toHaveBeenCalled();
+});

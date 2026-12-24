@@ -18,6 +18,8 @@ export type OrchestratorChat = {
 	settingUp?: boolean;
 	/** Its turn is over, but agents it started are still at work (useWaitsOnAgents). */
 	waitsOnAgents?: boolean;
+	/** The look of another orchestrator on its machine, for the answers it brings here. */
+	lookOf?(projectId: string): string | undefined;
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ on: false, v2: false });

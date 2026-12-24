@@ -8,6 +8,7 @@
 // (a short message, more under "Show more") or a digest (a few lines it held
 // back). The chat shows the user's own turns whole, and of each wake turn only
 // that message. A reply marked for the digest never shows.
+import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
@@ -39,8 +40,9 @@ export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessa
 	return { kind: record.kind === "digest" ? "digest" : "tell", text: headline, ...(detail ? { detail } : {}), items };
 }
 
+/** What was recorded in the chat for the user: a tell, a digest or a mentioned orchestrator's answer. */
 export function isOrchestratorMessage(item: ConversationItem): boolean {
-	return orchestratorMessageOf(item) !== undefined;
+	return orchestratorMessageOf(item) !== undefined || botReplyOf(item) !== undefined;
 }
 
 /** Where a chat became an orchestrator's ("v2") or went back to a project's ("v1"). */

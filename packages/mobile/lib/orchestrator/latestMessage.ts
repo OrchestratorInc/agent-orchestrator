@@ -1,6 +1,7 @@
 // The newest thing said in an orchestrator's chat, the person's message, the
 // orchestrator's or a question it waits on, for its row in the Projects list.
-import { humanVisibleText } from "../chat/automationMessages";
+import { humanVisibleText, sharedFrom } from "../chat/automationMessages";
+import { botReplyOf, replacedBotNotices } from "../chat/botMentions";
 import { stagedAttachmentParts } from "../chat/messageAttachments";
 import { cardQuestions } from "../chat/orchestratorQuestion";
 import { isUserWritten, orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
@@ -20,6 +21,9 @@ const GENERATED_ATTACHMENT_TEXT = /^(?:Attached \d+ item\(s\) for context|Use th
 
 function messageOf(item: ConversationItem, harness: string | undefined): ShownMessage | undefined {
 	const at = item.createdAt;
+	const bot = botReplyOf(item);
+	// A bot still working, or one that did not answer, has said nothing.
+	if (bot) return bot.status === "answered" || bot.status === "needs_input" ? { text: bot.text, at, reply: true } : undefined;
 	const told = orchestratorMessageOf(item);
 	if (told) return { text: (told.kind === "digest" && told.items[0]) || told.text, at, reply: true };
 	if (item.kind !== "message") {
@@ -28,7 +32,7 @@ function messageOf(item: ConversationItem, harness: string | undefined): ShownMe
 	}
 	if (item.role === "assistant") return item.text.trim() ? { text: item.text, at, reply: true } : undefined;
 	if (!isUserWritten(item)) return undefined;
-	const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
+	const { body, attachments } = stagedAttachmentParts(sharedFrom(item)?.body ?? humanVisibleText(item.text));
 	const attached = Boolean(item.content?.length || item.files?.length || attachments.length);
 	const text = attached && GENERATED_ATTACHMENT_TEXT.test(body.trim()) ? "" : body.trim();
 	if (text) return { text, at };
@@ -39,7 +43,9 @@ export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean, 
 	const items = v2 ? orchestratorV2Items(snapshot.items, snapshot.turns) : snapshot.items;
 	let newest: { sequence: number; message: ShownMessage } | undefined;
 	const replies: number[] = [];
+	const replaced = replacedBotNotices(snapshot.items);
 	for (const item of items) {
+		if (replaced.has(item.id)) continue;
 		const message = messageOf(item, snapshot.harness);
 		if (message?.reply) replies.push(Date.parse(message.at) || 0);
 		if (message && !(newest && item.sequence <= newest.sequence)) newest = { sequence: item.sequence, message };

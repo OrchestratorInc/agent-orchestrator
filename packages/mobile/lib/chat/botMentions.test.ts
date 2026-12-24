@@ -1,0 +1,51 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { mentionedBots, replacedBotNotices, type BotReply } from "./botMentions";
+import { findComposerSuggestion, rankMentions, replaceComposerSuggestion } from "./composerSuggestions";
+import { sharedFrom } from "./automationMessages";
+import { readableConversationItems } from "./timelineModel";
+import type { ConversationItem, ConversationSnapshot } from "./types";
+
+const bots = [{ projectId: "p-qa", name: "QA", look: "blue" }, { projectId: "p-qa2", name: "QA Two", look: "red" }, { projectId: "p-bo", name: "Bo", look: "green" }];
+const named = (text: string) => mentionedBots(text, bots).map((mention) => mention.name);
+
+describe("who a message mentions", () => {
+	it("reads whole names after an @, in order and once each", () => {
+		expect(named("@bo and @QA Two: compare notes, @Bo.")).toEqual(["Bo", "QA Two"]);
+		expect(named("(@QA), is @QA Two free?")).toEqual(["QA", "QA Two"]);
+	});
+
+	it("takes no address, path or longer word for a name", () => {
+		expect(named("mail me@bo.dev, see @bo/index.ts, @bo.ts, @Bob and @QAs")).toEqual([]);
+		expect(mentionedBots("@Bo", undefined)).toEqual([]);
+	});
+
+	it("still mentions the one picked from the list", () => {
+		const trigger = findComposerSuggestion("ask @tw")!;
+		expect(rankMentions(bots, undefined, trigger.query)).toEqual([{ value: "QA Two", label: "QA Two", bot: { look: "red" } }]);
+		expect(named(replaceComposerSuggestion("ask @tw", trigger, "QA Two", true))).toEqual(["QA Two"]);
+	});
+});
+
+const notice = (sequence: number, status: BotReply["status"], turnId = "t-1") => ({
+	kind: "activity", id: `n-${sequence}`, sequence, turnId, activityKind: "system", status: "completed", summary: "", createdAt: "2026-12-24T10:00:00Z",
+	detail: { event: "bot_reply", botReply: { name: "Bo", projectId: "p-bo", sessionId: "s-bo", status, text: "Done", mention: "m-1" } },
+}) as unknown as ConversationItem;
+
+describe("a mentioned orchestrator's notices", () => {
+	it("shows only the newest, and an answer over anything that lands after it", () => {
+		expect([...replacedBotNotices([notice(1, "working"), notice(2, "needs_input")])]).toEqual(["n-1"]);
+		expect([...replacedBotNotices([notice(1, "working"), notice(2, "answered"), notice(3, "working")])]).toEqual(["n-1", "n-3"]);
+	});
+
+	it("shows an answer to a message still waiting in the queue", () => {
+		const snapshot = { items: [notice(1, "working", "t-q"), notice(2, "answered", "t-q")], turns: [{ id: "t-q", state: "queued" }] } as unknown as ConversationSnapshot;
+		expect(readableConversationItems(snapshot, undefined, true).map((item) => item.id)).toEqual(["n-2"]);
+	});
+});
+
+it("reads a message shared from another orchestrator's chat as the user's own", () => {
+	const message = { kind: "message", id: "m", sequence: 1, role: "user", origin: "automation", authoredByUser: true, senderDisplayName: "QA", text: "[via QA] @Bo run the tests" } as unknown as ConversationItem;
+	expect(sharedFrom(message)).toEqual({ name: "QA", body: "@Bo run the tests" });
+	expect(sharedFrom({ ...message, authoredByUser: false } as ConversationItem)).toBeNull();
+});

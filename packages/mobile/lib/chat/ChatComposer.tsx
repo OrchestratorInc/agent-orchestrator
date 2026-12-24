@@ -35,11 +35,13 @@ import { useVoiceInput } from "../voice/useVoiceInput";
 import { activeTurn, sendWaitsInQueue, type ApprovalMode, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
 import {
 	findComposerSuggestion,
+	rankMentions,
 	rankComposerCatalog,
 	replaceComposerSuggestion,
 	type ComposerPickerCatalog,
 	type ComposerSuggestion,
 } from "./composerSuggestions";
+import { BOT_MENTION_FILES_COPY, mentionedBots, type ComposerBot } from "./botMentions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
@@ -217,6 +219,7 @@ function Composer({
 	attachmentsUnavailable,
 	cloud = false,
 	wakesOnSend = false,
+	bots,
 	machineState,
 	onRetryMachine,
 }: {
@@ -377,6 +380,8 @@ function Composer({
 	machineState?: ComposerMachineState | null;
 	/** Sending wakes a stopped agent, so the composer stays open for it. */
 	wakesOnSend?: boolean;
+	/** The orchestrators `@` can mention. A message that mentions one never steers the running turn. */
+	bots?: readonly ComposerBot[];
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
 }) {
@@ -516,7 +521,8 @@ function Composer({
 	// A message that switches its agent waits its turn.
 	const directSteer = direct && !otherAgents?.pending?.harness;
 	const primaryAction = composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
-	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
+	const mentionsBot = useMemo(() => mentionedBots(text, bots).length > 0, [bots, text]);
+	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0 && !mentionsBot);
 	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
 	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
 	const agentStopped = snapshot.controller.state === "stopped";
@@ -659,6 +665,12 @@ function Composer({
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
+		const mentions = mentionedBots(text, bots).length > 0;
+		if (mentions && (attachments.length > 0 || quotes.length > 0)) {
+			setLocalError(BOT_MENTION_FILES_COPY);
+			haptics.error();
+			return;
+		}
 		// This send owns these attachments and no others: it can finish after the
 		// conversation was left and reopened, and the new composer may have added more.
 		const sentKey = attachmentKey;
@@ -676,7 +688,7 @@ function Composer({
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		// A steer stays with the agent running now, so a message that switches it waits its turn.
-		const route = composerDeliveryRoute(intent, steerEligible, direct && !receiving.current.switchTo);
+		const route = mentions ? "send" : composerDeliveryRoute(intent, steerEligible, direct && !receiving.current.switchTo);
 		// A plain message leaves the field the moment it is sent, as the
 		// conversation shows it at once (ChatTimeline's optimistic message); a send
 		// that fails puts it back. One with files or quotes stays until it lands,
@@ -768,7 +780,7 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [quotes, attachments, steerEligible, direct, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
+	}, [quotes, attachments, steerEligible, direct, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud, bots]);
 	// The full-screen editor sends long after it opened: it calls the send that
 	// matches the draft as it is then, not as it was when the editor opened.
 	const latestSubmit = useRef(submit);
@@ -886,16 +898,16 @@ function Composer({
 			? { kind: "skills", skills: loadedSkills ?? skills }
 			: { kind: "files", paths: loadedFiles?.paths ?? filePaths };
 		const empty = catalog.kind === "skills" ? !catalog.skills.length : !catalog.paths.length;
-		if (empty && loadingSuggestions === suggestion.kind) return undefined;
-		return rankComposerCatalog(catalog, suggestion.query);
-	}, [filePaths, loadedFiles, loadedSkills, loadingSuggestions, skills, suggestion]);
+		const ranked = empty && loadingSuggestions === suggestion.kind ? undefined : rankComposerCatalog(catalog, suggestion.query);
+		return suggestion.kind === "files" && bots ? rankMentions(bots, ranked, suggestion.query) : ranked;
+	}, [bots, filePaths, loadedFiles, loadedSkills, loadingSuggestions, skills, suggestion]);
 	// Text that only looks like a trigger (`/usr/bin`, an unknown command) gets
 	// no list rather than an empty one in the way.
 	const showSuggestions = Boolean(suggestion && !(suggestionItems?.length === 0 && suggestion.query.trim()));
-	const selectSuggestion = useCallback((value: string) => {
+	const selectSuggestion = useCallback((value: string, bot = false) => {
 		const trigger = findComposerSuggestion(latestText.current, latestCursor.current);
 		if (!trigger) return;
-		const next = replaceComposerSuggestion(latestText.current, trigger, value);
+		const next = replaceComposerSuggestion(latestText.current, trigger, value, bot);
 		// After the separator, whether inserted or already there: a caret left
 		// against the token would still read as the trigger and keep the list open.
 		const tokenEnd = next.length - (latestText.current.length - trigger.end);

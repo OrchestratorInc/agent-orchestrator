@@ -72,6 +72,8 @@ import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { onlyGreetingNote } from "./orchestratorChat";
+import { BOT_MENTION_SWITCH_COPY, mentionedBots } from "./botMentions";
+import { useComposerBots } from "./useComposerBots";
 import { useOrchestratorSetup } from "./useOrchestratorSetup";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
@@ -412,6 +414,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	);
 	const sendConversation = conversation.send;
 	const wakesOnSend = Boolean(orchestratorFace) && !terminated;
+	const bots = useComposerBots(orchestratorLink?.projectId, Boolean(orchestratorFace) && orchestratorV2 && !isCloudHost(currentHostId));
 	// The send under way, for the timeline to show its message and bring it up
 	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
 	// is sent, before the daemon has it; one with files or quotes, and a send
@@ -460,6 +463,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const sendThroughPick = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
+			const mentions = mentionedBots(text, bots);
+			if (mentions.length && pendingSwitch) throw new Error(BOT_MENTION_SWITCH_COPY);
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			const wakes = wakesOnSend && latestSnapshot.current?.controller.state === "stopped";
 			if (wakes) {
@@ -486,6 +491,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
 					typed,
+					...(mentions.length ? [mentions] : []),
 				);
 				settleAnchor(anchor, id);
 				return id;
@@ -497,7 +503,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, agentSwitchMenu?.fast, config, pendingSwitch, sendConversation, session.id, wakesOnSend],
+		[agentBusy, agentSwitchMenu?.fast, bots, config, pendingSwitch, sendConversation, session.id, wakesOnSend],
 	);
 	const send = useCallback(
 		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
@@ -888,7 +894,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
 		waitsOnAgents,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents]);
+		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
@@ -1546,6 +1553,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					machine={machine}
 					machineState={machineState}
 					wakesOnSend={wakesOnSend}
+					bots={bots}
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}

@@ -1,3 +1,4 @@
+import type { BotMention } from "./botMentions";
 import { fetch as expoFetch } from "expo/fetch";
 import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
@@ -134,7 +135,7 @@ type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns">
 	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
 };
 
-export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[] };
+export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[]; botMentions?: BotMention[] };
 export type SendMessageResult = { turnId?: string; providerTurnId?: string; state?: string; duplicate: boolean };
 
 export async function getConversationPage(

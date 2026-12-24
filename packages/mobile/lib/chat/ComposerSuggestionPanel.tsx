@@ -5,6 +5,7 @@ import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { iconSize, radius, space, type } from "../tokens";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import type { RankedSuggestion } from "./composerSuggestions";
@@ -30,7 +31,7 @@ export function ComposerSuggestionPanel({
 	kind: "skills" | "files";
 	items: RankedSuggestion[] | undefined;
 	truncated?: boolean;
-	onSelect(value: string): void;
+	onSelect(value: string, bot?: boolean): void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -55,7 +56,7 @@ export function ComposerSuggestionPanel({
 					keyboardShouldPersistTaps="handled"
 					nestedScrollEnabled
 					data={items}
-					keyExtractor={(item) => item.value}
+					keyExtractor={(item) => item.bot ? `bot:${item.value}` : item.value}
 					ItemSeparatorComponent={Separator}
 					renderItem={({ item }) => <SuggestionRow kind={kind} choice={item} onSelect={onSelect} />}
 				/>
@@ -72,7 +73,7 @@ function Separator() {
 	return <View style={styles.separator} />;
 }
 
-function SuggestionRow({ kind, choice, onSelect }: { kind: "skills" | "files"; choice: RankedSuggestion; onSelect(value: string): void }) {
+function SuggestionRow({ kind, choice, onSelect }: { kind: "skills" | "files"; choice: RankedSuggestion; onSelect(value: string, bot?: boolean): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -84,11 +85,11 @@ function SuggestionRow({ kind, choice, onSelect }: { kind: "skills" | "files"; c
 			android_ripple={feedback.android_ripple}
 			onPress={() => {
 				haptics.select();
-				onSelect(choice.value);
+				onSelect(choice.value, Boolean(choice.bot));
 			}}
 			style={({ pressed }) => [styles.row, pressed && feedback.pressed]}
 		>
-			{kind === "files" ? <AppSymbol name="fileText" size={iconSize.sm} color={t.textTertiary} /> : null}
+			{choice.bot ? <OrchestratorFace look={choice.bot.look} size={space.xxl} /> : kind === "files" ? <AppSymbol name="fileText" size={iconSize.sm} color={t.textTertiary} /> : null}
 			<View style={styles.rowCopy}>
 				<Text numberOfLines={1} style={styles.label}>{label}</Text>
 				{choice.detail ? <Text numberOfLines={1} style={styles.detail}>{choice.detail}</Text> : null}

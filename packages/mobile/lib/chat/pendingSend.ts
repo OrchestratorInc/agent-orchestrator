@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import type { BotMention } from "./botMentions";
 import type { ChatExcerpt } from "./types";
 import type { ProviderSwitchInput } from "./api";
 import { excerptDraftText, isChatExcerpt } from "./responseQuotes";
@@ -31,6 +32,8 @@ export type PendingSendRecord = {
 	orSend?: boolean;
 	/** A send that also switches the chat's agent (desktop's pending switch). */
 	providerSwitch?: ProviderSwitchInput;
+	/** The orchestrators the message mentions, sent again with a retry. */
+	botMentions?: BotMention[];
 };
 
 export function pendingSendKey(host: string, conversation: string): string {
@@ -61,6 +64,7 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 		(saved.orSend !== undefined && typeof saved.orSend !== "boolean") ||
 		(saved.typedDraft !== undefined && typeof saved.typedDraft !== "string") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || !saved.excerpts.every(isChatExcerpt))) ||
+		(saved.botMentions !== undefined && !Array.isArray(saved.botMentions)) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
 			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string") ||
 			(saved.providerSwitch.resumeTurnId !== undefined && typeof saved.providerSwitch.resumeTurnId !== "string")))) {

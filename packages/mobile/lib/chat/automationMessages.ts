@@ -71,6 +71,19 @@ export function humanVisibleText(text: string): string {
 	return reportStart < 0 ? text : text.slice(0, reportStart);
 }
 
+const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+
+/** The user's own message shared from their chat with another orchestrator, and that orchestrator's name. */
+export const sharedFrom = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, sender] = item.kind === "message"
+		? item.role === "user" && item.origin === "automation" && item.authoredByUser && !item.senderSessionId ? [item.text, item.senderDisplayName] : []
+		: item.detail?.event === "steer" && !item.detail.senderSessionId ? [item.detail.text ?? item.summary, item.detail.senderDisplayName] : [];
+	if (raw === undefined || !sender?.trim()) return null;
+	const text = humanVisibleText(raw);
+	const via = VIA_PREFIX.exec(text);
+	return via ? { name: sender.trim(), body: text.slice(via[0].length) } : null;
+});
+
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");

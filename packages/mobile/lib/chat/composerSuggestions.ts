@@ -1,3 +1,4 @@
+import { rankComposerBots, type ComposerBot } from "./botMentions";
 import type { ChatSkill } from "./types";
 
 export type ComposerSuggestion = { kind: "skills" | "files"; query: string; start: number; end: number };
@@ -11,6 +12,8 @@ export type RankedSuggestion = {
 	label: string;
 	detail?: string;
 	badge?: string;
+	/** An orchestrator to mention, with its look. */
+	bot?: { look: string };
 };
 
 const MAX_SUGGESTIONS = 80;
@@ -53,9 +56,15 @@ export function findComposerSuggestion(text: string, cursor = text.length): Comp
 	return undefined;
 }
 
-/** Skills keep their slash; file paths are ordinary path text and lose `@`. */
-export function replaceComposerSuggestion(text: string, trigger: ComposerSuggestion, value: string): string {
-	const inserted = trigger.kind === "skills" ? `/${value}` : quotePath(value);
+/** The orchestrators on top, then the files. */
+export function rankMentions(bots: readonly ComposerBot[], files: readonly RankedSuggestion[] | undefined, query: string): RankedSuggestion[] | undefined {
+	const rows = rankComposerBots(bots, query).map((bot) => ({ value: bot.name, label: bot.name, bot: { look: bot.look } }));
+	return rows.length ? [...rows, ...(files ?? [])] : files ? [...files] : undefined;
+}
+
+/** Skills keep their slash and orchestrators their `@`; file paths are ordinary path text and lose `@`. */
+export function replaceComposerSuggestion(text: string, trigger: ComposerSuggestion, value: string, bot = false): string {
+	const inserted = bot ? `@${value}` : trigger.kind === "skills" ? `/${value}` : quotePath(value);
 	const suffix = text.slice(trigger.end);
 	const separator = suffix && /^\s/.test(suffix) ? "" : " ";
 	return `${text.slice(0, trigger.start)}${inserted}${separator}${suffix}`;
