@@ -409,7 +409,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
+	useSidebarViewStore.setState({ density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [] });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -838,7 +838,7 @@ describe("Sessions and orchestrators", () => {
 		expect(names()[1]).toContain("Nova");
 	});
 
-	it("keeps orchestrator rows detailed and saves the order chosen from the Orchestrators ⋯ menu", async () => {
+	it("changes orchestrator density and order independently from the Orchestrators ⋯ menu", async () => {
 		const user = userEvent.setup();
 		const other: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0"] });
@@ -850,8 +850,10 @@ describe("Sessions and orchestrators", () => {
 
 		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
 		expect(await screen.findByRole("menuitemradio", { name: "Name" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Compact" })).toBeNull();
-		expect(screen.queryByRole("menuitemradio", { name: "Detailed" })).toBeNull();
+		expect(screen.getByRole("menuitemradio", { name: "Detailed" })).toHaveAttribute("aria-checked", "true");
+		await user.click(screen.getByRole("menuitemradio", { name: "Compact" }));
+		expect(document.querySelector("[data-orchestrator-detail]")).toBeNull();
+		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
 		// It opens beside the sidebar, so the rows it changes stay in view.
 		expect(document.querySelector("[data-orchestrators-menu]")).toHaveAttribute("data-side", "right");
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));

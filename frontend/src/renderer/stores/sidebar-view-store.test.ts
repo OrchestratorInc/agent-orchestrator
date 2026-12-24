@@ -7,17 +7,19 @@ beforeEach(() => {
 
 it("defaults to one ungrouped list of compact rows and sorts orchestrators by recency", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ density: "compact", orchestratorSort: "recent" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ density: "compact", orchestratorDensity: "detailed", orchestratorSort: "recent" });
 });
 
 it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
 	useSidebarViewStore.getState().setDensity("detailed");
+	useSidebarViewStore.getState().setOrchestratorDensity("compact");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
 	expect(restarted.density).toBe("detailed");
+	expect(restarted.orchestratorDensity).toBe("compact");
 	expect(restarted.orchestratorSort).toBe("name");
 });
 

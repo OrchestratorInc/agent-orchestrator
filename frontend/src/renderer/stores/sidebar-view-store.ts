@@ -11,6 +11,7 @@ export type SidebarOrchestratorSort = "recent" | "name" | "manual";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
 export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
+export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
 export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orchestrators";
@@ -99,6 +100,7 @@ export function recentOrchestratorProjectIds(
 
 type SidebarViewState = {
 	density: SidebarDensity;
+	orchestratorDensity: SidebarDensity;
 	/**
 	 * Projects on the Orchestrators list, in the order added. Null until the person
 	 * edits it; the list shows {@link recentOrchestratorProjectIds} until then.
@@ -110,6 +112,7 @@ type SidebarViewState = {
 	/** Orchestrators pinned above the rest of the list, newest pin first. */
 	pinnedOrchestratorIds: string[];
 	setOrchestratorPinned: (projectId: string, pinned: boolean) => void;
+	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setDensity: (density: SidebarDensity) => void;
@@ -144,6 +147,7 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
+	orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
 	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
 	orchestratorActivityAt: readNumberRecord(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY),
 	pinnedOrchestratorIds: [...new Set(readStringSet(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY))],
@@ -153,6 +157,10 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const next = pinned ? [projectId, ...current] : current.filter((id) => id !== projectId);
 		write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, next);
 		set({ pinnedOrchestratorIds: next });
+	},
+	setOrchestratorDensity: (orchestratorDensity) => {
+		write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
+		set({ orchestratorDensity });
 	},
 	setOrchestratorSort: (orchestratorSort) => {
 		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);

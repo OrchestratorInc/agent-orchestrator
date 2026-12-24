@@ -1518,6 +1518,9 @@ function OrchestratorsSection({
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
+	const density = useSidebarViewStore((state) => state.orchestratorDensity);
+	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
+	const detailed = density === "detailed";
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
@@ -1614,6 +1617,7 @@ function OrchestratorsSection({
 								</DropdownMenuSegment>
 							))}
 						</DropdownMenuSegmentedRow>
+						<SidebarDensityRow orchestrators density={density} setDensity={setDensity} />
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
@@ -1632,11 +1636,12 @@ function OrchestratorsSection({
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
-						<div className="flex flex-col gap-1.5">
+						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
 							{listed.map((project) => {
 								const key = sessionUiKey(project.id, project.hostId);
 								return (
 									<SortableOrchestratorListRow
+										detailed={detailed}
 										expanded={expandedBots.has(key)}
 										toggleWorkers={toggleWorkers}
 										workers={workersByProject.get(key)}
@@ -1757,6 +1762,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 
 /** One Orchestrators row: the project's icon and name, opening its orchestrator. */
 const OrchestratorListRow = memo(function OrchestratorListRow({
+	detailed,
 	project,
 	activeSessionId,
 	optimisticActivityAt,
@@ -1777,7 +1783,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	project: BotWorkspace;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
-	/** Two lines: latest message preview under the orchestrator's name. */
+	detailed: boolean;
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
@@ -1888,7 +1894,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		onRemove: () => onRemoveProject(project),
 	});
 	const restingMarkClass = cn(
-		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
+		showRowActions && "group-hover/orch-row:invisible",
+		showRowActions && (detailed
+			? "[[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible"
+			: "[[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>&]:invisible"),
 		menuOpen && "invisible",
 	);
 
@@ -1908,8 +1917,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						<div
 							className={cn(
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
-								"group/orch-row flex h-12 items-center gap-1 rounded-lg pr-10",
-								DETAILED_ROW_REACH_CLASS,
+								"group/orch-row flex items-center gap-1 rounded-lg",
+								detailed ? cn("h-12 pr-10", DETAILED_ROW_REACH_CLASS) : "h-8 pr-16",
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
@@ -1952,21 +1961,23 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							>
 								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
 								<span className="z-[1] flex min-w-0 flex-col">
-									<span className="flex min-w-0 items-center gap-1.5 pb-4">
+									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 										{cloud ? <CloudMark /> : null}
 									</span>
-									<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
-										{detailText}
-									</span>
+									{detailed ? (
+										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
+											{detailText}
+										</span>
+									) : null}
 								</span>
 							</Pressable>
 							{workers?.length ? (
 								<Pressable
 									aria-expanded={expanded}
 									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
-									className="relative z-[1] mb-4 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+									className={cn("relative z-[1] flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring", detailed && "mb-4")}
 									onClick={() => {
 										preview.hide();
 										toggleWorkers(rowKey);
@@ -1977,16 +1988,16 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</Pressable>
 							) : null}
 							<span
-								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end"
+								className={cn("pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex", detailed ? "flex-col items-end" : "items-center gap-1", !detailed && restingMarkClass)}
 								data-orchestrator-meta=""
 							>
 								{pinned ? (
-									<Pin aria-hidden="true" className={cn("size-icon-sm my-0.5 shrink-0 text-muted-foreground", restingMarkClass)} data-orchestrator-pin-mark="" />
+									<Pin aria-hidden="true" className={cn("size-icon-sm my-0.5 shrink-0 text-muted-foreground", detailed && restingMarkClass)} data-orchestrator-pin-mark="" />
 								) : displayTimeIso ? (
 									<time
 										className={cn(
 											"flex h-5 min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-											restingMarkClass,
+											detailed && restingMarkClass,
 										)}
 										data-session-message-age=""
 										dateTime={displayTimeIso}
@@ -2071,7 +2082,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		{expanded && workers?.length ? (
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={compactWorkerDisplay}>
-				<div className={cn("sidebar-tree -mt-1.5", dragging && "invisible")} data-orchestrator-workers="">
+				<div className={cn("sidebar-tree", detailed && "-mt-1.5", dragging && "invisible")} data-orchestrator-workers="">
 					<SidebarMenuSub className={FLAT_LIST_CLASS}>
 						{workers.map((entry) => (
 							<ListSessionRow
@@ -2250,6 +2261,28 @@ function keepMenuOpen(event: Event) {
 	event.preventDefault();
 }
 
+function SidebarDensityRow({ density, setDensity, orchestrators = false }: {
+	density: SidebarDensity;
+	setDensity: (density: SidebarDensity) => void;
+	orchestrators?: boolean;
+}) {
+	const { t } = useTranslation();
+	const densityLabel: Record<SidebarDensity, string> = {
+		compact: t("shell.densityCompact"),
+		detailed: t("shell.densityDetailed"),
+	};
+	const values: SidebarDensity[] = orchestrators ? ["detailed", "compact"] : ["compact", "detailed"];
+	return (
+		<DropdownMenuSegmentedRow data-sessions-density={orchestrators ? undefined : ""} label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
+			{values.map((value) => (
+				<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
+					{densityLabel[value]}
+				</DropdownMenuSegment>
+			))}
+		</DropdownMenuSegmentedRow>
+	);
+}
+
 /** The Sessions ⋯ menu: Density, mark all read, and the archive. */
 function SessionsViewMenu({
 	archiveHosts,
@@ -2264,10 +2297,6 @@ function SessionsViewMenu({
 	const { t } = useTranslation();
 	const density = useSidebarViewStore((state) => state.density);
 	const setDensity = useSidebarViewStore((state) => state.setDensity);
-	const densityLabel: Record<SidebarDensity, string> = {
-		compact: t("shell.densityCompact"),
-		detailed: t("shell.densityDetailed"),
-	};
 	return (
 		<DropdownMenu>
 			<Tooltip>
@@ -2290,13 +2319,7 @@ function SessionsViewMenu({
 			<DropdownMenuContent align="start" side="right" className="min-w-56" data-sessions-view-menu="">
 				{/* Each view choice is a label over a segmented track, and choosing keeps
 				    the menu open, so the list can be tried both ways without reopening it. */}
-				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
-					{(["compact", "detailed"] as const).map((value) => (
-						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
-							{densityLabel[value]}
-						</DropdownMenuSegment>
-					))}
-				</DropdownMenuSegmentedRow>
+				<SidebarDensityRow density={density} setDensity={setDensity} />
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (
