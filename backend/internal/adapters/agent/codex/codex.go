@@ -573,7 +573,7 @@ func lookupCodexInLoginShell(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if runErr != nil {
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) {
 		return "", nil
 	}
 	candidate := ""
