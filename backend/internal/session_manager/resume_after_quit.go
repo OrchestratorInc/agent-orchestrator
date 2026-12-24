@@ -334,12 +334,15 @@ func (m *Manager) startCutOffChats(ctx context.Context, recs []domain.SessionRec
 		m.runInBackground(func() {
 			_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
 			if err != nil {
-				// The user can have started it by hand in the meantime.
-				current, stateErr := m.getRecord(ctx, rec.ID)
-				if stateErr == nil && current.ProvisionError == StartCutOffMessage {
-					_, stateErr = m.setProvisionStateCause(ctx, rec.ID, domain.SessionProvisionFailed, err.Error(), err)
+				// A start by hand holds this gate and records its own result.
+				if m.beginAgentResume(ctx, rec.ID) == nil {
+					current, stateErr := m.getRecord(ctx, rec.ID)
+					if stateErr == nil && (current.ProvisionState.IsProvisioning() || current.ProvisionError == StartCutOffMessage) {
+						_, stateErr = m.setProvisionStateCause(ctx, rec.ID, domain.SessionProvisionFailed, err.Error(), err)
+					}
+					m.endAgentResume(rec.ID)
+					err = errors.Join(err, stateErr)
 				}
-				err = errors.Join(err, stateErr)
 			} else {
 				err = m.noteResumedAfterQuit(rec.ID)
 			}

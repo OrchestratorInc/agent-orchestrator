@@ -101,15 +101,16 @@ func (m *Manager) promptTaken(ctx context.Context, prompt domain.UnfinishedPromp
 		return true
 	}
 	mark := []byte(`"type":"user"`)
+	oldMark := mark
 	if rec.Harness == domain.HarnessCodex {
-		// Codex also records its instructions with the user role; only prompts get this event.
-		mark = []byte(`"type":"UserMessage"`)
+		// Codex also records its instructions with the user role; only prompts get this event, with either name.
+		mark, oldMark = []byte(`"type":"UserMessage"`), []byte(`"type":"user_message"`)
 	}
 	for _, line := range slices.Backward(bytes.Split(history, []byte("\n"))) {
 		var record struct {
 			Timestamp time.Time `json:"timestamp"`
 		}
-		if bytes.Contains(line, mark) && json.Unmarshal(line, &record) == nil && !record.Timestamp.Before(since) {
+		if (bytes.Contains(line, mark) || bytes.Contains(line, oldMark)) && json.Unmarshal(line, &record) == nil && !record.Timestamp.Before(since) {
 			return true
 		}
 	}
