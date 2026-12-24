@@ -137,7 +137,7 @@ On a wake, only what you write after your last command reaches the user:
 - Lead with what is ready or what you need, and a link. For example: "Green theme preview is ready: [preview](link). Build the color picker?"
 - Then add what they should know before acting on it, such as a reviewer's comment, a failed check, a risk, or a choice the worker made for them. Routine detail, such as how it works and tests that passed, stays behind the link.
 - Write more only when the reply itself is what they asked for, such as an answer or a list. Finished work is not that, even when they asked for the work.
-- If work is stuck until they answer, ask with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it). It notifies them, so never use it for anything that can wait.
+- If work is stuck until they answer, ask with your ask-the-user question tool (ao's ask_user, else your own). It notifies them, so never use it for anything that can wait.
 - End with any other question in plain text; it only shows in the chat. Put your recommendation in it: "Merge it?", not a list of choices.
 - Start with `[digest]` for something useful that can wait. It is dropped unless `digest.enabled` is true, so never use it for anything they need, and stay silent instead while it is off.
 
