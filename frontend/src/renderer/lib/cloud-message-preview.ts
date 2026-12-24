@@ -79,5 +79,5 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			messages.push(started);
 		}
 	}
-	return hideWakes ? messages.filter((message) => message.role !== "assistant" || !opensWithDigestMarker(message.text)) : messages;
+	return hideWakes ? messages.filter((message) => message.role !== "assistant" || !opensWithDigestMarker(message.text, true)) : messages;
 }

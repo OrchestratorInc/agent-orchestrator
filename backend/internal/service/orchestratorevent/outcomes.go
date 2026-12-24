@@ -1164,7 +1164,7 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 }
 
 // digestLead is DigestMarker opening a reply, in any case, with any Markdown marks around it.
-var digestLead = regexp.MustCompile("(?i)^[\\s*_>#~`-]*" + regexp.QuoteMeta(DigestMarker) + "[*_~`]*")
+var digestLead = regexp.MustCompile("(?i)^[\\s\\p{Z}*_>#~`-]*" + regexp.QuoteMeta(DigestMarker) + "[*_~`]*")
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {

@@ -502,7 +502,7 @@ func TestDigestReplyOutsideAWakeEndsLikeAWakes(t *testing.T) {
 
 	// A reply to the user's own message ends at once: no wake can own its turn.
 	r = newOutcomeRig(t)
-	replied(r, "turn-ask", "> **[Digest]** Nothing new since the merge.", true)
+	replied(r, "turn-ask", "\u00a0> **[Digest]** Nothing new since the merge.", true)
 	if got := r.pendingDigestTexts(); len(got) != 1 || got[0] != "Nothing new since the merge." {
 		t.Fatalf("pending %v, want the user's turn digested without waiting", got)
 	}

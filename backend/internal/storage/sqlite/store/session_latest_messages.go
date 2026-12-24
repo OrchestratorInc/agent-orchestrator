@@ -18,7 +18,7 @@ import (
 // while this machine is set to V1.
 const hiddenV2ReplySQL = `(
   COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
-  AND (lower(substr(ltrim(m.text, char(32, 9, 10, 13, 42, 95, 62, 35, 126, 96, 45)), 1, 8)) = '[digest]'
+  AND (lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 42, 95, 62, 35, 126, 96, 45)), 1, 8)) = '[digest]'
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
