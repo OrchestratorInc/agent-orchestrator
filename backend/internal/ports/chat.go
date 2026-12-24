@@ -1601,3 +1601,36 @@ type ChatDriverRegistry interface {
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
 }
+
+// ErrChatAgentUpdateRequired means the installed agent is older than the
+// first release AO's Chat supports. See ChatAgentVersionError.
+var ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
+
+// ChatAgentVersionError reports an installed agent older than the first
+// release AO's Chat supports. It is also ErrChatDriverIncompatible, so callers
+// that only know that sentinel keep treating it as an incompatible driver.
+type ChatAgentVersionError struct {
+	Harness domain.AgentHarness
+	// Product names what must be updated, such as "GitHub Copilot CLI".
+	Product   string
+	Installed string
+	Minimum   string
+	// UpdateCommand is set when the agent's own update does not fix it, such
+	// as a separately installed ACP adapter.
+	UpdateCommand string
+}
+
+func (e *ChatAgentVersionError) Error() string {
+	message := fmt.Sprintf("%s %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Installed, e.Product, e.Minimum)
+	if e.Installed == "" {
+		message = fmt.Sprintf("this %s is too old for Chat. Update %s to version %s or newer", e.Product, e.Product, e.Minimum)
+	}
+	if e.UpdateCommand != "" {
+		message += " with `" + e.UpdateCommand + "`"
+	}
+	return message
+}
+
+func (e *ChatAgentVersionError) Unwrap() []error {
+	return []error{ErrChatAgentUpdateRequired, ErrChatDriverIncompatible}
+}

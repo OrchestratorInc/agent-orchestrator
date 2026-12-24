@@ -54,6 +54,8 @@ export const SEND_REJECTION_CODES = [
 	"CHAT_SIDE_RECREATE_REQUIRED",
 	"CHAT_SIDE_CLOSED",
 	"CHAT_SIDE_IDEMPOTENCY_CONFLICT",
+	"CHAT_GOAL_INVALID",
+	"CHAT_GOALS_UNSUPPORTED",
 	// Mentioned orchestrators are checked before AppendUserMessage; the last one stops the send in the app.
 	"BOT_MENTIONS_V2_ONLY",
 	"BOT_MENTION_NEEDS_MESSAGE_ID",

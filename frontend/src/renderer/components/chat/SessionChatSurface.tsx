@@ -88,6 +88,9 @@ import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
+import { ChatGoalBar } from "./ChatGoalBar";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { useConversationGoal } from "../../hooks/useConversationGoal";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
 import { useComposerReferences } from "./useComposerReferences";
@@ -650,6 +653,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		hostId,
 		rememberedSkills,
 	);
+	// Codex keeps a long-running goal per chat. Other agents answer once that
+	// they have none, and /goal then goes to them as typed.
+	const goal = useConversationGoal(session.id, Boolean(controllerCatalogsEnabled && snapshot), hostId);
+	const routesGoalCommands = goal.supported || (!goal.unsupported && skillsHarness === "codex");
+	const goalSkill = useMemo(
+		() => ({ name: "goal", displayName: "goal", description: t("chat.goal.command"), inputHint: t("chat.goal.commandHint"), source: "AO" }),
+		[t],
+	);
 	// Only the agent's believed answer is kept, an empty one included, so a skill
 	// removed from the project stops being offered from memory.
 	useEffect(() => {
@@ -698,13 +709,39 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const sideAvailable = useSideChatsAvailable(session, hostId) && !unavailable;
 	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
-	const composerSkills = useMemo(
+	const sideSkills = useMemo(
 		() => sideCreationEnabled ? [BTW_SKILL, ...skills.filter((skill) => skill.name !== "btw")] : skills,
 		[sideCreationEnabled, skills],
+	);
+	// AO's own commands lead the "/" menu and replace an agent skill of the same name.
+	const composerSkills = useMemo(
+		() => goal.supported ? [goalSkill, ...sideSkills.filter((skill) => skill.name !== "goal")] : sideSkills,
+		[goal.supported, goalSkill, sideSkills],
 	);
 	const handleResumeAgent = useCallback(() => {
 		void commands.resumeAgent().catch(() => {});
 	}, [commands.resumeAgent]);
+	const runGoalCommand = async (text: string, withExtras: boolean): Promise<boolean> => {
+		const command = routesGoalCommands ? /^\/goal(?:\s+|$)/i.exec(text) : null;
+		if (!command) return false;
+		if (withExtras) throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.textOnly"));
+		const args = text.slice(command[0].length).trim();
+		goal.reset();
+		try {
+			switch (args.toLowerCase()) {
+				case "pause": await goal.setStatus.mutateAsync("paused"); break;
+				case "resume": await goal.setStatus.mutateAsync("active"); break;
+				case "clear": await goal.clear.mutateAsync(); break;
+				case "": throw new AoError("CHAT_GOAL_INVALID", t("chat.goal.usage"));
+				default: await goal.start.mutateAsync({ objective: args });
+			}
+		} catch (error) {
+			// The composer reports it and keeps the draft; the bar need not repeat it.
+			goal.reset();
+			throw error;
+		}
+		return true;
+	};
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
 		useUiStore.getState().openTaskTab(uiSessionId, task);
@@ -1203,6 +1240,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						// The main transcript keeps the reader's place: /btw is for asking aside.
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
+					// /goal sets the agent's goal rather than sending a message. The agent
+					// then works toward it in turns of its own, which arrive as usual.
+					if (await runGoalCommand(text, Boolean(attachments?.length || excerpts?.length || fileReferences?.length || stagedAttachmentParts(text).attachments.length))) {
+						return SENT_OUTSIDE_TRANSCRIPT;
+					}
 					if (isOrchestratorSession(session)) {
 						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
@@ -1249,6 +1291,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={handleResumeAgent}
 				connectorsMenu={connectorsMenu}
 				connectorDock={connectorDock}
+				goalDock={<ChatGoalBar goal={goal} />}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
