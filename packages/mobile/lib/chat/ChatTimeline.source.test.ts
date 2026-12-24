@@ -315,6 +315,14 @@ describe("jump to latest", () => {
 		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");
 		expect(source).toContain("contentHeight.current = height;\n\t\t\t\t\t\t\t\tonContentHeight(height);");
 	});
+	// Following the end past a tall row just opened unmounted it, and it came back folded.
+	it("stops following when the reader opens a row, unless the end hardly moved", () => {
+		expect(source).toContain("setFollowsTail(false);\n\t\topenedFrom.current = end;");
+		expect(source).toContain("if (endOffset() - openedFrom.current < RESUME_SLOP) setFollowsTail(true);");
+		expect(source).toContain("<ReaderOpens.Provider value={readerOpens}>");
+		expect(source).toContain("if (!openWorked.has(key)) readerOpens();");
+		expect(source).not.toContain("setOpen(");
+	});
 	// iOS reports each instant step of the jump as momentum ending.
 	it("lets the jump take the list from a fling still under way", () => {
 		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
@@ -343,7 +351,7 @@ describe("jump to latest", () => {
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
-		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
+		expect(source).toContain("if (!dragging.current && resting && openedFrom.current === undefined) setFollowsTail(true);");
 		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
 	});
@@ -650,7 +658,7 @@ describe("following the newest message", () => {
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
+		expect(source).toContain("if (!dragging.current && resting && openedFrom.current === undefined) setFollowsTail(true);");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
