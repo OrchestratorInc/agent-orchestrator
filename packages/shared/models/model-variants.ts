@@ -12,6 +12,8 @@ export interface ModelVariant {
 	source: string;
 	/** The variant at the effort its folded source lists as its default. */
 	sourceDefault?: boolean;
+	/** From a model the daemon folded, whose efforts are listed apart from its id. */
+	folded?: boolean;
 	/** Absent when the family has no effort levels. */
 	effort?: string;
 	thinking: boolean;
@@ -171,11 +173,15 @@ export function collapseModelVariants(models: CatalogModel[]): ModelFamily[] {
 			families.set(parsed.base, family);
 			const label = baseLabel(model.label);
 			family.labels.push(label);
-			const defaultEffort = model.defaultEffort && model.efforts.includes(model.defaultEffort) ? model.defaultEffort : model.efforts[0];
+			// Folded with "medium" but no default effort: the agent also lists the bare id, and that is the default.
+			const bareDefault = !model.defaultEffort && model.efforts.includes("medium");
+			const defaultEffort = bareDefault ? undefined
+				: model.defaultEffort && model.efforts.includes(model.defaultEffort) ? model.defaultEffort : model.efforts[0];
 			if (cleanLabel(model.label) === label && !parsed.fast) family.plain ??= modelEffortVariantId(model.id, defaultEffort);
+			if (bareDefault) family.variants.push({ id: model.id, source: model.id, sourceDefault: true, folded: true, thinking: parsed.thinking, fast: parsed.fast });
 			for (const effort of model.efforts) {
 				family.variants.push({
-					id: modelEffortVariantId(model.id, effort), source: model.id, effort, thinking: parsed.thinking, fast: parsed.fast,
+					id: modelEffortVariantId(model.id, effort), source: model.id, effort, folded: true, thinking: parsed.thinking, fast: parsed.fast,
 					...(effort === defaultEffort ? { sourceDefault: true } : {}),
 				});
 			}
@@ -251,7 +257,9 @@ export function pickModelVariant(
 	const pool = byEffort.length > 0 ? byEffort : family.variants;
 	const byThinking = pool.filter((variant) => want.thinking === undefined || variant.thinking === want.thinking);
 	const narrowed = byThinking.length > 0 ? byThinking : pool;
-	return narrowed.find((variant) => variant.fast === Boolean(want.fast)) ?? narrowed[0] ?? family.defaultVariant;
+	const bySpeed = narrowed.filter((variant) => variant.fast === Boolean(want.fast));
+	const ownDefault = want.effort === undefined ? bySpeed.find((variant) => variant.sourceDefault) : undefined;
+	return ownDefault ?? bySpeed[0] ?? narrowed[0] ?? family.defaultVariant;
 }
 
 const UPPERCASE_WORDS = new Set(["gpt", "glm", "ai", "api"]);

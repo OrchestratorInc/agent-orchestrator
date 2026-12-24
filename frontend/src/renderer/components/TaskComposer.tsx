@@ -1899,7 +1899,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: []),
 	], [effortBlockedForLaunch, effortCatalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	// A model the daemon folded is listed once with its efforts: the bar shows it at the picked variant's effort.
-	const foldedChoice = cursorChoice && cursorChoice.variant.source !== cursorChoice.variant.id ? cursorChoice : undefined;
+	const foldedChoice = cursorChoice?.variant.folded ? cursorChoice : undefined;
 	const turnSettings: TurnSettings = {
 		model: foldedChoice?.variant.source ?? ((selectedModel || selectedMode) || undefined),
 		reasoningEffort: foldedChoice ? foldedChoice.variant.effort : showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,

@@ -5839,6 +5839,7 @@ describe("Chat launch starting settings", () => {
 				return { data: { agent: "agy", selectionMode: "catalog", allowCustom: false, models: [
 					{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "high" },
 					{ id: "gemini-9-pro", label: "Gemini 9 Pro", efforts: ["low", "high"], defaultEffort: "high" },
+					{ id: "gemini-pine", label: "Gemini Pine", efforts: ["medium", "high"] },
 				] } };
 			}
 			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "agy" } } } } };
@@ -5859,6 +5860,11 @@ describe("Chat launch starting settings", () => {
 		expect(task.turnSettings).toMatchObject({ model: "gemini-9-pro", reasoningEffort: "low" });
 		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-4-neon", reasoningEffort: "medium" }));
 		expect(task.turnSettings).toMatchObject({ model: "gemini-4-neon", reasoningEffort: "medium" });
+		// The agent lists the bare id beside medium: it starts there, and an effort still applies.
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "gemini-pine", reasoningEffort: undefined }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-pine", reasoningEffort: undefined });
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, reasoningEffort: "high" }));
+		expect(task.turnSettings).toMatchObject({ model: "gemini-pine", reasoningEffort: "high" });
 	});
 });
 

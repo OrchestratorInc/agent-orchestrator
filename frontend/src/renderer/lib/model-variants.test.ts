@@ -210,6 +210,19 @@ describe("a catalog the daemon already folded", () => {
 		expect(findModelVariant(thinkingOnly, "claude-opus-4-7-thinking")?.variant.id).toBe("claude-opus-4-7-thinking-low");
 	});
 
+	it("starts a model on its bare id when the agent lists that beside the medium variant", () => {
+		const families = collapseModelVariants([
+			{ id: "foo", label: "Foo", efforts: ["medium", "high"] },
+			{ id: "foo-fast", label: "Foo Fast", efforts: ["low", "high"], defaultEffort: "high" },
+		]);
+		expect(families[0]?.defaultVariant).toMatchObject({ id: "foo", source: "foo" });
+		expect(families[0]?.defaultVariant.effort).toBeUndefined();
+		expect(findModelVariant(families, "foo")?.variant.id).toBe("foo");
+		expect(pickModelVariant(families[0]!, { effort: "medium" }).id).toBe("foo-medium");
+		expect(pickModelVariant(families[0]!, { effort: "high" }).id).toBe("foo-high");
+		expect(pickModelVariant(families[0]!, { fast: true }).id).toBe("foo-high-fast");
+	});
+
 	it("reads efforts as the daemon does", () => {
 		expect(splitVariantEffort("gpt-5.5-extra-high-fast")).toEqual({ base: "gpt-5.5-fast", effort: "xhigh" });
 		expect(splitVariantEffort("gpt-5.1-codex-max")).toEqual({ base: "gpt-5.1-codex-max" });
