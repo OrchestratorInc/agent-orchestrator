@@ -57,7 +57,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	useImperativeHandle(ref, () => anchorRef.current as HTMLAnchorElement);
 	// Gaining or losing a card remounts the anchor, so that re-runs this too.
 	const prUrl = hoverPreview && href ? canonicalPRUrl(href) : undefined;
-	const tracked = prUrl && use(ChatPROwners).has(prUrl);
+	const tracked = prUrl && use(ChatPROwners)?.owners.has(prUrl);
 	useEffect(() => (hasHoverPreview && !tracked ? observeLinkForPreload(anchorRef.current, href, Boolean(prUrl)) : undefined), [hasHoverPreview, href, prUrl, tracked]);
 	const anchor = (
 		<a

@@ -183,10 +183,10 @@ function latestByUrl<T extends Pick<PullRequestFacts, "url" | "number" | "state"
 // Workspace updates and the detailed SCM read arrive independently. Keep
 // the details, but don't undo a newer state or display its old timestamp.
 function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): SessionPRSummary {
-	if (!newerPRState(fact, summary)) return summary;
+	const changed = summary.state !== fact.state && newerPRState(fact, summary);
 	const ci = toCIState(fact.ci);
-	const changed = summary.state !== fact.state;
-	const checksChanged = ci !== summary.ci.state && Date.parse(fact.updatedAt) > Date.parse(summary.ciObservedAt ?? summary.updatedAt);
+	const checksChanged = (ci !== summary.ci.state || fact.failingChecks !== undefined)
+		&& Date.parse(fact.updatedAt) > Date.parse(summary.ciObservedAt ?? summary.updatedAt);
 	if (!changed && !checksChanged) return summary;
 	return {
 		...summary,

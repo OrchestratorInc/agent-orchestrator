@@ -87,6 +87,17 @@ function sessionWith(overrides: Partial<WorkspaceSession> = {}): WorkspaceSessio
 }
 
 describe("sessionPRDisplaySummaries", () => {
+	it("updates the failed check even when CI is still failing, without discarding a newer check observation", () => {
+		const failed = { name: "test", status: "failed" as const, conclusion: "failure" };
+		const updatedAt = "2026-06-15T12:00:00Z";
+		const pr = summary({ ci: { ...summary().ci, state: "failing", failingChecks: [failed] } });
+		const failingChecks = [{ ...failed, name: "lint" }];
+		const worker = session([{ url: pr.url, number: pr.number, updatedAt, state: "closed", ci: "failing", failingChecks, review: "none", reviewComments: false, mergeability: "unknown" }]);
+		expect(sessionPRDisplaySummaries(worker, [pr])[0]).toMatchObject({ state: "closed", ci: { failingChecks }, ciObservedAt: updatedAt });
+		const newer = { ...pr, ciObservedAt: "2026-06-15T13:00:00Z" };
+		expect(sessionPRDisplaySummaries(worker, [newer])[0].ci.failingChecks).toEqual([failed]);
+	});
+
 	it("keeps GitHub PR #7 and GitLab MR #7 distinct in the same session", () => {
 		// Both providers have a PR/MR numbered 7. Keying by number alone collapses
 		// them into one summary (the second wins), hiding the other. Keying by the

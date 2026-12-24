@@ -192,6 +192,37 @@ describe("pull request links in chat", () => {
 		expect(card).toHaveTextContent("Merged");
 	});
 
+	it("fills missing card details only on hover, without taking status from the fallback", async () => {
+		const key = ["session-scm-summary", "local", "worker"];
+		queryClient.setQueryData(key, { prs: [{ ...summary, state: "merged", headSha: "", title: "", sourceBranch: "", targetBranch: "" }] });
+		getMock.mockResolvedValue({ data: { ...summary, state: "open", checks: "failing" } });
+		render(<Chat sessions={[worker]} />, { wrapper: Wrapper });
+		expect(getMock).not.toHaveBeenCalled();
+		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		expect(await within(card).findByText("Share menu")).toBeInTheDocument();
+		expect(card).toHaveTextContent("Merged");
+		expect(card).toHaveTextContent("fix/share → main");
+		expect(card).toHaveTextContent("Checks passing");
+		expect(getMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a confirmed merge after a worker leaves, without carrying its details or crossing organizations", async () => {
+		seed(PR, { state: "open", title: "Standalone" });
+		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "cloud" });
+		queryClient.setQueryData(["cloud-session-scm-summary", "cloud", "org", "worker"], { prs: [{ ...summary, state: "merged" }] });
+		const current = { ...worker, cloud: { orgId: "org" }, prs: [] };
+		const { rerender } = render(<Chat current={current} sessions={[{ ...worker, cloud: current.cloud }]} />, { wrapper: Wrapper });
+		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
+		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
+		rerender(<Chat current={current} sessions={[]} />);
+		expect(card).toHaveTextContent("Standalone");
+		expect(card).toHaveTextContent("Merged");
+		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
+		rerender(<Chat current={{ ...current, cloud: { orgId: "other" } }} sessions={[]} />);
+		expect(screen.getByRole("link", { name: "#12, open" })).toBeInTheDocument();
+	});
+
 	it("ignores another host, organization and mismatched PR number", () => {
 		seed(PR, { state: "closed" });
 		render(<Chat sessions={[{ ...worker, hostId: "host" }, { ...worker, cloud: { orgId: "other" } }, { ...worker, prs: [{ ...fact, number: 13 }] }]} />, { wrapper: Wrapper });
