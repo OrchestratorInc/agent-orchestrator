@@ -74,6 +74,7 @@ ao spawn --project agent-orchestrator --name "review-pr-88" --claim-pr 88 --no-t
 
 ```bash
 # Spawn an orchestrator using the project's orchestrator configuration
+# (a project has one: this fails with ORCHESTRATOR_ALREADY_EXISTS while one is active)
 ao spawn --project agent-orchestrator --kind orchestrator --name "coordinate-fix" \
   --prompt "Coordinate the fix and report the worker PR."
 ```
