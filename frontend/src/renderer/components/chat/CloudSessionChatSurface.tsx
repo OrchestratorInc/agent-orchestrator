@@ -191,6 +191,9 @@ type EventPayload = {
 	model?: unknown;
 	/** session.model_unavailable: the agent whose account lacks the model. */
 	harness?: unknown;
+	/** session.effort_unavailable: the effort left out, and "reviewer" when it was the reviewer's. */
+	effort?: unknown;
+	role?: unknown;
 	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
@@ -1004,6 +1007,25 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 		summary: used
 			? appI18n.t("chat.cloudModelNotOnGooglePlanNotice", { model, used })
 			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
+		detail: { event: "session.model_unavailable" },
+		createdAt: event.createdAt,
+	};
+}
+
+/** What the project chose for the session, or its reviewer, that the account cannot run: said once in the transcript. */
+function settingUnavailableActivity(event: CloudCpClientEvent, sessionAgent: string): ConversationActivity | undefined {
+	const payload = eventPayload(event);
+	const model = typeof payload.model === "string" ? payload.model.trim() : "";
+	const effort = typeof payload.effort === "string" ? payload.effort.trim() : "";
+	const agent = agentLabel(typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent);
+	const isEffort = event.type === "session.effort_unavailable";
+	if (isEffort ? !effort : !model) return undefined;
+	return {
+		kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+		activityKind: "system", status: "completed",
+		summary: isEffort
+			? appI18n.t(payload.role === "reviewer" ? "chat.cloudReviewerEffortUnavailableNotice" : "chat.cloudEffortUnavailableNotice", { effort: formatEffortLabel(effort, appI18n.t), agent })
+			: appI18n.t("chat.cloudReviewerModelUnavailableNotice", { model, agent }),
 		detail: { event: "session.model_unavailable" },
 		createdAt: event.createdAt,
 	};
@@ -1922,6 +1944,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		}
 		if (event.type === "session.model_unavailable") {
 			const activity = modelUnavailableActivity(event, session.provider);
+			if (activity) items.push(activity);
+			continue;
+		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const activity = settingUnavailableActivity(event, session.provider);
 			if (activity) items.push(activity);
 			continue;
 		}

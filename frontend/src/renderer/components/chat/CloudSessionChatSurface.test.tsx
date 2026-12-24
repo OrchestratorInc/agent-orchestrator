@@ -2095,6 +2095,21 @@ describe("CloudSessionChatSurface", () => {
 		expect(plan).toMatchObject({ summary: "Gemini 4 Neon isn't on your Google plan. Running Gemini 4 Hydrogen instead." });
 	});
 
+	it("says which effort, or which reviewer model, the account could not run", () => {
+		const summaries = [
+			{ type: "session.effort_unavailable", payload: { effort: "max", model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { effort: "xhigh", model: "opus", harness: "claude-code", role: "reviewer" } },
+			{ type: "session.reviewer_model_unavailable", payload: { model: "opus", harness: "claude-code" } },
+			{ type: "session.effort_unavailable", payload: { harness: "claude-code" } },
+		].map((event) => toSnapshot(session, [{ sessionId: session.id, sequence: 1, createdAt: "2026-10-01T00:00:00Z", ...event }]).items.map((item) => item.kind === "activity" ? item.summary : ""));
+		expect(summaries).toEqual([
+			["Max effort isn't available for this session's model on your Claude Code account in the cloud, so it uses the model's default effort."],
+			["Extra high effort isn't available for the reviewer's model on your Claude Code account in the cloud, so reviews use the model's default effort."],
+			["opus isn't available to your Claude Code account in the cloud, so reviews in this session use the default model."],
+			[],
+		]);
+	});
+
 	it("shows a project setup outcome as a system row outside any turn", () => {
 		const events: CloudCpClientEvent[] = [
 			{ sessionId: session.id, sequence: 1, type: "workspace.setup", payload: { status: "succeeded", exitCode: 0, durationMs: 12_400, output: "stack up" }, createdAt: "2026-10-01T00:00:00Z" },
