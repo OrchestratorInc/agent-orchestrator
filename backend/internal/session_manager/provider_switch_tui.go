@@ -365,17 +365,11 @@ func (m *Manager) PrepareChatEnvForHarness(ctx context.Context, id domain.Sessio
 	if err != nil {
 		return nil, err
 	}
-	// A bot session's repo variables and bot id come from its launch source.
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return nil, err
-	}
 	rec.Harness = harness
-	_, env, err := m.prepareChatControllerEnv(ctx, rec, launch.env, expected)
+	_, env, err := m.prepareChatControllerEnv(ctx, rec, project.Config.Env, expected)
 	if err != nil {
 		return nil, err
 	}
-	launch.tag(env)
 	if agent, ok := m.agents.Agent(harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 	}

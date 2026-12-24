@@ -75,7 +75,7 @@ export function SubagentTranscript({
 			)}
 			{/* At the live edge, after the work, the way a turn's own live row follows its work down. */}
 			{working ? (
-				<LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
+				<LiveResponseStatus startedAt={agent.launch.createdAt} stepStartedAt={currentStep?.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
 			) : null}
 			{empty ? <p className="text-caption text-passive">{t("chat.subagent.empty")}</p> : null}
 			{agent.error ? (

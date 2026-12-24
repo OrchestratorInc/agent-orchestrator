@@ -37,6 +37,18 @@ describe("CloudFileContentPane", () => {
 		expect(screen.getByRole("article")).toHaveTextContent("# Hello");
 	});
 
+	// A review thread on a line no hunk shows would never be found in the diff.
+	it("opens a line outside the diff's hunks in the file view, and one inside in the diff", async () => {
+		const patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-# Hi\n+# Hello\n";
+		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue({ ...detail, diff: patch }) } as unknown as CloudCpClient;
+		const outside = renderPane(client, { initialMode: "diff", initialLine: 40, initialRequestKey: 1 });
+		expect(await screen.findByText("# Hello")).toBeInTheDocument();
+		expect(screen.queryByTestId("cloud-diff")).not.toBeInTheDocument();
+		outside.unmount();
+		renderPane(client, { initialMode: "diff", initialLine: 1, initialRequestKey: 2 });
+		expect(await screen.findByTestId("cloud-diff")).toBeInTheDocument();
+	});
+
 	it("saves edits with the current fingerprint and reports dirty state", async () => {
 		const updateWorkspaceReviewFile = vi.fn().mockResolvedValue({ ...detail, content: "# Changed", fileFingerprint: "fp-2" });
 		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(detail), updateWorkspaceReviewFile } as unknown as CloudCpClient;

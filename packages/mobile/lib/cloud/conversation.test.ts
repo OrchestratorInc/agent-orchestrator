@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
+import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
@@ -220,12 +221,14 @@ describe("cloud conversation projection", () => {
 			event("chat.turn_steered", { turnId: "t1", text: "Use the staging DB", clientMessageId: "c1" }),
 			event("chat.turn_steered", { turnId: "t1", text: "Never mind", deleteRequested: true }),
 			event("chat.turn_steered", { turnId: "t1", text: "CI is red", origin: "automation", senderLabel: "Orchestrator" }),
+			event("chat.turn_steered", { turnId: "t1", text: "shot.png", displayText: "", attachments: [{ id: "f1", fileName: "shot.png", contentType: "image/png", size: 3 }] }),
 		]);
 		const steers = snapshot.items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []);
 		expect(steers).toEqual([
 			{ event: "steer", text: "Use the staging DB", clientMessageId: "c1", origin: "human" },
 			{ event: "steer", text: "Never mind", clientMessageId: undefined, origin: "human", deliveredBeforeDelete: true },
 			{ event: "steer", text: "CI is red", clientMessageId: undefined, origin: "automation", senderDisplayName: "Orchestrator" },
+			{ event: "steer", text: "", attachedFiles: [{ id: "f1", name: "shot.png", mimeType: "image/png", size: 3 }], clientMessageId: undefined, origin: "human" },
 		]);
 	});
 
@@ -416,6 +419,21 @@ describe("prompt authors in a shared session", () => {
 		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
 		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
 		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+	});
+});
+
+describe("a cloud chat's Fast mode row", () => {
+	const models = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const fastRows = (settings: { model?: string; fastMode?: boolean }) =>
+		turnSettingsRows(cloudConversationSnapshot(session(), [], { settings }), models, []).filter((row) => turnSettingTopic(row) === "fast");
+
+	it("shows one switch with the saved choice", () => {
+		expect(fastRows({ model: "opus", fastMode: true })).toEqual([expect.objectContaining({ kind: "boolean", enabled: true })]);
+		expect(fastRows({ model: "opus" })).toEqual([expect.objectContaining({ kind: "boolean", enabled: false })]);
+		expect(fastRows({ model: "haiku" })).toEqual([]);
 	});
 });
 

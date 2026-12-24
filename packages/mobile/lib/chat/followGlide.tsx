@@ -1,17 +1,22 @@
-import { forwardRef, useCallback, useEffect, useMemo, useRef, type ComponentProps, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps, type Ref } from "react";
 import { StyleSheet } from "react-native";
 import { KeyboardChatScrollView } from "react-native-keyboard-controller";
 import Animated, {
 	runOnJS,
+	runOnUI,
 	scrollTo,
+	useAnimatedReaction,
 	useAnimatedRef,
 	useAnimatedStyle,
+	useDerivedValue,
 	useEvent,
 	useFrameCallback,
 	useSharedValue,
 	type AnimatedRef,
 	type SharedValue,
 } from "react-native-reanimated";
+import type { CardGlide } from "./cardGlide";
+import type { SentRoomLift } from "./sentRoomLift";
 import { glideStep } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
@@ -24,7 +29,7 @@ type ScrollHost = Animated.ScrollView;
  * hands the view to both.
  */
 export const FollowScrollView = forwardRef(function FollowScrollView(
-	{ followRef, ...props }: ChatScrollProps & { followRef: AnimatedRef<ScrollHost> },
+	{ followRef, lift, keyboardMoving, cardMoving, offset = 0, ...props }: Omit<ChatScrollProps, "freeze"> & { followRef: AnimatedRef<ScrollHost>; lift: SentRoomLift; keyboardMoving: SharedValue<boolean>; cardMoving?: SharedValue<boolean> },
 	ref: Ref<ScrollHost>,
 ) {
 	const both = useCallback((view: ScrollHost | null) => {
@@ -32,7 +37,27 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 		if (typeof ref === "function") ref(view);
 		else if (ref) (ref as { current: ScrollHost | null }).current = view;
 	}, [followRef, ref]);
-	return <KeyboardChatScrollView {...props} ref={both} />;
+	const covered = useSyncExternalStore(lift.subscribe, lift.covered);
+	// keyboard-controller reads a new `offset` only on a keyboard event or as a freeze ends, so a change needs a brief freeze.
+	const resyncing = useSharedValue(false);
+	const freeze = useDerivedValue(() => resyncing.value || (cardMoving ? cardMoving.value : false), [cardMoving]);
+	// Must read `resyncing` too: a request made as the last one ends leaves `freeze` unchanged and would never end.
+	useAnimatedReaction(() => resyncing.value && freeze.value, (seen) => {
+		if (seen) resyncing.value = false;
+	});
+	const drawn = useRef(covered);
+	useEffect(() => {
+		if (drawn.current === covered) return;
+		drawn.current = covered;
+		if (!lift.keyboardOpen()) return;
+		runOnUI(() => {
+			"worklet";
+			// A keyboard on the move settles the room itself as it ends.
+			if (keyboardMoving.value) return;
+			resyncing.value = true;
+		})();
+	}, [covered, keyboardMoving, lift, resyncing]);
+	return <KeyboardChatScrollView {...props} ref={both} offset={offset + covered} freeze={freeze} />;
 });
 
 const SCROLL_EVENTS = ["onScroll", "onScrollBeginDrag", "onScrollEndDrag", "onMomentumScrollBegin", "onMomentumScrollEnd"] as const;
@@ -40,6 +65,10 @@ type ScrollEvent = { eventName: string; contentOffset: { y: number } };
 
 export type FollowGlide = {
 	scrollRef: AnimatedRef<ScrollHost>;
+	/** Where the list is, on the UI thread. */
+	position: SharedValue<number>;
+	/** Whether a finger is on the list, on the UI thread. */
+	touching: SharedValue<boolean>;
 	/** Glides to `target`; one already under way takes the new target without starting over. */
 	glideTo(target: number, reach: number): void;
 	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
@@ -126,6 +155,8 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 
 	return useMemo(() => ({
 		scrollRef,
+		position,
+		touching,
 		commitStyle,
 		glideTo(next: number, distance: number) {
 			asked.current += 1;
@@ -146,7 +177,32 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		active() {
 			return gliding.value;
 		},
-	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket]);
+	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket, touching]);
+}
+
+/**
+ * Keeps the conversation against a request card while the card changes height.
+ * keyboard-controller adds each frame's step to a scroll offset it has not
+ * heard back yet, so most of a glide is lost; this one counts from its start.
+ * A finger on the conversation takes it for the rest of the glide.
+ */
+export function useCardFollow({ scrollRef, position, touching }: FollowGlide, { top, range, growth, card }: { top: number; range: SharedValue<number>; growth?: SharedValue<number>; card?: CardGlide }): void {
+	const start = useSharedValue<{ offset: number; height: number } | null>(null);
+	const taken = useSharedValue(false);
+	useAnimatedReaction(() => ({ height: card ? card.height.value : 0, moving: card ? card.moving.value : false }), (next, previous) => {
+		if (!previous || !next.moving) {
+			start.value = null;
+			taken.value = false;
+			return;
+		}
+		if (touching.value) taken.value = true;
+		if (taken.value || next.height === previous.height) return;
+		const from = start.value ?? { offset: position.value, height: previous.height };
+		start.value = from;
+		const end = range.value + (growth ? growth.value : 0);
+		position.value = Math.max(top, Math.min(from.offset + next.height - from.height, end));
+		scrollTo(scrollRef, 0, position.value, false);
+	});
 }
 
 export const glideStyles = StyleSheet.create({

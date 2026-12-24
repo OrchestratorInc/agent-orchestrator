@@ -947,6 +947,14 @@ describe("titleHighlights", () => {
 		expect(titleHighlights("tgl", "Toggle")).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
 		expect(titleHighlights("zz", "Toggle")).toEqual([]);
 	});
+
+	it("maps lowercase matches to the original title offsets", () => {
+		expect(titleHighlights("logo", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }]);
+		expect(titleHighlights("logo svg", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }, { start: 7, end: 10 }]);
+		expect(titleHighlights("lg", "İ-logo.svg")).toEqual([{ start: 2, end: 3 }, { start: 4, end: 5 }]);
+		expect(titleHighlights("\u0307-logo", "İ-logo.svg")).toEqual([{ start: 0, end: 6 }]);
+		expect(titleHighlights("logo", "😀İ-logo.svg")).toEqual([{ start: 4, end: 8 }]);
+	});
 });
 
 describe("loose keyword matches", () => {
@@ -1205,5 +1213,22 @@ describe("session search recency", () => {
 			expect(filterCommands(ranked, "archive")).toEqual(ranked);
 			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
 		}
+	});
+
+	it("falls back to updatedAt/createdAt for cloud sessions and createdAt for unmessaged local sessions", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "cloud", title: "Cloud session", updatedAt: "2026-12-15T00:00:00Z", createdAt: "2026-12-10T00:00:00Z", cloud: { orgId: "org-1" } }),
+			session({ id: "local-created", title: "Fresh local session", updatedAt: "2026-12-16T00:00:00Z", createdAt: "2026-12-12T00:00:00Z" }),
+			session({ id: "local-updated-only", title: "Updated only local session", updatedAt: "2026-12-16T00:00:00Z" }),
+		];
+		const byId = new Map(
+			buildCommands({ workspaces: rows })
+				.filter((item) => item.group === "sessions")
+				.map((item) => [item.id, { at: item.lastInteractionAt, source: item.lastInteractionSource }]),
+		);
+		expect(byId.get("session:cloud")).toEqual({ at: "2026-12-15T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-created")).toEqual({ at: "2026-12-12T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-updated-only")).toEqual({ at: undefined, source: undefined });
 	});
 });

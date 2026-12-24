@@ -4,12 +4,8 @@ package browser
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -26,16 +22,8 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {}, "app-highlight": {},
+	"fill-secret": {}, "login": {},
 }
-
-// AppHighlightTargets are the parts of the desktop app `ao app highlight` can
-// outline. Named, not CSS selectors, so a redesign cannot break an agent's
-// prompt; each is a data-ao-target attribute in the renderer.
-var AppHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
-
-// AppHighlightNoteMax caps the note shown beside the outline, in characters.
-const AppHighlightNoteMax = 80
 
 type sessionReader interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
@@ -64,16 +52,8 @@ type Service struct {
 	targets *TargetStore
 	log     *slog.Logger
 
-	approvals       approvalGate
-	approvalTimeout time.Duration
-	// describeTimeout caps how long a runtime may take to describe a target,
-	// so a stuck read (a hidden tab's capture) never delays the prompt.
-	describeTimeout time.Duration
-	remote          RemoteBrowser
-	lender          Lender
-	// approvalsErr is why the gate could not load. While set, actions that
-	// may need approval are refused rather than run unasked.
-	approvalsErr error
+	remote RemoteBrowser
+	lender Lender
 }
 
 // New creates a browser service.
@@ -159,19 +139,6 @@ func (s *Service) Execute(
 		result, err := s.target(sessionID, args)
 		return result, action, err
 	}
-	if action == "app-highlight" {
-		if session.RequestedOutput != domain.RequestedOutputOnboarding {
-			return browserruntime.Result{}, action, apierr.Forbidden("APP_HIGHLIGHT_FORBIDDEN", "Only onboarding chat sessions can highlight the desktop app")
-		}
-		// Outlines part of the desktop app itself, never a page: always the
-		// desktop runtime, whichever browser the session drives, and nothing
-		// to approve since it only draws.
-		if err := validateAppHighlight(args); err != nil {
-			return browserruntime.Result{}, action, err
-		}
-		result, err := s.runtime.Execute(ctx, sessionID, action, args)
-		return result, action, err
-	}
 	if mac, on := s.lent(); on {
 		if _, ok := credentialActions[action]; ok {
 			return browserruntime.Result{}, action, browserruntime.CommandError{Code: "LEND_ACTION_REFUSED", Message: action + " can't run while " + mac + " lends its browser."}
@@ -199,11 +166,6 @@ func (s *Service) Execute(
 		s.log.Info("browser chrome command", "session", sessionID, "action", action)
 	}
 	rt := s.runtimeFor(target)
-	// Consequential actions (pay, send, post, delete...) wait for the user.
-	args, err = s.preflight(ctx, sessionID, rt, action, args)
-	if err != nil {
-		return browserruntime.Result{}, action, err
-	}
 	if _, ok := credentialActions[action]; ok {
 		stamped, final, err := s.credentialPreflight(ctx, session, rt, action, args)
 		if err != nil || final != nil {
@@ -216,13 +178,6 @@ func (s *Service) Execute(
 	}
 	result, err := rt.Execute(ctx, sessionID, action, args)
 	return result, action, err
-}
-
-// ApprovalsUnavailable records that the approval gate could not load. Until a
-// gate is installed, consequential actions fail with
-// BROWSER_APPROVAL_UNAVAILABLE instead of running unasked.
-func (s *Service) ApprovalsUnavailable(err error) {
-	s.approvalsErr = err
 }
 
 // target reads or changes which browser the session's commands go to.
@@ -319,18 +274,4 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
 	return session, nil
-}
-
-func validateAppHighlight(args map[string]interface{}) error {
-	target, _ := args["target"].(string)
-	if !slices.Contains(AppHighlightTargets, target) {
-		return apierr.Invalid("INVALID_ARGUMENT", "target must be one of: "+strings.Join(AppHighlightTargets, ", "), nil)
-	}
-	if note, ok := args["note"]; ok {
-		text, isString := note.(string)
-		if !isString || utf8.RuneCountInString(text) > AppHighlightNoteMax {
-			return apierr.Invalid("INVALID_ARGUMENT", fmt.Sprintf("note must be text of at most %d characters", AppHighlightNoteMax), nil)
-		}
-	}
-	return nil
 }

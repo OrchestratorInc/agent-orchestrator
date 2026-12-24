@@ -1,7 +1,6 @@
 import { setupI18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { createRelativeLink } from "fumadocs-ui/mdx";
-import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/docs/page";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ComponentProps } from "react";
@@ -15,7 +14,9 @@ import { articleStructuredData, OG_IMAGE_SIZE, OG_LOCALES, ogImagePath } from "@
 import { source } from "@/lib/source";
 import { articleLocales, articlePath, localizeHref } from "@/lib/translations";
 import { Card, getMDXComponents } from "./mdx";
-import { PageActions } from "./page-actions";
+import { PageEyebrow } from "./docs-shell";
+import { lastModified } from "@/lib/last-modified";
+import { ArticleFooter, BottomBar, PageActions, PageToc } from "./page-actions";
 import { EnglishArticleNotice, LocalizedTitle } from "./page-locale";
 
 type Props = { params: Promise<{ slug?: string[] }> };
@@ -43,24 +44,54 @@ export function articleRoute(locale: SupportedLocale) {
     const MDX = page.data.body;
     const RelativeLink = createRelativeLink(source, page);
 
+    const markdown = markdownPath(page.slugs);
+    const githubUrl = sourceUrl(page);
+    const full = Boolean(page.data.full);
+    const components = getMDXComponents({
+      // A file such as /agent-setup.md is not a route: a plain anchor, so Next does not prefetch it and log a 404.
+      a: ({ href, ...rest }: ComponentProps<"a">) =>
+        href && /^\/[^?#]*\.[a-z]+(?:[?#]|$)/i.test(href) ? <a href={href} {...rest} /> : <RelativeLink href={localizeHref(href, locale)} {...rest} />,
+      Card: ({ href, ...rest }: ComponentProps<typeof Card>) => <Card href={localizeHref(href, locale)} {...rest} />,
+    });
+
     return (
-      <DocsPage toc={page.data.toc} full={page.data.full}>
+      <div className="docs-page" data-full={full || undefined}>
         <LocalizedTitle source={page.data.title} />
-        <DocsTitle lang={locale} className="docs-title">{page.data.title}</DocsTitle>
-        <DocsDescription lang={locale}>{page.data.description && visibleProductName(page.data.description)}</DocsDescription>
-        {locale === DEFAULT_LOCALE && <EnglishArticleNotice />}
-        {/* The Markdown copy is English, also for translated articles. */}
-        <PageActions markdownPath={markdownPath(page.slugs)} sourceUrl={sourceUrl(page)} />
-        <DocsBody lang={locale}>
-          <MDX
-            components={getMDXComponents({
-              a: ({ href, ...rest }: ComponentProps<"a">) => <RelativeLink href={localizeHref(href, locale)} {...rest} />,
-              Card: ({ href, ...rest }: ComponentProps<typeof Card>) => <Card href={localizeHref(href, locale)} {...rest} />,
-            })}
-          />
-        </DocsBody>
+        <article className="docs-article">
+          {full ? (
+            <>
+              <div className="docs-full-actions">
+                <PageActions markdownPath={markdown} sourceUrl={githubUrl} />
+              </div>
+              <div lang={locale} className="docs-prose prose">
+                <MDX components={components} />
+              </div>
+            </>
+          ) : (
+            <>
+              <header className="docs-article-header">
+                <PageEyebrow />
+                <div className="docs-title-row">
+                  <h1 lang={locale} className="docs-title">{page.data.title}</h1>
+                  {/* The Markdown copy is English, also for translated articles. */}
+                  <PageActions markdownPath={markdown} sourceUrl={githubUrl} />
+                </div>
+                {page.data.description && (
+                  <p lang={locale} className="docs-lead">{visibleProductName(page.data.description)}</p>
+                )}
+                {locale === DEFAULT_LOCALE && <EnglishArticleNotice />}
+              </header>
+              <div lang={locale} className="docs-prose prose">
+                <MDX components={components} />
+              </div>
+              <ArticleFooter modified={lastModified(page.path).toISOString()} sourceUrl={githubUrl} />
+            </>
+          )}
+          <BottomBar />
+        </article>
+        {!full && <PageToc toc={page.data.toc} />}
         <JsonLd data={articleStructuredData({ title: page.data.title, description: page.data.description, slugs: page.slugs, url: page.url, locale, path: page.path })} />
-      </DocsPage>
+      </div>
     );
   }
 
@@ -105,6 +136,8 @@ export function articleRoute(locale: SupportedLocale) {
                 "x-default": englishPath,
               }
             : undefined,
+        // Agents that fetch the page find its Markdown copy here.
+        types: { "text/markdown": markdownPath(page.slugs) },
       },
     };
   }

@@ -428,17 +428,32 @@ export function createBrowserViewHost(
       };
       void promise.then(settle, settle);
     });
+  const isAgentNavigatingAction = (action: string): boolean =>
+    action === "open" || action === "tab-new" || action === "tab";
   const setAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
     active: boolean,
     commandId?: string,
     phase?: BrowserAgentActivityState["phase"],
+    reveal?: boolean,
   ): void => {
+    const wasIdle = session.agentBrowserCommands === 0;
     session.agentBrowserCommands = Math.max(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    if (active && wasIdle) {
+      session.agentPreserveShellFocus = shellWebContents.isFocused?.() === true;
+    } else if (!active && session.agentBrowserCommands === 0) {
+      session.agentPreserveShellFocus = false;
+    }
+    if (isAgentNavigatingAction(action)) {
+      session.agentNavigatingCommands = Math.max(
+        0,
+        session.agentNavigatingCommands + (active ? 1 : -1),
+      );
+    }
     // A person's request on the command's tab that never started (back with
     // no history) must not claim the agent's next load there. A person's
     // navigation already under way, or on another tab, keeps its owner.
@@ -460,6 +475,7 @@ export function createBrowserViewHost(
       action,
       ...(phase ? { phase } : {}),
       ...(commandId ? { commandId } : {}),
+      ...(reveal ? { reveal: true } : {}),
     } satisfies BrowserAgentActivityState);
   };
   const liveViewportOverrides = new WeakMap<BrowserEntry, string>();
@@ -569,6 +585,7 @@ export function createBrowserViewHost(
     syncNativeOnActivate = false,
     preferredTabId?: string,
     popupOptions?: BrowserPopupOptions,
+    initialPendingNavigation?: BrowserEntry["pendingNavigation"],
   ): BrowserEntry => {
     if (session.tabs.size > 0) session.livePreviewPending = false;
     const tabId = preferredTabId ?? `t${session.nextTabNumber++}`;
@@ -652,6 +669,7 @@ export function createBrowserViewHost(
       driver: () => tabDriver(session, entry),
       ready: Promise.resolve(),
       state,
+      ...(initialPendingNavigation ? { pendingNavigation: initialPendingNavigation } : {}),
       findState: {
         viewId: session.viewId,
         tabId,
@@ -788,11 +806,19 @@ export function createBrowserViewHost(
       (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
+        const popupPendingUrl =
+          details.url && details.url !== "about:blank" && isAllowedBrowserURL(details.url, options.rendererOrigin)
+            ? details.url
+            : undefined;
+        const popupPending = popupPendingUrl
+          ? { url: popupPendingUrl, ...(windowOptions.webContents ? { adopted: true } : {}) }
+          : undefined;
         // Adopt Electron's exact guest, rather than creating an unrelated
         // WebContents. Chromium then preserves the WindowProxy and opener.
         const popup = createTab(
           session, false, false, undefined,
           windowOptions.webContents ? windowOptions : undefined,
+          popupPending,
         );
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
         // In that case the main process must perform the original navigation.
@@ -806,7 +832,17 @@ export function createBrowserViewHost(
                   extraHeaders: `content-type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ""}`,
                 }
               : {}),
-          }).catch(() => undefined);
+          })
+            .catch(() => undefined)
+            .finally(() => {
+              if (popupPending && popup.pendingNavigation === popupPending) {
+                popup.pendingNavigation = undefined;
+                if (isCurrentEntry()) {
+                  pushTabsState(options, session);
+                  if (session.activeTabId === popup.tabId) pushNavState(options, popup);
+                }
+              }
+            });
         }
         // The native guest is still being initialized inside createWindow.
         // Defer queries/layout until Electron has returned from that callback.
@@ -876,6 +912,11 @@ export function createBrowserViewHost(
       }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
+      if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
+        const pending = entry.pendingRemoteURL;
+        entry.pendingRemoteURL = undefined;
+        void runInRemoteViewer(entry, `navigate(${JSON.stringify(pending)})`);
+      }
       entry.driver().show(session.activeTabId === entry.tabId);
       // The page's icon comes inline, as an image data URL (remote-tab.ts),
       // and is shown as is: never fetched from here, where an address the
@@ -933,8 +974,37 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    view.webContents.on("input-event", (_event, input) => {
+      if (
+        !isCurrentEntry() ||
+        !session.agentPreserveShellFocus ||
+        (input.type !== "mouseDown" && input.type !== "gestureTapDown")
+      )
+        return;
+      if (
+        session.agentNavigatingCommands > 0 &&
+        session.agentBrowserCommands === session.agentNavigatingCommands
+      ) {
+        session.agentPreserveShellFocus = false;
+        if (!view.webContents.isFocused?.()) view.webContents.focus();
+      }
+    });
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
+      const agentNavigationFocus =
+        session.agentBrowserCommands > 0 &&
+        session.agentPreserveShellFocus &&
+        (entry.pendingNavigation !== undefined ||
+          entry.navigationUsage?.inFlight === "agent" ||
+          (session.agentNavigatingCommands > 0 &&
+            entry.view.webContents.isLoading()));
+      if (agentNavigationFocus && !shellWebContents.isDestroyed?.()) {
+        if (options.mainWindow.isFocused?.() !== false) {
+          shellWebContents.focus();
+        }
+        return;
+      }
+      session.agentPreserveShellFocus = false;
       lastFocusedViewId = session.viewId;
       lastUsedViewId = session.viewId;
       shellWebContents.send("browser:pageFocus", session.viewId);
@@ -1001,6 +1071,7 @@ export function createBrowserViewHost(
         visible: false,
         layoutRevision: 0,
         agentBrowserCommands: 0,
+        agentNavigatingCommands: 0,
         browserOperations: 0,
         idleWaiters: [],
         profileSwitching: false,
@@ -1294,8 +1365,8 @@ export function createBrowserViewHost(
   // left, must report its real focus).
   const releaseAgentTab = (entry: BrowserEntry): void => {
     entry.stopKeepalive?.();
-    if (!entry.focusEmulated) return;
-    entry.focusEmulated = false;
+    if (!entry.focusEmulation) return;
+    entry.focusEmulation = undefined;
     const debug = entry.view.webContents.debugger;
     if (debug?.isAttached())
       void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
@@ -1384,7 +1455,7 @@ export function createBrowserViewHost(
   ): Promise<void> => {
     // Only one agent tab draws offscreen: one it left goes back to parked.
     for (const other of session.tabs.values()) {
-      if (other === entry || (!other.stopKeepalive && !other.focusEmulated)) continue;
+      if (other === entry || (!other.stopKeepalive && !other.focusEmulation)) continue;
       const drawing = Boolean(other.stopKeepalive);
       releaseAgentTab(other);
       if (drawing && other.tabId !== session.activeTabId)
@@ -1507,6 +1578,7 @@ export function createBrowserViewHost(
         }
       }
       session.nativeActiveTabId = tabId;
+      session.nativeFrameScoped = false;
     }
   };
 
@@ -1551,31 +1623,52 @@ export function createBrowserViewHost(
         }
         normalizedURL = normalized.href;
       }
-      const entry = createTab(session, activate, syncNativeOnActivate);
+      const initialPending = normalizedURL ? { url: normalizedURL } : undefined;
+      const entry = createTab(
+        session,
+        activate,
+        syncNativeOnActivate,
+        undefined,
+        undefined,
+        initialPending,
+      );
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
       if (preview || forAgent) session.agentTargetTabId = entry.tabId;
       registerBrowserSignalWatcher(session);
-      await entry.ready;
       if (normalizedURL) {
-        const navigation = navigateEntry(entry, normalizedURL);
         pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
-        // A failed load still yields a real, usable tab, exactly like
-        // navigating an *existing* tab to a dead URL — navigateEntry sets
-        // `.error` on the nav state (surfaced separately via
-        // browser:navState) and resolves normally rather than throwing.
-        // pushTabsState above already told the renderer this tab exists, so
-        // rejecting afterward corrupted every caller that inferred "tab
-        // exists" from "call succeeded": a dead localhost dev server (the
-        // overwhelmingly common case for Recently Closed entries — that's
-        // what ao preview produces) left reopenClosedTab's cap-failure
-        // rollback treating the failed load as "nothing happened," which
-        // resurrected the entry and restored it, forever, on every retry,
-        // while the tab it claimed didn't exist sat open with an error page.
-        await navigation;
-      } else {
-        pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+      }
+      try {
+        await entry.ready;
+        if (normalizedURL) {
+          if (entry.pendingNavigation !== initialPending) return entry;
+          const navigation = navigateEntry(entry, normalizedURL);
+          // A failed load still yields a real, usable tab, exactly like
+          // navigating an *existing* tab to a dead URL — navigateEntry sets
+          // `.error` on the nav state (surfaced separately via
+          // browser:navState) and resolves normally rather than throwing.
+          // pushTabsState above already told the renderer this tab exists, so
+          // rejecting afterward corrupted every caller that inferred "tab
+          // exists" from "call succeeded": a dead localhost dev server (the
+          // overwhelmingly common case for Recently Closed entries — that's
+          // what ao preview produces) left reopenClosedTab's cap-failure
+          // rollback treating the failed load as "nothing happened," which
+          // resurrected the entry and restored it, forever, on every retry,
+          // while the tab it claimed didn't exist sat open with an error page.
+          await navigation;
+        } else {
+          pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+        }
+      } finally {
+        if (initialPending && entry.pendingNavigation === initialPending) {
+          entry.pendingNavigation = undefined;
+          if (entries.get(session.viewId) === session && session.tabs.get(entry.tabId) === entry) {
+            pushTabsState(options, session);
+            if (session.activeTabId === entry.tabId) pushNavState(options, entry);
+          }
+        }
       }
       return entry;
     });
@@ -1663,7 +1756,16 @@ export function createBrowserViewHost(
       shown.set(id, from);
       const url = new URL(from.view.webContents.getURL());
       url.searchParams.set("tab", id);
-      void openAgentTab(session, url.href, id, inUse && id === followed, page).catch(() => undefined);
+      const asked = page.url ? undefined : session.personAgentPages?.shift();
+      if (asked) clearTimeout(asked.timer);
+      void openAgentTab(session, url.href, id, asked !== undefined || (inUse && id === followed), page).then(
+        () => {
+          const opened = [...session.tabs.values()].find((tab) => tab.agentTab === id);
+          if (opened) asked?.resolve(opened);
+          else asked?.reject(cloudTabClosed());
+        },
+        (error) => asked?.reject(error),
+      );
     }
     // A tab without a viewer hears nothing from its page: it goes once no
     // viewer lists the page. Each list is as of its viewer's last report, so
@@ -1684,6 +1786,54 @@ export function createBrowserViewHost(
     void closeAgentTab(session, from.tabId, false, opener && opener !== from ? opener.tabId : undefined).catch(
       (error) => console.warn("Unable to close the agent browser's tab", error),
     );
+  };
+
+  const cloudTabClosed = () => browserError("BROWSER_TARGET_UNAVAILABLE", "The Cloud browser's tab closed");
+
+  // Rejects when the sandbox's browser did not start: its viewer then has no
+  // script, and a tab opened for it goes again.
+  const showAgentBrowser = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
+    const agentTabs = () => [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+    const existing = agentTabs().find((tab) => tab.tabId === session.activeTabId) ?? agentTabs()[0];
+    let shown = existing;
+    if (existing) {
+      const viewer = new URL(url);
+      if (existing.agentTab) viewer.searchParams.set("tab", existing.agentTab);
+      const load = existing.viewer !== undefined || !(await viewerRuns(existing));
+      if (session.tabs.get(existing.tabId) !== existing) throw cloudTabClosed();
+      existing.viewer = undefined;
+      activateTab(session, existing.tabId);
+      if (load) await withBrowserOperation(session, () => navigateEntry(existing, viewer.href));
+    } else {
+      const opening = openAgentTab(session, url, "", true);
+      shown = agentTabs()[0];
+      await opening;
+    }
+    const runs = shown !== undefined && (await viewerRuns(shown));
+    if (!shown || session.tabs.get(shown.tabId) !== shown) throw cloudTabClosed();
+    if (runs) return shown;
+    if (!existing) await closeAgentTab(session, shown.tabId, false);
+    throw browserError("NAVIGATION_FAILED", "The Cloud browser did not start");
+  };
+
+  // The viewer's own + button is the one way in that every sandbox image has.
+  const openPersonAgentPage = async (session: BrowserSessionEntry, url: string): Promise<BrowserEntry> => {
+    const connected = [...session.tabs.values()].filter((tab) => tab.remote?.tabs.length || tab.remote?.closed);
+    const via = connected.find((tab) => tab.tabId === session.activeTabId) ?? connected[0];
+    if (!via || !(await viewerRuns(via))) return showAgentBrowser(session, url);
+    const waiting = (session.personAgentPages ??= []);
+    return new Promise<BrowserEntry>((resolve, reject) => {
+      const asked = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          waiting.splice(waiting.indexOf(asked), 1);
+          reject(browserError("NAVIGATION_FAILED", "The Cloud browser did not open a tab"));
+        }, 8_000),
+      };
+      waiting.push(asked);
+      void via.view.webContents.executeJavaScript('document.getElementById("newtab").click()').catch(() => undefined);
+    });
   };
 
   // The one way an agent tab closes, whoever closes it. agent-browser never
@@ -1761,6 +1911,7 @@ export function createBrowserViewHost(
     }
     releaseIdleAgentTabs(session);
     session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
     session.snapshotDeltaBaseline = undefined;
     syncTabThrottling(session);
   };
@@ -1774,13 +1925,23 @@ export function createBrowserViewHost(
     const { webContents } = entry.view;
     if (entry.agentTab === undefined)
       return {
-        page: () => ({
-          url: webContents.getURL(),
-          title: webContents.getTitle(),
-          canGoBack: webContents.canGoBack(),
-          canGoForward: webContents.canGoForward(),
-          isLoading: webContents.isLoading(),
-        }),
+        page: () => {
+          const url = webContents.getURL();
+          const blank = !url || url === "about:blank";
+          const pendingUrl = entry.pendingNavigation?.url ?? entry.navigatingUrl;
+          // Suppress the internal about:blank bootstrap load on a fresh blank tab
+          // so clicking "+" or clearing a preview never flashes a loading indicator.
+          const isLoading = blank
+            ? Boolean(pendingUrl)
+            : webContents.isLoading() || Boolean(entry.pendingNavigation) || Boolean(entry.navigatingUrl);
+          return {
+            url,
+            title: webContents.getTitle(),
+            canGoBack: webContents.canGoBack(),
+            canGoForward: webContents.canGoForward(),
+            isLoading,
+          };
+        },
         nav: (command) => {
           if (command === "back") {
             if (webContents.canGoBack()) webContents.goBack();
@@ -1831,7 +1992,8 @@ export function createBrowserViewHost(
       // the viewer, into the tab itself.
       navigate: async (href) => {
         if (options.isAgentBrowserUrl?.(href)) return loadEntry(entry, href);
-        if (entry.remote) void runInRemoteViewer(entry, `navigate(${JSON.stringify(href)})`);
+        if (entry.remote?.tabs.length || entry.remote?.closed) void runInRemoteViewer(entry, `navigate(${JSON.stringify(href)})`);
+        else entry.pendingRemoteURL = href;
         return pushNavState(options, entry);
       },
       // Offscreen tabs stay "visible" to their pages, and the agent's Chrome
@@ -2207,6 +2369,12 @@ export function createBrowserViewHost(
         invokeNav(session.viewId, action, true);
         return;
       }
+      if (action === "new-tab" && session.newTabsInCloud) {
+        const shell = shellContents(options);
+        shell.focus();
+        shell.send("browser:newTab", session.viewId);
+        return;
+      }
       if (action === "new-tab") {
         void openUserTab(session)
           .then(() => {
@@ -2284,14 +2452,17 @@ export function createBrowserViewHost(
           .filter((entry) => entry.agentTab === undefined)
           .map(target),
       createTarget: async (url) => {
-        // The agent's own `tab new` opens behind the person's tab (in front
-        // only when no tab is) and becomes the agent's; the person's "+"
-        // opens in front.
-        const forAgent = session.agentOpeningTab === true;
+        // The agent's own `tab new` opens behind the person's tab (unless
+        // explicitly asked to show it, or no tab is open) and becomes the
+        // agent's; the person's "+" opens in front.
+        const opening = session.agentOpeningTab;
+        const forAgent = opening !== undefined;
+        const activate =
+          opening === "show" || !forAgent || !session.tabs.has(session.activeTabId);
         const entry = await openTab(
           session,
           url === "about:blank" ? undefined : url,
-          !forAgent || !session.tabs.has(session.activeTabId),
+          activate,
           "opened",
           false,
           false,
@@ -2724,11 +2895,27 @@ export function createBrowserViewHost(
     };
     const pendingNavigation = { url: href };
     entry.pendingNavigation = pendingNavigation;
+    const clearPending = () => {
+      if (entry.pendingNavigation === pendingNavigation)
+        entry.pendingNavigation = undefined;
+    };
+    const syncTabsIfCurrent = () => {
+      const current = entries.get(entry.state.viewId);
+      if (current && current.tabs.get(entry.tabId) === entry)
+        pushTabsState(options, current);
+    };
+    syncTabsIfCurrent();
+    announce(readNavState(entry));
     try {
       if (owner?.hostId) await options.routeBrowserPartition?.(owner.profilePartition, owner.hostId);
+      if (entry.pendingNavigation !== pendingNavigation) {
+        return readNavState(entry);
+      }
       if (loadOptions) await entry.view.webContents.loadURL(href, loadOptions);
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
+      clearPending();
+      syncTabsIfCurrent();
       if ((err as { errorCode?: number })?.errorCode === -3)
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);
@@ -2737,12 +2924,12 @@ export function createBrowserViewHost(
         error: String((err as Error)?.message || "Unable to load page"),
       });
     } finally {
-      if (entry.pendingNavigation === pendingNavigation)
-        entry.pendingNavigation = undefined;
+      clearPending();
     }
     const session = entries.get(entry.state.viewId);
     if (session?.activeTabId === entry.tabId)
       applySessionBounds(session, entry);
+    syncTabsIfCurrent();
     return announce(readNavState(entry));
   };
 
@@ -2913,7 +3100,7 @@ export function createBrowserViewHost(
           // The tab may already have closed before the window teardown.
         }
       }
-      if (partitionToClear) clearTemporaryPartition(partitionToClear);
+      if (partitionToClear) void clearTemporaryPartition(partitionToClear);
       return;
     }
     for (const entry of session.tabs.values()) {
@@ -2921,7 +3108,7 @@ export function createBrowserViewHost(
       disposeNetworkCapture(entry, "session-closed");
       destroyTabView(entry);
     }
-    if (partitionToClear) clearTemporaryPartition(partitionToClear);
+    if (partitionToClear) void clearTemporaryPartition(partitionToClear);
   };
 
   const destroy = (viewId: string): void => destroySession(viewId, true);
@@ -2955,6 +3142,7 @@ export function createBrowserViewHost(
     session.activeTabId = "";
     session.networkTabId = undefined;
     session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
     session.snapshotDeltaBaseline = undefined;
   };
 
@@ -3344,7 +3532,12 @@ export function createBrowserViewHost(
     if (cancelForNavigation || reapplyBounds) {
       applySessionBounds(session, entry);
     }
+    if (command === "stop") {
+      entry.navigatingUrl = undefined;
+      entry.pendingNavigation = undefined;
+    }
     entry.driver().nav(command);
+    if (command === "stop") pushTabsState(options, session);
     return pushNavState(options, entry);
   };
 
@@ -3590,6 +3783,7 @@ export function createBrowserViewHost(
     withBrowserOperation,
     devtoolsAction: personDevtoolsAction,
     openAgentTab,
+    openPersonAgentPage,
     navigateEntry,
     openUserTab,
     setAnnotationMode,
@@ -3914,6 +4108,7 @@ export function createBrowserViewHost(
       setAgentBrowserActivity,
       openUserTab,
       openTab,
+      activateTab,
       queueNativeOperation,
       ensureNativeActiveTab,
       keepAgentTabPainted,

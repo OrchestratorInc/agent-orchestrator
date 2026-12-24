@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import test from 'node:test';
@@ -20,6 +21,8 @@ test('docs reference sources trigger validation and main deploy', () => {
   const patterns = [...deploy.matchAll(/^      - "([^"]+)"$/gm)].map(match => match[1]);
   for (const path of [
     'backend/cmd/docsref/main.go',
+    'backend/internal/cli/task.go',
+    'backend/internal/skillassets/using-ao/SKILL.md',
     'backend/internal/adapters/agent/registry/registry.go',
     'backend/internal/adapters/agent/codewhale/codewhale.go',
     'backend/internal/adapters/chatdriver/registry/registry.go',
@@ -85,6 +88,19 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.deepEqual(pickLanes(pr(['go.work'])).lanes, ['go']);
   assert.deepEqual(pickLanes(pr(['.github/scripts/go-test-parallel.sh'])).lanes, ['go', 'config']);
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
+  assert.ok(pickLanes(pr(['frontend/src/renderer/components/projectbots/orchestrator-objectives.ts'])).lanes.includes('go'));
+});
+
+test('a Grok Bot change runs this check: every published skill matches its manifest hash, or no installed bot can update', () => {
+  assert.ok(pickLanes(pr(['integrations/grok-bot/manifest.json'])).lanes.includes('config'));
+  const bot = new URL('../integrations/grok-bot/', import.meta.url);
+  const { skills } = JSON.parse(readFileSync(new URL('manifest.json', bot), 'utf8'));
+  assert.ok(skills.length > 0);
+  for (const { id, path, sha256 } of skills) {
+    assert.equal(path, `published/${id}/SKILL.md`);
+    const actual = createHash('sha256').update(readFileSync(new URL(path, bot))).digest('hex');
+    assert.equal(actual, sha256, `${path}: publish with make-manifest.py, never edit published/ by hand`);
+  }
 });
 
 test('packages/shared reaches the frontend and mobile, with all vitest files', () => {
@@ -145,7 +161,7 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 
 test('outputs are one GitHub output line each', () => {
   const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=\n');
+  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=[]\n');
 });
 
 test('every lane is used by a workflow', () => {
@@ -153,6 +169,24 @@ test('every lane is used by a workflow', () => {
   for (const lane of Object.keys(LANES)) {
     assert.ok(workflows.includes(`'${lane}')`), `no workflow job runs lane ${lane}`);
   }
+});
+
+test('CI workflows avoid PR cache writes and split Go mod cache from per-job build caches', () => {
+  const goAction = readFileSync(new URL('../.github/actions/setup-go-cached/action.yml', import.meta.url), 'utf8');
+  assert.match(goAction, /key: go-mod-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('backend\/go\.sum'\) \}\}/);
+  assert.match(goAction, /run: go mod download/);
+  assert.match(goAction, /key: go-build-\$\{\{ inputs\.name \}\}-\$\{\{ runner\.os \}\}-/);
+  assert.doesNotMatch(goAction, /~\/\.cache\/go-build\n\s+~\/go\/pkg\/mod/);
+
+  for (const name of ['ci.yml', 'frontend.yml', 'go.yml', 'mobile.yml']) {
+    const text = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /^\s+cache:\s*npm$/m, `${name} should use main-only npm cache saves`);
+  }
+  const fe = readFileSync(new URL('../.github/workflows/frontend.yml', import.meta.url), 'utf8');
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const unifiedKey = "npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json') }}";
+  assert.ok(fe.includes(unifiedKey));
+  assert.ok(ci.includes(unifiedKey));
 });
 
 test('every always-run vitest file exists', () => {

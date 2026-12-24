@@ -4,7 +4,8 @@
 // and the daemon uploads it through its usual consent check.
 //
 // A record holds only fixed AO values: the process, the kind of failure, the
-// error type (as telemetrymeta names it), and the code frames of the origin stack. It never
+// error type (as telemetrymeta names it), the exit code of a child process
+// that ended it, and the code frames of the origin stack. It never
 // holds an error message or a panic value, which can contain user paths,
 // prompts or command output.
 package helpererrors
@@ -45,6 +46,8 @@ const (
 	maxFileSize = 64 << 10
 	maxFrames   = 64
 	maxAge      = 7 * 24 * time.Hour
+	// Windows exit codes are 32-bit NTSTATUS values such as 0xC0000005.
+	maxExitCode = 1<<32 - 1
 )
 
 // Frame is one code location of the origin stack.
@@ -57,12 +60,14 @@ type Frame struct {
 // Record is one helper failure waiting for the daemon. Frames run from the
 // innermost call (the failure origin) outward.
 type Record struct {
-	V         int       `json:"v"`
-	Process   string    `json:"process"`
-	Kind      string    `json:"kind"`
-	ErrorType string    `json:"error_type"`
-	Frames    []Frame   `json:"frames"`
-	At        time.Time `json:"at"`
+	V         int    `json:"v"`
+	Process   string `json:"process"`
+	Kind      string `json:"kind"`
+	ErrorType string `json:"error_type"`
+	// ExitCode is the helper's child exit code, -1 for a signal.
+	ExitCode *int      `json:"exit_code,omitempty"`
+	Frames   []Frame   `json:"frames"`
+	At       time.Time `json:"at"`
 }
 
 var (
@@ -84,6 +89,7 @@ func WriteError(dataDir, process string, err error) {
 		Process:   process,
 		Kind:      KindExit,
 		ErrorType: errorType(err),
+		ExitCode:  exitCode(err),
 		Frames:    framesOf(originStack(err)),
 	})
 }
@@ -128,6 +134,15 @@ func errorType(err error) string {
 		return "network"
 	}
 	return "unknown"
+}
+
+func exitCode(err error) *int {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return nil
+	}
+	code := exitErr.ExitCode()
+	return &code
 }
 
 // originStack returns the innermost recorded stack in err's chain, the one
@@ -261,6 +276,9 @@ func valid(rec Record) bool {
 		return false
 	}
 	if !safeErrorType.MatchString(rec.ErrorType) || len(rec.Frames) > maxFrames {
+		return false
+	}
+	if rec.ExitCode != nil && (*rec.ExitCode < -1 || *rec.ExitCode > maxExitCode) {
 		return false
 	}
 	for _, frame := range rec.Frames {

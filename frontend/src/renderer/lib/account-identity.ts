@@ -6,7 +6,12 @@ export const ACCOUNT_COLORS = ["red", "orange", "amber", "green", "teal", "blue"
 export type AccountColor = (typeof ACCOUNT_COLORS)[number];
 
 const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
-const first = (text: string, count: number) => Array.from(text).slice(0, count).join("");
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function firstGraphemes(text: string, count: 1 | 2): string {
+	const [first, second] = graphemes.segment(text);
+	return (first?.segment ?? "") + (count === 2 ? second?.segment ?? "" : "");
+}
 
 /**
  * The short letters an account shows on its badge, derived from what is already known:
@@ -16,11 +21,11 @@ const first = (text: string, count: number) => Array.from(text).slice(0, count).
 export function accountAbbreviation(account: { name?: string; email?: string; provider: AgentAccount["provider"] | string }): string {
 	const words = (account.name ?? "").trim().split(/\s+/).filter(Boolean);
 	let letters = "";
-	if (words.length >= 2) letters = first(words[0], 1) + first(words[1], 1);
-	else if (words.length === 1) letters = first(words[0], 2);
+	if (words.length >= 2) letters = firstGraphemes(words[0], 1) + firstGraphemes(words[1], 1);
+	else if (words.length === 1) letters = firstGraphemes(words[0], 2);
 	else {
 		const local = (account.email ?? "").split("@")[0].trim();
-		letters = local ? first(local, 2) : first(PROVIDER_LABELS[account.provider] ?? account.provider, 2);
+		letters = local ? firstGraphemes(local, 2) : firstGraphemes(PROVIDER_LABELS[account.provider] ?? account.provider, 2);
 	}
 	return letters.toUpperCase();
 }
@@ -34,9 +39,9 @@ function letterCandidates(account: LetterAccount): string[] {
 	const [local = "", domain = ""] = (account.email ?? "").trim().split("@");
 	const words = local.split(/[._+\-]+/).filter(Boolean);
 	const candidates = [accountAbbreviation(account)];
-	if (words.length >= 2) candidates.push(first(words[0], 1) + first(words[1], 1));
-	if (local) candidates.push(first(local, 2));
-	if (local && domain) candidates.push(first(local, 1) + first(domain, 1));
+	if (words.length >= 2) candidates.push(firstGraphemes(words[0], 1) + firstGraphemes(words[1], 1));
+	if (local) candidates.push(firstGraphemes(local, 2));
+	if (local && domain) candidates.push(firstGraphemes(local, 1) + firstGraphemes(domain, 1));
 	return [...new Set(candidates.map((letters) => letters.toUpperCase()).filter(Boolean))];
 }
 
@@ -58,7 +63,7 @@ export function accountLetters(accounts: readonly LetterAccount[]): Map<string, 
 		const candidates = letterCandidates(account);
 		let letters = candidates.find((candidate) => !used.has(candidate));
 		if (!letters) {
-			const lead = first(candidates[0] ?? "?", 1);
+			const lead = firstGraphemes(candidates[0] ?? "?", 1);
 			for (let n = 2; !letters; n++) if (!used.has(lead + n)) letters = lead + n;
 		}
 		used.add(letters);

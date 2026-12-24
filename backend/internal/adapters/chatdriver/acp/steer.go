@@ -759,7 +759,25 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 		}
 	}
 	final, done := c.turnEndLocked(turnID)
-	if !done && result && len(c.outstanding) > 0 {
+	var cont *questionContinuation
+	var contSessionID string
+	var contEventID string
+	var contCtx context.Context
+	if done && c.questionContinuation != nil && c.questionContinuation.turnID == turnID &&
+		!c.closed && !c.detaching && !c.elicitationActive && (c.interrupt == nil || c.interrupt.turnID != turnID) {
+		cont = c.questionContinuation
+		c.questionContinuation = nil
+		contSessionID = c.sessionID
+		contEventID = hostResultEventID(final.resp, final.err)
+		contCtx = c.turnCtx
+		c.outstanding = map[int]bool{0: true}
+		c.turnResult = nil
+		c.lastAnswer = nil
+		c.adoptedPrompt = false
+		c.steerSettledTurn = ""
+		done = false
+	}
+	if !done && cont == nil && result && len(c.outstanding) > 0 {
 		// The host has ended the turn; its other prompts' answers are on
 		// their way. A steer command's answer could still go missing, so
 		// the wait for them is bounded.
@@ -770,6 +788,10 @@ func (c *conversation) finishTurnPrompt(turnID string, seq int, resp acpsdk.Prom
 		go c.finishAfterStragglers(turnID, c.turnResult, wait)
 	}
 	c.mu.Unlock()
+	if cont != nil {
+		go c.runQuestionContinuation(contCtx, turnID, contSessionID, contEventID, cont.prompt)
+		return
+	}
 	if done {
 		c.finishPrompt(turnID, final.resp, final.err)
 	} else if err != nil && !lostSession {

@@ -339,13 +339,12 @@ export function FirstRunOnboarding({ shellReady = true }: {
 					setFreshMachineSim(false);
 					resetToolChecks();
 				}
-				// Setup done: Home (not whatever page was behind the onboarding),
-				// with Add Project open over it. A skipped setup has no harness to
-				// run a project's agents with, so it lands on Home without it.
-				void landAfterSetup(() => navigate({ to: "/" }), {
+				// Setup done: a new install lands on New session; otherwise Home
+				// (landAfterSetup).
+				void landAfterSetup((to) => navigate({ to }), {
 					skipped,
 					replay: runKind.current === "replay",
-					// Project lookups still loading (a sign-in during setup): not in the test.
+					// Project lookups still loading (a sign-in during setup): treated as having one.
 					hasProject: projectCount > 0 || !ready,
 					// The import added projects: no Add Project over them. The
 					// import waits for the project list before it closes, so the
@@ -1441,9 +1440,9 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 								aria-label={t("firstRun.checkAgain")}
 								title={t("firstRun.checkAgain")}
 								onClick={() => void checkAgain()}
-								disabled={checking}
+								loading={checking}
 							>
-								<RefreshCw className={cn("size-icon-sm", checking && "animate-spin")} aria-hidden="true" />
+								<RefreshCw className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						}
 					>

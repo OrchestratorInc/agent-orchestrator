@@ -200,16 +200,17 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 			) : (
 				<>
 					<Button
+						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
 						type="button"
 						variant="primary"
 						className="w-full"
-						disabled={startLogin.isPending || (loginRunning && !loginEnded)}
+						disabled={loginRunning && !loginEnded}
 						onClick={() => {
 							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); signIn(); } });
 							else signIn();
 						}}
 					>
-						{startLogin.isPending ? t("startup.githubLoginStarting") : loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
+						{loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
 					</Button>
 					{startLogin.isError ? <p className="text-xs text-destructive" role="alert">{startLogin.error.message}</p> : null}
 					{terminal ? (

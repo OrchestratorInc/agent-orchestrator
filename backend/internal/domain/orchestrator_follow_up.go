@@ -23,15 +23,18 @@ type OrchestratorFollowUp struct {
 	CreatedAt          time.Time
 	ClosedAt           time.Time
 	FiredReportID      string
-	// TargetKind is who the follow-up is about: a worker (the default) or the user.
+	// TargetKind is who or what the follow-up is about: a worker (the default), the user or a PR.
 	TargetKind FollowUpTargetKind
-	// MatchEvent is the user event a user follow-up waits for.
+	// MatchEvent is the user event a user follow-up waits for, or the PR event of a PR watch.
 	MatchEvent FollowUpEvent
 	FireMode   FollowUpFireMode
-	// RelatedRef names what a user follow-up is about: a notification, question or digest item.
+	// RelatedRef names what a user follow-up is about (a notification, question or digest item), or the PR of a PR watch.
 	RelatedRef  string
 	Attempts    int
 	MaxAttempts int
+	// PRSeen is what a PR watch last saw of its PR, as the watcher stores it. Outcome is what happened when it matched.
+	PRSeen  string
+	Outcome string
 }
 
 // FollowUpTargetKind is who a follow-up is about.
@@ -41,6 +44,7 @@ type FollowUpTargetKind string
 const (
 	FollowUpTargetWorker FollowUpTargetKind = "worker"
 	FollowUpTargetUser   FollowUpTargetKind = "user"
+	FollowUpTargetPR     FollowUpTargetKind = "pr"
 )
 
 // FollowUpEvent is a user-side event a follow-up waits for.
@@ -134,6 +138,9 @@ func (f OrchestratorFollowUp) Validate() error {
 	if f.ForUser() {
 		return f.validateUser()
 	}
+	if f.ForPR() {
+		return f.validatePR()
+	}
 	if f.TargetKind != FollowUpTargetWorker || f.MatchEvent != "" {
 		return ErrInvalidFollowUp
 	}
@@ -179,7 +186,7 @@ func (f OrchestratorFollowUp) validateUser() error {
 // ValidFollowUpMatch reports a state an event watch can wait for.
 func ValidFollowUpMatch(state string) bool {
 	switch ReportState(state) {
-	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportSilent:
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportSilent, ReportBlocked:
 		return true
 	}
 	return state == FollowUpMatchAny
@@ -195,17 +202,40 @@ func (f OrchestratorFollowUp) TimerMatches(rec ReportRecord) bool {
 	if f.Kind != FollowUpTimer || f.ForUser() || f.TargetSessionID == "" || f.TargetSessionID != rec.SessionID {
 		return false
 	}
+	if rec.FollowUpID != "" {
+		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
+	}
 	if f.MatchState == "" {
 		return rec.State == ReportDone
 	}
-	return f.MatchState == string(ReportEventKind(rec.State))
+	return stateMatches(f.MatchState, rec.State)
 }
 
 // Matches reports whether an event watch fires for a report: a conditional
-// watch only for a report that names it, any other watch for its state.
+// watch only for a report that names it, any other watch for its state. A report
+// that names a follow-up answers only that one.
 func (f OrchestratorFollowUp) Matches(rec ReportRecord) bool {
-	if f.Conditional() {
-		return rec.FollowUpID == f.ID
+	if f.Conditional() || rec.FollowUpID != "" {
+		return rec.FollowUpID == f.ID && rec.State.AnswersFollowUp()
 	}
-	return f.MatchState == string(ReportEventKind(rec.State))
+	return stateMatches(f.MatchState, rec.State)
 }
+
+// stateMatches reports a report state a watch or timer state matches. V2's blocked
+// stands in for needs_input and stuck, so each matches the other.
+func stateMatches(match string, state ReportState) bool {
+	if match == string(ReportEventKind(state)) {
+		return true
+	}
+	if match == string(ReportBlocked) {
+		return state.Blocking()
+	}
+	return state == ReportBlocked && (match == string(ReportNeedsInput) || match == string(ReportStuck))
+}
+
+// ErrDuplicatePRWatch, ErrPRWatchLimit and ErrOrchestratorPRWatchLimit distinguish admission conflicts.
+var (
+	ErrDuplicatePRWatch         = errors.New("this project already watches the PR for that event")
+	ErrPRWatchLimit             = errors.New("too many watched PRs")
+	ErrOrchestratorPRWatchLimit = errors.New("the orchestrator watches as many PRs as its limit allows")
+)

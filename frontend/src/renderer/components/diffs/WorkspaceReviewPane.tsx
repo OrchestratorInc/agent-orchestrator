@@ -8,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, GitCompareArrows, MessageSquarePlus, MoreVertical, Pencil, SearchX } from "@/components/app-icons";
+import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -39,7 +39,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
@@ -58,7 +58,11 @@ const FILE_HEADER_HEIGHT_PX = 36;
 const ANNOTATION_REVISION_SPAN = 65_536;
 // How long a picked comment waits for its diff.
 const PENDING_THREAD_TIMEOUT_MS = 15_000;
-const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 8, paddingTop: 0 };
+// The 4px above the first card is Pierre's paddingTop (a margin on its list), not
+// scroller padding: sticky headers pin inside the padding, so rows would peek above them.
+// Cards sit 6px apart: `gap` between text cards, then paddingBottom before the
+// image/binary cards, which each carry their own 6px below (mb-1.5).
+const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 6, paddingTop: 4 };
 const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
 const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
@@ -197,6 +201,7 @@ function useViewedFiles(sessionId: string, selectionKey: string, files: readonly
 }
 
 export function WorkspaceReviewPane({
+	allowVerticalScrollChaining = false,
 	annotation,
 	target,
 	onRetry,
@@ -218,6 +223,7 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 }: {
+	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
 	target: ReviewTarget;
@@ -859,6 +865,8 @@ export function WorkspaceReviewPane({
 	const emptyMessage = changes.kind === "uncommitted" || changes.kind === "staged" || changes.kind === "unstaged"
 		? t(`files.changes.empty.${changes.kind}`)
 		: changes.kind === "combined" ? t("files.noneChanged") : t("files.noneInSource");
+	const emptyLine = changes.kind === "staged" ? t("files.empty.staged") : changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined" ? t("files.empty.description") : undefined;
+	const settledEmpty = allFiles.length === 0 && filesKnown && target.state === "ready" && !loading && !firstError && !groupError && emptyLine !== undefined;
 	const conflict = target.conflict;
 
 	// A moved tip or base fails the read it fenced; the views' new tips key new reads.
@@ -883,7 +891,10 @@ export function WorkspaceReviewPane({
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
-					<div className="mt-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
+						    same solid fill so the image scrolling under it doesn't show through. */}
+						<div className="sticky top-0 z-10 bg-[var(--solid-bg-primary,var(--color-bg-primary))]">
 						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
 								aria-expanded={!collapsed}
@@ -926,6 +937,7 @@ export function WorkspaceReviewPane({
 									</span>
 								</HeaderActionTooltip>
 							</div>
+						</div>
 						</div>
 						{!collapsed ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
@@ -995,10 +1007,11 @@ export function WorkspaceReviewPane({
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
-			{files.length === 0 ? (
+			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
-					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">{t("files.browseAll")}</Button> : undefined}
-					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
+					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
+					description={settledEmpty ? emptyLine : undefined}
+					scene={settledEmpty ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}
@@ -1007,7 +1020,10 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1 pt-1"
+						className={cn(
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1",
+							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
+						)}
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}
@@ -1034,7 +1050,7 @@ export function WorkspaceReviewPane({
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? pierreCalmCSS(t) : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;

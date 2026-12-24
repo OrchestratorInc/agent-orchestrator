@@ -2619,8 +2619,8 @@ function CreateProjectFolderDialog({
 								{t("createProject.importAsProject")}
 							</Button>
 						) : hasScan && !workspaceValidationBlocked && failedRepos.length === 0 && (!error || isWorkspace) ? (
-							<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
-								{isPreparingGit ? <><CircleDashed className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
+							<Button loading={isPreparingGit} loadingLabel={t("createProject.settingUp")} type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
+								{t("createProject.cloneContinue")}
 							</Button>
 						) : null}
 					</div>

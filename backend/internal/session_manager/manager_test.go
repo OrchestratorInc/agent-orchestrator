@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,6 +77,7 @@ type fakeStore struct {
 	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
+	renames                            []domain.RepositoryRename
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
@@ -426,6 +428,10 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func (f *fakeStore) ListRepositoryRenames(context.Context) ([]domain.RepositoryRename, error) {
+	return f.renames, nil
+}
+
 func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID) (bool, error) {
 	if f.deletePrepErr != nil {
 		return false, f.deletePrepErr
@@ -437,6 +443,14 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	delete(f.sessions, id)
 	delete(f.worktrees, id)
 	return true, nil
+}
+
+func (f *fakeStore) ClearTaskPreparationChat(_ context.Context, id domain.SessionID) error {
+	if rec, ok := f.sessions[id]; ok && rec.IsTaskPreparation {
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "", ""
+		f.sessions[id] = rec
+	}
+	return nil
 }
 
 func (f *fakeStore) UpdateBrowserCapabilityVerifier(_ context.Context, id domain.SessionID, expected domain.SessionControllerOwner, verifier string) (bool, error) {
@@ -499,6 +513,10 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	}
 	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
+}
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := f.ListAllSessions(ctx)
@@ -1805,6 +1823,7 @@ func newManager() (*Manager, *fakeStore, *fakeRuntime, *fakeWorkspace) {
 	// returns argv ["launch"] which is not a real binary on PATH.
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+	m.taskNamingDelay = 0
 	return m, st, rt, ws
 }
 func testRoleAgents() domain.ProjectConfig {
@@ -1953,6 +1972,146 @@ func TestSpawn_InheritsChatOrchestratorPermissions(t *testing.T) {
 	}
 }
 
+type claudePermissionDefaults domain.PermissionMode
+
+func (claudePermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d claudePermissionDefaults) DefaultPermissions(_ context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	if harness != domain.HarnessClaudeCode {
+		return ""
+	}
+	return domain.PermissionMode(d)
+}
+
+func TestSpawn_AppWidePermissionFillsInWhatNothingCloserSets(t *testing.T) {
+	const (
+		ask    = domain.PermissionModeDefault
+		edits  = domain.PermissionModeAcceptEdits
+		auto   = domain.PermissionModeAuto
+		bypass = domain.PermissionModeBypassPermissions
+	)
+	for _, tc := range []struct {
+		name                   string
+		app, project, spawn    domain.PermissionMode
+		parentKind             domain.SessionKind
+		parentPermission, want domain.PermissionMode
+	}{
+		{name: "app default", app: bypass, want: bypass},
+		{name: "project wins", app: bypass, project: edits, want: edits},
+		{name: "spawn wins", app: bypass, spawn: ask, want: ask},
+		{name: "orchestrator's own mode wins", app: bypass, parentKind: domain.KindOrchestrator, parentPermission: edits, want: edits},
+		{name: "never looser than a worker parent", app: bypass, parentKind: domain.KindWorker, parentPermission: auto, want: auto},
+		{name: "stricter than a worker parent", app: edits, parentKind: domain.KindWorker, parentPermission: bypass, want: edits},
+		{name: "is not a ceiling", app: edits, spawn: bypass, parentKind: domain.KindWorker, parentPermission: bypass, want: bypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			m.defaults = claudePermissionDefaults(tc.app)
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Permissions: tc.spawn}}
+			if tc.parentKind != "" {
+				cfg.ParentSessionID = "mer-0"
+				st.sessions["mer-0"] = domain.SessionRecord{
+					ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: domain.HarnessClaudeCode,
+					Metadata: domain.SessionMetadata{Permissions: tc.parentPermission},
+				}
+			}
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) || rec.Metadata.Permissions != tc.want {
+				t.Fatalf("launched in %q, saved %q; want %q", got, rec.Metadata.Permissions, tc.want)
+			}
+		})
+	}
+}
+
+type changingPermissionDefaults struct{ reads []domain.PermissionMode }
+
+func (*changingPermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d *changingPermissionDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	mode := d.reads[0]
+	if len(d.reads) > 1 {
+		d.reads = d.reads[1:]
+	}
+	return mode
+}
+
+func TestSpawn_AppWidePermissionIsCheckedAgainstTheParentOnce(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{domain.PermissionModeAcceptEdits, domain.PermissionModeBypassPermissions}}
+	st.sessions["mer-0"] = domain.SessionRecord{
+		ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAcceptEdits) || rec.Metadata.Permissions != domain.PermissionModeAcceptEdits {
+		t.Fatalf("launched in %q, saved %q; want the accept-edits that was checked against the auto parent", got, rec.Metadata.Permissions)
+	}
+}
+
+// A V2 orchestrator runs with permissions bypassed; its workers run in Auto
+// unless the project sets a worker permission, and it cannot hand them bypass.
+func TestSpawn_V2OrchestratorWorkersRunInAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v2        bool
+		project   domain.PermissionMode
+		requested domain.PermissionMode
+		want      domain.PermissionMode
+		wantError bool
+	}{
+		{"V2 worker defaults to auto", true, "", "", domain.PermissionModeAuto, false},
+		{"V2 worker cannot be given bypass", true, "", domain.PermissionModeBypassPermissions, "", true},
+		{"V2 worker may be stricter", true, "", domain.PermissionModeAcceptEdits, domain.PermissionModeAcceptEdits, false},
+		{"project worker permission still wins in V2", true, domain.PermissionModeBypassPermissions, "", domain.PermissionModeBypassPermissions, false},
+		{"V1 worker inherits the orchestrator's mode", false, "", "", domain.PermissionModeBypassPermissions, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			mode := domain.OrchestratorModeV1
+			if tc.v2 {
+				mode = domain.OrchestratorModeV2
+			}
+			m.SetOrchestratorMode(modeSetting(&mode))
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode}
+			st.conversations["mer-0"] = domain.ConversationRecord{
+				SessionID: "mer-0", Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions},
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.wantError {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) {
+				t.Fatalf("worker permission environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker}
@@ -2073,12 +2232,16 @@ func TestSpawn_OrchestratorPermissionCeilingUsesParentSessionWithoutChat(t *test
 		ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator,
 		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeDefault},
 	}
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+	traceCtx, trace := WithSpawnTrace(ctx)
+	_, _, _, err := m.Spawn(traceCtx, ports.SpawnConfig{
 		ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
 		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeBypassPermissions},
 	})
 	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
 		t.Fatalf("spawn error = %v, want parent permission ceiling refusal", err)
+	}
+	if got, want := trace.Facts().Harness, effectiveHarness("", domain.KindWorker, st.projects["mer"].Config); got == "" || got != want {
+		t.Fatalf("refused spawn traced harness %q, want the resolved %q", got, want)
 	}
 	if rt.created != 0 {
 		t.Fatal("runtime was created for an over-permissive worker")
@@ -2788,6 +2951,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 
 func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports.Agent) (*Manager, *fakeStore, *fakeWorkspace) {
 	t.Helper()
+	return newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+}
+
+// newExitedResumeManagerWith is newExitedResumeManager with a messenger the
+// test keeps, to read what was sent.
+func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent ports.Agent, messenger *fakeMessenger) (*Manager, *fakeStore, *fakeWorkspace) {
+	t.Helper()
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	st.sessions["mer-1"] = domain.SessionRecord{
@@ -2808,7 +2978,7 @@ func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports
 	ws := &fakeWorkspace{}
 	m := New(Deps{
 		Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
-		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+		Messenger: messenger, Lifecycle: &fakeLCM{store: st},
 		DataDir:     t.TempDir(),
 		LookPath:    func(string) (string, error) { return "/bin/true", nil },
 		Executable:  func() (string, error) { return "/opt/ao", nil },
@@ -3717,7 +3887,7 @@ func TestRestoreMemcodeModelFollowsNativeEndpointConfiguration(t *testing.T) {
 
 func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 	for _, source := range []string{"project environment", "daemon environment", "global settings", "workspace settings", "no endpoint", "malformed settings"} {
-		for _, modelSource := range []string{"project default", "role default", "explicit override"} {
+		for _, modelSource := range []string{"project default", "role default", "explicit override", "settings default"} {
 			t.Run(source+"/"+modelSource, func(t *testing.T) {
 				configHome := t.TempDir()
 				t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -3726,7 +3896,12 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				config := testRoleAgents()
 				config.Worker.Harness = domain.HarnessMemcode
 				spawn := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}
+				var defaults SessionModeDefaults
 				switch modelSource {
+				case "settings default":
+					defaults = savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+						domain.HarnessMemcode: {DefaultModel: "opus"},
+					}}
 				case "project default":
 					config.AgentConfig.Model = "opus"
 				case "role default":
@@ -3765,7 +3940,7 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				agent := &modelCheckingMemcodeAgent{}
 				rt := &fakeRuntime{}
 				m := New(Deps{DataDir: t.TempDir(), Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
-					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }, Defaults: defaults})
 				rec, _, _, err := m.Spawn(ctx, spawn)
 				if source == "malformed settings" || (source != "no endpoint" && modelSource == "explicit override") {
 					if err == nil || rt.created != 0 || agent.launchCalls != 0 {
@@ -4792,6 +4967,11 @@ type fakeShellTerminalCloser struct {
 	ended     []domain.SessionID
 	err       error
 	sharedLog *[]string
+	running   bool
+}
+
+func (f *fakeShellTerminalCloser) RunsProgram(context.Context, domain.SessionID) bool {
+	return f.running
 }
 
 func (f *fakeShellTerminalCloser) SuspendSessionShells(_ context.Context, id domain.SessionID) (func(), error) {
@@ -7745,6 +7925,8 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"Orchestrator desktop Browser panel",
 		"agent.browsers.get(\"iab\")",
 		"same live page the user sees",
+		"skip `commands/browser.md` for routine actions",
+		"`tab select <id> [--show]`",
 		"`ao preview <path from the workspace root>`",
 	} {
 		if !strings.Contains(systemPrompt, want) {
@@ -7997,31 +8179,31 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one",
+		"Create a deliverable only when the user asks for a durable output or needs one to make a decision",
 		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"chat or terminal reply",
-		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
-		"Other working material goes in the system temp directory unless the user asked for it",
-		"the scripts that generate the deliverable",
-		"Register and attach only the entry file",
-		"Leave supporting files unregistered unless separately requested",
+		"plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files",
+		"never into the git workspace",
+		"system temp directory",
+		"registering only the entry file",
 		"does not authorize publishing it",
-		"it makes a private link only the user can open, and only the user makes a link public",
-		// A feedback round revises the artifact it already made.
-		"A later round on the same thread or topic is a revision, not a new deliverable",
-		"to retitle it, rename it with `mv` to an unused name",
-		// A terminal session has no thread, so a requested before/after goes on the page.
-		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Keep internal review visuals in the system temp directory.",
-		"neither `ao report --artifact` nor a kept render registers one",
+		"run `ao artifact share <path>` only when the user asks for a link or project rules require one",
+		"only the user makes a link public",
 		"the `commands/artifact.md` guide",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
 		}
 	}
-	if strings.Contains(sp, "naturally document-shaped") {
-		t.Fatal("system prompt must not require files for ordinary summaries")
+	for _, unwanted := range []string{
+		"naturally document-shaped",
+		"embed small assets",
+		"Download saves only the selected file",
+		"rename it with `mv` to an unused name",
+	} {
+		if strings.Contains(sp, unwanted) {
+			t.Fatalf("system prompt retained verbose artifact mechanics %q", unwanted)
+		}
 	}
 	// Only a chat session has a thread to show a page in.
 	const inThread = "A chart, table, or diagram that answers a question goes in the thread with `html_render`, not here."
@@ -8035,12 +8217,62 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	if !strings.Contains(chatPrompt, inThread) {
 		t.Fatalf("chat session prompt missing %q", inThread)
 	}
+}
+
+func TestSystemPrompt_AutomationWorkerIncludesWorkerReportsWithoutOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	runID := domain.AutomationRunID("run-1")
+	st.sessions["mer-auto"] = domain.SessionRecord{ID: "mer-auto", ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID}
+	st.sessions["mer-solo"] = domain.SessionRecord{ID: "mer-solo", ProjectID: "mer", Kind: domain.KindWorker}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	autoPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-auto", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt automation: %v", err)
+	}
+	for _, want := range []string{"## Worker Reports", "ao report --done --note <text>", "ao report --needs-input --note <text>"} {
+		if !strings.Contains(autoPrompt, want) {
+			t.Fatalf("automation worker prompt missing %q:\n%s", want, autoPrompt)
+		}
+	}
+
+	soloPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-solo", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt solo: %v", err)
+	}
+	if strings.Contains(soloPrompt, "## Worker Reports") {
+		t.Fatalf("solo worker prompt unexpectedly included Worker Reports:\n%s", soloPrompt)
+	}
+}
+
+func TestSystemPrompt_ChildWorkerWithTerminatedParentIncludesWorkerReports(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	st.sessions["mer-parent"] = domain.SessionRecord{ID: "mer-parent", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	st.sessions["mer-child"] = domain.SessionRecord{ID: "mer-child", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-parent"}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	got, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-child", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt child with terminated parent: %v", err)
+	}
 	for _, want := range []string{
-		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Show one-off feedback visuals in the thread with `html_render`.",
+		"## Worker Reports",
+		"Report meaningful progress to Orchestrator:",
+		"ao report --done --note <text>",
+		"send your final report (`ao report --done`)",
+		"on your own after your final report",
 	} {
-		if !strings.Contains(chatPrompt, want) {
-			t.Fatalf("chat session prompt missing %q", want)
+		if !strings.Contains(got, want) {
+			t.Fatalf("child worker prompt missing %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"mer-parent", "the active project orchestrator"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("child worker with terminated parent unexpectedly mentioned %q:\n%s", unwanted, got)
 		}
 	}
 }
@@ -12686,8 +12918,13 @@ func TestSend_SkipsConfirmForHooklessHarness(t *testing.T) {
 	m := newSendTestManager(t, fakeAgent{}, msg, st)
 
 	start := time.Now()
-	if err := m.Send(context.Background(), "s1", "hello", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "hello", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Nothing was observed, so only acceptance can be reported.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted for a harness that cannot confirm", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (no nudges for a hookless harness)", len(msg.msgs))
@@ -13421,8 +13658,14 @@ func TestSend_ConfirmsAndNudgesUntilActive(t *testing.T) {
 	msg := &flipOnNudgeMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// The session went active, but no marker ties that turn to this message: a
+	// concurrent send could have started it. Activity alone is not uptake.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when only activity was seen", state)
 	}
 	if len(msg.msgs) != 2 {
 		t.Fatalf("Send calls = %d, want 2 (initial + one nudge)", len(msg.msgs))
@@ -13485,12 +13728,125 @@ func TestSend_ConfirmAcceptsRetainedSubmissionEvidence(t *testing.T) {
 	msg := &advancePromptOnNudgeMessenger{sessionID: "s1", store: st, at: base.Add(time.Hour)}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil,
-		ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil,
+		ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send error = %v, want nil (retained submission evidence recognized)", err)
+	}
+	// The advanced prompt time stops the nudges, but it is shared by every send,
+	// so it does not tie the uptake to this message.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted from timestamp-only evidence", state)
 	}
 	if got := st.sessions["s1"].Activity.State; got == domain.ActivityActive {
 		t.Fatalf("Activity.State = active, want it to have stayed idle (evidence path, not the active path)")
+	}
+}
+
+func TestSend_SeenActiveNeedsThisDeliverysOwnCheckpoint(t *testing.T) {
+	// Only the coordination checkpoint naming this delivery's id ties uptake
+	// to this message. Session activity (an earlier or concurrent turn) and the
+	// shared latest-prompt time (which a concurrent user-authored send also
+	// writes) can both come from another message, so neither may report it.
+	const launchID = "launch-1"
+	for _, tc := range []struct {
+		name         string
+		activeBefore bool
+		fromSession  bool
+		// promptTime advances LatestUserPromptAt during the write, as another
+		// send's prompt record would.
+		promptTime bool
+		// checkpoint records the coordination checkpoint for this delivery.
+		checkpoint bool
+		// spoil alters the recorded checkpoint so it no longer names this
+		// delivery in the current launch.
+		spoil func(*domain.SessionMetadata)
+		want  ports.MessageDeliveryState
+	}{
+		{name: "already in a turn, no marker", activeBefore: true, want: ports.MessageDeliveryAccepted},
+		{name: "another send's turn starts during the write", want: ports.MessageDeliveryAccepted},
+		{name: "another send's prompt time advances during the write", promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "user prompt, own prompt time", activeBefore: true, promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, no checkpoint", fromSession: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, its own checkpoint", fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "already in a turn, its own checkpoint", activeBefore: true, fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "checkpoint from a stale launch", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointGeneration = "launch-0" }, want: ports.MessageDeliveryAccepted},
+		{name: "checkpoint naming another delivery", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointTurnID = "session-send:other" }, want: ports.MessageDeliveryAccepted},
+		{name: "this delivery's id outside a coordination checkpoint", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointState = domain.ConversationCheckpointLegacy }, want: ports.MessageDeliveryAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			state := domain.ActivityIdle
+			if tc.activeBefore {
+				state = domain.ActivityActive
+			}
+			st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+				Activity: domain.Activity{State: state},
+				Metadata: domain.SessionMetadata{LatestUserPromptAt: time.Now().Add(-time.Hour), RuntimeLaunchID: launchID}})
+			msg := &fakeMessenger{onSend: func(id domain.SessionID, message string) {
+				if message == "" {
+					return
+				}
+				rec := st.sessions[id]
+				rec.Activity.State = domain.ActivityActive
+				if tc.promptTime {
+					rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Hour)
+					rec.UpdatedAt = rec.Metadata.LatestUserPromptAt
+				}
+				if tc.checkpoint {
+					deliveryID, ok := domain.CoordinationDeliveryID(message)
+					if !ok {
+						t.Fatalf("session send was not wrapped with a delivery id: %q", message)
+					}
+					rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointCoordination
+					rec.Metadata.ConversationCheckpointGeneration = launchID
+					rec.Metadata.ConversationCheckpointTurnID = deliveryID
+					if tc.spoil != nil {
+						tc.spoil(&rec.Metadata)
+					}
+				}
+				st.sessions[id] = rec
+			}}
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+
+			options := ports.MessageDeliveryOptions{AuthoredByUser: true}
+			if tc.fromSession {
+				options = ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"}
+			}
+			got, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil, options)
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("delivery state = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_EarlierCheckpointIsNotSeenActive(t *testing.T) {
+	const launchID = "launch-1"
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{
+			RuntimeLaunchID:                  launchID,
+			ConversationCheckpointState:      domain.ConversationCheckpointCoordination,
+			ConversationCheckpointGeneration: launchID,
+			ConversationCheckpointTurnID:     "session-send:repeated",
+		}})
+	m := newSendTestManager(t, signalingAgent{}, &fakeMessenger{}, st)
+
+	got, err := m.SendWithDeliveryState(context.Background(), "s1",
+		domain.WrapSessionDelivery("session-send:repeated", "again"), nil, ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted: the checkpoint predates this send", got)
 	}
 }
 
@@ -13604,8 +13960,14 @@ func TestSend_NoNudgeWhenBlockedAppearsMidWait(t *testing.T) {
 	msg := &blockOnSendMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.Send(context.Background(), "s1", "run the migration", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "run the migration", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Confirmation stopped at the decision without seeing the agent start, so
+	// it must not be reported as seen active.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when confirmation stopped at a decision", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (blocked observed mid-confirm, no nudge)", len(msg.msgs))
@@ -14240,6 +14602,209 @@ func TestResumeAgent_RuntimeFailureNamesRelaunchStep(t *testing.T) {
 	}
 }
 
+type confirmingAfterStartAgent struct {
+	afterStartAgent
+	confirmErr error
+}
+
+type encodedAfterStartAgent struct {
+	afterStartAgent
+	encodeErr       error
+	confirmedPrompt string
+}
+
+func (a *encodedAfterStartAgent) EncodeTerminalMessage(prompt string) (string, error) {
+	return "\x1b[200~" + prompt + "\x1b[201~", a.encodeErr
+}
+
+func (*encodedAfterStartAgent) PrimesAfterStartSubmit() bool { return false }
+
+func (a *encodedAfterStartAgent) AfterStartSubmitState(_ context.Context, _ ports.LaunchConfig, _, prompt string) (ports.AfterStartSubmitState, error) {
+	a.confirmedPrompt = prompt
+	return ports.AfterStartSubmitted, nil
+}
+
+func TestSpawn_EncodedFirstTurnKeepsSemanticPromptForConfirmation(t *testing.T) {
+	for _, failEncoding := range []bool{false, true} {
+		t.Run(fmt.Sprint(failEncoding), func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rt := &selectingRuntime{viewport: "EMPTY"}
+			msg := &fakeMessenger{}
+			agent := &encodedAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+			if failEncoding {
+				agent.encodeErr = errors.New("invalid terminal payload")
+			}
+			m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+				Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			prompt := "first line\nsecond line"
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: prompt})
+			if failEncoding {
+				if !errors.Is(err, agent.encodeErr) || len(msg.msgs) != 0 || agent.confirmedPrompt != "" {
+					t.Fatalf("encoding failure: err=%v messages=%d confirmed=%q", err, len(msg.msgs), agent.confirmedPrompt)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(msg.msgs) != 1 || msg.msgs[0] != "\x1b[200~"+prompt+"\x1b[201~" {
+				t.Fatalf("first turn was not encoded exactly once: %#v", msg.msgs)
+			}
+			if agent.confirmedPrompt != prompt || st.sessions["mer-1"].Metadata.Prompt != prompt {
+				t.Fatal("terminal encoding changed the semantic or stored task")
+			}
+		})
+	}
+}
+
+func (confirmingAfterStartAgent) PrimesAfterStartSubmit() bool { return true }
+
+func (confirmingAfterStartAgent) ComposerIsEmpty(output string) bool { return output == "EMPTY" }
+
+func (a confirmingAfterStartAgent) AfterStartSubmitState(_ context.Context, _ ports.LaunchConfig, output, _ string) (ports.AfterStartSubmitState, error) {
+	if a.confirmErr != nil {
+		return ports.AfterStartSubmitUnknown, a.confirmErr
+	}
+	switch output {
+	case "DRAFT":
+		return ports.AfterStartDraftPending, nil
+	case "SUBMITTED":
+		return ports.AfterStartSubmitted, nil
+	default:
+		return ports.AfterStartSubmitUnknown, nil
+	}
+}
+
+func shortenAfterStartSubmitTimings(t *testing.T) {
+	t.Helper()
+	timeout, poll, settle := afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle
+	afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle = 2*time.Second, time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() {
+		afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle = timeout, poll, settle
+	})
+}
+
+func TestSpawn_AfterStartSubmitConfirmerResubmitsStuckDraft(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, sent string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "DRAFT"
+		}
+		// The first Enter after the typed turn submits the stuck draft.
+		if len(msg.msgs) == 3 && sent == "" {
+			rt.viewport = "SUBMITTED"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 3 || msg.msgs[0] != "" || msg.msgs[1] != "fix the button" || msg.msgs[2] != "" {
+		t.Fatalf("delivered = %#v, want priming Enter, the turn, one re-submit", msg.msgs)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerFailsWhenDraftNeverSubmits(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, _ string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "DRAFT"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil {
+		t.Fatal("spawn reported success while the first turn stayed unsent")
+	}
+	if got := len(msg.msgs); got != 2+afterStartSubmitMaxRetries {
+		t.Fatalf("delivered %d messages (%#v), want priming Enter, the turn and %d bounded re-submits", got, msg.msgs, afterStartSubmitMaxRetries)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerNeverEntersIntoUnknownScreen(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	afterStartSubmitTimeout = 50 * time.Millisecond
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, _ string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "a native dialog"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil || !strings.Contains(err.Error(), "acceptance could not be confirmed") {
+		t.Fatalf("unknown native screen reported success: %v", err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("delivered = %#v, want only priming Enter and the turn", msg.msgs)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerDoesNotPrimeDraftOrDialog(t *testing.T) {
+	for _, viewport := range []string{"DRAFT", "a native dialog"} {
+		t.Run(viewport, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rt := &selectingRuntime{viewport: viewport}
+			msg := &fakeMessenger{}
+			agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+			m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+				Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil {
+				t.Fatal("spawn primed an unconfirmed composer")
+			}
+			if len(msg.msgs) != 0 || rt.destroyed != 1 {
+				t.Fatalf("messages=%q destroyed=%d", msg.msgs, rt.destroyed)
+			}
+		})
+	}
+}
+
+type runtimeWithoutStyledOutput struct{ runtimeController }
+
+func TestAfterStartSubmitConfirmerRequiresStyledOutputAndNativeEvidence(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &fakeRuntime{}
+	msg := &fakeMessenger{}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: runtimeWithoutStyledOutput{rt}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil || !strings.Contains(err.Error(), "styled terminal output") {
+		t.Fatalf("missing styled output err=%v", err)
+	}
+	if len(msg.msgs) != 0 {
+		t.Fatalf("unconfirmed priming input=%q", msg.msgs)
+	}
+	if err := m.confirmAfterStartSubmit(ctx, agent, ports.LaunchConfig{}, ports.RuntimeHandle{}, "mer-1", "fix the button"); err == nil {
+		t.Fatal("confirmation silently succeeded without a styled surface")
+	}
+	m.runtime = &selectingRuntime{viewport: "SUBMITTED"}
+	agent.confirmErr = errors.New("native history unreadable")
+	if err := m.confirmAfterStartSubmit(ctx, agent, ports.LaunchConfig{}, ports.RuntimeHandle{}, "mer-1", "fix the button"); err == nil || !strings.Contains(err.Error(), "native history unreadable") {
+		t.Fatalf("native read failure err=%v", err)
+	}
+}
+
 func TestSpawn_BaseBranchOverridesTheProjectDefaultForThisSessionOnly(t *testing.T) {
 	m, st, _, ws := newManager()
 	config := testRoleAgents()
@@ -14328,7 +14893,7 @@ func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	}
 	offered = true
 	pointer := m.aoSkillPointer(false)
-	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open"} {
+	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
 		}
@@ -14363,5 +14928,77 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+type settledChat struct {
+	ChatLauncher
+	settled map[domain.SessionID]bool
+}
+
+func (c settledChat) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
+	return c.settled[id], nil
+}
+
+type subagentStore struct {
+	*fakeStore
+	awaits bool
+}
+
+func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool, error) {
+	return s.awaits, nil
+}
+
+type workloadRuntime struct {
+	*fakeRuntime
+	commands int
+	err      error
+}
+
+func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, r.err
+}
+
+func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode                           domain.SessionMode
+		unsettled, awaits, shell, want bool
+		childUnsettled, childFailed    bool
+		commands                       int
+		probeErr                       error
+		agent                          ports.Agent
+	}{
+		"nothing left":                {},
+		"chat not settled":            {unsettled: true, want: true},
+		"subagent at work":            {awaits: true, want: true},
+		"subagent's command runs on":  {childUnsettled: true, want: true},
+		"subagent that never started": {childUnsettled: true, childFailed: true},
+		"program in a shell":          {shell: true, want: true},
+		"terminal, nothing left":      {mode: domain.SessionModeTUI},
+		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+		"terminal, probe failed":      {mode: domain.SessionModeTUI, probeErr: errors.New("no process table"), want: true},
+		"agent without a supervisor":  {mode: domain.SessionModeTUI, probeErr: errors.New("exact supervisor is not running"), agent: fakeAgent{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
+			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
+			if tc.childFailed {
+				child := st.sessions["mer-2"]
+				child.ProvisionState = domain.SessionProvisionFailed
+				st.sessions["mer-2"] = child
+			}
+			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands, tc.probeErr}
+			m.agents = singleAgent{agent: tc.agent}
+			if tc.agent == nil {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
+			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
+			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
+				t.Fatalf("held = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

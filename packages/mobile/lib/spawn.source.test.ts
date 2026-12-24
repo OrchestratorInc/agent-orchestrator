@@ -46,6 +46,13 @@ describe("spawn page", () => {
 });
 
 describe("spawn composer", () => {
+	// A machine with no projects used to leave the picker on "Choose project"
+	// with Start disabled and nothing saying why.
+	it("starts a standalone agent where there are no projects to pick", () => {
+		expect(spawn).toContain("const noProjects = projectsKnown && projects.length === 0;");
+		expect(spawn).toContain("resolved ?? (noProjects && (!cloudSelected || cloudStandaloneOffered) ? STANDALONE_PROJECT : null)");
+	});
+
 	it("puts Standalone agent after projects with a section break", () => {
 		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
 		expect(spawn).not.toContain('label: "Standalone worker"');
@@ -172,7 +179,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);");
 	});
 });
 
@@ -330,14 +337,14 @@ describe("spawn draft", () => {
 	it("stops a Start whose draft save was dropped, and clears only its own draft once started", () => {
 		const send = spawn.slice(spawn.indexOf("const saved = await saveBeforeStart("), spawn.indexOf("if (projectId === STANDALONE_PROJECT)"));
 		expectBefore(send, "if (saved === \"dropped\") {\n\t\t\t\tholding.current = false;\n\t\t\t\thaptics.error();\n\t\t\t\tsetError(START_DROPPED_NOTICE);\n\t\t\t\tsetBusy(false);\n\t\t\t\treturn;\n\t\t\t}", "await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
-		expect(send).toContain("void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});");
+		expect(send).toContain("void draftSaver.flush().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});");
 		expect(spawn).not.toContain("then(clearSpawnDraft)");
 	});
 
 	// A dropped Start used to stop silently: Start seemed to do nothing. It
 	// says why, sends no task, and the line goes once the form is edited.
 	describe("a Start whose draft save was dropped", () => {
-		const onSpawn = between(spawn, "const onSpawn = async () => {", "// While a request runs, the back swipe is off too");
+		const onSpawn = between(spawn, "const onSpawn = async (prompt: string) => {", "// While a request runs, the back swipe is off too");
 		const dropped = between(onSpawn, "if (saved === \"dropped\") {", "}");
 
 		it("shows the notice in the page's Start error line and sends no task", () => {
@@ -357,7 +364,7 @@ describe("spawn draft", () => {
 		it("clears the notice on every edit the user makes to the form", () => {
 			expect(spawn).toContain("const edited = <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => {\n\t\tsetError(errorAfterEdit);");
 			expect(between(spawn, "const edited = <A extends unknown[]>", "const clearModelOverride = ")).toContain("change(...args);\n\t};");
-			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={() => { void onSpawn(); }}");
+			const controls = between(spawn, "<SpawnComposerControls", "onSpawn={(text) => { void onSpawn(text); }}");
 			for (const prop of [
 				"onSelectHost={edited(chooseHost)}",
 				"onSelectProject={edited(changeProject)}",
@@ -422,7 +429,7 @@ describe("spawn draft", () => {
 		const send = spawn.slice(spawn.indexOf("const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort, fastMode: fast || undefined });"), spawn.indexOf("startedDraft.current = { prompt"));
 		expect(send).toContain("requestMatches(requestRef.current, payload, attachmentsRef.current)");
 		expect(send).toContain("attachments: attachmentsKey(attachmentsRef.current)");
-		expect(send.indexOf("const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });")).toBeGreaterThan(0);
+		expect(send.indexOf("const draft = { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent };\n\t\t\tconst saved = await saveBeforeStart(draftSaver, draft);")).toBeGreaterThan(0);
 		expect(send.indexOf("await saveBeforeStart(")).toBeLessThan(send.indexOf("await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });"));
 		expect(spawn).toContain("if (draft.request) requestRef.current = draft.request;");
 		// Compared by content: never by the attachments array object.
