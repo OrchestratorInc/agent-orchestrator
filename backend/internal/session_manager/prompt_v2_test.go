@@ -149,6 +149,11 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 			}
 		}
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for version, prompt := range []string{v1, v2} {
+			if !strings.Contains(prompt, "Pending or unknown CI and reviews do not block completion") || strings.Contains(prompt, "When CI passes and your task is complete") {
+				t.Errorf("chat=%v: V%d worker should finish with checks pending", chat, version+1)
+			}
+		}
 		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
 			t.Errorf("chat=%v: V1 worker prompt changed", chat)
 		}

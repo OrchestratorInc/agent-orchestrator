@@ -67,7 +67,7 @@ Starting work:
 {{if not .Cloud}}- Before starting several workers or one long task, run `ao cloud advise --json --workers <N>`. Start the work either way. Only if it returns `"recommend": true`, also run `ao cloud suggest`. Never move sessions yourself or ask again after a dismissal (commands/cloud.md).
 {{end}}
 While it runs:
-- Keep track of each worker's output, PR, CI and reviews. When work depends on another worker, or the user wants to hear about something, set `ao follow-up watch` in the same turn.
+- Let workers go idle after PR/MR pushes. Monitor CI or reviews only when required. For dependencies or requested updates, set `ao follow-up watch` in the same turn.
 - Talk to workers only with `ao send`, never through their terminals. Answer a blocked worker from what you know; ask the user only when you can't.
 - Send CI failures and requested changes to the worker that owns the PR.
 - If a worker is stuck, use `ao session interrupt`, wait until it reads idle, then send clearer instructions. If it stays active, `ao session kill` it before starting a replacement, or ask the user before leaving it running (commands/session.md).

@@ -52,6 +52,11 @@ and resolve the threads you fixed. With several PRs, look at every failure and
 comment first, then order the work by blockers, stack order, failing scope, and
 user priority.
 
+After opening or updating your own PR, finish the claim and any requested work,
+report the link and what you know about checks, then end the turn. This also
+applies after a fix. Leave pending checks and reviews to Orchestrator. Only wait
+when explicitly asked or when the task requires the result, such as a merge.
+
 ## Admin merge
 
 Only when the human explicitly requests an admin merge and project rules allow
