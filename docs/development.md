@@ -201,19 +201,25 @@ terminal.
 
 ```bash
 cd frontend
-npm run dev            # Electron dev mode
-npm run dev:web        # Web-only (no Electron, for quick UI iteration)
+npm run web:capture -- --route /projects/ao-demo --out /tmp/board.png   # Headless screenshot (default for UI captures)
+npm run web:capture -- --route /projects/ao-demo --gif /tmp/flow.gif --click 'text=Resolve reviewer feedback' --pause 800
+npm run web:preview    # Interactive web preview on a free port (Rosé Pine dark + sample bridge)
+npm run dev:web        # Bare Vite renderer dev server (no preview bridge)
+npm run dev            # Full Electron dev app + daemon (only when Electron/native/daemon behavior is needed)
 ```
 
-`dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
+`web:capture` and `web:preview` strip inherited `AO_*` env vars, pick a free loopback port, disable macOS translucency so headless screenshots have a solid background, apply the Rosé Pine dark theme at a fixed `1440x900` viewport, and answer read-only `/api/v1/*` routes from in-memory fixtures (refusing mutating requests with `405`). Pass `--daemon http://127.0.0.1:<port>` to load a frozen, read-only `GET` snapshot from an isolated dev daemon (port `3001` and non-loopback hosts are refused so real user data is never touched). Use `web:capture --url http://127.0.0.1:<port>` to reuse a running `web:preview` server across captures.
+
+Bare `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
 `AO_DEV_API_TARGET` forwards them to one, for example
 `AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. This does not let
 the browser renderer use that daemon: its same-origin requests carry
 `Sec-Fetch-Site`, and the daemon refuses them with `403 ORIGIN_FORBIDDEN`. Only
 tools that call the dev server's `/api` without browser headers (scripts,
 Node `fetch`) get through, and they reach that daemon's data, so use a dev or
-isolated daemon. To run the renderer against a real daemon, launch the
-desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
+isolated daemon. To test Electron main/preload/IPC, native window chrome,
+`WebContentsView` browser composition, live PTY/tmux terminals, or mutating
+daemon flows, launch the desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
 
 ### Build
 

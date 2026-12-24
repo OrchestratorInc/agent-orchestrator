@@ -1,0 +1,714 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createNetServer } from "node:net";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+	buildSampleApiFixtures,
+	clearProcessAoEnv,
+	createPreviewVitePlugin,
+	fetchReadOnlyDaemonSnapshot,
+} from "./web-preview-bridge.mjs";
+
+const scriptPath = fileURLToPath(import.meta.url);
+const frontendDir = path.resolve(path.dirname(scriptPath), "..");
+
+const HELP_TEXT = `Usage: node scripts/web-capture.mjs [options]
+
+Start the desktop renderer in a headless or interactive browser on a free port
+against sample workspaces or a read-only snapshot from an isolated dev daemon.
+
+Server & data:
+  --serve                 Keep the Vite preview server running until Ctrl+C
+  --open                  With --serve, open a visible browser window
+  --url <url>             Reuse an already-running web:preview server
+  --port <n>              Bind a specific loopback port (default: free port)
+  --daemon <url>          Read-only snapshot from an isolated daemon (refuses 3001)
+
+Theme & viewport:
+  --route <path>          Initial hash route (default: /projects/ao-demo)
+  --theme <dark|light>    Appearance mode (default: dark)
+  --style <id>            Color palette id (default: rose-pine)
+  --viewport <WxH>        Fixed viewport (default: 1440x900)
+  --dpr <n>               Device pixel ratio (default: 2 for PNG, 1 for GIF-only)
+  --browser <path>        Explicit Chromium/Chrome binary path
+
+Capture & steps:
+  --out <path>            Output .png screenshot or .gif recording
+  --screenshot <path>     Output .png screenshot
+  --gif <path>            Output .gif recording (CDP screencast + ffmpeg)
+  --gif-width <px>        Max GIF output width (default: 1280)
+  --fps <n>               Max GIF frames per second (default: 10)
+  --duration <ms>         Idle recording time for GIFs without steps (default: 1200)
+  --full-page             Capture full scrollable page for PNG screenshots
+  --wait <ms>             Settle delay before screenshot (default: 400)
+  --timeout <ms>          Render readiness timeout in ms (default: 90000)
+  --wait-for <selector>   Wait for selector before capturing
+  --wait-text <text>      Wait for visible text before capturing
+  --steps <file.json>     JSON array of interaction steps
+  --goto <route>          Step: navigate to another hash route
+  --click <selector>      Step: click selector
+  --hover <selector>      Step: hover selector
+  --fill <sel>=<val>      Step: fill input selector with value
+  --press <key>           Step: press keyboard key
+  --pause <ms>            Step: wait ms
+  --metrics               Print startup timing and peak RSS JSON to stdout
+  --verbose               Print stage timestamps to stderr
+  -h, --help              Show this help
+`;
+
+export function normalizeRoute(raw) {
+	const trimmed = (raw || "/").trim().replace(/^#/, "");
+	return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+export function parseViewport(raw) {
+	const match = /^(\d+)x(\d+)$/i.exec((raw || "").trim());
+	if (!match) throw new Error(`Invalid --viewport "${raw}". Expected WxH such as 1440x900.`);
+	const width = Number(match[1]);
+	const height = Number(match[2]);
+	if (width < 320 || height < 240 || width > 7680 || height > 4320) {
+		throw new Error(`Viewport ${width}x${height} is outside supported bounds.`);
+	}
+	return { width, height };
+}
+
+export function parseCliArgs(argv) {
+	const options = {
+		serve: false,
+		open: false,
+		help: false,
+		url: null,
+		port: null,
+		daemon: null,
+		route: "/projects/ao-demo",
+		theme: "dark",
+		style: "rose-pine",
+		viewport: { width: 1440, height: 900 },
+		dpr: null,
+		browser: null,
+		screenshot: null,
+		gif: null,
+		gifWidth: 1280,
+		fps: 10,
+		duration: 1200,
+		fullPage: false,
+		wait: 400,
+		timeout: 90_000,
+		waitFor: null,
+		waitText: null,
+		metrics: false,
+		verbose: false,
+		steps: [],
+	};
+
+	const nextValue = (index, flag) => {
+		const value = argv[index + 1];
+		if (value === undefined || value.startsWith("--")) {
+			throw new Error(`${flag} requires a value`);
+		}
+		return value;
+	};
+
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === "-h" || arg === "--help") options.help = true;
+		else if (arg === "--serve") options.serve = true;
+		else if (arg === "--open") options.open = true;
+		else if (arg === "--full-page") options.fullPage = true;
+		else if (arg === "--metrics") options.metrics = true;
+		else if (arg === "--verbose") options.verbose = true;
+		else if (arg === "--url") {
+			options.url = nextValue(i, arg).replace(/\/+$/, "");
+			i += 1;
+		} else if (arg === "--port") {
+			options.port = Number(nextValue(i, arg));
+			if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
+				throw new Error(`Invalid --port "${argv[i + 1]}"`);
+			}
+			i += 1;
+		} else if (arg === "--daemon") {
+			options.daemon = nextValue(i, arg);
+			i += 1;
+		} else if (arg === "--route") {
+			options.route = normalizeRoute(nextValue(i, arg));
+			i += 1;
+		} else if (arg === "--theme") {
+			const theme = nextValue(i, arg);
+			if (theme !== "dark" && theme !== "light") throw new Error(`--theme must be "dark" or "light"`);
+			options.theme = theme;
+			i += 1;
+		} else if (arg === "--style") {
+			options.style = nextValue(i, arg);
+			i += 1;
+		} else if (arg === "--viewport") {
+			options.viewport = parseViewport(nextValue(i, arg));
+			i += 1;
+		} else if (arg === "--dpr") {
+			options.dpr = Number(nextValue(i, arg));
+			if (!Number.isFinite(options.dpr) || options.dpr < 1 || options.dpr > 3) {
+				throw new Error(`--dpr must be between 1 and 3`);
+			}
+			i += 1;
+		} else if (arg === "--browser") {
+			options.browser = nextValue(i, arg);
+			i += 1;
+		} else if (arg === "--out") {
+			const target = path.resolve(nextValue(i, arg));
+			if (target.toLowerCase().endsWith(".gif")) options.gif = target;
+			else options.screenshot = target;
+			i += 1;
+		} else if (arg === "--screenshot") {
+			options.screenshot = path.resolve(nextValue(i, arg));
+			i += 1;
+		} else if (arg === "--gif") {
+			options.gif = path.resolve(nextValue(i, arg));
+			i += 1;
+		} else if (arg === "--gif-width") {
+			options.gifWidth = Number(nextValue(i, arg));
+			i += 1;
+		} else if (arg === "--fps") {
+			options.fps = Math.max(1, Math.min(30, Number(nextValue(i, arg))));
+			i += 1;
+		} else if (arg === "--duration") {
+			options.duration = Math.max(0, Number(nextValue(i, arg)));
+			i += 1;
+		} else if (arg === "--wait") {
+			options.wait = Math.max(0, Number(nextValue(i, arg)));
+			i += 1;
+		} else if (arg === "--timeout") {
+			options.timeout = Math.max(1_000, Number(nextValue(i, arg)));
+			i += 1;
+		} else if (arg === "--wait-for") {
+			options.waitFor = nextValue(i, arg);
+			i += 1;
+		} else if (arg === "--wait-text") {
+			options.waitText = nextValue(i, arg);
+			i += 1;
+		} else if (arg === "--steps") {
+			const filePath = path.resolve(nextValue(i, arg));
+			const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+			if (!Array.isArray(parsed)) throw new Error(`--steps file must contain a JSON array`);
+			options.steps.push(...parsed);
+			i += 1;
+		} else if (arg === "--goto") {
+			options.steps.push({ type: "route", route: normalizeRoute(nextValue(i, arg)) });
+			i += 1;
+		} else if (arg === "--click") {
+			options.steps.push({ type: "click", selector: nextValue(i, arg) });
+			i += 1;
+		} else if (arg === "--hover") {
+			options.steps.push({ type: "hover", selector: nextValue(i, arg) });
+			i += 1;
+		} else if (arg === "--fill") {
+			const raw = nextValue(i, arg);
+			const sep = raw.indexOf("=");
+			if (sep <= 0) throw new Error(`--fill expects selector=value, got "${raw}"`);
+			options.steps.push({ type: "fill", selector: raw.slice(0, sep), value: raw.slice(sep + 1) });
+			i += 1;
+		} else if (arg === "--press") {
+			options.steps.push({ type: "press", key: nextValue(i, arg) });
+			i += 1;
+		} else if (arg === "--pause") {
+			options.steps.push({ type: "wait", ms: Number(nextValue(i, arg)) });
+			i += 1;
+		} else {
+			throw new Error(`Unknown option: ${arg}`);
+		}
+	}
+
+	if (options.dpr === null) {
+		options.dpr = options.gif && !options.screenshot ? 1 : 2;
+	}
+
+	return options;
+}
+
+async function allocateFreePort() {
+	const probe = createNetServer();
+	await new Promise((resolve, reject) => {
+		probe.once("error", reject);
+		probe.listen(0, "127.0.0.1", resolve);
+	});
+	const address = probe.address();
+	const port = typeof address === "object" && address ? address.port : 0;
+	await new Promise((resolve) => probe.close(resolve));
+	return port;
+}
+
+function assertFfmpegAvailable() {
+	const result = spawnSync("ffmpeg", ["-version"], { stdio: "ignore", windowsHide: true });
+	if (result.error || result.status !== 0) {
+		throw new Error("GIF recording requires ffmpeg on PATH (e.g. `brew install ffmpeg`).");
+	}
+}
+
+async function launchChromium(chromium, { headless, executablePath, viewport }) {
+	const args = viewport ? [`--window-size=${viewport.width},${viewport.height}`] : [];
+	const attempts = [];
+	if (executablePath) {
+		attempts.push({ headless, executablePath, args });
+	} else {
+		if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+			attempts.push({ headless, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, args });
+		}
+		const bundledPath = typeof chromium.executablePath === "function" ? chromium.executablePath() : "";
+		if (bundledPath && existsSync(bundledPath)) {
+			attempts.push({ headless, args });
+		}
+		attempts.push({ headless, channel: "chrome", args });
+		attempts.push({ headless, channel: "msedge", args });
+		for (const candidate of ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"]) {
+			if (existsSync(candidate)) attempts.push({ headless, executablePath: candidate, args });
+		}
+	}
+
+	let lastError;
+	for (const launchOptions of attempts) {
+		try {
+			return await chromium.launch(launchOptions);
+		} catch (error) {
+			lastError = error;
+		}
+	}
+	throw new Error(
+		`Could not launch Chromium or Chrome (${lastError instanceof Error ? lastError.message : String(lastError)}). ` +
+			`Run \`npx playwright install chromium\` in frontend/ or pass --browser <path>.`,
+	);
+}
+
+function readProcessTreeRssBytes(rootPids) {
+	if (process.platform === "win32") return process.memoryUsage().rss;
+	try {
+		const raw = execFileSync("ps", ["-axo", "pid=,ppid=,rss="], { encoding: "utf8" });
+		const rows = [];
+		for (const line of raw.split("\n")) {
+			const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+			if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), rssKb: Number(match[3]) });
+		}
+		const included = new Set(rootPids.filter((pid) => Number.isInteger(pid) && pid > 0));
+		let grew = true;
+		while (grew) {
+			grew = false;
+			for (const row of rows) {
+				if (included.has(row.ppid) && !included.has(row.pid)) {
+					included.add(row.pid);
+					grew = true;
+				}
+			}
+		}
+		let totalKb = 0;
+		for (const row of rows) {
+			if (included.has(row.pid)) totalKb += row.rssKb;
+		}
+		return totalKb * 1024;
+	} catch {
+		return process.memoryUsage().rss;
+	}
+}
+
+async function waitForAppReady(page, options) {
+	await page.waitForFunction(
+		() => {
+			const root = document.getElementById("root");
+			return Boolean(root && root.childElementCount > 0 && (document.body.innerText || "").trim().length > 20);
+		},
+		undefined,
+		{ timeout: options.timeout },
+	);
+	await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
+	if (options.waitFor) {
+		await page.locator(options.waitFor).first().waitFor({ state: "visible", timeout: options.timeout });
+	}
+	if (options.waitText) {
+		await page.getByText(options.waitText, { exact: false }).first().waitFor({ state: "visible", timeout: options.timeout });
+	}
+	if (options.wait > 0) {
+		await page.waitForTimeout(options.wait);
+	}
+}
+
+async function runStep(page, step) {
+	switch (step.type) {
+		case "route": {
+			const route = normalizeRoute(step.route);
+			await page.evaluate((next) => {
+				window.location.hash = `#${next}`;
+			}, route);
+			await page.waitForTimeout(step.wait ?? 350);
+			break;
+		}
+		case "click":
+			await page.locator(step.selector).first().click({ timeout: 10_000 });
+			if (step.wait) await page.waitForTimeout(step.wait);
+			break;
+		case "hover":
+			await page.locator(step.selector).first().hover({ timeout: 10_000 });
+			if (step.wait) await page.waitForTimeout(step.wait);
+			break;
+		case "fill":
+			await page.locator(step.selector).first().fill(step.value ?? "", { timeout: 10_000 });
+			if (step.wait) await page.waitForTimeout(step.wait);
+			break;
+		case "press":
+			await page.keyboard.press(step.key);
+			if (step.wait) await page.waitForTimeout(step.wait);
+			break;
+		case "wait":
+			await page.waitForTimeout(step.ms ?? 300);
+			break;
+		case "waitFor":
+			await page.locator(step.selector).first().waitFor({ state: "visible", timeout: 15_000 });
+			break;
+		case "screenshot": {
+			const outPath = path.resolve(step.path);
+			mkdirSync(path.dirname(outPath), { recursive: true });
+			await page.screenshot({ path: outPath, fullPage: Boolean(step.fullPage) });
+			break;
+		}
+		default:
+			throw new Error(`Unsupported step type "${step.type}"`);
+	}
+}
+
+function encodeGifFromFrames(frames, outputPath, { fps, gifWidth, viewportWidth, viewportHeight }) {
+	const workDir = mkdtempSync(path.join(tmpdir(), "ao-web-gif-"));
+	try {
+		const minStepMs = Math.round(1000 / fps);
+		const sampled = [];
+		for (const frame of frames) {
+			const prev = sampled[sampled.length - 1];
+			if (!prev || frame.timeMs - prev.timeMs >= minStepMs) {
+				sampled.push(frame);
+			}
+		}
+		const last = frames[frames.length - 1];
+		if (last && sampled[sampled.length - 1] !== last) sampled.push(last);
+
+		const targetWidth = Math.min(gifWidth, viewportWidth);
+		const targetHeight = Math.round((targetWidth * viewportHeight) / viewportWidth);
+		const normalizeFilter = `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+
+		const concatLines = ["ffconcat version 1.0"];
+		for (let i = 0; i < sampled.length; i += 1) {
+			const rawFile = path.join(workDir, `raw-${String(i).padStart(4, "0")}.png`);
+			const normFile = path.join(workDir, `frame-${String(i).padStart(4, "0")}.png`);
+			writeFileSync(rawFile, sampled[i].buffer);
+			execFileSync("ffmpeg", ["-y", "-i", rawFile, "-vf", normalizeFilter, normFile], {
+				stdio: "pipe",
+				windowsHide: true,
+			});
+			concatLines.push(`file '${normFile.replace(/'/g, "'\\''")}'`);
+			const next = sampled[i + 1];
+			const durationSec = next
+				? Math.max(0.05, Math.min(2.0, (next.timeMs - sampled[i].timeMs) / 1000))
+				: 0.7;
+			concatLines.push(`duration ${durationSec.toFixed(3)}`);
+		}
+		const lastFile = path.join(workDir, `frame-${String(sampled.length - 1).padStart(4, "0")}.png`);
+		concatLines.push(`file '${lastFile.replace(/'/g, "'\\''")}'`);
+
+		const concatPath = path.join(workDir, "frames.ffconcat");
+		writeFileSync(concatPath, `${concatLines.join("\n")}\n`);
+
+		const palettePath = path.join(workDir, "palette.png");
+
+		mkdirSync(path.dirname(outputPath), { recursive: true });
+		execFileSync(
+			"ffmpeg",
+			["-y", "-f", "concat", "-safe", "0", "-i", concatPath, "-vf", "palettegen=stats_mode=diff", palettePath],
+			{ stdio: "pipe", windowsHide: true },
+		);
+		execFileSync(
+			"ffmpeg",
+			[
+				"-y",
+				"-f",
+				"concat",
+				"-safe",
+				"0",
+				"-i",
+				concatPath,
+				"-i",
+				palettePath,
+				"-lavfi",
+				"[0:v][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
+				"-loop",
+				"0",
+				outputPath,
+			],
+			{ stdio: "pipe", windowsHide: true },
+		);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+}
+
+async function startVitePreviewServer(options) {
+	const port = options.port ?? (await allocateFreePort());
+	let workspaces = null;
+	let apiFixtures = buildSampleApiFixtures();
+	let expandedProjectIds = ["ao-demo", "docs-site"];
+	let mode = "sample";
+
+	if (options.daemon) {
+		const snapshot = await fetchReadOnlyDaemonSnapshot(options.daemon);
+		workspaces = snapshot.workspaces;
+		apiFixtures = snapshot.apiFixtures;
+		expandedProjectIds = snapshot.expandedProjectIds;
+		mode = `daemon-readonly:${snapshot.daemonUrl}`;
+	}
+
+	process.env.VITE_NO_ELECTRON = "1";
+	process.env.VITE_AO_API_BASE_URL = "";
+	const viteEntry = pathToFileURL(path.join(frontendDir, "node_modules/vite/dist/node/index.js")).href;
+	const { createServer } = await import(viteEntry);
+
+	process.chdir(frontendDir);
+	const previewPlugin = createPreviewVitePlugin({
+		port,
+		theme: options.theme,
+		style: options.style,
+		workspaces,
+		expandedProjectIds,
+		apiFixtures,
+		preserveStorage: options.serve,
+	});
+
+	const server = await createServer({
+		configFile: path.join(frontendDir, "vite.renderer.config.ts"),
+		root: frontendDir,
+		logLevel: "error",
+		server: {
+			host: "127.0.0.1",
+			port,
+			strictPort: true,
+			...(options.serve ? {} : { watch: null }),
+		},
+		plugins: [previewPlugin],
+	});
+	await server.listen();
+	return { server, url: `http://127.0.0.1:${port}`, port, mode };
+}
+
+async function main() {
+	clearProcessAoEnv();
+	const options = parseCliArgs(process.argv.slice(2));
+	if (options.help) {
+		process.stdout.write(HELP_TEXT);
+		return;
+	}
+	if (!options.serve && !options.screenshot && !options.gif && options.steps.every((s) => s.type !== "screenshot")) {
+		throw new Error("Specify --serve, --out <file.png|file.gif>, --screenshot <file.png>, or --gif <file.gif>. Run with --help for usage.");
+	}
+	if (options.gif) assertFfmpegAvailable();
+
+	const startedAt = Date.now();
+	const trace = (msg) => {
+		if (options.verbose) process.stderr.write(`[web-capture +${Date.now() - startedAt}ms] ${msg}\n`);
+	};
+	let viteHandle = null;
+	let browser = null;
+	let peakRssBytes = process.memoryUsage().rss;
+	const sampleMemory = () => {
+		const browserPid = browser?.process?.()?.pid;
+		const rss = readProcessTreeRssBytes([process.pid, ...(browserPid ? [browserPid] : [])]);
+		if (rss > peakRssBytes) peakRssBytes = rss;
+	};
+
+	const cleanup = async () => {
+		if (browser) {
+			const b = browser;
+			browser = null;
+			await b.close().catch(() => undefined);
+		}
+		if (viteHandle) {
+			const s = viteHandle.server;
+			viteHandle = null;
+			await s.close().catch(() => undefined);
+		}
+	};
+
+	const onSignal = (signal) => {
+		void cleanup().finally(() => {
+			process.exit(signal === "SIGINT" ? 130 : 143);
+		});
+	};
+	process.once("SIGINT", onSignal);
+	process.once("SIGTERM", onSignal);
+
+	try {
+		const require = createRequire(import.meta.url);
+		const needsBrowser = !options.serve || options.open;
+		const playwright = needsBrowser ? require(path.join(frontendDir, "node_modules/playwright")) : null;
+
+		trace("starting server and browser");
+		const serverPromise = options.url
+			? Promise.resolve({ server: null, url: options.url, port: Number(new URL(options.url).port), mode: "external" })
+			: startVitePreviewServer(options).then((res) => {
+					trace(`vite ready at ${res.url}`);
+					return res;
+				});
+
+		const browserPromise = needsBrowser
+			? launchChromium(playwright.chromium, {
+					headless: !options.open,
+					executablePath: options.browser,
+					viewport: options.viewport,
+				}).then((res) => {
+					trace("browser launched");
+					return res;
+				})
+			: Promise.resolve(null);
+
+		const [startedServer, launchedBrowser] = await Promise.all([serverPromise, browserPromise]);
+		if (startedServer.server) viteHandle = startedServer;
+		browser = launchedBrowser;
+		const serverReadyMs = Date.now() - startedAt;
+		sampleMemory();
+		trace("creating page and navigating");
+
+		const targetUrl = `${startedServer.url}/#${options.route}`;
+
+		if (options.serve) {
+			console.log(
+				JSON.stringify({
+					url: startedServer.url,
+					routeUrl: targetUrl,
+					port: startedServer.port,
+					mode: startedServer.mode,
+					theme: options.theme,
+					style: options.style,
+				}),
+			);
+			if (browser) {
+				const context = await browser.newContext({
+					viewport: options.viewport,
+					deviceScaleFactor: options.dpr,
+					colorScheme: options.theme,
+				});
+				const page = await context.newPage();
+				await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
+				await new Promise((resolve) => browser.once("disconnected", resolve));
+				await cleanup();
+				return;
+			}
+			await new Promise(() => undefined);
+			return;
+		}
+
+		const context = await browser.newContext({
+			viewport: options.viewport,
+			deviceScaleFactor: options.dpr,
+			colorScheme: options.theme,
+		});
+		const page = await context.newPage();
+		const pageErrors = [];
+		page.on("pageerror", (error) => {
+			pageErrors.push(error.message);
+			trace(`pageerror: ${error.message}`);
+		});
+		if (options.verbose) {
+			page.on("console", (msg) => {
+				if (msg.type() === "error") trace(`console.error: ${msg.text().slice(0, 200)}`);
+			});
+		}
+
+		await page.goto(targetUrl, { waitUntil: "commit", timeout: options.timeout });
+		trace("committed navigation, waiting for app ready");
+		await waitForAppReady(page, options);
+		trace("app ready");
+		const firstRenderMs = Date.now() - startedAt;
+		sampleMemory();
+
+		if (options.gif) {
+			const cdp = await context.newCDPSession(page);
+			const frames = [];
+			const captureStart = Date.now();
+			const recordFrame = (buffer) => {
+				frames.push({ timeMs: Date.now() - captureStart, buffer });
+			};
+
+			cdp.on("Page.screencastFrame", (event) => {
+				recordFrame(Buffer.from(event.data, "base64"));
+				void cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
+			});
+
+			recordFrame(await page.screenshot({ type: "png", scale: "css" }));
+			await cdp.send("Page.startScreencast", {
+				format: "png",
+				everyNthFrame: 1,
+				maxWidth: options.viewport.width,
+				maxHeight: options.viewport.height,
+			});
+
+			if (options.steps.length > 0) {
+				for (const step of options.steps) {
+					await runStep(page, step);
+					sampleMemory();
+				}
+			} else if (options.duration > 0) {
+				await page.waitForTimeout(options.duration);
+			}
+
+			await page.waitForTimeout(250);
+			await cdp.send("Page.stopScreencast").catch(() => undefined);
+			recordFrame(await page.screenshot({ type: "png", scale: "css" }));
+			sampleMemory();
+			trace(`encoding gif from ${frames.length} frames`);
+
+			encodeGifFromFrames(frames, options.gif, {
+				fps: options.fps,
+				gifWidth: options.gifWidth,
+				viewportWidth: options.viewport.width,
+				viewportHeight: options.viewport.height,
+			});
+			trace("gif encoded");
+		} else {
+			for (const step of options.steps) {
+				await runStep(page, step);
+				sampleMemory();
+			}
+		}
+
+		if (options.screenshot) {
+			mkdirSync(path.dirname(options.screenshot), { recursive: true });
+			await page.screenshot({ path: options.screenshot, fullPage: options.fullPage });
+			sampleMemory();
+		}
+
+		const totalMs = Date.now() - startedAt;
+		const summary = {
+			route: options.route,
+			mode: startedServer.mode,
+			theme: options.theme,
+			style: options.style,
+			viewport: `${options.viewport.width}x${options.viewport.height}`,
+			...(options.screenshot ? { screenshot: options.screenshot } : {}),
+			...(options.gif ? { gif: options.gif } : {}),
+			pageErrors,
+			...(options.metrics
+				? {
+						metrics: {
+							serverReadyMs,
+							firstRenderMs,
+							totalMs,
+							peakRssMB: Number((peakRssBytes / (1024 * 1024)).toFixed(1)),
+						},
+					}
+				: {}),
+		};
+		console.log(JSON.stringify(summary));
+	} finally {
+		await cleanup();
+	}
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
+	main().catch((error) => {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exitCode = 1;
+	});
+}
