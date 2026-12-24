@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/conpty/ptyregistry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
 
 // livePID returns a PID that is guaranteed to be alive (the current process).
@@ -909,6 +911,84 @@ func TestDestroyRetainsSessionWhenPIDCannotBeStopped(t *testing.T) {
 	if !retained {
 		t.Fatal("Destroy removed a session whose PID may still be alive")
 	}
+}
+
+func TestDestroyConfirmsTheAgentTreeDiedWithItsHost(t *testing.T) {
+	const host, supervisor, agent, late, stranger = 100, 101, 102, 103, 104
+	start := time.Now()
+	process := func(ppid, order int) procmem.Identity {
+		return procmem.Identity{PPID: ppid, Start: fmt.Sprint(order), StartedAt: start.Add(time.Duration(order) * time.Second)}
+	}
+	setup := func(t *testing.T) (*Runtime, map[int]procmem.Identity, map[int]bool) {
+		t.Helper()
+		isolateRegistry(t)
+		table := map[int]procmem.Identity{
+			host: process(1, 10), supervisor: process(host, 11), agent: process(supervisor, 12),
+			stranger: process(host, 5),
+		}
+		unkillable := map[int]bool{}
+		rt := New(Options{})
+		rt.destroyWait, rt.destroyPoll = 20*time.Millisecond, time.Millisecond
+		rt.sessions["sess-tree"] = &hostSession{addr: "127.0.0.1:1", pid: host, startedBy: start.Add(10 * time.Second)}
+		rt.identities = func(context.Context) (map[int]procmem.Identity, error) { return maps.Clone(table), nil }
+		rt.killHost = func(string) error {
+			delete(table, host)
+			delete(table, supervisor)
+			table[late] = process(agent, 13)
+			return nil
+		}
+		rt.pidIsAlive = func(pid int) bool { _, ok := table[pid]; return ok }
+		rt.processFinder = func(pid int) (processKiller, error) {
+			return processKillerFunc(func() error {
+				if unkillable[pid] {
+					return errors.New("access denied")
+				}
+				delete(table, pid)
+				return nil
+			}), nil
+		}
+		return rt, table, unkillable
+	}
+	handle := ports.RuntimeHandle{ID: "sess-tree"}
+
+	t.Run("kills what the host left behind", func(t *testing.T) {
+		rt, table, _ := setup(t)
+		if err := rt.Destroy(context.Background(), handle); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := table[stranger]; !ok || len(table) != 1 {
+			t.Fatalf("processes after Destroy = %v, want only the unrelated one", table)
+		}
+	})
+
+	t.Run("reports a survivor and still knows it on retry", func(t *testing.T) {
+		rt, table, unkillable := setup(t)
+		unkillable[agent] = true
+		for range 2 {
+			err := rt.Destroy(context.Background(), handle)
+			if err == nil || !strings.Contains(err.Error(), "still alive") || !strings.Contains(err.Error(), "access denied") {
+				t.Fatalf("Destroy error = %v, want the surviving agent and why", err)
+			}
+		}
+		table[agent] = process(1, 50)
+		if err := rt.Destroy(context.Background(), handle); err != nil {
+			t.Fatalf("Destroy after the agent exited and its pid was reused = %v", err)
+		}
+		if _, ok := table[agent]; !ok {
+			t.Fatal("Destroy killed the process that reused the agent's pid")
+		}
+	})
+
+	t.Run("stops nothing when the tree cannot be read", func(t *testing.T) {
+		rt, table, _ := setup(t)
+		rt.identities = func(context.Context) (map[int]procmem.Identity, error) { return nil, errors.New("snapshot failed") }
+		if err := rt.Destroy(context.Background(), handle); err == nil {
+			t.Fatal("Destroy reported success without evidence")
+		}
+		if _, ok := table[host]; !ok {
+			t.Fatal("Destroy stopped the host before it recorded the tree")
+		}
+	})
 }
 
 func TestDestroyRequiresCompleteResolutionEvidence(t *testing.T) {
