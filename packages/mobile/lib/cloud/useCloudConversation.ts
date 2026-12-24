@@ -391,23 +391,28 @@ export function useCloudConversation(input: {
 	// reads slower than the poll still land.
 	const sessionRead = useRef(0);
 	const sessionApplied = useRef(0);
+	/** Whether the session shown is now at least as new as this read. */
 	const loadSession = useCallback(async () => {
-		if (!orgId) return;
+		if (!orgId) return false;
 		const requested = `${orgId}/${sessionId}`;
 		// A read for a session this view has left (its wake settling late) takes
 		// no ticket, so it can't drop the read for the one shown now.
-		if (sessionKeyRef.current !== requested) return;
+		if (sessionKeyRef.current !== requested) return false;
 		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			if (sessionKeyRef.current !== requested) return false;
+			if (ticket < sessionApplied.current) return true;
 			sessionApplied.current = ticket;
 			setSession(next);
 			setRowRead(requested);
 			setError(null);
+			return true;
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			if (sessionKeyRef.current !== requested) return false;
+			if (ticket < sessionApplied.current) return true;
 			setError(cloudErrorMessage(cause));
+			return false;
 		}
 	}, [client, orgId, sessionId]);
 
@@ -915,18 +920,41 @@ export function useCloudConversation(input: {
 	// phone has read the session and the choice it keeps for its agent, not
 	// before: the row it opened with can name an agent since left. Settings
 	// emptied later were cleared by an agent switch, and are not the old agent's to fill.
-	// A session read begun before a switch can answer after it, so the history's newest switch must agree.
+	// A session read begun before a switch can answer after it.
 	const agentLeft = useMemo(() => {
 		const target = (events.findLast((event) => event.type === "chat.agent_switched")?.payload as { targetHarness?: unknown } | undefined)?.targetHarness;
 		return typeof target === "string" && target !== "" && target !== harnessNow;
 	}, [events, harnessNow]);
 	const seeded = useRef("");
-	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
+	const filled = useRef("");
+	const clearing = useRef("");
+	const [cleared, setCleared] = useState("");
+	const liveSettingsEmpty = live ? Object.values(live.chatSettings ?? {}).every((value) => value == null) : false;
 	useEffect(() => {
-		if (!orgId || !canConfigure || agentLeft || rowRead !== sessionKey || settingsRead !== `${sessionKey}/${harnessNow}` || seeded.current === sessionKey) return;
+		const agentKey = `${sessionKey}/${harnessNow}`;
+		if (!orgId || !canConfigure || seeded.current === sessionKey) return;
+		// Settings seen before the clear can be the old agent's: a session read begun after it names the agent it was for.
+		const wanted = filled.current.startsWith(`${sessionKey}/`) ? filled.current : "";
+		if (!liveSettingsEmpty && cleared) setCleared("");
+		if (liveSettingsEmpty && wanted && cleared !== wanted) {
+			if (clearing.current === wanted) return;
+			clearing.current = wanted;
+			void loadSession().then((read) => {
+				clearing.current = "";
+				if (read) setCleared(wanted);
+				else seeded.current = sessionKey;
+			});
+			return;
+		}
+		if (agentLeft || rowRead !== sessionKey || settingsRead !== agentKey) return;
+		if (!liveSettingsEmpty) {
+			filled.current = wanted || agentKey;
+			return;
+		}
 		seeded.current = sessionKey;
+		if (wanted && wanted !== agentKey) return;
 		if (liveSettingsEmpty && Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
-	}, [agentLeft, canConfigure, harnessNow, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsRead, shareable]);
+	}, [agentLeft, canConfigure, cleared, harnessNow, liveSettingsEmpty, loadSession, orgId, ownSettings, rowRead, sessionKey, settingsRead, shareable]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;

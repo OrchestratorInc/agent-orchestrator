@@ -823,9 +823,28 @@ describe("a shared session's owner-set settings", () => {
 		await settle();
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "gemini-4-neon-high" } })));
 		await settle();
+		let answer!: () => void;
+		const answered = new Promise<void>((resolve) => { answer = resolve; });
+		client.getSession = vi.fn(async () => { await answered; return { session: { ...SESSION, harness: "opencode" } }; });
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
 		await settle();
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => { answer(); });
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("shares the new agent's saved choice when the first live state still holds the old agent's settings", async () => {
+		storage.getItem = async (key) => key.endsWith(".opencode") ? JSON.stringify({ model: "zen" }) : JSON.stringify({ model: "opus" });
+		const client = Object.assign(withSettings(), { getSession: vi.fn(async () => ({ session: { ...SESSION, harness: "opencode" } })) });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { model: "zen" }]]);
 	});
 
 	it("shares no choice of the agent its row still named when the session has already moved to another", async () => {
