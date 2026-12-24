@@ -137,11 +137,11 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 				if logPath != "" {
 					launchLogs.Store(cfg.SessionID, logPath)
 				} else {
-					launchLogs.Delete(cfg.SessionID)
+					launchLogs.Store(cfg.SessionID, "")
 				}
 				return acpdriver.Launch{Command: target.path, Args: cliLaunchArgs(env, resolve.getenv, logPath), Env: env}, nil
 			}
-			launchLogs.Delete(cfg.SessionID)
+			launchLogs.Store(cfg.SessionID, "")
 			if env[harnessPathEnvVar] == "" {
 				if harness := resolve.harnessPath(target.path); harness != "" {
 					env[harnessPathEnvVar] = harness
@@ -164,9 +164,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		SessionPreamble:    sessionPreamble,
 		PromptErrorFailure: promptErrorFailure,
 		LaunchPromptErrorTracker: func(cfg acpdriver.LaunchConfig) acpdriver.PromptErrorTracker {
-			logPath, _ := launchLogs.Load(cfg.SessionID)
-			path, _ := logPath.(string)
-			return newPromptErrorTracker(path)
+			return newPromptErrorTracker(resolveLaunchLogPath(&launchLogs, cfg))
 		},
 		// Every request Antigravity raises is answered by the user, except under
 		// `agy acp` in AO's auto modes (see permissionPolicy). AO never selects
