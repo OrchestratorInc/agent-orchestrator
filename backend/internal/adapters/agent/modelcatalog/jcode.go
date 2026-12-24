@@ -38,14 +38,15 @@ func discoverJCodeCatalog(ctx context.Context, request ports.AgentModelDiscovery
 		return base, modelDiscoveryError(runCtx, request.AgentID, err, output)
 	}
 	var listed struct {
-		Provider      string   `json:"provider"`
-		SelectedModel string   `json:"selected_model"`
-		Models        []string `json:"models"`
+		Provider      string       `json:"provider"`
+		SelectedModel string       `json:"selected_model"`
+		Models        []string     `json:"models"`
+		Routes        []jcodeRoute `json:"routes"`
 	}
 	if err := json.Unmarshal(output, &listed); err != nil {
 		return base, errors.Errorf("jcode model discovery: %w", err)
 	}
-	ids, err := jcodeLocalOllamaModels(runCtx, request, env, listed.Provider, listed.Models)
+	ids, err := jcodeLocalOllamaModels(runCtx, request, env, listed.Provider, jcodeRoutableModels(listed.Models, listed.Routes))
 	if err != nil {
 		return base, errors.Errorf("jcode model discovery: %w", err)
 	}
@@ -63,6 +64,26 @@ func discoverJCodeCatalog(ctx context.Context, request ports.AgentModelDiscovery
 	base.Source = "cli"
 	base.FetchedAt = time.Now().UTC()
 	return base, nil
+}
+
+type jcodeRoute struct {
+	Model     string `json:"model"`
+	Available bool   `json:"available"`
+}
+
+// jcodeRoutableModels drops models whose every reported route is unavailable, such as a provider with no login.
+func jcodeRoutableModels(listed []string, routes []jcodeRoute) []string {
+	routed := map[string]bool{}
+	for _, route := range routes {
+		routed[route.Model] = routed[route.Model] || route.Available
+	}
+	ids := make([]string, 0, len(listed))
+	for _, id := range listed {
+		if available, known := routed[id]; !known || available {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // jcodeLocalOllamaModels narrows jcode's list to the models the local Ollama

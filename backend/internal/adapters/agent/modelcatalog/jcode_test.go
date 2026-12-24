@@ -35,7 +35,7 @@ func fakeJCodeModels(t *testing.T, body string, exit int) string {
 }
 
 func TestJCodeCatalogListsNativeModelsWithSelectedDefault(t *testing.T) {
-	binary := fakeJCodeModels(t, `{"provider":"Claude","selected_model":"claude-opus-5-5","models":["claude-fable-5-1","claude-opus-5-5","claude-sonnet-5"],"routes":[]}`, 0)
+	binary := fakeJCodeModels(t, `{"provider":"Claude","selected_model":"claude-opus-5-5","models":["claude-fable-5-1","claude-opus-5-5","claude-sonnet-5","gpt-6-sol"],"routes":[{"model":"claude-opus-5-5","available":false},{"model":"claude-opus-5-5","available":true},{"model":"gpt-6-sol","available":false}]}`, 0)
 	catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "jcode", Binary: binary, WorkingDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

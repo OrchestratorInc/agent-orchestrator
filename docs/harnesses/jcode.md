@@ -73,7 +73,7 @@ tokens and its smoke steps send prompts.
 | Status | AO sets jcode's lifecycle hook variables: `session_start` → idle (and captures the session id), `turn_start` → working, `turn_end` → idle, `session_end` → exited. Hooks you configured for the same events in `config.toml` or the environment run first |
 | Token usage | jcode saves `token_usage` on every assistant message of `~/.jcode/sessions/<id>.json`, a file it rewrites on each save. On every jcode hook and when the session ends, AO appends the messages it has not exported yet, keyed by their message id, to its own ledger under the AO data dir, and reads usage from there. `prompt_tokens` is the whole prompt, so cached tokens count once, and a resumed session does not add earlier messages again |
 | Restore | `jcode --resume <id>` with the captured id. AO resumes only an exact `session_…` id whose saved `working_dir` is this worktree; a missing, foreign or ambiguous id starts a fresh session instead, because jcode would otherwise reopen a session in its own saved folder |
-| Models | `jcode model list --json` for the active provider, with the provider's selected model as the default. A model ID can also be typed in |
+| Models | `jcode model list --json` for the active provider, with the provider's selected model as the default. Models whose every route jcode reports unavailable (no login for that provider) are left out. A model ID can also be typed in |
 
 ## Usage collection
 
