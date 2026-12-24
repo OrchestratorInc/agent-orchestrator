@@ -51,6 +51,13 @@ Use ao task submit TASK --rev N --result RESULT --evidence REF when verified.
 Use ao task inbox --unread --json for messages and ao task post TASK --to AGENT --body BODY.
 Each agent has a queue role: worker, planner or orchestrator. Run ao task role list --json
 to see the roles. A planner can edit, move and change dependencies of all open tasks.
+Split an open task when separate owners can deliver and check its parts.
+Give each subtask one result and a test that checks that result.
+Use ao task split TASK JSON --rev N with the batch format. Add a final subtask
+that checks the parent acceptance criteria. Make it wait for the work it checks.
+If you claim a subtask, read its parent specification with ao task show.
+Open one pull request per implementation subtask. Use main as the base unless
+stacked_on gives an earlier subtask ID. Read that task and use its pull request branch.
 Other agents can change only open tasks that they created. Only the principal can archive,
 cancel or review a task, or change a role. To ask for a role change for yourself or another
 agent, run ao task role request AGENT ROLE --reason TEXT. The role changes only after
