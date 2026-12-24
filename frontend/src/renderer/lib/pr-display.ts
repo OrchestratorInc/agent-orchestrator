@@ -185,19 +185,23 @@ function latestByUrl<T extends Pick<PullRequestFacts, "url" | "number" | "state"
 function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): SessionPRSummary {
 	const changed = summary.state !== fact.state && newerPRState(fact, summary);
 	const ci = toCIState(fact.ci);
-	const checksChanged = (ci !== summary.ci.state || fact.failingChecks !== undefined)
+	const failingChecks = fact.failingChecks ?? [];
+	const checksChanged = (ci !== summary.ci.state || failingChecks.length > 0)
 		&& Date.parse(fact.updatedAt) > Date.parse(summary.ciObservedAt ?? summary.updatedAt);
 	if (!changed && !checksChanged) return summary;
+	let checks = ci === summary.ci.state ? summary.ci.checks ?? [] : [];
+	if (checksChanged && checks.length && failingChecks.length) {
+		// The panel prefers the full list. Replace old failures and any
+		// previous row for the same run, keeping unrelated jobs intact.
+		const retained = checks.filter((row) => row.status !== "failed" && row.status !== "cancelled" &&
+			!failingChecks.some((failure) => failure.name === row.name && (!failure.url || !row.url || failure.url === row.url)));
+		checks = [...failingChecks, ...retained];
+	}
 	return {
 		...summary,
 		...(changed && { state: fact.state, stateChangedAt: undefined }),
 		...(checksChanged && {
-			ci: {
-				...summary.ci,
-				state: ci,
-				checks: ci === summary.ci.state ? summary.ci.checks : [],
-				failingChecks: fact.failingChecks ?? [],
-			},
+			ci: { ...summary.ci, state: ci, checks, failingChecks },
 			ciObservedAt: fact.updatedAt,
 		}),
 	};

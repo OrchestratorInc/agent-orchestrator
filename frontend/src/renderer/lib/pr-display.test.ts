@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { listedChecks } from "../../../../packages/shared/pr/pr-readiness";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import {
@@ -90,11 +91,15 @@ describe("sessionPRDisplaySummaries", () => {
 	it("updates the failed check even when CI is still failing, without discarding a newer check observation", () => {
 		const failed = { name: "test", status: "failed" as const, conclusion: "failure" };
 		const updatedAt = "2026-06-15T12:00:00Z";
-		const checks = [{ name: "build", status: "passed" as const }, failed];
+		const passed = { name: "build", status: "passed" as const };
+		const checks = [passed, failed, { name: "lint", status: "queued" as const }];
 		const pr = summary({ ci: { ...summary().ci, state: "failing", checks, failingChecks: [failed] } });
 		const failingChecks = [{ ...failed, name: "lint" }];
 		const worker = session([{ url: pr.url, number: pr.number, updatedAt, state: "closed", ci: "failing", failingChecks, review: "none", reviewComments: false, mergeability: "unknown" }]);
-		expect(sessionPRDisplaySummaries(worker, [pr])[0]).toMatchObject({ state: "closed", ci: { checks, failingChecks }, ciObservedAt: updatedAt });
+		const displayed = sessionPRDisplaySummaries(worker, [pr])[0];
+		expect(displayed).toMatchObject({ state: "closed", ci: { failingChecks }, ciObservedAt: updatedAt });
+		expect(listedChecks(displayed).checks).toEqual([...failingChecks, passed]);
+		expect(prChecksTally(displayed)?.counts).toMatchObject([{ state: "failed", count: 1 }]);
 		const newer = { ...pr, ciObservedAt: "2026-06-15T13:00:00Z" };
 		expect(sessionPRDisplaySummaries(worker, [newer])[0].ci.failingChecks).toEqual([failed]);
 	});
