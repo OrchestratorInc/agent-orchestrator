@@ -907,7 +907,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			handleID = launch.HandleID
 			previousStopped = previousStopped || (handleID != "" && launchSpec.ReplaceTerminalHandleID != "")
 			// Spawn can fail after destroying the previous terminal pane.
-			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
+			if freshReviewer && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
 				if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
 					previousStopped = true
 				}
@@ -1548,6 +1548,16 @@ func (e *Engine) restoreReviewerLocked(
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
+	projectEnv, err := e.projectEnv(ctx, worker.ProjectID)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	releaseHarness, err := e.beginHarnessUse(harness)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	defer releaseHarness()
+
 	agentSessionID := ""
 	var restoredModel string
 	if hasReview {
@@ -1599,15 +1609,6 @@ func (e *Engine) restoreReviewerLocked(
 		agentSessionID = ""
 		restoredModel = ""
 	}
-	projectEnv, err := e.projectEnv(ctx, worker.ProjectID)
-	if err != nil {
-		return RestoreReviewerResult{}, err
-	}
-	releaseHarness, err := e.beginHarnessUse(harness)
-	if err != nil {
-		return RestoreReviewerResult{}, err
-	}
-	defer releaseHarness()
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{
 		ReviewSessionID:        reviewRow.ID,
 		LaunchID:               launchID,
