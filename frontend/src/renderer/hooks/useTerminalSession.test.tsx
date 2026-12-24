@@ -206,6 +206,7 @@ type SetupOptions = {
 	hasMeasuredGrid?: boolean;
 	shellTerminalHandleId?: string;
 	awaitingHandle?: boolean;
+	attachOnSetup?: boolean;
 };
 
 type SetupProps = {
@@ -227,6 +228,7 @@ function setup({
 	hasMeasuredGrid = true,
 	shellTerminalHandleId,
 	awaitingHandle,
+	attachOnSetup = true,
 }: SetupOptions = {}) {
 	const muxes: FakeMux[] = [];
 	const createMux = () => {
@@ -264,9 +266,11 @@ function setup({
 	const terminal = createFakeTerminal();
 	terminal.hasMeasuredGrid = hasMeasuredGrid;
 	let detach: () => void = () => undefined;
-	act(() => {
-		detach = view.result.current.attach(terminal);
-	});
+	if (attachOnSetup) {
+		act(() => {
+			detach = view.result.current.attach(terminal);
+		});
+	}
 	return { view, terminal, muxes, invalidateSpy, detach: () => detach() };
 }
 
@@ -614,8 +618,27 @@ describe("useTerminalSession", () => {
 			const handedOff = setup();
 			handedOff.terminal.typeKeys("rm -rf build\r");
 			handedOff.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: true });
+			handedOff.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: false });
 			act(() => handedOff.muxes[0].emitOpened("handle-1"));
 			expect(handedOff.muxes[0].inputs).toEqual([]);
+
+			const parked = setup();
+			parked.terminal.typeKeys("ls\r");
+			parked.view.rerender({ daemonReady: true, isVisible: false, inputDisabled: false });
+			parked.view.rerender({ daemonReady: true, isVisible: true, inputDisabled: false });
+			act(() => parked.muxes[0].emitOpened("handle-1"));
+			expect(parked.muxes[0].inputs).toEqual([]);
+		});
+
+		it("holds keys typed after the terminal mounts but before it attaches", () => {
+			const { view, terminal, muxes } = setup({ attachOnSetup: false });
+			act(() => view.result.current.captureInput(terminal));
+			terminal.typeKeys("ls");
+			expect(muxes).toHaveLength(0);
+
+			act(() => void view.result.current.attach(terminal));
+			act(() => muxes[0].emitOpened("handle-1"));
+			expect(muxes[0].inputs).toEqual([["handle-1", "ls"]]);
 		});
 
 		it("holds input across a socket drop and sends it once, to the new attachment", () => {

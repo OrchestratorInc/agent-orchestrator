@@ -1044,7 +1044,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// Keeps the replay gate: the PTY echoes type-ahead after the replay, which reveals it.
 		const flushQueuedInput = () => {
 			if (!isCurrentAttachment(generation, handle, mux) || !r.inputReady) return;
-			const typed = optionsRef.current.inputDisabled ? "" : r.earlyInput;
+			const typed = optionsRef.current.inputDisabled || optionsRef.current.isVisible === false ? "" : r.earlyInput;
 			const queued = r.queuedProtocolInputs.join("") + typed;
 			r.queuedProtocolInputs = [];
 			clearEarlyInput();
@@ -1180,20 +1180,30 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	 * Bind a terminal to the current session's PTY. Call once the terminal is
 	 * opened (and fitted); returns the detach function for effect cleanup.
 	 */
-	const attach = useCallback(
+	/** Queue the terminal's input from mount, while activation is still settling its fit. */
+	const captureInput = useCallback(
 		(terminal: AttachableTerminal) => {
 			const r = runtime.current;
-			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
 			if (r.inputSubscription?.terminal !== terminal) {
 				r.inputSubscription?.dispose();
 				clearEarlyInput();
 				const subscription = terminal.onUserInput(routeUserInput);
 				r.inputSubscription = { terminal, dispose: () => subscription.dispose() };
 			}
-			r.terminal = terminal;
-			r.handle = handle;
+			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
 			r.acceptsEarlyInput = Boolean(handle) || optionsRef.current.awaitingHandle === true;
 			if (!r.acceptsEarlyInput) clearEarlyInput();
+		},
+		[clearEarlyInput, routeUserInput],
+	);
+
+	const attach = useCallback(
+		(terminal: AttachableTerminal) => {
+			const r = runtime.current;
+			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
+			captureInput(terminal);
+			r.terminal = terminal;
+			r.handle = handle;
 			r.detached = false;
 			r.attempts = 0;
 			r.cloudConnectFailures = 0;
@@ -1232,7 +1242,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				transition("idle");
 			};
 		},
-		[clearEarlyInput, connect, routeUserInput, teardownMux, transition],
+		[captureInput, connect, teardownMux, transition],
 	);
 
 	// Publish the retained terminal's positive grid only after activation has
@@ -1293,8 +1303,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 
 	const isVisible = options.isVisible !== false;
 	useLayoutEffect(() => {
-		if (!isVisible) parkOffScreen();
-	}, [isVisible, parkOffScreen]);
+		if (isVisible) return;
+		clearEarlyInput();
+		parkOffScreen();
+	}, [clearEarlyInput, isVisible, parkOffScreen]);
+
+	const inputDisabled = options.inputDisabled === true;
+	useLayoutEffect(() => {
+		if (inputDisabled) clearEarlyInput();
+	}, [clearEarlyInput, inputDisabled]);
 
 	// A hidden or minimised window takes its active pane off screen as well.
 	useEffect(() => {
@@ -1359,5 +1376,5 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		runtime.current.terminal?.notifyCursorColorScheme();
 	}, [replaySettled]);
 
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
+	return { attach, captureInput, state, error, replaySettled, hasAttached, syncVisibleSize };
 }

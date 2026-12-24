@@ -194,6 +194,7 @@ vi.mock("../hooks/useTerminalSession", () => ({
 		terminalSessionOptions.push(options);
 		return {
 			attach: attachMock,
+			captureInput: () => undefined,
 			state: terminalState.value,
 			error: terminalError.value,
 			replaySettled: replaySettled.value,

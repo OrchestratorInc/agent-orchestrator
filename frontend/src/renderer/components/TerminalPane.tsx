@@ -1248,7 +1248,7 @@ function AttachedTerminal({
 	// Selected before the daemon allocates its handle: focus and queue input, do not connect.
 	const awaitingShellHandle = terminalTarget?.kind === "shell" && isPendingShellHandle(terminalTarget.handleId);
 	const shellTerminalHandleId = terminalTarget?.kind === "shell" && !awaitingShellHandle ? terminalTarget.handleId : undefined;
-	const { attach, state, error, replaySettled, hasAttached, syncVisibleSize } = useTerminalSession(attachSession, {
+	const { attach, captureInput, state, error, replaySettled, hasAttached, syncVisibleSize } = useTerminalSession(attachSession, {
 		coverInitialReplay: terminalTarget?.kind !== "reviewer",
 		// Cloud workers can acknowledge a terminal before the coding agent emits
 		// its first screen. Keep the loading surface visible through that gap.
@@ -1436,6 +1436,7 @@ function AttachedTerminal({
 			if (!current) return;
 			detach = attach(terminal);
 		};
+		captureInput(terminal);
 		void terminal.prepareForActivation().then(attachNow, (error) => {
 			console.warn("Terminal activation preparation failed", error);
 			attachNow();
@@ -1444,7 +1445,7 @@ function AttachedTerminal({
 			current = false;
 			detach?.();
 		};
-	}, [terminal, handleId, attach, attachSession?.id]);
+	}, [terminal, handleId, attach, attachSession?.id, captureInput]);
 
 	// A cloud pane that hit the connect-failure breaker (ticket minted but the
 	// WebSocket kept failing) shows a dedicated retryable overlay instead of the
