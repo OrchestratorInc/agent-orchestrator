@@ -67,6 +67,7 @@ type fakeSessionService struct {
 	workspaceSnapshotInput     sessionsvc.WorkspaceSelectionRevisionInput
 	workspaceSnapshotFilter    string
 	cleanupPending             bool
+	killNotFreed               bool
 	artifactsDeleted           []domain.SessionID
 	deleteArtifactsErr         error
 	sessions                   map[domain.SessionID]domain.Session
@@ -454,6 +455,9 @@ func (f *fakeSessionService) ResumeAgent(_ context.Context, id domain.SessionID)
 }
 
 func (f *fakeSessionService) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+	if f.killNotFreed {
+		return false, nil
+	}
 	s := f.sessions[id]
 	s.IsTerminated = true
 	s.Status = domain.StatusTerminated
@@ -5907,6 +5911,24 @@ func TestSessionsAPI_InteractionRecencyKeepsHumanTimestampSeparate(t *testing.T)
 func (f *fakeSessionService) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed && !f.cleanupPending, CleanupPending: f.cleanupPending}, err
+}
+
+// The manager calls a kill of a missing session done. A person who names a
+// session of another computer must not read that it ended.
+func TestSessionsAPI_KillOfAnUnknownSessionIsNotFound(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.killNotFreed = true
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/web-99/kill", `{"deleteArtifacts":true}`)
+	if status != http.StatusNotFound || !strings.Contains(string(body), "SESSION_NOT_FOUND") {
+		t.Fatalf("kill of an unknown session = %d %s", status, body)
+	}
+	if len(svc.artifactsDeleted) != 0 {
+		t.Fatalf("deleted artifacts of an unknown session: %v", svc.artifactsDeleted)
+	}
+	if body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", ""); status != http.StatusOK || strings.Contains(string(body), "freed") {
+		t.Fatalf("kill that kept the workspace = %d %s", status, body)
+	}
 }
 
 func TestSessionsAPI_KillKeepsArtifactsByDefault(t *testing.T) {

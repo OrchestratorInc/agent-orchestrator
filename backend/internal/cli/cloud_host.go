@@ -46,6 +46,7 @@ var (
 
 type cloudAccount struct {
 	root, token, orgID string
+	features           []string
 }
 
 func (c *commandContext) onCloud() bool {
@@ -81,7 +82,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		account.orgID = c.cloud.orgID
+		account.orgID, account.features = c.cloud.orgID, c.cloud.features
 		c.cloud = account
 		return account, nil
 	}
@@ -116,7 +117,7 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		}
 		return nil, fmt.Errorf("no Orchestrator Cloud organization matches --org %q; your organizations:%s", c.org, list.String())
 	}
-	account.orgID = orgs[pick].ID
+	account.orgID, account.features = orgs[pick].ID, orgs[pick].Offering.Features
 	c.cloud = account
 	return account, nil
 }
@@ -161,7 +162,8 @@ type cloudOrg struct {
 	Slug        string `json:"slug"`
 	DisplayName string `json:"displayName"`
 	Offering    struct {
-		Kind string `json:"kind"`
+		Kind     string   `json:"kind"`
+		Features []string `json:"features"`
 	} `json:"offering"`
 }
 
@@ -857,7 +859,10 @@ type cloudProjectWire struct {
 	DisplayName   string `json:"displayName"`
 	RepositoryURL string `json:"repositoryUrl"`
 	DefaultBranch string `json:"defaultBranch"`
-	Config        struct {
+	Identity      struct {
+		OrchestratorID string `json:"orchestratorId"`
+	} `json:"identity"`
+	Config struct {
 		SessionPrefix string       `json:"sessionPrefix"`
 		Worker        roleOverride `json:"worker"`
 		Orchestrator  roleOverride `json:"orchestrator"`

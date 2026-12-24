@@ -688,7 +688,7 @@ the report. Re-running skips rows that already exist.
 | `ao project get <id>`               | `GET /api/v1/projects/{id}`, and `GET /api/v1/linked-projects?project={id}` for the other places of a linked project |
 | `ao project set-config <id>`        | `PUT /api/v1/projects/{id}/config`             |
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
-| `ao project link/unlink <id>`       | Runs as your `ao login`: `PUT/DELETE .../projects/{cloudProjectId}/computers/{hostId}` on Orchestrator Cloud (`--new` first creates the project with `POST .../orchestrators`), then `POST /api/v1/projects/sync-nudge`. `--computer NAME` links a project of another of your computers. Refused with exit 5 inside a session and with `AO_TOKEN`. |
+| `ao project link/unlink <id>`       | Runs as your `ao login`: `PUT/DELETE .../projects/{cloudProjectId}/computers/{hostId}` on Orchestrator Cloud (`--new` first checks that the link is possible, then creates the project with `POST .../orchestrators`), then `POST /api/v1/projects/sync-nudge`. `--computer NAME` links a project of another of your computers. Refused with exit 5 inside a session and with `AO_TOKEN`. |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
@@ -710,7 +710,7 @@ the report. Re-running skips rows that already exist.
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a session) adds `parentSessionId=$AO_SESSION_ID`. For linked projects it counts the sessions in Cloud and on your other computers, from `GET /api/v1/linked-projects`; `--everywhere` lists them. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. A linked project's session in another place is read from `GET /api/v1/linked-projects`; `--place` picks one. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
-| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
+| `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`. For a session in another place of a linked project, the 404 names the `--host` that ends it (from `GET /api/v1/linked-projects`). |
 | `ao session restore <id>`           | `POST /api/v1/sessions/{id}/restore`           |
 | `ao session exit-agent <id>`        | `POST /api/v1/sessions/{id}/exit-agent`        |
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |

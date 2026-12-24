@@ -268,7 +268,8 @@ ao session answer mer-3 "Postgres"
 
 ### ao session kill
 
-Terminate a session.
+Terminate a session. A session that runs in another place of a linked project is
+not ended: the command fails and names the `--host` that ends it.
 
 **Syntax:**
 ```

@@ -2678,6 +2678,11 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := c.Svc.RequestKill(sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID), sessionID(r))
+	if err == nil && !result.Freed && !result.CleanupPending {
+		// A kill of a session that does not exist does nothing either. A person
+		// who names a session of another computer must not read that it ended.
+		_, err = c.Svc.GetRecord(r.Context(), sessionID(r))
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

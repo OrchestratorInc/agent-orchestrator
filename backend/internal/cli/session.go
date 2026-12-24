@@ -1072,13 +1072,13 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
 	if opts.project != "" {
 		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
-			return err
+			return c.killElsewhere(ctx, id, err)
 		}
 	}
 	var res killSessionResponse
 	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
-		return err
+		return c.killElsewhere(ctx, id, err)
 	}
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)

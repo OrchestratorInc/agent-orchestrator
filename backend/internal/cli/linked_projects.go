@@ -192,54 +192,108 @@ func (c *commandContext) linkProject(cmd *cobra.Command, id string, opts project
 	if err != nil {
 		return err
 	}
-	var local struct {
-		Project struct {
-			Name     string `json:"name"`
-			Identity struct {
-				OrchestratorID string `json:"orchestratorId"`
-				Name           string `json:"name"`
-				Color          string `json:"color"`
-				Objective      string `json:"objective"`
-			} `json:"identity"`
-		} `json:"project"`
-	}
+	var local localProject
 	err = c.getJSON(ctx, "projects/"+url.PathEscape(id), &local)
 	if err != nil && (opts.create || opts.computer == "" || !errors.Is(err, errDaemonUnavailable)) {
 		return err
 	}
 	res := projectLinkResult{ProjectID: id, HostID: computer.HostID, CloudProjectID: opts.cloudProject, Created: opts.create}
 	if opts.create {
-		identity := local.Project.Identity
-		body := map[string]string{
-			"name":  cmp.Or(identity.Name, local.Project.Name, id),
-			"color": cmp.Or(identity.Color, domain.OrchestratorDefaultColors[0]),
-		}
-		if identity.Objective != "" {
-			body["objective"] = identity.Objective
-		}
-		if identity.OrchestratorID != "" {
-			body["orchestratorId"] = identity.OrchestratorID
-		}
-		var made struct {
-			Project struct {
-				ID string `json:"id"`
-			} `json:"project"`
-		}
-		if err := c.cloudCall(ctx, http.MethodPost, "/orchestrators", body, uuid.NewString(), &made); err != nil {
+		if err := c.checkNewLink(ctx, id, computer.HostID); err != nil {
 			return err
 		}
-		res.CloudProjectID = made.Project.ID
+		if res.CloudProjectID, err = c.makeCloudProject(ctx, id, local); err != nil {
+			return err
+		}
 	}
 	err = c.cloudCall(ctx, http.MethodPut, projectComputerPath(res.CloudProjectID, computer.HostID), map[string]string{"localProjectId": id}, "", nil)
 	if err != nil {
 		err = linkingUnavailable(err)
 		if opts.create {
-			err = fmt.Errorf("made Cloud project %s, but it is not linked yet: %w", res.CloudProjectID, err)
+			err = hintedError{fmt.Errorf("made Cloud project %s, but it is not linked yet: %w", res.CloudProjectID, err), "to try again, pass --cloud-project " + res.CloudProjectID + " instead of --new"}
 		}
 		return err
 	}
 	c.nudgeLinkedProjects(ctx, opts.computer)
 	return c.printResult(cmd.OutOrStdout(), res, fmt.Sprintf("linked project %s on %s to Cloud project %s\nSee the sessions of every place with `ao session ls --everywhere`.", id, computer.Label, res.CloudProjectID))
+}
+
+// checkNewLink refuses what the link would refuse, before --new makes a Cloud
+// project for it. A Cloud project keeps its orchestrator's id even when it is
+// deleted, so one that is made for nothing also stops the next --new.
+func (c *commandContext) checkNewLink(ctx context.Context, id, hostID string) error {
+	account, err := c.cloudLogin(ctx, false)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(account.features, "project-computers") {
+		return linkingUnavailable(apiResponseError{StatusCode: http.StatusNotFound})
+	}
+	var directory accountHostDirectory
+	if err := c.cloudCall(ctx, http.MethodGet, "/me/hosts", nil, "", &directory); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(directory.Hosts, func(h accountHost) bool { return h.HostID == hostID }) {
+		return hintedError{errors.New("your account does not list this computer"), "run `ao remote on` on it"}
+	}
+	if known, err := c.linkedProjects(ctx, id); err == nil && len(known.Projects) > 0 {
+		return fmt.Errorf("project %s is already linked to Cloud project %s; unlink it first", id, known.Projects[0].CloudProjectID)
+	}
+	return nil
+}
+
+type localProject struct {
+	Project struct {
+		Name     string `json:"name"`
+		Identity struct {
+			OrchestratorID string `json:"orchestratorId"`
+			Name           string `json:"name"`
+			Color          string `json:"color"`
+			Objective      string `json:"objective"`
+		} `json:"identity"`
+	} `json:"project"`
+}
+
+// makeCloudProject makes a Cloud project with the project's orchestrator.
+func (c *commandContext) makeCloudProject(ctx context.Context, id string, local localProject) (string, error) {
+	identity := local.Project.Identity
+	body := map[string]string{
+		"name":  cmp.Or(identity.Name, local.Project.Name, id),
+		"color": cmp.Or(identity.Color, domain.OrchestratorDefaultColors[0]),
+	}
+	if identity.Objective != "" {
+		body["objective"] = identity.Objective
+	}
+	if identity.OrchestratorID != "" {
+		body["orchestratorId"] = identity.OrchestratorID
+	}
+	var made struct {
+		Project struct {
+			ID string `json:"id"`
+		} `json:"project"`
+	}
+	err := c.cloudCall(ctx, http.MethodPost, "/orchestrators", body, uuid.NewString(), &made)
+	var refused apiResponseError
+	// The control plane looks at the name first, and this orchestrator's own Cloud project has both.
+	if !errors.As(err, &refused) || refused.ErrorBody.Code != "orchestrator_id_taken" && refused.ErrorBody.Code != "orchestrator_name_taken" {
+		return made.Project.ID, err
+	}
+	projects, listErr := cloudPages[cloudProjectWire](ctx, c, "/projects", url.Values{})
+	if listErr != nil {
+		return "", listErr
+	}
+	for _, p := range projects {
+		if p.Identity.OrchestratorID != "" && p.Identity.OrchestratorID == identity.OrchestratorID {
+			return "", hintedError{fmt.Errorf("project %s already has a Cloud project with its orchestrator: %s", id, p.ID), "link that one: pass --cloud-project " + p.ID + " instead of --new"}
+		}
+	}
+	if refused.ErrorBody.Code == "orchestrator_name_taken" {
+		return "", err
+	}
+	// A deleted project has the id, and keeps it.
+	delete(body, "orchestratorId")
+	err = c.cloudCall(ctx, http.MethodPost, "/orchestrators", body, uuid.NewString(), &made)
+	return made.Project.ID, err
 }
 
 func newProjectUnlinkCommand(ctx *commandContext) *cobra.Command {
@@ -520,16 +574,46 @@ func (c *commandContext) getRemoteSession(ctx context.Context, cmd *cobra.Comman
 // onlyHere explains why a session that this computer does not have cannot be
 // steered or waited for, when it runs in another place.
 func (c *commandContext) onlyHere(ctx context.Context, id string, err error) error {
+	if sess, _, ok := c.runsElsewhere(ctx, id, err); ok {
+		return usageError{fmt.Errorf("session %s runs %s; --steer and --wait reach only sessions on this computer, so send a plain message", id, onPlace(sess.PlaceName))}
+	}
+	return err
+}
+
+// killElsewhere says where a session runs that this computer does not have, and
+// how to end it there.
+func (c *commandContext) killElsewhere(ctx context.Context, id string, err error) error {
+	sess, orgID, ok := c.runsElsewhere(ctx, id, err)
+	if !ok || sess.Ended {
+		return err
+	}
+	host := sess.Place
+	if host == "cloud" {
+		host += " --org " + orgID
+	}
+	return hintedError{fmt.Errorf("session %s runs %s, not on this computer. Nothing was ended", id, onPlace(sess.PlaceName)), fmt.Sprintf("end it there with `ao session kill %s --host %s`", id, host)}
+}
+
+// runsElsewhere finds the one session in another place, and its organization,
+// that a command meant when err is this computer not having it.
+func (c *commandContext) runsElsewhere(ctx context.Context, id string, err error) (sess remoteSession, orgID string, ok bool) {
 	var refused apiResponseError
 	if c.host != "" || !errors.As(err, &refused) || refused.ErrorBody.Code != "SESSION_NOT_FOUND" {
-		return err
+		return sess, "", false
 	}
-	known, knownErr := c.linkedProjects(ctx, "")
-	sess, findErr := known.find(id, "")
-	if knownErr != nil || findErr != nil {
-		return err
+	known, err := c.linkedProjects(ctx, "")
+	if err != nil {
+		return sess, "", false
 	}
-	return usageError{fmt.Errorf("session %s runs %s; --steer and --wait reach only sessions on this computer, so send a plain message", id, onPlace(sess.PlaceName))}
+	if sess, err = known.find(id, ""); err != nil {
+		return sess, "", false
+	}
+	for _, p := range known.Projects {
+		if p.ProjectID == sess.ProjectID {
+			orgID = p.OrgID
+		}
+	}
+	return sess, orgID, true
 }
 
 func writeRemoteSession(out io.Writer, sess remoteSession, now time.Time) error {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +93,7 @@ func startLinkDaemon(t *testing.T, cfg testConfig, linked string) *linkDaemon {
 func linkCloud(t *testing.T, refuse string) (*cloudFake, *linkDaemon) {
 	t.Helper()
 	f := newCloudFake(t)
+	f.me = `{"organizations":[{"id":"org_personal","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b","features":["project-computers"]}}]}`
 	asleep := httptest.NewServer(http.NotFoundHandler())
 	asleep.Close()
 	f.extra = func(w http.ResponseWriter, r *http.Request, path string, _ map[string]any) bool {
@@ -130,6 +132,9 @@ func TestAPersonLinksAndUnlinksAProject(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, d := linkCloud(t, "")
+			if strings.Contains(tc.args, "--new") {
+				d.linked = ""
+			}
 			out, err := d.run(t, append([]string{"project"}, strings.Fields(tc.args)...)...)
 			if err != nil {
 				t.Fatal(err)
@@ -148,10 +153,12 @@ func TestAPersonLinksAndUnlinksAProject(t *testing.T) {
 
 func TestLinkToANewCloudProjectTakesTheOrchestratorAlong(t *testing.T) {
 	f, d := linkCloud(t, `{"code":"PROJECT_SHARED","message":"Other people can reach this project."}`)
+	d.linked = ""
 	_, err := d.run(t, "project", "link", "web", "--new")
 	if err == nil || !strings.Contains(err.Error(), "made Cloud project p9") || !strings.Contains(err.Error(), "Other people") {
 		t.Errorf("err = %v, want it to name the project it made", err)
 	}
+	wantHint(t, err, "pass --cloud-project p9 instead of --new")
 	made := f.find(http.MethodPost, "/orgs/org_team/orchestrators")
 	if len(made) != 1 || made[0].key == "" {
 		t.Fatalf("created %+v", made)
@@ -159,6 +166,132 @@ func TestLinkToANewCloudProjectTakesTheOrchestratorAlong(t *testing.T) {
 	got, _ := json.Marshal(made[0].body)
 	if want := `{"color":"green.tuner","name":"Weber","objective":"Keep CI green.","orchestratorId":"orc-1"}`; string(got) != want {
 		t.Errorf("created with %s, want %s", got, want)
+	}
+}
+
+func wantHint(t *testing.T, err error, want string) {
+	t.Helper()
+	var hinted hintedError
+	if !errors.As(err, &hinted) || !strings.Contains(hinted.hint, want) {
+		t.Errorf("hint of %v = %q, want %q", err, hinted.hint, want)
+	}
+}
+
+// A Cloud project made for a link that is then refused stays, and keeps the
+// orchestrator's id from the next --new.
+func TestNewMakesNoCloudProjectForALinkThatWouldBeRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(f *cloudFake, d *linkDaemon)
+		want   string
+	}{
+		"Cloud links no projects": {func(f *cloudFake, _ *linkDaemon) {
+			f.me = strings.Replace(f.me, `"project-computers"`, `"share"`, 1)
+		}, "does not link projects to computers yet"},
+		"the account does not list the computer": {func(f *cloudFake, _ *linkDaemon) {
+			rest := f.extra
+			f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+				if path == "/me/hosts" {
+					_, _ = io.WriteString(w, `{"hosts":[{"hostId":"h_studio","label":"Studio"}]}`)
+					return true
+				}
+				return rest(w, r, path, body)
+			}
+		}, "your account does not list this computer"},
+		"the project is linked": {func(_ *cloudFake, d *linkDaemon) { d.linked = linkedWeb }, "project web is already linked to Cloud project p1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, d := linkCloud(t, "")
+			d.linked = ""
+			tc.change(f, d)
+			if _, err := d.run(t, "project", "link", "web", "--new"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+			if made := f.find(http.MethodPost, "/orgs/org_team/orchestrators"); len(made) != 0 {
+				t.Errorf("made a Cloud project: %+v", made)
+			}
+		})
+	}
+}
+
+func TestNewWhenACloudProjectAlreadyHasTheOrchestrator(t *testing.T) {
+	takenOnce := func(f *cloudFake, code string) {
+		rest, asked := f.extra, false
+		f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+			if path == "/orgs/org_team/orchestrators" && !asked {
+				asked = true
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"code":"`+code+`","message":"Taken by another project."}`)
+				return true
+			}
+			return rest(w, r, path, body)
+		}
+	}
+	for _, code := range []string{"orchestrator_id_taken", "orchestrator_name_taken"} {
+		t.Run("a project that exists is named, "+code, func(t *testing.T) {
+			f, d := linkCloud(t, "")
+			d.linked = ""
+			takenOnce(f, code)
+			f.projects = append(f.projects, map[string]any{"id": "p7", "displayName": "Weber", "identity": map[string]any{"orchestratorId": "orc-1"}})
+			_, err := d.run(t, "project", "link", "web", "--new")
+			if err == nil || !strings.Contains(err.Error(), "already has a Cloud project with its orchestrator: p7") {
+				t.Errorf("err = %v", err)
+			}
+			wantHint(t, err, "pass --cloud-project p7 instead of --new")
+			if made := f.find(http.MethodPost, "/orgs/org_team/orchestrators"); len(made) != 1 {
+				t.Errorf("asked for %+v", made)
+			}
+		})
+	}
+	t.Run("another orchestrator with that name stays a refusal", func(t *testing.T) {
+		f, d := linkCloud(t, "")
+		d.linked = ""
+		takenOnce(f, "orchestrator_name_taken")
+		_, err := d.run(t, "project", "link", "web", "--new")
+		if err == nil || !strings.Contains(err.Error(), "Taken by another project.") {
+			t.Errorf("err = %v", err)
+		}
+		if made := f.find(http.MethodPost, "/orgs/org_team/orchestrators"); len(made) != 1 {
+			t.Errorf("asked for %+v", made)
+		}
+	})
+	t.Run("a deleted one does not stop it", func(t *testing.T) {
+		f, d := linkCloud(t, "")
+		d.linked = ""
+		takenOnce(f, "orchestrator_id_taken")
+		out, err := d.run(t, "project", "link", "web", "--new")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantOutput(t, out, "to Cloud project p9")
+		made := f.find(http.MethodPost, "/orgs/org_team/orchestrators")
+		if len(made) != 2 || made[0].body["orchestratorId"] != "orc-1" || made[1].body["orchestratorId"] != nil || made[1].body["name"] != "Weber" || made[0].key == made[1].key {
+			t.Errorf("asked for %+v", made)
+		}
+	})
+}
+
+func TestKillOfASessionInAnotherPlaceSaysWhereItRuns(t *testing.T) {
+	for _, tc := range []struct{ id, project, want, hint string }{
+		{"c1", "", "session c1 runs in Cloud, not on this computer. Nothing was ended", "`ao session kill c1 --host cloud --org org_team`"},
+		{"c1", "web", "session c1 runs in Cloud, not on this computer. Nothing was ended", "`ao session kill c1 --host cloud --org org_team`"},
+		{"s7", "", "session s7 runs on Studio, not on this computer. Nothing was ended", "`ao session kill s7 --host h_studio`"},
+		{"c0", "", "Unknown session", ""},
+		{"nope", "", "Unknown session", ""},
+	} {
+		t.Run(tc.id+tc.project, func(t *testing.T) {
+			d := startLinkDaemon(t, setConfigEnv(t), strings.Replace(linkedWeb, `{"id":"web-3","kind":"worker"`, `{"id":"s7","kind":"worker"`, 1))
+			args := []string{"session", "kill", tc.id}
+			if tc.project != "" {
+				args = append(args, "--project", tc.project)
+			}
+			out, err := d.run(t, args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(out, "killed") {
+				t.Errorf("out %q, err = %v, want %q", out, err, tc.want)
+			}
+			if tc.hint != "" {
+				wantHint(t, err, tc.hint)
+			}
+		})
 	}
 }
 
