@@ -69,8 +69,10 @@ type deviceStatusDTO struct {
 }
 
 type sessionDeviceDTO struct {
-	Lease  *deviceLeaseDTO  `json:"lease"`
-	Leases []deviceLeaseDTO `json:"leases,omitempty"`
+	Lease     *deviceLeaseDTO     `json:"lease"`
+	Leases    []deviceLeaseDTO    `json:"leases,omitempty"`
+	Build     *deviceBuildDTO     `json:"build,omitempty"`
+	DevServer *deviceDevServerDTO `json:"devServer,omitempty"`
 }
 
 func newDeviceCommand(ctx *commandContext) *cobra.Command {
@@ -186,17 +188,32 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	open.Flags().StringVar(&model, "model", "", "use one of this model made for this session, e.g. \"iPhone 17 Pro\" or \"Pixel 9\"")
 	cmd.AddCommand(open)
 
-	cmd.AddCommand(&cobra.Command{
-		Use:   "install <path>",
+	var private bool
+	install := &cobra.Command{
+		Use:   "install [path]",
 		Short: "Install a built .app (iOS) or .apk (Android) on this session's device",
-		Args:  exactArgs(1),
+		Long: "Install a built .app (iOS) or .apk (Android) on this session's device.\n\n" +
+			"Without a path, install a debug app another session of this project already built from\n" +
+			"the same native code. Run it in the app's folder. Expo apps only.",
+		Args: rangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := filepath.Abs(args[0])
-			if err != nil {
-				return usageError{err}
+			path := ""
+			if len(args) == 1 {
+				var err error
+				if path, err = filepath.Abs(args[0]); err != nil {
+					return usageError{err}
+				}
+			} else if private {
+				return usageError{errors.New("--private needs the path of a build")}
 			}
-			body, err := withPlatform(map[string]any{"path": path})
+			if _, err := withPlatform(map[string]any{}); err != nil {
+				return err
+			}
+			body, unsaved, err := ctx.installBody(cmd.Context(), platform, path, private)
 			if err != nil {
+				return err
+			}
+			if body, err = withPlatform(body); err != nil {
 				return err
 			}
 			var out sessionDeviceDTO
@@ -206,17 +223,27 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			if jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), out)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Installed %s on %s\n", path, deviceName(out))
+			_, err = fmt.Fprint(cmd.OutOrStdout(), installedMessage(out, path, unsaved, ctx.deps.Now()))
 			return err
 		},
-	})
+	}
+	install.Flags().BoolVar(&private, "private", false, "do not save this build for the project's other sessions; use it after editing a generated ios or android folder by hand")
+	cmd.AddCommand(install)
 
-	cmd.AddCommand(&cobra.Command{
+	var devServer int
+	launch := &cobra.Command{
 		Use:   "launch <app-id>",
 		Short: "Launch an installed app by bundle id (iOS) or package name (Android)",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			body, err := withPlatform(map[string]any{"appId": args[0]})
+			request := map[string]any{"appId": args[0]}
+			if cmd.Flags().Changed("dev-server") {
+				if devServer < 1 || devServer > 65535 {
+					return usageError{errors.New("--dev-server must be a port between 1 and 65535")}
+				}
+				request["devServerPort"] = devServer
+			}
+			body, err := withPlatform(request)
 			if err != nil {
 				return err
 			}
@@ -224,13 +251,22 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.sessionDeviceCall(cmd.Context(), "launch", body, &out); err != nil {
 				return err
 			}
+			if devServer != 0 && out.DevServer == nil {
+				return errors.New("the running Orchestrator started the app without pointing it at your dev server. Update Orchestrator and launch it again")
+			}
 			if jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), out)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Launched %s on %s\n", args[0], deviceName(out))
+			message := fmt.Sprintf("Launched %s on %s\n", args[0], deviceName(out))
+			if out.DevServer != nil && !out.DevServer.Answering {
+				message += fmt.Sprintf("Nothing answers on port %d. Start the dev server there, then launch the app again.\n", devServer)
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), message)
 			return err
 		},
-	})
+	}
+	launch.Flags().IntVar(&devServer, "dev-server", 0, "port of this session's dev server, for a debug app; pass it on every launch")
+	cmd.AddCommand(launch)
 
 	var shutdown bool
 	closeCmd := &cobra.Command{

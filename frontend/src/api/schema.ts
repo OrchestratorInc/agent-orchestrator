@@ -11110,6 +11110,24 @@ export interface components {
         DeviceAvailabilityResponse: {
             enabled: boolean;
         };
+        DeviceBuild: {
+            /** @description Why an app that could have been saved was not. */
+            notShared?: string;
+            /** @description The app was one saved from an earlier install. */
+            reused: boolean;
+            /**
+             * Format: date-time
+             * @description When the reused app was saved.
+             */
+            savedAt?: null | string;
+            /** @description The app was saved for the project's other sessions. */
+            shared: boolean;
+        };
+        DeviceDevServer: {
+            /** @description Something listens on the port. */
+            answering: boolean;
+            port: number;
+        };
         DeviceLease: {
             agentDevice: components["schemas"]["DeviceAgentControl"];
             device: components["schemas"]["DeviceSummary"];
@@ -11623,13 +11641,19 @@ export interface components {
             retryInSeconds?: number;
         };
         InstallSessionDeviceRequest: {
-            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
-            path: string;
+            /** @description Expo fingerprint of the app's native code for the device's platform. Required without a path. */
+            fingerprint?: string;
+            /** @description Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed. */
+            path?: string;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
              */
             platform?: "ios" | "android";
+            /** @description Do not save this build for the project's other sessions. */
+            private?: boolean;
+            /** @description Xcode build version that makes the session's iOS apps, such as 27C47. */
+            toolchain?: string;
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -11647,6 +11671,8 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /** @description Port of the app's dev server on this machine, for a debug app. */
+            devServerPort?: number;
             /**
              * @description Which of the session's devices; required when it holds one of each.
              * @enum {string}
@@ -13227,6 +13253,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The build an install used. Set when installing. */
+            build?: components["schemas"]["DeviceBuild"];
+            /** @description The dev server a launch pointed the app at. Set when launching with devServerPort. */
+            devServer?: components["schemas"]["DeviceDevServer"];
             /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
             /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */

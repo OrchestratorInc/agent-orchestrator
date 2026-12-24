@@ -99,10 +99,10 @@ func TestStrictCallsNeedAPlatformAndViewersGetTheNewest(t *testing.T) {
 	clock.advance(time.Second)
 	android := openOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
 
-	if _, err := svc.Install(ctx, "s-1", "", "/tmp/app.apk"); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
+	if _, err := svc.Install(ctx, "s-1", "", InstallRequest{Path: "/tmp/app.apk"}); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
 		t.Fatalf("install without a platform = %v, want DEVICE_PLATFORM_REQUIRED", err)
 	}
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example"); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example"}); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
 		t.Fatalf("launch without a platform = %v, want DEVICE_PLATFORM_REQUIRED", err)
 	}
 	if _, err := svc.Screenshot(ctx, "s-1", ""); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {

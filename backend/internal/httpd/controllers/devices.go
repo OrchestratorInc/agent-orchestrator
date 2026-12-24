@@ -36,8 +36,8 @@ type DeviceService interface {
 	Lease(id domain.SessionID, platform ports.DevicePlatform) (devices.Lease, bool)
 	LiveLeases(ctx context.Context, id domain.SessionID) []devices.Lease
 	Close(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, shutdown bool) error
-	Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, artifactPath string) (devices.Lease, error)
-	Launch(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, appID string) (devices.Lease, error)
+	Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, req devices.InstallRequest) (devices.Installed, error)
+	Launch(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, req devices.LaunchRequest) (devices.Launched, error)
 	Screenshot(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) ([]byte, error)
 	PressButton(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, button string) error
 	SetQuality(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, quality ports.DeviceStreamQuality) error
@@ -287,8 +287,17 @@ func (c *DevicesController) install(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := c.Svc.Install(r.Context(), id, platform, in.Path)
-	writeLease(w, r, lease, err)
+	out, err := c.Svc.Install(r.Context(), id, platform, devices.InstallRequest{Path: in.Path, Fingerprint: in.Fingerprint, Toolchain: in.Toolchain, Private: in.Private})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	lease := deviceLeaseView(out.Lease)
+	build := DeviceBuild{Reused: out.Reused, Shared: out.Shared, NotShared: out.NotShared}
+	if out.Reused {
+		build.SavedAt = &out.SavedAt
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionDeviceResponse{Lease: &lease, Build: &build})
 }
 
 func (c *DevicesController) launch(w http.ResponseWriter, r *http.Request) {
@@ -309,8 +318,17 @@ func (c *DevicesController) launch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := c.Svc.Launch(r.Context(), id, platform, in.AppID)
-	writeLease(w, r, lease, err)
+	out, err := c.Svc.Launch(r.Context(), id, platform, devices.LaunchRequest{AppID: in.AppID, DevServerPort: in.DevServerPort})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	lease := deviceLeaseView(out.Lease)
+	res := SessionDeviceResponse{Lease: &lease}
+	if out.DevServerPort != 0 {
+		res.DevServer = &DeviceDevServer{Port: out.DevServerPort, Answering: !out.DevServerSilent}
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
 }
 
 func (c *DevicesController) closeDevice(w http.ResponseWriter, r *http.Request) {

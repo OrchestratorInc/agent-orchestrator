@@ -1694,7 +1694,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if usageHookQueue != nil {
 		usageHooks = usageHookQueue
 	}
-	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, log)
+	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, log)
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)

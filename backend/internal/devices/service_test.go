@@ -541,20 +541,20 @@ func TestInstallValidatesPathAndLease(t *testing.T) {
 	ctx := context.Background()
 	p := iosFleet()
 	svc := newTestService(t, p, 3)
-	if _, err := svc.Install(ctx, "s-1", "", "/tmp/x.app"); apiCode(err) != "NO_DEVICE_LEASE" {
+	if _, err := svc.Install(ctx, "s-1", "", InstallRequest{Path: "/tmp/x.app"}); apiCode(err) != "NO_DEVICE_LEASE" {
 		t.Fatalf("install without lease err = %v, want NO_DEVICE_LEASE", err)
 	}
 	if _, err := svc.Open(ctx, domain.SessionID("s-1"), OpenRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, "s-1", "", "relative.app"); apiCode(err) != "ARTIFACT_PATH_INVALID" {
+	if _, err := svc.Install(ctx, "s-1", "", InstallRequest{Path: "relative.app"}); apiCode(err) != "ARTIFACT_PATH_INVALID" {
 		t.Fatalf("relative install err = %v, want ARTIFACT_PATH_INVALID", err)
 	}
 	app := filepath.Join(t.TempDir(), "App.app")
 	if err := os.Mkdir(app, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, "s-1", "", app); err != nil {
+	if _, err := svc.Install(ctx, "s-1", "", InstallRequest{Path: app}); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.installed) != 1 || p.installed[0] != app {

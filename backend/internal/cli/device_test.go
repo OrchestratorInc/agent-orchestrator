@@ -1,15 +1,18 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type deviceCapture struct {
@@ -443,5 +446,152 @@ func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
 	}
 	if len(capture.requests) != sent {
 		t.Error("a refused command reached the daemon")
+	}
+}
+
+const testFingerprint = "f479f549630000000000000000000000000000aa"
+
+// expoApp makes a monorepo whose app is in apps/phone and whose packages sit at
+// the root, and returns the app's folder.
+func expoApp(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "apps", "phone")
+	for path, body := range map[string]string{
+		filepath.Join(root, "package.json"):                                          `{"name":"monorepo"}`,
+		filepath.Join(root, "node_modules", "@expo", "fingerprint", "bin", "cli.js"): "",
+		filepath.Join(app, "package.json"):                                           `{"dependencies":{"expo":"58"}}`,
+		filepath.Join(app, "ios", "build", "App.app", "App"):                         "x",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return app
+}
+
+func fingerprintDeps(ran *[]string, fail error) Deps {
+	return Deps{
+		ProcessAlive: func(int) bool { return true },
+		CommandOutputInDir: func(_ context.Context, dir, name string, args ...string) ([]byte, error) {
+			*ran = append(*ran, dir+"$ "+name+" "+strings.Join(args, " "))
+			if name == "xcodebuild" {
+				return []byte("Xcode 27.3\nBuild version 27C47\n"), nil
+			}
+			return []byte("(node:1) Warning: old\n{ config loaded }\n" + `{"sources":[{"hash":"aa"}],"hash":"` + testFingerprint + `"}` + "\ndone\n"), fail
+		},
+	}
+}
+
+func withBuild(build string) string {
+	return strings.TrimSuffix(leaseJSON, "}") + `,"build":` + build + `}`
+}
+
+func TestDeviceInstall_WithoutAPathInstallsTheSavedBuild(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, withBuild(`{"reused":true,"shared":false,"savedAt":"2026-12-22T10:00:00Z"}`))
+	writeRunFileFor(t, cfg, srv)
+	app := expoApp(t)
+	t.Chdir(filepath.Join(app, "ios"))
+
+	var ran []string
+	deps := fingerprintDeps(&ran, nil)
+	deps.Now = func() time.Time { return time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC) }
+	out, _, err := executeCLI(t, deps, "device", "install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"fingerprint":"` + testFingerprint + `","toolchain":"27C47"}`; capture.body != want {
+		t.Fatalf("body = %s, want %s", capture.body, want)
+	}
+	tool := filepath.Join(filepath.Dir(filepath.Dir(app)), "node_modules", "@expo", "fingerprint", "bin", "cli.js")
+	if !slices.Contains(ran, app+"$ node "+tool+" fingerprint:generate --platform ios") {
+		t.Fatalf("ran %q", ran)
+	}
+	if out != "Installed the saved build from 2 days ago on iPhone 17 Pro. Start the dev server to load your code.\n" {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestDeviceInstall_WithoutAPathNeedsAnExpoApp(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+	t.Chdir(t.TempDir())
+	var ran []string
+	_, _, err := executeCLI(t, fingerprintDeps(&ran, nil), "device", "install")
+	if err == nil || !strings.Contains(err.Error(), "app's folder") || strings.Contains(capture.path, "install") {
+		t.Fatalf("err = %v after %s", err, capture.path)
+	}
+	t.Chdir(expoApp(t))
+	_, _, err = executeCLI(t, fingerprintDeps(&ran, errors.New("exit status 1")), "device", "install")
+	if err == nil || strings.Contains(capture.path, "install") {
+		t.Fatalf("err = %v after %s, want the failed fingerprint", err, capture.path)
+	}
+}
+
+func TestDeviceInstall_SaysWhetherTheBuildWasSaved(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, withBuild(`{"reused":false,"shared":false,"notShared":"it is a test app"}`))
+	writeRunFileFor(t, cfg, srv)
+	app := filepath.Join(expoApp(t), "ios", "build", "App.app")
+	t.Chdir(t.TempDir())
+
+	var ran []string
+	out, _, err := executeCLI(t, fingerprintDeps(&ran, nil), "device", "install", app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(capture.body, `"fingerprint":"`+testFingerprint+`"`) || !strings.Contains(out, "Not saved for other sessions: it is a test app.") {
+		t.Fatalf("body = %s, output = %q", capture.body, out)
+	}
+
+	ran = nil
+	if _, _, err := executeCLI(t, fingerprintDeps(&ran, nil), "device", "install", app, "--private"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 0 || !strings.Contains(capture.body, `"private":true`) {
+		t.Fatalf("ran %q, body = %s", ran, capture.body)
+	}
+
+	out, _, err = executeCLI(t, fingerprintDeps(&ran, errors.New("exit status 1")), "device", "install", app)
+	if err != nil || strings.Contains(capture.body, "fingerprint") || !strings.Contains(out, "Not saved for other sessions") {
+		t.Fatalf("a failed fingerprint = %v, body = %s, output = %q; want the app installed anyway", err, capture.body, out)
+	}
+}
+
+func TestDeviceLaunch_PointsTheAppAtItsDevServer(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	alive := Deps{ProcessAlive: func(int) bool { return true }}
+	launch := func(reply string) (string, string, error) {
+		srv, capture := deviceServer(t, http.StatusOK, reply)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, alive, "device", "launch", "com.example", "--dev-server", "8090")
+		return out, capture.body, err
+	}
+	with := func(server string) string { return strings.TrimSuffix(leaseJSON, "}") + `,"devServer":` + server + `}` }
+	out, body, err := launch(with(`{"port":8090,"answering":true}`))
+	if err != nil || body != `{"appId":"com.example","devServerPort":8090}` || strings.Contains(out, "Nothing answers") {
+		t.Fatalf("launch = %q, %v, body %s", out, err, body)
+	}
+	if out, _, err = launch(with(`{"port":8090,"answering":false}`)); err != nil || !strings.Contains(out, "Nothing answers on port 8090") {
+		t.Fatalf("launch with no server = %q, %v", out, err)
+	}
+	if _, _, err = launch(leaseJSON); err == nil || !strings.Contains(err.Error(), "Update Orchestrator") {
+		t.Fatalf("a daemon that ignored the port = %v, want an error", err)
+	}
+	var usage usageError
+	if _, _, err := executeCLI(t, alive, "device", "launch", "com.example", "--dev-server", "0"); !errors.As(err, &usage) {
+		t.Fatalf("port 0 = %v, want a usage error", err)
 	}
 }
