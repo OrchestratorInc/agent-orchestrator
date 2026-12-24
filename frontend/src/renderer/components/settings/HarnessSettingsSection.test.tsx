@@ -2193,7 +2193,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const row = await findAgentRow("pool");
 		const setup = await within(row).findByRole("button", { name: authentication === "configured" ? "Open setup" : "Set up" });
-		expect(within(row).getAllByText(authentication === "configured" ? "Configured" : "Unknown").length).toBeGreaterThan(0);
+		expect(within(row).getAllByText(authentication === "configured" ? "Configured" : "Setup status unavailable").length).toBeGreaterThan(0);
 		expect(within(row).queryByText("Connected")).not.toBeInTheDocument();
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 		await userEvent.click(setup);
