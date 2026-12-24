@@ -7083,6 +7083,9 @@ func TestSpawnRejectsSecondActiveOrchestrator(t *testing.T) {
 	if !strings.Contains(apiErr.Message, "mer-1") {
 		t.Fatalf("message %q should name the existing orchestrator", apiErr.Message)
 	}
+	if apiErr.Details["projectId"] != "mer" || apiErr.Details["sessionId"] != "mer-1" {
+		t.Fatalf("details = %#v, want the project and session the desktop reopens", apiErr.Details)
+	}
 	if fc.spawned {
 		t.Fatal("must not spawn when an orchestrator already exists")
 	}
