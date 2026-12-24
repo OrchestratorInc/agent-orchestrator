@@ -19499,6 +19499,15 @@ components:
             Reasoning effort the session's turns run with now: its owner's Chat
             pick, else the effort it launched with. Omitted when that is the
             model's default.
+        currentApprovalMode:
+          type: string
+          enum: [default, accept-edits, auto, bypass-permissions]
+          description: >-
+            Approval mode a Chat turn sent without one runs with: the session
+            owner's Chat pick, else the one its project's settings chose for its
+            role when it started. Omitted when the project chose none; the
+            session's mode then decides. An orchestrator in Orchestrator V2
+            always runs without approvals, whatever this says.
         customModel:
           description: >-
             The custom model connection the session's agent runs on now; null

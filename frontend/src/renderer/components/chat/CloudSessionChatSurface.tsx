@@ -218,11 +218,13 @@ function allowedApprovalModes(harness: string, ceiling?: "read-only" | "standard
 }
 
 // The approval mode the composer shows when the user hasn't picked one: what
-// the worker runs a turn without one with, from the session's mode (trusted
-// skips prompts; standard accepts edits for Claude and auto-reviews for
-// Codex). It is only shown: such a turn is sent without an approval mode, so
+// the worker runs a turn without one with, which is the project's (current),
+// else from the session's mode (trusted skips prompts; standard accepts edits
+// for Claude and auto-reviews for Codex). It is only shown: such a turn is sent without an approval mode, so
 // the worker can step down when the adapter does not offer this one.
-function defaultApprovalMode(harness: string, modes: ApprovalMode[], ceiling?: "read-only" | "standard" | "trusted"): ApprovalMode | undefined {
+function defaultApprovalMode(harness: string, modes: ApprovalMode[], ceiling?: "read-only" | "standard" | "trusted", current?: string): ApprovalMode | undefined {
+	const chosen = modes.find((mode) => mode === current);
+	if (chosen) return chosen;
 	const preferred: ApprovalMode | undefined = ceiling === "trusted"
 		? "bypass-permissions"
 		: ceiling === "standard" ? (harness === "codex" ? "auto" : "accept-edits") : undefined;
@@ -2501,7 +2503,7 @@ export function CloudSessionChatSurface({
 	const sessionApprovalModes = useMemo(() => allowedApprovalModes(session.provider, cloud?.permissionMode), [session.provider, cloud?.permissionMode]);
 	// settings.approvalMode is only the user's pick; the composer shows this
 	// default when there is none.
-	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode);
+	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode, cloud?.currentApprovalMode);
 	const readSettings = () => {
 		const saved = readCloudTurnSettings(settingsKey);
 		const selectedMode = saved.approvalMode ?? readRememberedApprovalMode(projectKey);
