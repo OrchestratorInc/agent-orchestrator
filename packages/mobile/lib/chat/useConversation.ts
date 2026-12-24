@@ -834,6 +834,8 @@ export function useMobileConversation(
 				}
 			}
 			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
+			// An earlier try under this id may have arrived, whatever a later one is answered.
+			let mayHaveArrived = pending.state === "failed" || Boolean(pending.restored);
 			const attempt = async (route: ServerConfig) => {
 				let recovered = false;
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
@@ -898,6 +900,7 @@ export function useMobileConversation(
 						// A long upload that ran out its time is not silently redone.
 						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
 						lost = cause;
+						mayHaveArrived = true;
 					}
 					// The next try, once there is a route for it.
 					for (;;) {
@@ -927,11 +930,19 @@ export function useMobileConversation(
 				// networks or lost signal mid-send.
 				const message = isUnreachableError(cause) ? SEND_CONNECTION_LOST_COPY : conversationActionError(cause);
 				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
-				// Refused before anything was accepted: the composer takes the message back.
-				// A record that cannot be cleared keeps the banner instead: it would block the next send.
-				if (via && pendingKey && mentionRefused(conversationErrorCode(cause)) && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
-					setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
-					throw new Error(message);
+				if (pendingKey && mentionRefused(conversationErrorCode(cause))) {
+					const status = mayHaveArrived ? await conversationMessageStatus(route, sessionId, pending.id).catch(() => "unknown") : "missing";
+					if (status === "received") {
+						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
+						await refresh().catch(() => {});
+						return;
+					}
+					// Refused before anything was accepted: the composer takes the message back.
+					// A record that cannot be cleared keeps the banner instead: it would block the next send.
+					if (via && status === "missing" && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
+						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
+						throw new Error(message);
+					}
 				}
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
 				// The record stays for the banner's Retry, which resends it under the

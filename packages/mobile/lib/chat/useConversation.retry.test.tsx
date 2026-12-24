@@ -138,6 +138,7 @@ it("saves that an image message's files are on the machine, and says a dropped c
 async function sendWithAnswers(answers: (Error | "ok")[], botMentions?: { projectId: string; name: string }[]) {
 	await act(async () => { renderer = create(<Harness />); });
 	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send") && recovery !== "sent") throw new ApiError(recovery === "CHAT_MESSAGE_NOT_RECEIVED" ? 404 : 409, "recovery", recovery);
 		if (init?.method === "POST" && path.endsWith("/messages")) {
 			const answer = answers.shift() ?? "ok";
 			if (answer !== "ok") throw answer;
@@ -175,6 +176,19 @@ it("gives a message back whole when the orchestrator it mentions cannot take it"
 	expect(outcome.failed).not.toHaveProperty("deliveryUncertain");
 	expect(conversation.pendingSends).toEqual([]);
 	expect(stored.has(key)).toBe(false);
+});
+
+it.each([
+	["sent", { sent: true, pending: 0 }],
+	["CHAT_MESSAGE_NOT_RECEIVED", { sent: false, uncertain: false, pending: 0 }],
+	["CHAT_STEER_UNCERTAIN", { sent: false, uncertain: true, pending: 1 }],
+] as const)("asks what became of a mention whose first try went unanswered before the refusal: %s", async (answer, expected) => {
+	recovery = answer;
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new ApiError(409, "Bo is paused.", "BOT_PAUSED")], [{ projectId: "p-bo", name: "Bo" }]);
+	expect(Boolean(outcome.id)).toBe(expected.sent);
+	if (!expected.sent) expect(Boolean((outcome.failed as { deliveryUncertain?: boolean }).deliveryUncertain)).toBe(expected.uncertain);
+	expect(conversation.pendingSends).toHaveLength(expected.pending);
+	expect(posts("/messages")).toHaveLength(2);
 });
 
 it("sends other images with the same text, even when the machine has the earlier message", async () => {
