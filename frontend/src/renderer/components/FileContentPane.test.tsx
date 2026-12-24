@@ -21,11 +21,16 @@ vi.mock("../hooks/usePierreFileHighlight", () => ({
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, PUT: putMock },
 	getApiBaseUrl: () => "",
-	apiErrorCode: () => undefined,
+	apiErrorCode: (error: { code?: string } | undefined) => error?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		return fallback;
 	},
+}));
+
+vi.mock("../lib/cloud-cp/daemon-client", () => ({
+	cloudDaemonBaseUrl: () => "https://cp.test/daemon",
+	cloudDaemonClient: () => ({ GET: getMock, PUT: putMock }),
 }));
 
 vi.mock("./ReadOnlyFileView", () => ({
@@ -748,6 +753,33 @@ describe("FileContentPane", () => {
 		));
 		expect(screen.queryByRole("textbox", { name: "Edit src/App.tsx" })).not.toBeInTheDocument();
 		expect(screen.queryByTestId("unsaved-file-indicator")).not.toBeInTheDocument();
+	});
+
+	it("asks before a Cloud save overwrites a newer version of the file", async () => {
+		const detail = {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		};
+		getMock.mockResolvedValue({ data: detail });
+		putMock.mockResolvedValueOnce({ error: { code: "WORKSPACE_FILE_STALE", message: "stale" } })
+			.mockResolvedValue({ data: { ...detail, content: "mine", fileFingerprint: "file-3" } });
+		const fingerprints = () => putMock.mock.calls.map(([, options]) => options.body.expectedFileFingerprint);
+
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		getMock.mockResolvedValue({ data: { ...detail, content: "the agent's", fileFingerprint: "file-2" } });
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("The file changed. Saving will overwrite the newer version.");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		expect(fingerprints()).toEqual(["file-1"]);
+
+		await userEvent.click(screen.getByRole("button", { name: "Allow overwrite" }));
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(fingerprints()).toEqual(["file-1", "file-2"]));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it.each([

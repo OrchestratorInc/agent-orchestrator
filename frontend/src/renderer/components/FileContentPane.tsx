@@ -25,7 +25,8 @@ import { usePierreFileHighlightReady } from "../hooks/usePierreFileHighlight";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { subscribeArtifactFileChanges } from "../lib/artifact-file-events";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
-import { sessionUiKey } from "../lib/hosts";
+import { apiErrorCode } from "../lib/api-client";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
@@ -208,6 +209,8 @@ export function FileContentPane({
 	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
+	const [conflict, setConflict] = useState<{ draftFingerprint: string; newer: string }>();
+	const overwriteFingerprint = editing && conflict?.draftFingerprint === draftFingerprint ? conflict.newer : undefined;
 	// Warm syntax highlighting without withholding readable file contents.
 	const sourceHighlightReady = usePierreFileHighlightReady(path);
 	useEffect(() => {
@@ -373,12 +376,18 @@ export function FileContentPane({
 			return true;
 		} catch (error) {
 			const errObj = error as { code?: string; status?: number } | null;
-			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			const cloudConflict = cloudHostOrg(hostId) !== undefined && error instanceof Error && apiErrorCode(error.cause) === "WORKSPACE_FILE_STALE";
+			const isConflict = cloudConflict || errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
-				if (refreshed?.data?.fileFingerprint) {
-					setDraftFingerprint(refreshed.data.fileFingerprint);
+				const newer = refreshed?.data?.fileFingerprint;
+				if (newer && cloudConflict) {
+					setConflict({ draftFingerprint: expectedFileFingerprint, newer });
+					const summary = t("files.overwriteChanged");
+					setSaveError(summary);
+					return { summary, retryable: false };
 				}
+				if (newer) setDraftFingerprint(newer);
 			}
 			const summary = error instanceof Error ? error.message : t("files.saveError");
 			setSaveError(summary);
@@ -390,9 +399,10 @@ export function FileContentPane({
 	const inFlightSave = useRef<Promise<true | CloudErrorCopy> | null>(null);
 	const save = useCallback(() => {
 		if (!hasUnsavedChanges) return Promise.resolve(true as const);
+		if (overwriteFingerprint) return Promise.resolve({ summary: t("files.overwriteChanged"), retryable: false });
 		inFlightSave.current ??= saveEditing().finally(() => { inFlightSave.current = null; });
 		return inFlightSave.current;
-	}, [hasUnsavedChanges, saveEditing]);
+	}, [hasUnsavedChanges, overwriteFingerprint, saveEditing, t]);
 	useEffect(() => {
 		onSaveReady?.(save);
 		return () => onSaveReady?.(null);
@@ -412,6 +422,16 @@ export function FileContentPane({
 		window.addEventListener("keydown", onSaveShortcut, true);
 		return () => window.removeEventListener("keydown", onSaveShortcut, true);
 	}, [active, editing, save]);
+	const allowOverwrite = overwriteFingerprint ? () => {
+		setDraftFingerprint(overwriteFingerprint);
+		setSaveError("");
+	} : undefined;
+	const saveErrorNode = saveError ? (
+		<div className="flex items-center gap-2 border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">
+			<p className="min-w-0 flex-1">{saveError}</p>
+			{allowOverwrite ? <Button onClick={allowOverwrite} size="sm" variant="destructive-ghost">{t("files.allowOverwrite")}</Button> : null}
+		</div>
+	) : null;
 	const refetch = refreshSource;
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
@@ -586,7 +606,7 @@ export function FileContentPane({
 			{editing ? (
 				<div className="flex shrink-0 items-center gap-1">
 					<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-					<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
+					<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges || Boolean(overwriteFingerprint)} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 				</div>
 			) : (
 				<div className="flex shrink-0 items-center gap-0.5">
@@ -643,7 +663,7 @@ export function FileContentPane({
 	const headerActions = menuActions ? (editing ? (
 		<div className="flex shrink-0 items-center gap-1">
 			<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-			<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
+			<Button loading={saving} loadingLabel={t("settings.agentAccounts.saving")} aria-label={t("files.saveFile")} disabled={!hasUnsavedChanges || Boolean(overwriteFingerprint)} onClick={() => void save()} size="xs" type="button" variant="primary"><Save aria-hidden="true" className="size-icon-sm" />{t("files.saveFile")}</Button>
 		</div>
 	) : null) : toolbarActions;
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
@@ -726,7 +746,7 @@ export function FileContentPane({
 					fileView
 				)}
 				</EditProvider>
-				{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
+				{saveErrorNode}
 				{sendBar}
 			</div>
 		);
@@ -737,7 +757,7 @@ export function FileContentPane({
 			<EditProvider createEditor={createReviewEditor}>
 			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
-			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
+			{saveErrorNode}
 			{sendBar}
 		</div>
 	);
