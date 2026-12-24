@@ -98,8 +98,14 @@ type autoSpawnBreaker struct {
 	streaks map[autoSpawnKey]*autoSpawnStreak
 	// fallbacks holds when each Chat key's last default-mode start fell back
 	// to Terminal. For a cooldown after that, such starts launch in Terminal
-	// and are admitted as that launch; after it, Chat is tried again.
-	fallbacks map[autoSpawnKey]time.Time
+	// and are admitted as that launch; after it, or once the project's agent
+	// settings change, Chat is tried again.
+	fallbacks map[autoSpawnKey]autoSpawnFallback
+}
+
+type autoSpawnFallback struct {
+	at       time.Time
+	settings string
 }
 
 // current returns key's streak, dropping it when the project's agent settings
@@ -170,20 +176,16 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 
 func (b *autoSpawnBreaker) collectClears(attempt *autoSpawnAttempt) {
 	attempt.clears = map[autoSpawnKey]*autoSpawnStreak{}
-	for other := range b.streaks {
-		// Match first: current drops streaks whose settings differ, which
-		// must never touch another project's or configuration's pause.
-		if !other.sameLaunch(attempt.key) {
-			continue
-		}
-		if streak := b.current(other, attempt.settings); streak != nil {
+	for other, streak := range b.streaks {
+		if other.sameLaunch(attempt.key) && streak.settings == attempt.settings {
 			attempt.clears[other] = streak
 		}
 	}
 }
 
 // pinFallback records, at admission, the Terminal launch a default Chat
-// start becomes if the manager falls back.
+// start becomes if the manager falls back. It never replaces a streak of other
+// settings, which may be newer than this attempt's; the outcome is then ignored.
 func (b *autoSpawnBreaker) pinFallback(attempt *autoSpawnAttempt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -194,10 +196,12 @@ func (b *autoSpawnBreaker) pinFallback(attempt *autoSpawnAttempt) {
 		attempt.fallbackClears = terminal.clears
 		return
 	}
-	streak := b.current(terminal.key, attempt.settings)
+	streak := b.streaks[terminal.key]
 	if streak == nil {
 		streak = &autoSpawnStreak{settings: attempt.settings}
 		b.streaks[terminal.key] = streak
+	} else if streak.settings != attempt.settings {
+		streak = &autoSpawnStreak{settings: attempt.settings}
 	}
 	attempt.fallback = streak
 }
@@ -216,22 +220,22 @@ func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.Sessi
 		attempt.state.probing = false
 	}
 	if b.fallbacks == nil {
-		b.fallbacks = map[autoSpawnKey]time.Time{}
+		b.fallbacks = map[autoSpawnKey]autoSpawnFallback{}
 	}
-	b.fallbacks[attempt.key] = now
+	b.fallbacks[attempt.key] = autoSpawnFallback{at: now, settings: attempt.settings}
 	attempt.key.mode = mode
 	attempt.state, attempt.clears = attempt.fallback, attempt.fallbackClears
 }
 
-func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey, now time.Time) bool {
+func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey, settings string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	at, ok := b.fallbacks[key]
-	if ok && !now.Before(at.Add(autoSpawnCooldown)) {
+	fallback, ok := b.fallbacks[key]
+	if ok && !now.Before(fallback.at.Add(autoSpawnCooldown)) {
 		delete(b.fallbacks, key)
 		return false
 	}
-	return ok
+	return ok && fallback.settings == settings
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -360,7 +364,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			implicit := s.implicitChat(ctx, cfg.Kind, requested, key.mode)
 			// A default-mode start whose Chat is known to fall back launches in
 			// Terminal, so admission and launch use one mode.
-			terminal := implicit && s.autoSpawns.fallsBack(key, s.now())
+			terminal := implicit && s.autoSpawns.fallsBack(key, autoSpawnSettings(project), s.now())
 			var pause *domain.AutoSpawnPause
 			if !terminal {
 				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
