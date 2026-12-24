@@ -789,6 +789,12 @@ func Run(ctx context.Context, cfg Config) error {
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and before releasing the host lock.
 	defer tree.close()
+	wait := sync.OnceValue(child.Wait)
+	killAndReap := func() {
+		_ = tree.kill(context.WithoutCancel(ctx))
+		tree.close()
+		_ = wait()
+	}
 
 	d := Descriptor{
 		Version: ProtocolVersion, SessionID: cfg.SessionID, Protocol: cfg.Protocol,
@@ -796,7 +802,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Address:              listener.Addr().String(), Token: token, PID: os.Getpid(), StartedAt: time.Now().UTC(),
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
-		_ = tree.kill(context.WithoutCancel(ctx))
+		killAndReap()
 		return errors.WithStack(err)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
@@ -814,7 +820,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Protocol == ProtocolACP {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
-			_ = tree.kill(context.WithoutCancel(ctx))
+			killAndReap()
 			return errors.WithStack(err)
 		}
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
@@ -837,7 +843,6 @@ func Run(ctx context.Context, cfg Config) error {
 	acceptDone := make(chan error, 1)
 	go func() { acceptDone <- h.accept() }()
 
-	wait := sync.OnceValue(child.Wait)
 	// reapProvider waits up to a second for the provider to exit once its
 	// output ended, so its zombie does not hold the process group open while
 	// the group is asked to exit. A provider still running is left to the kill.
@@ -900,7 +905,7 @@ func Run(ctx context.Context, cfg Config) error {
 		stopProvider()
 	case err := <-acceptDone:
 		if err != nil && !errors.Is(err, net.ErrClosed) {
-			_ = tree.kill(context.WithoutCancel(ctx))
+			killAndReap()
 			return errors.WithStack(err)
 		}
 	}
