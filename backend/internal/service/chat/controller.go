@@ -331,6 +331,7 @@ type Controller struct {
 	// A compact request can be accepted before its provider turn starts.
 	compactionPending bool
 	providerCycle     bool
+	askQuestions      map[string]*askQuestion
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations              int
 	opsIdle                 chan struct{}
@@ -2429,6 +2430,7 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
+	c.closeAskQuestions(ctx, msg)
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -3484,6 +3486,9 @@ func (c *Controller) ResolveInput(
 	requestID string,
 	response ports.ChatInputResponse,
 ) error {
+	if asked, err := c.resolveAskQuestion(ctx, requestID, response); asked {
+		return err
+	}
 	responder, ok := c.conv.(ports.ChatInputResponder)
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
@@ -5087,6 +5092,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
+		} else if c.settleAskQuestionsAtTurnEnd() {
+			activityState = domain.ActivityWaitingInput
+			activityEvent = "chat.input.requested"
 		}
 		c.reportActivity(ctx, activityState, activityEvent, now)
 		// Only a completed turn releases queued work; a failed or recovered one holds

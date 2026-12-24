@@ -14709,6 +14709,64 @@ paths:
       summary: Suggest the next human message after a completed chat turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/questions:
+    post:
+      operationId: askSessionConversationQuestions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskConversationQuestionsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskConversationQuestionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Ask the user questions in a chat session's question card and wait for
+        the answers
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/queue/reorder:
     post:
       operationId: reorderQueuedSessionConversationTurns
@@ -20714,6 +20772,34 @@ paths:
       summary: Send a message to a running session's agent
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/share-links:
+    get:
+      operationId: listSessionShareLinkRecords
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinksResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List which share link each of one session's artifact files was published
+        to
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
     post:
       operationId: stopSessionTurn
@@ -26197,6 +26283,68 @@ components:
       - source
       - fileFingerprint
       - createdAt
+      type: object
+    AskConversationQuestion:
+      properties:
+        header:
+          type: string
+        multiSelect:
+          type: boolean
+        options:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionOption'
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      type: object
+    AskConversationQuestionAnswer:
+      properties:
+        answers:
+          items:
+            type: string
+          type: array
+        question:
+          type: string
+      required:
+      - question
+      - answers
+      type: object
+    AskConversationQuestionOption:
+      properties:
+        description:
+          type: string
+        label:
+          type: string
+      required:
+      - label
+      type: object
+    AskConversationQuestionsRequest:
+      properties:
+        questions:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestion'
+          type: array
+      required:
+      - questions
+      type: object
+    AskConversationQuestionsResponse:
+      properties:
+        answers:
+          items:
+            $ref: '#/components/schemas/AskConversationQuestionAnswer'
+          type: array
+        requestId:
+          type: string
+        status:
+          enum:
+          - answered
+          - skipped
+          - pending
+          type: string
+      required:
+      - status
       type: object
     AttachmentInput:
       properties:
@@ -32115,6 +32263,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - fake
           type: string
         approvalMode:
@@ -33664,6 +33813,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           - cloudflared
           - cua-driver
           type: string
@@ -37333,6 +37483,20 @@ components:
       type: object
     SendSessionMessageResponse:
       properties:
+        delivery:
+          description: 'What the daemon knew when it answered: seen_active, a terminal
+            agent was seen taking the message up; dispatched, a Chat turn was started
+            with it, which the provider can still refuse; queued, it is held behind
+            the running turn, a sleeping session, or an interface handoff, and its
+            delivery is not confirmed; accepted, it was written or recorded with no
+            signal that the agent took it up. None of these means the agent acted
+            on it.'
+          enum:
+          - seen_active
+          - dispatched
+          - queued
+          - accepted
+          type: string
         message:
           type: string
         ok:
@@ -40296,6 +40460,7 @@ components:
           - open-interpreter
           - tau
           - perplexity
+          - freebuff
           type: string
         isolation:
           enum:

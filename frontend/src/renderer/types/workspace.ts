@@ -659,7 +659,7 @@ export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
 
-export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";
+export { attentionZone, attentionZoneOrder } from "../lib/session-presentation";
 export type { AttentionZone } from "../lib/session-presentation";
 
 /**
@@ -726,6 +726,8 @@ export type WorkspaceSummary = {
 	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
 	/** A Cloud project's own mode, the same for everyone in it; absent from control planes without one. */
 	cloudOrchestratorMode?: "v1" | "v2";
+	/** Who made a Cloud project (a control-plane user id); absent from control planes that do not say. */
+	cloudCreatedByUserId?: string;
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
