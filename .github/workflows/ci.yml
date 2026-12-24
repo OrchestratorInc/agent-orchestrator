@@ -66,6 +66,9 @@ jobs:
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/frontend.yml
     with:
       lanes: ${{ needs.changes.outputs.lanes }}
