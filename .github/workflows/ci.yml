@@ -126,6 +126,12 @@ jobs:
       - name: Test CI scripts
         run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
+      - name: Test self-hosted setup script
+        run: bash scripts/setup-self-hosted.test.sh
+
+      - name: Test credential leak scanner
+        run: sh test/credential-vault/check-no-leak.test.sh
+
   doc-links:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -2,6 +2,30 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/setup-self-hosted.sh"
+modes=(
+	release-channels bootstrap-nightly release-arm64 bootstrap-arch bootstrap-dnf bad-tmux
+	no-systemd inactive-systemd prune symlinked-home failed-restarts failed-first-install
+	failed-readiness failed-mac-bootstrap failed-mac-readiness failed-mac-first
+	relative-current concurrent interrupted piped tunnel-pairing tunnel-pairing-code
+	tunnel-pairing-legacy tunnel-unavailable tunnel-linked
+)
+if [[ $# -eq 0 ]]; then
+	logs="$(mktemp -d)"
+	trap 'rm -rf "$logs"' EXIT
+	pids=()
+	for mode in "${modes[@]}"; do
+		"$BASH" "$0" "$mode" > "$logs/$mode" 2>&1 &
+		pids+=("$!")
+	done
+	failed=0
+	for i in "${!modes[@]}"; do
+		wait "${pids[$i]}" || { failed=1; printf 'FAIL %s\n' "${modes[$i]}" >&2; }
+		cat "$logs/${modes[$i]}"
+	done
+	exit "$failed"
+fi
+[[ " ${modes[*]} " == *" $1 "* && "$1" != *" "* ]] || { printf 'Usage: %s [%s]\n' "$0" "${modes[*]}" >&2; exit 2; }
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/pkg/resources/daemon" "$tmp/pkg/resources/acp-runtime/node/bin" \
@@ -99,7 +123,7 @@ PY
 			result=0
 			env PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host-$fixture" TEST_RELEASE_PACKAGE="$tmp/pkg" \
 				TEST_RELEASE_FIXTURES="$tmp" TEST_RELEASE_CASE="$fixture" TEST_CURL_LOG="$tmp/$fixture.urls" \
-				/bin/bash "$script" "${args[@]}" --install-only > "$tmp/out" 2>&1 || result=$?
+				/bin/bash "$script" ${args[@]+"${args[@]}"} --install-only > "$tmp/out" 2>&1 || result=$?
 			case "$fixture" in
 				stable|nightly)
 					[[ "$result" == 0 ]] || { cat "$tmp/out" >&2; exit 1; }
@@ -134,7 +158,7 @@ PY
 			[[ "$mode" == stable ]] || args+=(--nightly)
 			[[ "$mode" != nightly-lan ]] || args+=(--lan)
 			env PATH="$tmp/bin" TEST_INSTALLER="$tmp/installer" TEST_INSTALL_ARGS="$tmp/args" \
-				/bin/bash "$bootstrap" "${args[@]}" > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
+				/bin/bash "$bootstrap" ${args[@]+"${args[@]}"} > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
 			if [[ "$mode" == stable ]]; then
 				if grep -q -- '--nightly' "$tmp/args"; then exit 1; fi
 			else
@@ -441,7 +465,7 @@ PY
 		fi
 		result=0
 		env HOME="$tmp/home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host" TEST_AO_HOST_ROOT="$tmp/host" \
-			TEST_AO_READY_FOR_TARGET="$good" TEST_LAUNCHCTL_LOG="$tmp/upgrade-launch.log" "${failure[@]}" \
+			TEST_AO_READY_FOR_TARGET="$good" TEST_LAUNCHCTL_LOG="$tmp/upgrade-launch.log" ${failure[@]+"${failure[@]}"} \
 			/bin/bash "$script" "${args[@]}" > "$tmp/out" 2>&1 || result=$?
 		if [[ "$1" == failed-mac-readiness ]]; then
 			grep -q CUSTOM "$plist" || { printf '%s\n' 'Mac upgrade replaced the installed LaunchAgent' >&2; exit 1; }
@@ -600,6 +624,5 @@ PY
 			! grep -q 'Pair this host' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 		fi
 		;;
-	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked}\n' "$0" >&2; exit 2 ;;
 esac
 printf 'PASS %s\n' "$1"

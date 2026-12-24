@@ -184,12 +184,12 @@ done
 }
 "$ao" version >/dev/null
 if "$ao" remote --help >/dev/null 2>&1; then
-	status=(remote)
+	status_command=(remote)
 	pair=(remote pair)
 	share=(remote on --lan-only)
 	login=(remote on)
 elif "$ao" remote-host --help >/dev/null; then
-	status=(remote-host status)
+	status_command=(remote-host status)
 	pair=(remote-host pair)
 	share=(remote-host enable)
 	login=(remote-host link)
@@ -403,7 +403,7 @@ if "$tunnel" && [[ "$enable_output" != *"Address: https://"* ]]; then
 	address=""
 	for attempt in {1..60}; do
 		[[ "$enable_output" == *"Tunnel unavailable:"* ]] && break
-		if status_output="$("$host_root/current/resources/daemon/ao" "${status[@]}" 2>/dev/null)"; then
+		if status_output="$("$host_root/current/resources/daemon/ao" "${status_command[@]}" 2>/dev/null)"; then
 			while IFS= read -r line; do
 				if [[ "$line" == "Address: https://"* ]]; then
 					address="$line"
@@ -418,7 +418,7 @@ if "$tunnel" && [[ "$enable_output" != *"Address: https://"* ]]; then
 	if [[ -n "$address" ]]; then
 		addresses+=("$address")
 	else
-		printf '\nTunnel address is not ready. On this host, run: %s %s\n' "$host_root/current/resources/daemon/ao" "${status[*]}"
+		printf '\nTunnel address is not ready. On this host, run: %s %s\n' "$host_root/current/resources/daemon/ao" "${status_command[*]}"
 		printf '%s\n' 'Add the host on your laptop once status shows its HTTPS address.'
 		exit 1
 	fi
