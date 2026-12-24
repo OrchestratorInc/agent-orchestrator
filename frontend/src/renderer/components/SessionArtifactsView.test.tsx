@@ -396,7 +396,7 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "report.pdf" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Download" }));
 
-		expect(fetchFile).toHaveBeenCalledWith(`${CLOUD_ROOT}report.pdf?v=2026-09-24T00%3A00%3A00Z`);
+		expect(fetchFile).toHaveBeenCalledWith(`${CLOUD_ROOT}report.pdf?v=2026-09-24T00%3A00%3A00Z`, 100 * 1024 * 1024);
 		expect(save).toHaveBeenCalledWith({ name: "report.pdf", bytes: new Uint8Array([1, 2]) });
 		fetchFile.mockRestore();
 		save.mockRestore();
@@ -415,7 +415,7 @@ describe("SessionArtifactsView for a cloud session", () => {
 			await userEvent.click(screen.getByRole("menuitem", { name: action }));
 			await vi.waitFor(() => expect(spy).toHaveBeenCalledWith({ name: "demo.gif", bytes: gif }));
 		}
-		expect(fetchFile).toHaveBeenCalledWith("http://127.0.0.1:3002/demo.gif?raw=true");
+		expect(fetchFile).toHaveBeenCalledWith("http://127.0.0.1:3002/demo.gif?raw=true", expect.objectContaining({ signal: expect.any(AbortSignal) }));
 		vi.unstubAllGlobals();
 		save.mockRestore();
 		writeFile.mockRestore();

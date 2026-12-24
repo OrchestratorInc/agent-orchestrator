@@ -1,7 +1,7 @@
 import { issueArtifactType } from "../../shared/github-issue-artifact";
 import { GitHubIssueArtifactDialog } from "./GitHubIssueArtifactDialog";
 import { artifactContentUrl } from "../lib/artifact-content-url";
-import { MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
+import { fetchWithIdleTimeout, MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -255,11 +255,11 @@ export function ArtifactActionsMenu({
 	const readBytes = async (): Promise<Uint8Array> => {
 		if (session.cloud) {
 			if (!cloudFileUrl) throw new Error(t("artifacts.accessError"));
-			return aoBridge.cloudArtifact.fetch(cloudFileUrl);
+			return aoBridge.cloudArtifact.fetch(cloudFileUrl, MAX_READ_ARTIFACT_BYTES);
 		}
 		const url = artifactContentUrl(session.id, artifact.path, artifact.rawUrl ?? downloadUrl, undefined, hostId);
 		if (!url) throw new Error(t("files.error.loadArtifact"));
-		const response = await fetch(url);
+		const response = await fetchWithIdleTimeout((target, init) => fetch(target, init), url);
 		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
 		return readLimitedBody(response, MAX_READ_ARTIFACT_BYTES);
 	};
