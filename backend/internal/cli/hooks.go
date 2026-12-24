@@ -987,7 +987,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
 		return nil
 	}
-	if shouldEmitSessionStartContext(agent, event) {
+	if shouldEmitSessionStartContext(agent, event, payload) {
 		c.emitSessionStartContext(agent, event, sessionID)
 	}
 	c.emitArtifactNudge(agent, event, sessionID, payload)
@@ -1337,13 +1337,15 @@ func validLaunchID(value string) string {
 	return value
 }
 
-// openHandsContextHookOutput is OpenHands' hook result shape: it reads
-// additionalContext from the top level and ignores hookSpecificOutput.
-type openHandsContextHookOutput struct {
+// topLevelContextHookOutput is the hook result shape for harnesses that read
+// additionalContext from the top level and ignore hookSpecificOutput: OpenHands
+// (which also ignores SessionStart hook output entirely) and Autohand, whose
+// HookResponse is a flat JSON.parse of stdout.
+type topLevelContextHookOutput struct {
 	AdditionalContext string `json:"additionalContext"`
 }
 
-func shouldEmitSessionStartContext(agent, event string) bool {
+func shouldEmitSessionStartContext(agent, event string, payload []byte) bool {
 	if agent == "gemini" {
 		return event == "user-prompt-submit"
 	}
@@ -1356,6 +1358,11 @@ func shouldEmitSessionStartContext(agent, event string) bool {
 		return false
 	}
 	switch agent {
+	case string(domain.HarnessAutohand):
+		var start struct {
+			SessionType string `json:"session_type"`
+		}
+		return json.Unmarshal(payload, &start) == nil && start.SessionType == "resume"
 	case "agy", "devin", "open-interpreter":
 		return true
 	default:
@@ -1364,7 +1371,10 @@ func shouldEmitSessionStartContext(agent, event string) bool {
 }
 
 func (c *commandContext) emitSessionStartContext(agent, event, sessionID string) {
-	dataDir := strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
+	dataDir := os.Getenv("AO_DATA_DIR")
+	if agent != string(domain.HarnessAutohand) {
+		dataDir = strings.TrimSpace(dataDir)
+	}
 	if dataDir == "" {
 		return
 	}
@@ -1379,8 +1389,8 @@ func (c *commandContext) emitSessionStartContext(agent, event, sessionID string)
 		return
 	}
 	var out any
-	if agent == string(domain.HarnessOpenHands) {
-		out = openHandsContextHookOutput{AdditionalContext: prompt}
+	if agent == string(domain.HarnessOpenHands) || agent == string(domain.HarnessAutohand) {
+		out = topLevelContextHookOutput{AdditionalContext: prompt}
 	} else {
 		var start sessionStartHookOutput
 		start.HookSpecificOutput.HookEventName = "SessionStart"
