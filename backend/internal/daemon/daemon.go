@@ -2375,10 +2375,10 @@ func wakeOutcome(turn domain.ConversationTurn) error {
 	}
 }
 
-// wentToChat keeps an older Chat turn from deciding a send that went to a terminal, which accepts without a turn id.
+// wentToChat keeps an older Chat turn from deciding a send that went to a terminal. Neither a terminal nor a repeated Chat send has to name a turn.
 func (d reportSemanticDelivery) wentToChat(ctx context.Context, id domain.SessionID, turnID string, sendErr error) bool {
-	if sendErr == nil {
-		return turnID != ""
+	if sendErr == nil && turnID != "" {
+		return true
 	}
 	rec, ok, err := d.store.GetSession(ctx, id)
 	return err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat

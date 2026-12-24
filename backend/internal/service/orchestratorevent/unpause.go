@@ -150,6 +150,14 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	}
 	delete(h.wasPaused, projectID)
 	errs := []error{workerErr}
+	if len(payload.Watches) > 0 {
+		// A report filed meanwhile can take this wake, so a watch whose report is still held waits for the wake that carries it.
+		still, err := h.store.ListHeldReports(ctx)
+		errs = append(errs, err)
+		payload.Watches = slices.DeleteFunc(payload.Watches, func(w domain.FiredWatch) bool {
+			return err != nil || slices.ContainsFunc(still, func(rec domain.ReportRecord) bool { return rec.ID == w.ReportID })
+		})
+	}
 	for _, w := range payload.Watches {
 		if _, err := h.store.FireOrchestratorFollowUp(ctx, w.FollowUpID, w.ReportID, t.now); err != nil {
 			errs = append(errs, err)

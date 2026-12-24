@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
@@ -526,6 +527,63 @@ func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 		t.Fatalf("R1 = %s, want failed: nobody knows whether the agent got it", got.DeliveryState)
 	}
 	d.wantDelivered("R2", d.turns(2)[1].ID)
+}
+
+type reportDuringUnpauseStore struct {
+	*sqlite.Store
+	reads int
+	file  func()
+}
+
+func (s *reportDuringUnpauseStore) ListHeldReports(ctx context.Context) ([]domain.ReportRecord, error) {
+	held, err := s.Store.ListHeldReports(ctx)
+	if s.reads++; s.reads == 2 {
+		s.file()
+	}
+	return held, err
+}
+
+func TestReportDeliveryUnpauseFiresNoWatchForAReportItsWakeDidNotCarry(t *testing.T) {
+	d := newRewordedDelivery(t)
+	d.watch(domain.ReportNeedsInput)
+	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
+	first := d.loseFirstAcknowledgement(func() error { return d.health.Tick(d.ctx) })
+	clock := func() time.Time { return d.now }
+	h := orchestratorevent.NewHealthLoop(
+		&reportDuringUnpauseStore{Store: d.st, file: func() { d.report("R2", domain.ReportNeedsInput, "") }},
+		orchestratorevent.NewFilter(d.st, d.coordinator, clock).Handle,
+		func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 }, clock, nil,
+	)
+	for range 3 {
+		if err := h.Tick(d.ctx); err != nil {
+			t.Fatalf("tick = %v", err)
+		}
+		d.now = d.now.Add(time.Minute)
+	}
+	d.wantDelivered("R1", first)
+	d.wantDelivered("R2", d.turns(2)[1].ID)
+	if watch, _, err := d.st.GetOrchestratorFollowUp(d.ctx, "watch"); err != nil || watch.FiredReportID != "R1" {
+		t.Fatalf("watch fired on %q, err = %v, want R1", watch.FiredReportID, err)
+	}
+}
+
+func TestReportDeliveryChecksTheTurnOfARepeatedSendThatNamesNone(t *testing.T) {
+	d := newRewordedDelivery(t)
+	key := "report-batch:R1"
+	send := reportSemanticDelivery{chat: d.chat, sessions: &reportDeliverySession{}, store: d.st}
+	if _, err := d.chat.Send(d.ctx, d.recipient, ports.ChatUserMessage{Text: "R1", ClientMessageID: key, Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatal(err)
+	}
+	queued := d.turns(1)[0].ID
+	if turnID, err := send.Submit(d.ctx, d.recipient, "R1", key); err != nil || turnID != queued {
+		t.Fatalf("queued turn = %q, %v, want %q", turnID, err, queued)
+	}
+	if err := d.st.CancelQueuedTurnByID(d.ctx, "conversation", queued, d.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send.Submit(d.ctx, d.recipient, "R1", key); !errors.Is(err, reportsvc.ErrDeliveryWithdrawn) {
+		t.Fatalf("cancelled turn = %v, want withdrawn", err)
+	}
 }
 
 func TestReportDeliveryACancelledUnpauseWakeKeepsItsWatchInstruction(t *testing.T) {
