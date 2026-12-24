@@ -3,7 +3,10 @@
 # writes each run to a fresh folder outside the checkout.
 #
 #   scripts/run_local.sh doctor [agent...]   # Node, Go, AO checkout, and each harness's CLI and login
-#   scripts/run_local.sh audit [agent...]    # live API audit (real provider calls); no agent = every harness in the contract file
+#   scripts/run_local.sh audit [agent...] [--bypass-permissions]
+#                                            # live API audit; no agent = every harness in the contract file.
+#                                            # Live sessions need --bypass-permissions: they make real provider
+#                                            # calls and run the agent without approval prompts
 #   scripts/run_local.sh ui <agent> [flags]  # UI audit with screenshots (the app must run with --remote-debugging-port=9222)
 #
 # Environment: AO_REPO (AO checkout), AO_AUDIT_REPORTS (report root),
@@ -61,8 +64,10 @@ case "$mode" in
     REPO="$(find_repo)"
     out="$REPORTS/$(date +%Y%m%d-%H%M%S)-audit"
     agents=()
-    for agent in "$@"; do agents+=(--agent "$agent"); done
-    echo "Live audit: this makes real provider calls with the CLIs' existing logins."
+    for agent in "$@"; do
+      if [[ "$agent" == --bypass-permissions ]]; then agents+=("$agent"); else agents+=(--agent "$agent"); fi
+    done
+    echo "With --bypass-permissions, live sessions make real provider calls with the CLIs' existing logins and run without approval prompts."
     exec "$NODE_BIN" "$SKILL_DIR/scripts/audit.mjs" --repo "$REPO" --contracts "$CONTRACTS" --out "$out" ${agents[@]+"${agents[@]}"}
     ;;
   ui)
@@ -73,7 +78,7 @@ case "$mode" in
     AO_REPO="$REPO" exec "$NODE_BIN" "$SKILL_DIR/scripts/ui_audit.mjs" --repo "$REPO" --harness "$agent" --out "$out" "$@"
     ;;
   *)
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     [[ -z "$mode" || "$mode" == "-h" || "$mode" == "--help" ]] || exit 2
     ;;
 esac

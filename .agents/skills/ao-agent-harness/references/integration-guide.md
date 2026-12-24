@@ -205,6 +205,6 @@ its config-dir variable says.
   any open sibling PR's.
 - Keep the PR to the harness. No unrelated fixes, no unregistered drivers.
 - Keep audit reports, screenshots and evidence **out of the diff**. Post them as
-  PR comments.
+  PR comments only after the review in `SKILL.md` step 6.
 - Read failed CI logs and fix them before asking for review.
 - List any check still open in the PR description. A merge does not close it.

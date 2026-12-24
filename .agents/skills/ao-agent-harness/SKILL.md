@@ -19,7 +19,7 @@ Claude Code are already integrated, so copy from them as worked examples.
 | 1 | Compatibility | [integration-guide §1](references/integration-guide.md#1-compatibility) | The table is filled from the CLI's real behaviour |
 | 2 | Build it in AO | `node scripts/harness_touchpoints.mjs --harness ID --like CLOSEST --repo /path/to/ao` | Every required touchpoint is `ok` for the surfaces it supports ([§2](references/integration-guide.md#2-build)) |
 | 3 | Write its contract | `assets/local-contracts.json` | `run_local.sh doctor ID` shows its version and login |
-| 4 | Live audit | `scripts/run_local.sh audit ID` | `report.md` has no AO-side failures |
+| 4 | Live audit | `scripts/run_local.sh audit ID --bypass-permissions` (ask the user first, see step 4) | `report.md` has no AO-side failures and the live checks ran |
 | 5 | UI audit with screenshots | `scripts/run_local.sh ui ID` | Every checkpoint has a PASS or FAIL screenshot |
 | 6 | Fix, then hand off | the report's **Fix** section | Only user-side items are left; evidence is posted on the PR |
 
@@ -67,8 +67,17 @@ harness's AO ID. Fill it from the CLI's real behaviour:
 
 ```bash
 scripts/run_local.sh doctor ID   # Node, Go, the checkout, the CLI and its login
-scripts/run_local.sh audit ID    # uses the machine's existing logins; no ID audits every harness
+scripts/run_local.sh audit ID    # checks the CLI and AO's view of it; no ID audits every harness
+scripts/run_local.sh audit ID --bypass-permissions   # also runs live sessions
 ```
+
+`--bypass-permissions` starts live sessions on the machine's existing logins.
+They make real provider calls and run the agent **without approval prompts or
+its sandbox**; the scratch project does not confine it. Ask the user before you
+add it. Without it the live checks are SKIP.
+
+Exit codes: `0` every check passed, `1` something failed, `3` nothing failed but
+some checks are BLOCKED or SKIP, so the integration is not proven yet.
 
 `scripts/audit.mjs` builds AO from the checkout and starts it on an isolated
 daemon, in a temporary folder that it deletes afterwards. Then it checks:
@@ -127,13 +136,20 @@ at each step, pass or fail:
 8. New Task lists the agent and its models.
 9. A spawned task runs in TUI and/or Chat.
 
-The screenshots and `ui-report.md` go in the run folder.
+The screenshots and `ui-report.md` go in the run folder. At the end, and on
+Ctrl-C, it sets the default session interface back and ends the sessions it
+started. The report lists them, and anything it could not undo.
 
 ## 6. Fix, then hand off
 
 Work through the Fix section, then rerun the audit until only user-side items
-remain. Post `report.md`, the evidence and the screenshots as **comments on
-the integration PR**. Never commit them.
+remain.
+
+Before posting, open every screenshot and evidence file. The screenshots show
+the whole app window, and redaction only catches known patterns. Leave out or
+crop anything with account details, private projects or secrets. Show the user
+what you will post and get their OK, then post `report.md`, the evidence and the
+screenshots as **comments on the integration PR**. Never commit them.
 
 ## Rules
 

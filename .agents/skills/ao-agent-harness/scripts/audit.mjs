@@ -741,13 +741,14 @@ function markdown(report) {
       lines.push("", `_${items[0].triage.action}_`, "");
     }
   }
+  if (report.cleanup?.length) lines.push("", "## Not cleaned up", "", ...report.cleanup.map((item) => `- ${item}`));
   return `${redact(lines.join("\n"))}\n`;
 }
 
 // ------------------------------------------------------------------ main
 
 function parseArgs(argv) {
-  const options = { agents: [], repo: "", contracts: join(SKILL_DIR, "assets", "local-contracts.json"), out: "", ao: "", timeoutSeconds: 300, roles: true, keep: false };
+  const options = { agents: [], repo: "", contracts: join(SKILL_DIR, "assets", "local-contracts.json"), out: "", ao: "", timeoutSeconds: 300, roles: true, keep: false, bypassPermissions: false };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = () => argv[++index] ?? (() => { throw new Error(`${flag} needs a value`); })();
@@ -759,6 +760,7 @@ function parseArgs(argv) {
     else if (flag === "--timeout-seconds") options.timeoutSeconds = Number(value());
     else if (flag === "--no-roles") options.roles = false;
     else if (flag === "--keep") options.keep = true;
+    else if (flag === "--bypass-permissions") options.bypassPermissions = true;
     else if (flag === "--help" || flag === "-h") options.help = true;
     else throw new Error(`unknown option ${flag}`);
   }
@@ -775,7 +777,7 @@ async function findRepo(start) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("usage: audit.mjs [--agent ID]... [--repo AO_CHECKOUT] [--out DIR] [--contracts FILE] [--ao PREBUILT_AO] [--timeout-seconds N] [--no-roles] [--keep]");
+    console.log("usage: audit.mjs [--agent ID]... [--repo AO_CHECKOUT] [--out DIR] [--contracts FILE] [--ao PREBUILT_AO] [--timeout-seconds N] [--no-roles] [--keep] [--bypass-permissions]");
     return;
   }
   const repo = options.repo ? resolve(expandHome(options.repo)) : await findRepo(SKILL_DIR);
@@ -794,17 +796,30 @@ async function main() {
 
   let daemon = null;
   let cleaning;
+  // Each step runs even if an earlier one failed; what could not be cleaned is reported.
   const cleanup = () => (cleaning ??= (async () => {
+    const step = async (what, action) => {
+      try { await action(); } catch (error) {
+        (report.cleanup ??= []).push(`${what}: ${error.message}`);
+        log(`cleanup: ${what}: ${error.message}`);
+      }
+    };
     if (daemon) {
       await Promise.race([Promise.allSettled([...pendingPosts]), sleep(20_000)]);
-      const ao = api(daemon.baseURL, { cleanup: true });
-      const live = ((await ao.get("sessions", 15_000)).data?.sessions ?? []).filter((session) => !session.isTerminated);
-      await Promise.all(live.map((session) => ao.post(`sessions/${encodeURIComponent(session.id)}/kill`, {}, 15_000)));
-      await writeFile(join(out, "daemon.log"), redact(daemon.logs()));
-      await daemon.stop();
+      await step("could not end every session", async () => {
+        const ao = api(daemon.baseURL, { cleanup: true });
+        const listed = await ao.get("sessions", 15_000);
+        if (!listed.ok) throw new Error(`the daemon did not list them (HTTP ${listed.status})`);
+        const live = (listed.data?.sessions ?? []).filter((session) => !session.isTerminated);
+        const ended = await Promise.all(live.map((session) => ao.post(`sessions/${encodeURIComponent(session.id)}/kill`, {}, 15_000)));
+        const left = live.filter((_, index) => !ended[index].ok).map((session) => session.id);
+        if (left.length) throw new Error(left.join(", "));
+      });
+      await step("could not stop the daemon", () => daemon.stop());
+      await step("could not save daemon.log", () => writeFile(join(out, "daemon.log"), redact(daemon.logs())));
     }
     for (const child of children) killGroup(child);
-    if (!options.keep) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    if (!options.keep) await step(`could not remove ${root}`, () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   })());
   const onSignal = (signal) => {
     if (stopping) return;
@@ -855,6 +870,10 @@ async function main() {
           await run_.add("live", "SKIP", "AO cannot launch the harness yet (see above); live checks did not run");
           continue;
         }
+        if (!options.bypassPermissions) {
+          await run_.add("live", "SKIP", "live sessions run the agent without approval prompts, on this machine and login; rerun with --bypass-permissions to allow that");
+          continue;
+        }
         const tokens = { initial: token("AO_INITIAL"), history: token("AO_HISTORY"), rules: token("AO_RULES"), agents: token("AO_AGENTS_MD") };
         const projectId = await setupProject(ao, root, agent, tokens);
         const surfaces = Array.isArray(contract.surfaces) && contract.surfaces.length ? contract.surfaces : ["tui"];
@@ -883,7 +902,10 @@ async function main() {
   await writeFile(join(out, "report.json"), `${redact(JSON.stringify(serializable, null, 2))}\n`);
   await writeFile(join(out, "report.md"), report.error ? `# AO harness audit\n\nThe audit could not start: ${redact(report.error)}\n` : markdown(serializable));
   log(`\nReport: ${join(out, "report.md")}`);
-  process.exitCode = report.error || serializable.agents.some((result) => result.checks.some((item) => item.status === "FAIL")) ? 1 : 0;
+  const has = (...statuses) => serializable.agents.some((result) => result.checks.some((item) => statuses.includes(item.status)));
+  const incomplete = has("BLOCKED", "SKIP");
+  if (incomplete) log("Incomplete: some checks are BLOCKED or SKIP, so this run does not prove the integration");
+  process.exitCode = report.error || has("FAIL") ? 1 : incomplete ? 3 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -113,14 +113,38 @@ async function resetToHome(page, context) {
   await dismissBlockingDialogs(page, context);
 }
 
+// The app's own daemon, for what the audit must undo: the default interface it
+// changes and the sessions it starts.
+async function daemonApi(page) {
+  const port = await page.evaluate(async () => (await window.ao?.daemon?.getStatus?.())?.port);
+  if (!port) throw new Error("the app did not report its daemon's port, so the audit could not undo its changes; nothing was changed");
+  return async (method, path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/v1/${path}`, {
+      method, headers: body && { "content-type": "application/json" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
+    return response.json().catch(() => null);
+  };
+}
+
+// The local session the page shows, "" for none or one on another host.
+export function sessionInUrl(url) {
+  const hash = url.split("#")[1] ?? "";
+  return hash.startsWith("/host/") ? "" : decodeURIComponent(hash.match(/^\/(?:projects\/[^/]+\/)?sessions\/([^/?]+)/)?.[1] ?? "");
+}
+
 // One checkpoint: run it, then always screenshot, whatever happened.
 async function checkpoint(context, id, title, run) {
+  if (context.stopping) await new Promise(() => {});
   await dismissBlockingDialogs(context.page, context);
   const index = String(context.results.length + 1).padStart(2, "0");
   let outcome;
   try { outcome = await run(); } catch (error) { outcome = { status: "FAIL", reason: `error: ${error.message.split("\n")[0]}` }; }
   const screenshot = join(context.out, `${index}-${id}-${outcome.status}.png`);
-  try { await context.page.screenshot({ path: screenshot, fullPage: false }); } catch (error) { outcome.screenshotError = error.message; }
+  try { await context.page.screenshot({ path: screenshot, fullPage: false, mask: [context.page.locator(SELECTORS.authTerminal)] }); } catch (error) {
+    outcome.screenshotError = error.message;
+    if (outcome.status === "PASS") outcome = { ...outcome, status: "BLOCKED", reason: `${outcome.reason}; but the screenshot could not be saved, so there is no evidence` };
+  }
   const result = { id, title, ...outcome, screenshot: outcome.screenshotError ? null : screenshot };
   context.results.push(result);
   console.error(`${result.status.padEnd(7)} ${id}: ${result.reason}`);
@@ -194,7 +218,7 @@ async function setInterface(page, label) {
   await closeSettings(page);
 }
 
-export async function uiAudit({ cdp, repo, harness, label = "", model = "", out, interfaces = ["tui", "chat"], install = false, login = false, spawn = true, prompt }) {
+async function runAudit({ cdp, repo, harness, label = "", model = "", out, interfaces = ["tui", "chat"], install = false, login = false, spawn = true, prompt }, context) {
   const { chromium } = loadPlaywright(repo);
   await mkdir(out, { recursive: true });
   let browser;
@@ -204,7 +228,19 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
   const page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => !candidate.url().startsWith("devtools://"));
   if (!page) throw new Error("connected, but the AO window has no page");
   await page.setViewportSize?.({ width: 1440, height: 900 }).catch(() => {});
-  const context = { page, out, results: [], dismissed: [] };
+  Object.assign(context, { page, out, results: [], dismissed: [], started: [], undone: [], submitted: 0 });
+  const daemon = await daemonApi(page);
+  const previousMode = (await daemon("GET", "settings")).defaultSessionMode;
+  let undoing;
+  context.undo = () => (undoing ??= (async () => {
+    const attempt = async (what, action) => {
+      try { await action(); context.undone.push(`${what}: done`); } catch (error) { context.undone.push(`${what}: FAILED (${error.message}); do it in the app`); }
+      console.error(context.undone.at(-1));
+    };
+    if (context.modeChanged) await attempt(`set the default session interface back to ${previousMode}`, () => daemon("PATCH", "settings/session-interface", { defaultSessionMode: previousMode }));
+    if (context.submitted > context.started.length) context.undone.push("a task was submitted but its session was not seen on this computer: check the app for one");
+    for (const id of context.started) await attempt(`end audit session ${id}`, () => daemon("POST", `sessions/${encodeURIComponent(id)}/kill`));
+  })());
   await resetToHome(page, context);
   let detail;
   let displayName = label;
@@ -297,6 +333,8 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
 
   for (const mode of interfaces) {
     // Always set it: the default interface persists between runs.
+    if (context.stopping) await new Promise(() => {});
+    context.modeChanged = true;
     {
       await setInterface(page, mode === "chat" ? "Chat" : "Terminal").catch((error) => console.error(`could not set the default interface to ${mode}: ${error.message.split("\n")[0]}`));
     }
@@ -329,8 +367,11 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
       if (!picked) return { status: "NOT_RUN", reason: "the agent could not be picked in New Task" };
       await page.keyboard.press("Escape");
       await locate(page, SELECTORS.taskField).first().fill(prompt);
+      context.submitted += 1;
       await locate(page, SELECTORS.submit).first().click();
       await page.locator(SELECTORS.sessionDetail).first().waitFor({ timeout: 60_000 });
+      const sessionId = sessionInUrl(page.url());
+      if (sessionId) context.started.push(sessionId);
       // Some CLIs (Claude Code) take well over 30 s to paint their first frame.
       // AO keeps earlier sessions' terminals mounted but hidden; only a visible
       // surface belongs to the session that just opened.
@@ -351,14 +392,34 @@ export async function uiAudit({ cdp, repo, harness, label = "", model = "", out,
 }
 
 async function finish(browser, context, meta) {
-  const report = { schemaVersion: 1, ...meta, finishedAt: new Date().toISOString(), dismissedDialogs: context.dismissed, checkpoints: context.results };
+  await context.undo();
+  const report = { schemaVersion: 1, ...meta, sessions: context.started, undone: context.undone, finishedAt: new Date().toISOString(), dismissedDialogs: context.dismissed, checkpoints: context.results };
   const lines = [`# AO UI audit: ${meta.displayName || meta.harness}`, "", "| # | Checkpoint | Result | Reason | Screenshot |", "|---|---|---|---|---|"];
   context.results.forEach((item, index) => lines.push(`| ${index + 1} | ${item.title} | ${item.status} | ${String(item.reason).replaceAll("|", "\\|")} | ${item.screenshot ? `![](${item.screenshot.split("/").pop()})` : "none"} |`));
   await writeFile(join(context.out, "ui-report.json"), `${JSON.stringify(report, null, 2)}\n`);
   if (context.dismissed.length) lines.push("", `Dismissed first-run dialogs (deferred, nothing chosen): ${context.dismissed.join("; ")}`);
+  if (context.undone.length) lines.push("", "After the run:", "", ...context.undone.map((item) => `- ${item}`));
   await writeFile(join(context.out, "ui-report.md"), `${lines.join("\n")}\n`);
   await browser.close().catch(() => {});
   return report;
+}
+
+// Ctrl-C and errors also undo what the audit changed in the app.
+export async function uiAudit(options) {
+  const context = {};
+  const onSignal = (signal) => {
+    if (context.stopping) return;
+    context.stopping = true;
+    Promise.resolve(context.undo?.()).finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  try { return await runAudit(options, context); } finally {
+    if (context.stopping) await new Promise(() => {});
+    await context.undo?.();
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
 }
 
 async function main(argv = process.argv.slice(2)) {
