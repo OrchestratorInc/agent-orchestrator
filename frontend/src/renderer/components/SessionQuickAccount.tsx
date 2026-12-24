@@ -71,7 +71,6 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	}).join("\n");
 	const windows = windowsFor(current.id);
 	const top = mostUsed(windows);
-	const status = accountSwitch.status || accountSwitch.error;
 	const badge = (option: AccountOption) => (
 		<AccountBadge
 			accountProvider={agentAccountProviderFor(session.provider) ?? undefined}
@@ -137,7 +136,8 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{status ? <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">{status}</p> : null}
+			{accountSwitch.error ? <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">{accountSwitch.error}</p> : null}
+			{accountSwitch.status ? <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">{accountSwitch.status}</p> : null}
 			{accountSwitch.dialog}
 		</>
 	);
