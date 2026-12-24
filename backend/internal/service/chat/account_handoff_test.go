@@ -1373,8 +1373,10 @@ func TestAgentFallbackGivenUpArmsTheResetResumeOnlyWithAccountHandoff(t *testing
 			if fh.autoResume(t, limited.ID) {
 				t.Fatal("armed the reset resume while the switch is still being tried")
 			}
-			if fh.afterBackoff() || fh.afterBackoff() {
-				t.Fatal("still retrying after three passes")
+			for range 2 {
+				if fh.afterBackoff() {
+					t.Fatal("still retrying after three passes")
+				}
 			}
 			if got := fh.agent(t); got != domain.HarnessCodex {
 				t.Fatalf("session agent = %s", got)

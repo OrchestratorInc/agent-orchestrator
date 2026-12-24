@@ -57,7 +57,7 @@ type AppSettings struct {
 	ArchiveOnMerge bool
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
-	StandaloneDefault domain.StandaloneDefault
+	StandaloneDefault   domain.StandaloneDefault
 	LimitAgentFallbacks []domain.AgentHarness
 	UpdatedAt           time.Time
 }
