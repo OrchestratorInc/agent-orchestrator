@@ -1186,11 +1186,13 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+var ErrChatInputAwaitingAcknowledgement = errors.New("chat input is awaiting provider acknowledgement")
+
 // ChatInputAnswerMessage is what ResolveInput returns for a question the agent
-// asked without waiting. The caller delivers Text as a user message.
+// asked without waiting: its turn has ended, so the caller sends Text to the
+// agent as the next user message. The question settles once that turn starts.
 type ChatInputAnswerMessage struct {
-	Text        string
-	PreferSteer bool
+	Text string
 }
 
 func (m *ChatInputAnswerMessage) Error() string {

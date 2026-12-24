@@ -3494,6 +3494,9 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	err := responder.ResolveInput(ctx, requestID, response)
+	if errors.Is(err, ports.ErrChatInputAwaitingAcknowledgement) {
+		return nil
+	}
 	var asMessage *ports.ChatInputAnswerMessage
 	if errors.As(err, &asMessage) {
 		return err

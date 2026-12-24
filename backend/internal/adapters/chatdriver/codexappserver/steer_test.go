@@ -102,68 +102,71 @@ func TestSteerSendsTheProvidersPreconditionShape(t *testing.T) {
 	}
 }
 
-func TestSteerSettlesOnlyTheAcknowledgedAsyncQuestion(t *testing.T) {
+func TestAsyncQuestionWaitsForScopedProviderAcknowledgement(t *testing.T) {
 	for _, action := range []ports.ChatInputAction{ports.ChatInputActionAccept, ports.ChatInputActionCancel} {
 		t.Run(string(action), func(t *testing.T) {
-			conv, srv := steerConversation(t)
-			question := notification{
-				Method: codexproto.MethodItemCompleted,
-				Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"q1","questions":[{"title":"Pick a color","options":["Green","Blue"]}]}}`),
+			d, srv := newTestDriver(t)
+			srv.respondTo(codexproto.MethodTurnSteer, `{"turnId":"turn-1"}`)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			opened, err := d.Start(ctx, ports.ChatStartConfig{
+				WorkspacePath: t.TempDir(), ProviderScopeID: "scope", ProviderIDsScoped: true,
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if _, ok := conv.parkAsyncQuestion(question, "thread-1"); !ok {
-				t.Fatal("question was not parked")
+			t.Cleanup(func() { _ = opened.Close() })
+			if _, err := opened.SendTurn(ctx, ports.ChatUserMessage{Text: "Ask a question"}); err != nil {
+				t.Fatal(err)
 			}
+			conv := opened.(*conversation)
+			id := conv.scopedID("q1")
+			srv.push(`{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"q1","questions":[{"title":"Pick a color","options":["Green","Blue"]}]}}}`)
+			waitEvent := func(kind ports.ChatEventKind) ports.ChatEvent {
+				for {
+					select {
+					case event := <-conv.Events():
+						if event.Kind == kind && event.RequestID == id {
+							return event
+						}
+					case <-ctx.Done():
+						t.Fatalf("missing %s for %s", kind, id)
+					}
+				}
+			}
+			waitEvent(ports.ChatEventInputRequested)
 			response := ports.ChatInputResponse{Action: action}
+			want := "I skipped the question."
 			if action == ports.ChatInputActionAccept {
 				response.Content = map[string]any{"question_0": "Green"}
-			}
-			_, err := conv.resolveAsyncQuestion("q1", response)
-			var answer *ports.ChatInputAnswerMessage
-			if !errors.As(err, &answer) || !answer.PreferSteer {
-				t.Fatalf("resolve question = %v, want a steerable answer", err)
-			}
-			if action == ports.ChatInputActionAccept && answer.Text != "Green" {
-				t.Fatalf("answer = %q, want Green", answer.Text)
+				want = "Green"
 			}
 
-			refuseSteer(srv, `{"code":-32600,"message":"no active turn to steer"}`)
-			if _, err := conv.Steer(t.Context(), "turn-1", answer.UserMessage("q1")); err == nil {
-				t.Fatal("expected steer refusal")
+			srv.replyErrorOnce(codexproto.MethodTurnSteer, -32600, "no active turn to steer")
+			if err := conv.ResolveInput(ctx, id, response); !errors.Is(err, ports.ErrChatNoSteerableTurn) {
+				t.Fatalf("refused answer = %v", err)
 			}
-			conv.mu.Lock()
-			pending := conv.asyncQuestions["q1"] != nil
-			conv.mu.Unlock()
-			if !pending {
-				t.Fatal("refused steer settled the question")
+			if err := conv.ResolveInput(ctx, id, response); !errors.Is(err, ports.ErrChatInputAwaitingAcknowledgement) {
+				t.Fatalf("retry = %v, want pending acknowledgement", err)
 			}
-
-			srv.mu.Lock()
-			delete(srv.failures, codexproto.MethodTurnSteer)
-			srv.mu.Unlock()
-			if _, err := conv.Steer(t.Context(), "turn-1", answer.UserMessage("q1")); err != nil {
-				t.Fatalf("Steer: %v", err)
+			other := ports.ChatInputResponse{Action: ports.ChatInputActionDecline}
+			if err := conv.ResolveInput(ctx, id, other); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
+				t.Fatalf("different answer while waiting = %v", err)
 			}
-			conv.mu.Lock()
-			pending = conv.asyncQuestions["q1"] != nil
-			conv.mu.Unlock()
-			if pending {
-				t.Fatal("acknowledged steer left the question pending")
+			frame := srv.awaitFrame(func(f frame) bool { return f.Method == codexproto.MethodTurnSteer })
+			var sent codexproto.TurnSteerParams
+			if err := json.Unmarshal(frame.Params, &sent); err != nil {
+				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			for {
-				select {
-				case event := <-conv.Events():
-					if event.Kind == ports.ChatEventInputResolved && event.RequestID == "q1" {
-						var detail struct{ Action ports.ChatInputAction }
-						if err := json.Unmarshal(event.Detail, &detail); err != nil || detail.Action != action {
-							t.Fatalf("question resolution = %s, want %s", event.Detail, action)
-						}
-						return
-					}
-				case <-ctx.Done():
-					t.Fatal("acknowledged steer emitted no question resolution")
-				}
+			if sent.ClientUserMessageID == nil || *sent.ClientUserMessageID != ports.ChatInputAnswerPrefix+id ||
+				len(sent.Input) != 1 || sent.Input[0].Text == nil || *sent.Input[0].Text != want {
+				t.Fatalf("steer was %+v, want only %q for %s", sent, want, id)
+			}
+			srv.push(`{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"userMessage","id":"answer","clientId":"` + ports.ChatInputAnswerPrefix + id + `"}}}`)
+			event := waitEvent(ports.ChatEventInputResolved)
+			var detail struct{ Action ports.ChatInputAction }
+			if err := json.Unmarshal(event.Detail, &detail); err != nil || detail.Action != action {
+				t.Fatalf("question resolution = %s, want %s", event.Detail, action)
 			}
 		})
 	}

@@ -2315,12 +2315,7 @@ func (s *Service) ResolveInput(
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	message := asMessage.UserMessage(requestID)
-	if asMessage.PreferSteer {
-		_, err = s.SteerOrSend(ctx, id, message, false)
-		return err
-	}
-	_, err = s.Send(ctx, id, message)
+	_, err = s.Send(ctx, id, asMessage.UserMessage(requestID))
 	return err
 }
 
@@ -2335,12 +2330,7 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 	if !errors.As(err, &asMessage) {
 		return err
 	}
-	message := asMessage.UserMessage(requestID)
-	if asMessage.PreferSteer {
-		_, err = controller.SteerOrSend(ctx, message, false)
-		return err
-	}
-	_, err = s.SendForOwner(ctx, owner, message)
+	_, err = s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
 	return err
 }
 

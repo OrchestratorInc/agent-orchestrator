@@ -2089,6 +2089,9 @@ func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID
 		return ErrSideProviderUnsupported
 	}
 	err := responder.ResolveInput(ctx, requestID, response)
+	if errors.Is(err, ports.ErrChatInputAwaitingAcknowledgement) {
+		return nil
+	}
 	var asMessage *ports.ChatInputAnswerMessage
 	if !errors.As(err, &asMessage) {
 		return err

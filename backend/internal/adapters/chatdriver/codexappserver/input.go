@@ -203,7 +203,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		return err
 	}
 	requestID = c.nativeID(requestID)
-	if asked, err := c.resolveAsyncQuestion(requestID, response); asked {
+	if asked, err := c.resolveAsyncQuestion(ctx, requestID, response); asked {
 		return err
 	}
 	c.mu.Lock()
@@ -318,8 +318,9 @@ func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, e
 }
 
 type asyncQuestion struct {
-	parked *parkedInput
-	answer []byte
+	parked   *parkedInput
+	answer   []byte
+	steering bool
 }
 
 // parkAsyncQuestion turns a question Codex asked without waiting (an agent
@@ -393,7 +394,7 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	}, true
 }
 
-func (c *conversation) resolveAsyncQuestion(requestID string, response ports.ChatInputResponse) (bool, error) {
+func (c *conversation) resolveAsyncQuestion(ctx context.Context, requestID string, response ports.ChatInputResponse) (bool, error) {
 	c.mu.Lock()
 	question := c.asyncQuestions[requestID]
 	if question == nil {
@@ -405,19 +406,48 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		c.mu.Unlock()
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
-	question.answer, _ = json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if response.Action != ports.ChatInputActionAccept && c.activeTurn == "" {
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	if question.steering {
+		same := bytes.Equal(question.answer, detail)
+		c.mu.Unlock()
+		if same {
+			return true, ports.ErrChatInputAwaitingAcknowledgement
+		}
+		return true, errors.Errorf("%w: an answer is awaiting acknowledgement", ports.ErrChatDecisionNotOffered)
+	}
+	turn := c.activeTurn
+	question.answer = detail
+	question.steering = turn != ""
+	if turn == "" && response.Action != ports.ChatInputActionAccept {
 		delete(c.asyncQuestions, requestID)
 		c.mu.Unlock()
-		c.emitAsyncQuestionResolution(requestID, question.answer)
+		c.emitAsyncQuestionResolution(requestID, detail)
 		return true, nil
 	}
 	c.mu.Unlock()
+
 	text := "I skipped the question."
 	if response.Action == ports.ChatInputActionAccept {
 		text = asyncAnswerText(question.parked.params.Questions, reply)
 	}
-	return true, &ports.ChatInputAnswerMessage{Text: text, PreferSteer: true}
+	answer := &ports.ChatInputAnswerMessage{Text: text}
+	if turn == "" {
+		return true, answer
+	}
+	_, err = c.Steer(ctx, c.scopedID(turn), answer.UserMessage(c.scopedID(requestID)))
+	if err == nil {
+		return true, ports.ErrChatInputAwaitingAcknowledgement
+	}
+	var rpc *rpcError
+	if errors.As(err, &rpc) || errors.Is(err, ports.ErrChatNoSteerableTurn) || errors.Is(err, ports.ErrChatTurnNotSteerable) {
+		c.mu.Lock()
+		if c.asyncQuestions[requestID] == question {
+			question.answer = nil
+			question.steering = false
+		}
+		c.mu.Unlock()
+	}
+	return true, err
 }
 
 func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
@@ -440,22 +470,40 @@ func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply 
 // one it answers with its answer, and any other as no longer answerable.
 func (c *conversation) closeAsyncQuestions() {
 	c.mu.Lock()
-	questions := c.asyncQuestions
-	c.asyncQuestions = nil
+	questions := make(map[string]*asyncQuestion)
+	for id, question := range c.asyncQuestions {
+		if !question.steering {
+			questions[id] = question
+			delete(c.asyncQuestions, id)
+		}
+	}
 	c.mu.Unlock()
 	for id, question := range questions {
 		c.emitAsyncQuestionResolution(id, question.answer)
 	}
 }
 
-func (c *conversation) resolveSteeredQuestion(clientMessageID string) {
-	id, ok := strings.CutPrefix(clientMessageID, ports.ChatInputAnswerPrefix)
+func (c *conversation) acknowledgeAsyncAnswer(n notification, threadID string) {
+	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
+		return
+	}
+	var event struct {
+		Item struct {
+			Type     string `json:"type"`
+			ClientID string `json:"clientId"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(n.Params, &event) != nil || event.Item.Type != string(itemUserMessage) {
+		return
+	}
+	id, ok := strings.CutPrefix(event.Item.ClientID, ports.ChatInputAnswerPrefix)
 	if !ok {
 		return
 	}
+	id = c.nativeID(id)
 	c.mu.Lock()
 	question := c.asyncQuestions[id]
-	if question != nil && question.answer != nil {
+	if question != nil && question.steering {
 		delete(c.asyncQuestions, id)
 	} else {
 		question = nil
