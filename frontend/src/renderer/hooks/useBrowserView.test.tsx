@@ -2022,7 +2022,7 @@ describe("useBrowserView", () => {
 			try {
 				const browser = setupBridge();
 				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("reconnecting");
-				renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
+				const { unmount } = renderHook(() => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false }));
 				await act(() => vi.advanceTimersByTimeAsync(0));
 				let asked = 1;
 				expect(lookup).toHaveBeenCalledTimes(asked);
@@ -2042,9 +2042,11 @@ describe("useBrowserView", () => {
 				await act(() => vi.advanceTimersByTimeAsync(1));
 				expect(lookup).toHaveBeenCalledTimes(++asked);
 				expect(browser.openTab).not.toHaveBeenCalled();
+				unmount();
 				lookup.mockResolvedValue(agentUrl);
-				await act(() => vi.advanceTimersByTimeAsync(5_000));
-				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
+				await act(() => vi.advanceTimersByTimeAsync(30_000));
+				expect(lookup).toHaveBeenCalledTimes(asked);
+				expect(browser.openTab).not.toHaveBeenCalled();
 			} finally {
 				vi.useRealTimers();
 			}

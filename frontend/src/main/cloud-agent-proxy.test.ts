@@ -180,6 +180,31 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(2);
 	});
 
+	it("keeps a newer 409's wait when an older answer turns out to be the worker reconnecting", async () => {
+		let requests = 0;
+		let finishReconnecting = () => {};
+		const { baseUrl } = await startCp();
+		cp?.removeAllListeners("request");
+		cp?.on("request", (_req, res) => {
+			if (++requests === 1) {
+				res.writeHead(409, { "retry-after": "1" });
+				res.write("{");
+				finishReconnecting = () => res.end(`"details":{"reason":"worker_reconnecting"}}`);
+			} else {
+				res.writeHead(409, { "retry-after": "60" });
+				res.end("{}");
+			}
+		});
+		proxy = createCloudAgentProxy(() => dataDir);
+		const reconnecting = proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1");
+		await vi.waitFor(() => expect(requests).toBe(1));
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).toBe("");
+		finishReconnecting();
+		expect(await reconnecting).toBe("reconnecting");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(requests).toBe(2);
+	});
+
 	it("reads Retry-After within bounds", () => {
 		expect(retryAfterMs(null)).toBe(30_000);
 		expect(retryAfterMs("soon")).toBe(30_000);

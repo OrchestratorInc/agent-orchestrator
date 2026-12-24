@@ -278,11 +278,12 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
+				const until = Date.now() + retryAfterMs(probe.headers.get("retry-after"));
+				notConnectedUntil.set(sessionKey, until);
 				if (await workerReconnecting(probe)) {
-					notConnectedUntil.delete(sessionKey);
+					if (notConnectedUntil.get(sessionKey) === until) notConnectedUntil.delete(sessionKey);
 					return startBrowser === true ? "" : "reconnecting";
 				}
-				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
 			} else {
 				notConnectedUntil.delete(sessionKey);
 			}
