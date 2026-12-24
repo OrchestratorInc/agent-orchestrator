@@ -153,7 +153,11 @@ type commandImportProof struct {
 }
 
 func commandImportProofPath(dataDir string, id domain.SessionID) string {
-	home := SessionHomeDir(dataDir, id)
+	name := string(id)
+	if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	home := SessionHomeDir(dataDir, domain.SessionID(name))
 	if home == "" {
 		return ""
 	}
@@ -190,8 +194,12 @@ func readCommandImportProof(dataDir string, id domain.SessionID) (commandImportP
 // the existing AO session home and checkpoints that private identity in AO.
 func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSessionRelocation) (ports.NativeSessionRef, error) {
 	var ref ports.NativeSessionRef
-	id := domain.SessionID(r.Env["AO_SESSION_ID"])
-	if !commandNativeID.MatchString(r.NativeSessionID) || id == "" || filepath.Base(string(id)) != string(id) || id == "." || id == ".." || SessionHomeDir(r.DataDir, id) == "" {
+	name := r.Env["AO_SESSION_ID"]
+	if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return ref, errors.New("invalid command-code import identity")
+	}
+	id := domain.SessionID(name)
+	if !commandNativeID.MatchString(r.NativeSessionID) || name == "." || SessionHomeDir(r.DataDir, id) == "" {
 		return ref, errors.New("invalid command-code import identity")
 	}
 	bucket, err := commandNativeProjectBucket(r.LaunchCWD)
