@@ -83,6 +83,8 @@ export function getSharedDictationLanguage(): string | null {
 export function setSharedDictationLanguage(language: string | null): void {
 	const trimmed = language?.trim();
 	sharedPreferredLang = !trimmed || trimmed.toLowerCase() === "system" ? null : trimmed;
+	// Set at app launch: looking up now saves the first recording the wait.
+	if (!supportedLocales && !localeLookupFailed) void lookUpLocales();
 }
 
 function lookUpLocales(): Promise<void> {

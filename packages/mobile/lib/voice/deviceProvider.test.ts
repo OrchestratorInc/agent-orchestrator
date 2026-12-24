@@ -679,6 +679,14 @@ describe("recognition language", () => {
 		expect(lookup).toHaveBeenCalledTimes(1);
 	});
 
+	it("looks up as soon as the saved language loads, so the first recording need not wait", async () => {
+		phoneSpeaks("en-US");
+		const lookup = vi.spyOn(await native(), "getSupportedLocales");
+		const { setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage(null);
+		expect(lookup).toHaveBeenCalledTimes(1);
+	});
+
 	it("waits for a lookup still under way", async () => {
 		phoneSpeaks("de-CH");
 		let answer!: (locales: Locales) => void;
