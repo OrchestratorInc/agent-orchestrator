@@ -10,7 +10,7 @@ routines for anything recurring.
 |---|---|---|---|
 | `status` | Show session, PR and review state | Before starting work, to avoid duplicating a worker | [commands/status.md](commands/status.md) |
 | `subagent` | Start a helper in the background; its result wakes you (`start "<brief>"`, `ls`) | Any longer work that changes no code: research, reports, comparisons, second opinions, or a small task your shell refuses, such as filing an issue the user asked for. The user sees only your reply | [commands/subagent.md](commands/subagent.md) |
-| `spawn` | Start a visible worker with `--orchestrator <your-id>` | Every implementation, fix, test or PR task, or work the user wants to follow | [commands/spawn.md](commands/spawn.md) |
+| `spawn` | Start a visible worker with `--orchestrator <your-id>`; `--runs-on` when the user says where it runs | Every implementation, fix, test or PR task, or work the user wants to follow | [commands/spawn.md](commands/spawn.md) |
 | `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
 | `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
 | `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |

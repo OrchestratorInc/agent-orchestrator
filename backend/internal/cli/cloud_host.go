@@ -952,11 +952,9 @@ func (c *commandContext) cloudDelegate(ctx context.Context, payload []byte) (any
 			return nil, err
 		}
 	}
-	name := []rune(oneLine(req.Brief))
-	name = name[:min(len(name), 100)]
 	id, err := c.cloudCreateSession(ctx, map[string]string{
 		"projectId": req.ProjectID, "kind": "worker", "harness": harness,
-		"displayName": cmp.Or(strings.TrimSpace(string(name)), harness), "prompt": req.Brief,
+		"displayName": cmp.Or(taskName(req.Brief), harness), "prompt": req.Brief,
 	}, req.ClientRequestID)
 	return map[string]string{"workerId": id}, err
 }

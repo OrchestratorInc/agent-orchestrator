@@ -275,6 +275,7 @@ ao project set-config <id> [flags]
 | `--reviewer stringArray` | Reviewer harness for worker PRs; only the first one given runs | - |
 | `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
 | `--worker-agent string` | Harness override for worker sessions | - |
+| `--workers-run-on string` | Orchestrator V2: where its new workers run when nobody says: `auto`, `here` (this computer), `cloud`, or the name of another computer that has the project. See [`ao spawn`](spawn.md#where-the-worker-runs) | `auto` |
 
 Use `--config-json` for fields without a dedicated flag, including
 `trackerIntake.provider`, `autoReview`, `containerReap.disabled`,

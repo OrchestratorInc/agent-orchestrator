@@ -22,8 +22,10 @@ import (
 
 // linkedProjects mirrors the daemon's LinkedProjectsResponse.
 type linkedProjects struct {
-	HostID   string          `json:"hostId"`
-	Projects []linkedProject `json:"projects"`
+	HostID string `json:"hostId"`
+	// Available says that projects of this computer can run in other places too.
+	Available bool            `json:"available,omitempty"`
+	Projects  []linkedProject `json:"projects"`
 }
 
 type linkedProject struct {
@@ -250,6 +252,7 @@ type localProject struct {
 			Name           string `json:"name"`
 			Color          string `json:"color"`
 			Objective      string `json:"objective"`
+			WorkersRunOn   string `json:"workersRunOn"`
 		} `json:"identity"`
 	} `json:"project"`
 }
@@ -380,7 +383,7 @@ func (c *commandContext) projectComputer(ctx context.Context, name string) (acco
 	if err := c.getJSON(ctx, "mobile/status", &status); err != nil {
 		return accountHost{}, remoteHostDaemonError(err)
 	}
-	if !status.Enabled || !status.AccountLinked || status.AccountLinkRefused {
+	if (!status.Enabled && !status.ProjectSync) || !status.AccountLinked || status.AccountLinkRefused {
 		return accountHost{}, hintedError{errors.New("this computer is not connected to your Orchestrator account"), "run `ao remote on`"}
 	}
 	return accountHost{HostID: status.HostID, Label: "this computer"}, nil

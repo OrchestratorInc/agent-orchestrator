@@ -49,7 +49,9 @@ Update an orchestrator's config. Same flags as `ao project set-config`,
 including `--orchestrator-rules`, `--agent-rules`, `--done-reports`,
 `--silent-workers`, `--paused` and `--digest on|off` (off by default: on
 shows the user your background updates as chat messages; off keeps nothing
-for them).
+for them). `--workers-run-on auto|here|cloud|<computer>` is where new workers
+run when nobody says ([`ao spawn`](spawn.md#where-the-worker-runs)); change it
+only when the user asks.
 
 ```
 ao orchestrator set-config <id> [flags]

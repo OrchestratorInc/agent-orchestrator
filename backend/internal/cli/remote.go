@@ -20,6 +20,9 @@ type remoteHostStatus struct {
 	NoPublicTunnel bool `json:"noPublicTunnel"`
 	UseTailscale   bool `json:"useTailscale"`
 	AccountLinked  bool `json:"accountLinked"`
+	// ProjectSync: the machine keeps its linked projects in step with the
+	// account while remote access is off too.
+	ProjectSync bool `json:"projectSync"`
 	// AccountLinkRefused: AO Cloud refused the machine's address under its
 	// account token, so the account's devices may not list it.
 	AccountLinkRefused       bool       `json:"accountLinkRefused"`

@@ -24,12 +24,13 @@ ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 | `--worker` | Give the task to one worker instead of the orchestrator | Off |
 | `--agent string` | Agent for the worker (only with `--worker`) | The project's worker agent |
 | `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
+| `--runs-on string` | Where the worker runs (only with `--worker`): `auto`, `here`, `cloud` or a computer's name, as for [`ao spawn`](spawn.md#where-the-worker-runs) | The orchestrator's setting, else `auto` |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
 | `--timeout duration` | How long `--wait` waits | `120s` |
 | `--json` | Print `{status, taskId, sessionIds, url, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
 
-Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
-orchestrator chooses agents and branches for the workers it starts. Set the
+Without `--worker`, `--agent`, `--base` and `--runs-on` are a usage error (exit
+`2`): the orchestrator chooses agents, branches and places for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
 
