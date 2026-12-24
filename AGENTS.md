@@ -31,9 +31,11 @@ Where to look first: [docs/architecture.md](docs/architecture.md) for the backen
 
 ## Verify a change
 
-Run the narrowest check first, then the full one for each area you touched. `npm ci` in the repo root is needed once for `npm run api`.
+**Do not run tests by default.** Focus on the implementation and let CI run the suites. Run a test only when the user asks, or when you need it to answer a specific question about your change (for example, reproducing a bug); then run the narrowest one, not the full suite. This also applies to the test commands in the area guides and in the steps below.
 
-| You changed | Fast check | Before the PR |
+The table lists the checks for each area when you do need one. Code generation (`npm run api`, `npm run sqlc`) is part of the implementation, so always run it. `npm ci` in the repo root is needed once for `npm run api`.
+
+| You changed | Fast check | Full check (CI runs the tests) |
 | --- | --- | --- |
 | Go code | `cd backend && go test ./internal/<package>/` | `npm run lint` from the root: all Go tests, then golangci-lint v2.14.0. CI also runs `go vet` and `-race` |
 | API request/response shapes | `npm run api`, then `cd backend && go test ./internal/httpd/...` | Commit the regenerated files |
@@ -134,7 +136,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 ## PR hygiene
 
 - Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
-- Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then check the remote results too. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and verify it in CI; never label it locally passed. Never run publishing or a production deployment as a validation step.
+- Do not run test suites locally before handing over a PR; CI runs them. Check the remote results, fix failures and push again. In `## Testing`, say which checks were left to CI, and never label a check locally passed if you did not run it. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.
 - Keep one issue per PR. If asked for separate work, create a separate branch and PR.
 - Use conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
