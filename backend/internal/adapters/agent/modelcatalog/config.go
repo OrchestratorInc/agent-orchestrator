@@ -404,7 +404,13 @@ func codexCatalogFingerprint(workingDir string, env map[string]string) string {
 		return ""
 	}
 	path := config.ModelCatalogJSON
-	if !filepath.IsAbs(path) {
+	if rest, ok := strings.CutPrefix(filepath.ToSlash(path), "~/"); ok {
+		userHome := modelCatalogUserHome(env)
+		if userHome == "" {
+			return ""
+		}
+		path = filepath.Join(userHome, rest)
+	} else if !filepath.IsAbs(path) {
 		path = filepath.Join(home, path)
 	}
 	info, err := os.Stat(path)
@@ -440,7 +446,7 @@ func openInterpreterModelCatalogFiles(configs []string, env map[string]string) [
 		// Native AbsolutePathBuf expands "~/" against the home directory before
 		// resolving other relative paths against the config file's directory.
 		if rest, ok := strings.CutPrefix(file, "~/"); ok {
-			home := openInterpreterUserHome(env)
+			home := modelCatalogUserHome(env)
 			if home == "" {
 				continue
 			}
@@ -457,9 +463,7 @@ func openInterpreterModelCatalogFiles(configs []string, env map[string]string) [
 // point it at a fixture.
 var openInterpreterSystemConfig = openinterpreter.SystemConfigPath
 
-// openInterpreterUserHome is the home directory a session's native process
-// sees: the session environment's override first, then the daemon's.
-func openInterpreterUserHome(env map[string]string) string {
+func modelCatalogUserHome(env map[string]string) string {
 	key := "HOME"
 	if runtime.GOOS == "windows" {
 		key = "USERPROFILE"

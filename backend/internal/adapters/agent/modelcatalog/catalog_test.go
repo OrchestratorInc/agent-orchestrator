@@ -1921,6 +1921,38 @@ func TestCodexCatalogFingerprintTracksConfiguredFile(t *testing.T) {
 	}
 }
 
+func TestCodexCatalogFingerprintResolvesHomeRelativePath(t *testing.T) {
+	codexHome := t.TempDir()
+	userHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	env := map[string]string{"HOME": userHome, "USERPROFILE": userHome}
+	catalog := filepath.Join(userHome, "models.json")
+	if err := os.WriteFile(catalog, []byte(`{"models":[{"slug":"one"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := func(path string) string {
+		t.Helper()
+		config := "model_catalog_json = " + strconv.Quote(path)
+		if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return CatalogFingerprint(context.Background(), "codex", "", "", env)
+	}
+	want := fingerprint(catalog)
+	if want == "" {
+		t.Fatal("the absolute path produced an empty fingerprint")
+	}
+	paths := []string{"~/models.json"}
+	if runtime.GOOS == "windows" {
+		paths = append(paths, `~\models.json`)
+	}
+	for _, path := range paths {
+		if got := fingerprint(path); got != want {
+			t.Errorf("fingerprint for %q = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestTauCatalogFingerprintTracksProjectHome(t *testing.T) {
 	// An inherited TAU_HOME would override both HOME values below.
 	t.Setenv("TAU_HOME", "")
