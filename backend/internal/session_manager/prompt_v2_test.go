@@ -55,6 +55,10 @@ func TestV2PromptsNeverSayProject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const routineGate = "requires CI to pass on the latest push before reporting done"
+			if !strings.Contains(routine, routineGate) || strings.Contains(prompts["worker"], routineGate) {
+				t.Error("only scheduled workers should require CI before reporting their PR done")
+			}
 			prompts["routine worker"] = routine
 			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
 			if err != nil {
