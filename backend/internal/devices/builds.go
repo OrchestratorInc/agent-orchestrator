@@ -169,26 +169,27 @@ func (s *Service) shareBuild(ctx context.Context, l Lease, req InstallRequest) (
 	s.mu.Lock()
 	seen, looked := s.lookups[slotOf(l)]
 	s.mu.Unlock()
+	app, ours := s.builtIn(ctx, workspace, req.Path)
 	switch {
 	case !looked:
 		return false, "run `ao device install` without a path before building, so Orchestrator can tell the native code did not change meanwhile"
 	case seen.fingerprint != req.Fingerprint || seen.toolchain != req.Toolchain:
 		return false, "the native code or Xcode changed since `ao device install` last looked for a saved build"
-	case !writtenSince(req.Path, seen.at):
-		return false, "it was built before `ao device install` first looked for a saved build"
-	case !s.builtIn(ctx, workspace, req.Path):
+	case !ours:
 		return false, "it was not built from this session's folder"
+	case !writtenSince(app, seen.at):
+		return false, "it was built before `ao device install` first looked for a saved build"
 	}
-	abis, why := inspectBuild(l.Device.Platform, req.Path)
+	abis, why := inspectBuild(l.Device.Platform, app)
 	if why != "" {
 		return false, why
 	}
 	build := savedBuild{
 		buildKey: buildKey{Project: project, Platform: l.Device.Platform, Fingerprint: req.Fingerprint, Toolchain: req.Toolchain},
 		ABIs:     abis,
-		File:     filepath.Base(req.Path),
+		File:     filepath.Base(app),
 	}
-	if why, err := s.saveBuild(build, req.Path); err != nil {
+	if why, err := s.saveBuild(build, app); err != nil {
 		s.log.Warn("save an app build", "session", l.SessionID, "err", err)
 		return false, "copying it failed: " + err.Error()
 	} else if why != "" {
@@ -197,35 +198,42 @@ func (s *Service) shareBuild(ctx context.Context, l Lease, req InstallRequest) (
 	return true, ""
 }
 
-// builtIn reports whether an app was built from the worktree: it is inside it,
-// or in the DerivedData folder Xcode keeps for it.
-func (s *Service) builtIn(ctx context.Context, worktree, app string) bool {
-	if worktree == "" {
-		return false
+// builtIn returns where an app really is when it was built from the worktree:
+// inside it, or in the DerivedData folder Xcode keeps for it. A link in the
+// worktree to an app elsewhere does not count.
+func (s *Service) builtIn(ctx context.Context, worktree, app string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(app)
+	if worktree == "" || err != nil {
+		return "", false
 	}
-	roots, paths := identities(worktree), identities(app)
-	if insideAny(roots, paths) {
-		return true
+	worktrees := identities(worktree)
+	for _, root := range worktrees {
+		if rel, ok := relInside(root, resolved); ok {
+			return filepath.Join(root, rel), true
+		}
 	}
 	derived := s.derivedDataDir()
 	if derived == "" {
-		return false
+		return "", false
 	}
 	for _, root := range identities(derived) {
-		for _, p := range paths {
-			if !strictlyInside(root, p) {
-				continue
-			}
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
-				return false
-			}
-			folder, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
-			from, err := readWorkspacePath(ctx, filepath.Join(root, folder, "info.plist"))
-			return err == nil && filepath.IsAbs(from) && insideAny(roots, identities(from))
+		rel, ok := relInside(root, resolved)
+		if !ok {
+			continue
 		}
+		folder, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		from, err := readWorkspacePath(ctx, filepath.Join(root, folder, "info.plist"))
+		if err != nil || !filepath.IsAbs(from) || !insideAny(worktrees, identities(from)) {
+			return "", false
+		}
+		return filepath.Join(root, rel), true
 	}
-	return false
+	return "", false
+}
+
+func relInside(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	return rel, err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
 // inspectBuild reads an app's processors (Android) and says why it cannot be
@@ -271,10 +279,6 @@ func inspectBuild(platform ports.DevicePlatform, app string) (abis []string, why
 // saveBuild copies an app beside the saved ones and puts it in place in one
 // step, so another session never finds half of it.
 func (s *Service) saveBuild(build savedBuild, app string) (why string, err error) {
-	source, err := filepath.EvalSymlinks(app)
-	if err != nil {
-		return "", err
-	}
 	root := s.buildsDir()
 	limit, err := s.buildsLimit()
 	if err != nil {
@@ -283,7 +287,7 @@ func (s *Service) saveBuild(build savedBuild, app string) (why string, err error
 	if limit.free < limit.bytes {
 		return "the disk is nearly full", nil
 	}
-	if build.Bytes = dirSize(source); build.Bytes > limit.bytes {
+	if build.Bytes = dirSize(app); build.Bytes > limit.bytes {
 		return "it is larger than all saved builds may be together", nil
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -294,7 +298,7 @@ func (s *Service) saveBuild(build savedBuild, app string) (why string, err error
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(saving) }()
-	if err := s.copyApp(source, filepath.Join(saving, build.File)); err != nil {
+	if err := s.copyApp(app, filepath.Join(saving, build.File)); err != nil {
 		return "", err
 	}
 	build.SavedAt = s.cfg.Now().UTC()

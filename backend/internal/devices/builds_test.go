@@ -259,6 +259,13 @@ func TestABuildThatIsNotSafeToShareStillInstalls(t *testing.T) {
 		lab.wantNone("s-1", printA)
 	}))
 	t.Run("from another folder", ios(func(lab *buildLab, req *InstallRequest) { req.Path = lab.app("s-9", "App.app", "one") }))
+	t.Run("a link to another folder", ios(func(lab *buildLab, req *InstallRequest) {
+		link := filepath.Join(filepath.Dir(req.Path), "Linked.app")
+		if err := os.Symlink(lab.app("s-9", "App.app", "one"), link); err != nil {
+			lab.t.Fatal(err)
+		}
+		req.Path = link
+	}))
 	t.Run("a test runner", ios(func(lab *buildLab, req *InstallRequest) {
 		req.Path = lab.app("s-1", "AppUITests-Runner.app", "one")
 	}))
