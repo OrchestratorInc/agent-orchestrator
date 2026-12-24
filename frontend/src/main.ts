@@ -5940,21 +5940,16 @@ void app.whenReady().then(async () => {
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
 	if (isTrayEnabled(process.platform)) {
-		try {
-			trayController = createTrayController({
-				focusWindow: focusMainWindow,
-				openSession: trayLifecycle.openSession,
-				quitCompletely: () => {
-					quitTelemetry.begin("tray_quit_completely");
-					desktopQuit.quitCompletely();
-				},
-				locale: initialUiSettings.locale,
-				iconPath: process.platform === "darwin" ? undefined : windowIconPath(),
-			});
-		} catch (error) {
-			if (process.platform !== "linux") throw error;
-			console.warn("AO: Linux tray creation failed:", error);
-		}
+		trayController = createTrayController({
+			focusWindow: focusMainWindow,
+			openSession: trayLifecycle.openSession,
+			quitCompletely: () => {
+				quitTelemetry.begin("tray_quit_completely");
+				desktopQuit.quitCompletely();
+			},
+			locale: initialUiSettings.locale,
+			iconPath: process.platform === "darwin" ? undefined : windowIconPath(),
+		});
 	}
 	if (trayController) {
 		const awakeTray = createAwakeTrayMonitor({
