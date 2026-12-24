@@ -177,15 +177,11 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err := validateLaunch(cfg.Config, cfg.AllowedTools, cfg.DisallowedTools); err != nil {
 		return nil, err
 	}
-	instructions, err := standingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile)
-	if err != nil {
-		return nil, err
-	}
 	nativeID, err := p.freshNativeID(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if err := writeProjectSettings(cfg.WorkspacePath, instructions, cfg.Permissions); err != nil {
+	if err := writeProjectSettings(cfg.WorkspacePath, cfg.SystemPrompt, cfg.Permissions); err != nil {
 		return nil, err
 	}
 	argv, err := p.baseArgv(ctx, cfg.Config)
@@ -257,11 +253,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		// Pax refuses to resume a conversation saved in another folder.
 		return nil, false, nil
 	}
-	instructions, err := standingInstructions(cfg.SystemPrompt, cfg.SystemPromptFile)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := writeProjectSettings(cfg.Session.WorkspacePath, instructions, cfg.Permissions); err != nil {
+	if err := writeProjectSettings(cfg.Session.WorkspacePath, cfg.SystemPrompt, cfg.Permissions); err != nil {
 		return nil, false, err
 	}
 	argv, err := p.baseArgv(ctx, cfg.Config)

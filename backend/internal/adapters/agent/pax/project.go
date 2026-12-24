@@ -124,19 +124,3 @@ func aoOwnsProjectSettings(dir string) (bool, error) {
 	}
 	return false, nil
 }
-
-// standingInstructions resolves AO's standing instructions: inline wins, else
-// the file is read. Empty means none.
-func standingInstructions(inline, file string) (string, error) {
-	if strings.TrimSpace(inline) != "" {
-		return inline, nil
-	}
-	if strings.TrimSpace(file) == "" {
-		return "", nil
-	}
-	data, err := os.ReadFile(file) //nolint:gosec // AO-owned launch config path
-	if err != nil {
-		return "", errors.Errorf("pax: read system prompt file: %w", err)
-	}
-	return string(data), nil
-}

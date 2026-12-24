@@ -143,15 +143,22 @@ type launchRecord struct {
 	LaunchedAt time.Time `json:"launchedAt"`
 }
 
-func launchRecordPath(dataDir, sessionID string) string {
-	return filepath.Join(dataDir, "agents", adapterID, sessionID, "launch.json")
+func launchRecordPath(dataDir, sessionID string) (string, error) {
+	if !filepath.IsLocal(sessionID) || filepath.Base(sessionID) != sessionID {
+		return "", errors.Errorf("%s: session id %q is not a plain folder name", adapterID, sessionID)
+	}
+	return filepath.Join(dataDir, "agents", adapterID, sessionID, "launch.json"), nil
 }
 
 func readLaunchRecord(dataDir, sessionID string) (launchRecord, bool, error) {
 	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(sessionID) == "" {
 		return launchRecord{}, false, nil
 	}
-	data, err := os.ReadFile(launchRecordPath(dataDir, sessionID)) //nolint:gosec // AO-owned path under the data dir
+	path, err := launchRecordPath(dataDir, sessionID)
+	if err != nil {
+		return launchRecord{}, false, err
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // AO-owned path under the data dir
 	if errors.Is(err, os.ErrNotExist) {
 		return launchRecord{}, false, nil
 	}
@@ -171,7 +178,10 @@ func (p *Plugin) saveLaunchRecord(dataDir, sessionID string, record launchRecord
 	}
 	p.recordMu.Lock()
 	defer p.recordMu.Unlock()
-	path := launchRecordPath(dataDir, sessionID)
+	path, err := launchRecordPath(dataDir, sessionID)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return errors.Errorf("%s: create session dir: %w", adapterID, err)
 	}
