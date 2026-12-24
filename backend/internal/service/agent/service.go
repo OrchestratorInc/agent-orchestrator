@@ -920,6 +920,7 @@ func (s *Service) requeueCatalog(projectID string, catalog ports.AgentModelCatal
 	catalog.Warning = ""
 	catalog.WarningCode = ""
 	catalog.LastSuccessAt = nil
+	catalog.ValidatedAt = time.Time{}
 	catalog.RetryAt = nil
 	_ = s.saveCatalog(s.ctx, projectID, catalog, time.Now().UTC().UnixNano(), 0)
 }
@@ -1159,8 +1160,8 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		discovering()
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
-	// A sign-in or account change queues the catalog: never keep the old account's models.
-	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && !inputsChanged && cached.RefreshState != "queued" && !catalogLastSuccess(cached.Catalog).IsZero() {
+	// A sign-in or account change clears the last success, so its first listing is taken as is.
+	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && !inputsChanged && !catalogLastSuccess(cached.Catalog).IsZero() {
 		omitted := omittedModelIDs(discovered.Models, cached.Catalog.Models)
 		pending, held := unconfirmedOmissions(cached.Catalog)
 		if retryDue {

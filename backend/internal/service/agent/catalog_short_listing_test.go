@@ -334,3 +334,24 @@ func TestAgyOverlappingOmissionsAreConfirmedPerModel(t *testing.T) {
 		t.Fatalf("catalog = %v stale=%v, want the recovered model kept, fresh", modelIDs(got), got.Stale)
 	}
 }
+
+func TestAgyAccountChangeAcceptsShortListingAfterAFailure(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{err: errors.New("agy models: backend unavailable")}, scriptedListing{ids: []string{"gemini-pro"}})
+	cached, err := svc.Models(context.Background(), "agy", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.requeueCatalog("", cached)
+	if _, err := svc.RevalidateModels(context.Background(), "agy", ""); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	got, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(got), []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the new account's first listing", modelIDs(got), got.Stale)
+	}
+}
