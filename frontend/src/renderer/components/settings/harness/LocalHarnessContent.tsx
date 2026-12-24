@@ -1041,7 +1041,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
 								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", (!details.isInstalled || details.isUnusedBuiltIn) && "opacity-45 grayscale")} decorative provider={agentId} />
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} decorative provider={agentId} />
 								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
