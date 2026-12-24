@@ -6239,7 +6239,9 @@ export function Timeline({
 	const timelineStartTime = useContext(TimelineStartTime);
 	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
 	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
-	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems, stampedSince) : NO_TIME_STAMPS), [bubbleReplies, timelineItems, stampedSince]);
+	// Read from what the chat draws (a wake's prompt and reply are left out of its groups), and kept as one Set
+	// while its members hold, so the replies that read it do not redraw as each reply streams in.
+	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -6247,8 +6249,8 @@ export function Timeline({
 		[groups, botEraLook, tailBot],
 	);
 	const rowGapsAbove = useMemo(
-		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]))) : undefined),
-		[paddedRows, groups, botEraGroups],
+		() => (paddedRows ? groups.map((group, index) => bubbleRowGapAbove(groups[index - 1], group, Boolean(botEraGroups[index - 1]), Boolean(botEraGroups[index]), timeStamped)) : undefined),
+		[paddedRows, groups, botEraGroups, timeStamped],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7717,8 +7719,10 @@ export function Timeline({
 									} as const : !group.live ? { contain: "layout style" } as const : undefined),
 									paddingTop: rowGapsAbove?.[index].gap,
 								}}
-								// The person's message straight under one of theirs: the corners where they meet tighten (styles.css).
-								data-bubble-joined={rowGapsAbove?.[index].joined ? "" : undefined}
+								// A message straight under one from the same side: the corners where they meet tighten (styles.css).
+								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
+								data-bubble-bot-joined={rowGapsAbove?.[index].joined === "bot" ? "" : undefined}
+								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
@@ -9537,7 +9541,7 @@ function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 	if (item.kind === "message") return item.role === "user" ? (item.origin === "human" ? "user" : undefined) : "bot";
 	if (item.kind === "activity") {
 		if (isSteer(item)) return "user";
-		if (item.activityKind === "user_input") return "bot";
+		if (item.activityKind === "user_input" || item.detail?.event === "orchestrator_message") return "bot";
 	}
 	return undefined;
 }
@@ -9549,15 +9553,21 @@ function endsOnOutcome(group: TimelineGroup) {
 	return outcome.state !== "interrupted" || Boolean(outcome.sessionEnded || outcome.stoppedBy || outcome.error);
 }
 
-function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean): { gap: number; joined: boolean } {
-	if (!above) return { gap: 0, joined: false };
-	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP, joined: false };
+/**
+ * The space above a turn in a bubbles chat, and which side's bubbles join the turn above:
+ * one side's run reads as one group, unless a time stamp (a quiet spell, a new day) opens the turn.
+ */
+function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGroup, aboveBubbles: boolean, bubbles: boolean, timeStamped: ReadonlySet<string>): { gap: number; joined?: "user" | "bot" } {
+	if (!above) return { gap: 0 };
+	if (!aboveBubbles || !bubbles) return { gap: CHAT_TURN_GAP };
 	const last = endsOnOutcome(above) ? "bot" : above.items.map(bubbleSide).findLast(Boolean);
-	const first = group.items.map(bubbleSide).find(Boolean) ?? (group.live ? "bot" : undefined);
-	if (!last || !first) return { gap: CHAT_TURN_GAP, joined: false };
-	if (first === "user" && last === "user") return { gap: 4, joined: true };
-	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP, joined: false };
-	return { gap: first === last ? 4 : 12, joined: false };
+	const opener = group.items.find((item) => bubbleSide(item));
+	const first = (opener && bubbleSide(opener)) ?? (group.live ? "bot" : undefined);
+	if (!last || !first || (opener && timeStamped.has(opener.id))) return { gap: CHAT_TURN_GAP };
+	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
+	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP };
+	if (first === last) return { gap: 4, joined: "bot" };
+	return { gap: 12 };
 }
 
 function groupHasHumanPrompt(group: TimelineGroup): boolean {
