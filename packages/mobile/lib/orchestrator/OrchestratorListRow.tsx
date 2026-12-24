@@ -61,7 +61,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
 					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
 					<View style={styles.trailing}>
-						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" /> 
+						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" />
 							: working ? <Text style={[styles.time, styles.working]}>Working</Text>
 							: time ? <Text style={[styles.time, entry.unread && styles.timeUnread]}>{time}</Text> : null}
 					</View>
