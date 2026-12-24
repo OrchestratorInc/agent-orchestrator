@@ -172,6 +172,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 				accessibilityLabel="Objective"
 				value={objective}
 				onChangeText={setObjective}
+				editable={!saving}
 				multiline
 				placeholder="What should it work toward?"
 				placeholderTextColor={t.textFaint}
@@ -189,6 +190,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 						accessibilityLabel="How it works toward it"
 						value={rules}
 						onChangeText={setRules}
+						editable={!saving}
 						multiline
 						placeholder="No rules yet. It writes its own once it starts on the objective."
 						placeholderTextColor={t.textFaint}

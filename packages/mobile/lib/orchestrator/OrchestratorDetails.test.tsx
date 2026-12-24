@@ -111,6 +111,19 @@ describe("OrchestratorDetails", () => {
 		expect(older.root.findByProps({ testID: "details-template-own" }).props.accessibilityState.checked).toBe(true);
 	});
 
+	it("takes no objective or rules edits while a save is on its way", async () => {
+		let finish!: () => void;
+		api.setOrchestratorIdentity.mockReturnValueOnce(new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+		const tree = await render(<OrchestratorDetails {...props({ presentation: { ...presentation, objectiveRules: "- Ship daily" } })} />);
+		act(() => tree.root.findByProps({ testID: "details-objective-rules" }).props.onChangeText("- Ship hourly"));
+		act(() => { void tree.root.findByProps({ title: "Save objective" }).props.onPress(); });
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.editable).toBe(false);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.editable).toBe(false);
+		await act(async () => finish());
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.editable).toBe(true);
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship hourly");
+	});
+
 	it("renames on submit, and keeps the name when the field is cleared", async () => {
 		api.setOrchestratorIdentity.mockResolvedValue(undefined);
 		const tree = await render(<OrchestratorDetails {...props()} />);
