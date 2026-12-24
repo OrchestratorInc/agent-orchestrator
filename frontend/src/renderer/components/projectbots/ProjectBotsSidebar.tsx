@@ -91,17 +91,19 @@ export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceS
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
-	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }: Pick<
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds, cloudUserId = "" }: Pick<
 		ReturnType<typeof useSidebarViewStore.getState>,
 		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
-	>,
+	> & { cloudUserId?: string },
 	workerOwners = sidebarWorkerOwners([...projects, ...remoteProjects]),
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => !project.shared && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
+	const own = (project: BotWorkspace) => !project.shared
+		&& (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId || Boolean(orchestratorActivityAt[key(project)]));
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => own(project) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
 	for (const owner of workerOwners.values()) projectIds.add(key(owner));
 	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
