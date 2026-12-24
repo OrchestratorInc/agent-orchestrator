@@ -418,7 +418,7 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 	// Load reports nothing saved when the saved file is unreadable too: there
 	// is no key to probe with, and Save itself reports the missing key.
 	existing, saved, _ := s.Load(agentID)
-	sameURL := saved && canonicalBaseURL(existing.BaseURL) == cfg.BaseURL
+	sameURL := saved && sameBaseURL(existing.BaseURL, cfg.BaseURL)
 	if cfg.APIKey != "" {
 		target := ProbeTarget{BaseURL: cfg.BaseURL, Key: cfg.APIKey}
 		if sameURL {
@@ -501,7 +501,7 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 	}
 	// A save that leaves the list out keeps it while the base URL stays: the
 	// IDs name models of that endpoint.
-	if in.Models == nil && found && canonicalBaseURL(existing.BaseURL) == cfg.BaseURL {
+	if in.Models == nil && found && sameBaseURL(existing.BaseURL, cfg.BaseURL) {
 		cfg.Models = existing.Models
 	}
 	cfg.UpdatedAt = now.UTC()
@@ -680,7 +680,7 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 	}
 	// The added model IDs name models of the saved base URL, so another path
 	// on the same host drops them too, as Save does; the key may still go there.
-	if urlSet && spec.ModelListEnv != "" && canonicalBaseURL(strings.TrimSpace(projectURL)) != canonicalBaseURL(env[spec.BaseURLEnv]) {
+	if urlSet && spec.ModelListEnv != "" && !sameBaseURL(strings.TrimSpace(projectURL), env[spec.BaseURLEnv]) {
 		delete(env, spec.ModelListEnv)
 	}
 	for name, value := range keys {
@@ -860,6 +860,11 @@ func canonicalBaseURL(raw string) string {
 		return base
 	}
 	return strings.TrimRight(path, "/")
+}
+
+// Older versions saved URLs without a final "/", even one inside a query or fragment.
+func sameBaseURL(a, b string) bool {
+	return strings.TrimRight(canonicalBaseURL(a), "/") == strings.TrimRight(canonicalBaseURL(b), "/")
 }
 
 func isLoopbackHost(host string) bool {

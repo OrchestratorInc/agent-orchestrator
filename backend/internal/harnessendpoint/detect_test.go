@@ -191,7 +191,7 @@ func TestDetectAsksASingleStyleHarnessOnce(t *testing.T) {
 	}
 }
 
-func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
+func TestListModelsAddsTheRouteToTheURLPath(t *testing.T) {
 	var requested string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requested = r.URL.RequestURI()
@@ -199,7 +199,8 @@ func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
 	}))
 	defer server.Close()
 	for agentID, want := range map[string]string{"claude-code": "/gateway/v1/models", "codex": "/gateway/models"} {
-		for _, suffix := range []string{"?", "#", "/?#"} {
+		for suffix, query := range map[string]string{"?": "", "#": "", "/?#": "", "?tenant=team#": "?tenant=team", "/?tenant=team/": "?tenant=team/", "?tenant=team#x": "?tenant=team"} {
+			want := want + query
 			got, err := ListModels(context.Background(), server.Client(), agentID, server.URL+"/gateway"+suffix, AuthBearer, "sk-test")
 			if err != nil || !slices.Equal(got, []string{"glm-5", "glm-4.6"}) || requested != want {
 				t.Errorf("%s %q: ListModels = %v, %v; requested %q, want %q", agentID, suffix, got, err, requested, want)
@@ -208,5 +209,8 @@ func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
 	}
 	if got := canonicalBaseURL("https://e.test/v1?tenant=team/#"); got != "https://e.test/v1?tenant=team/" {
 		t.Errorf("canonicalBaseURL changed a non-empty query: %q", got)
+	}
+	if !sameBaseURL("https://e.test/v1#notes/", "https://e.test/v1#notes") || sameBaseURL("https://e.test/v1?a=1", "https://e.test/v1") {
+		t.Error("sameBaseURL must match URLs saved by older versions and only those")
 	}
 }
