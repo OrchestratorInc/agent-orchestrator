@@ -54,6 +54,9 @@ var ErrDeliveryWithdrawn = errors.New("the report's message was cancelled before
 // ErrDeliveryUnclear marks a recorded wake that ended without showing whether the agent got it. Sending it again could run it twice.
 var ErrDeliveryUnclear = errors.New("it is unknown whether the agent got the report")
 
+// ErrFailureNotSaved marks a failed batch whose reports could not be marked failed, so they stay claimed until a restart.
+var ErrFailureNotSaved = errors.New("could not mark the reports failed")
+
 func isUnacknowledged(err error) bool {
 	if err == nil {
 		return false
@@ -705,7 +708,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			_, setAsideErr := c.store.SetAsideReportBatch(ctx, batch.ProjectID, batch.Token, err.Error())
 			return setAsideErr
 		}
-		if errors.Is(err, ErrDeliveryWithdrawn) || (errors.Is(err, ErrDeliveryUnclear) && !batch.wakes()) {
+		if errors.Is(err, ErrDeliveryWithdrawn) || errors.Is(err, ErrDeliveryUnclear) {
 			return c.fail(ctx, batch, err)
 		}
 		return c.retryLater(ctx, batch, err)
@@ -896,7 +899,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		if len(batch.Reports) == 0 {
 			return err
 		}
-		if errors.Is(err, ErrDeliveryUnclear) && !batch.wakes() {
+		if errors.Is(err, ErrDeliveryUnclear) {
 			return c.fail(ctx, batch, err)
 		}
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
@@ -1039,7 +1042,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
 	n, failErr := c.store.FailReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), cause.Error())
 	if failErr != nil {
-		return errors.Errorf("record failed delivery (%s): %w", cause.Error(), failErr)
+		return errors.Join(cause, ErrFailureNotSaved, failErr)
 	}
 	c.recordFailedBatch(ctx, batch, cause, n)
 	return cause
@@ -1068,11 +1071,6 @@ func (c *Coordinator) isExpired(ctx context.Context, batch PreparedBatch) bool {
 		}
 	}
 	return false
-}
-
-// wakes reports whether the batch comes due on its own, so it expires if it cannot be delivered.
-func (b PreparedBatch) wakes() bool {
-	return slices.ContainsFunc(b.Reports, func(r domain.ReportRecord) bool { return r.FilterDecision != domain.ReportFilterRideAlong })
 }
 
 func (b PreparedBatch) lane() domain.ReportLane {

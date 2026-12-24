@@ -531,6 +531,14 @@ func TestReportDeliveryAnUnclearUnpauseWakeDoesNotHoldTheProject(t *testing.T) {
 func TestReportDeliveryReportsAnUnclearWakeItCouldNotRecordAsFailed(t *testing.T) {
 	d := newRewordedDelivery(t)
 	tick := func() error { return d.health.Tick(d.ctx) }
+	always := false
+	if err := d.st.UpsertProject(d.ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: d.now, Config: domain.ProjectConfig{
+		Routines: []domain.OrchestratorRoutine{{
+			ID: "rt", Name: "Yearly", Schedule: "0 0 1 1 *", Instruction: "look back", OnlyIfChanged: &always, CreatedAt: d.now.AddDate(-1, 0, 0),
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	d.report("R1", domain.ReportNeedsInput, domain.ReportHeldPaused)
 	first := d.loseFirstAcknowledgement(tick)
 	if err := d.st.MarkTurnDispatching(d.ctx, first); err != nil {
@@ -540,6 +548,43 @@ func TestReportDeliveryReportsAnUnclearWakeItCouldNotRecordAsFailed(t *testing.T
 	d.acks.failErr = errors.New("disk full")
 	if err := tick(); !errors.Is(err, d.acks.failErr) {
 		t.Fatalf("tick = %v, want the write failure", err)
+	}
+	if err := tick(); err != nil {
+		t.Fatalf("next tick = %v", err)
+	}
+	d.turns(1)
+}
+
+func TestReportDeliveryIgnoresTheChatTurnOnceTheRecipientIsATerminal(t *testing.T) {
+	for _, how := range []string{"unclear", "never sent", "cancelled"} {
+		t.Run(how, func(t *testing.T) {
+			d := newRewordedDelivery(t)
+			d.report("R1", domain.ReportNeedsInput, "")
+			first := d.loseFirstAcknowledgement(d.runDue)
+			var err error
+			switch how {
+			case "unclear":
+				err = d.st.MarkTurnDispatching(d.ctx, first)
+				d.endQueue("daemon died")
+			case "never sent":
+				d.endQueue("interface switch")
+			case "cancelled":
+				err = d.st.CancelQueuedTurnByID(d.ctx, "conversation", first, d.now)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := "report-batch:R1"
+			terminal := &reportDeliverySession{}
+			delivery := reportSemanticDelivery{chat: d.chat, sessions: terminal, store: reportDeliveryStore{rec: domain.SessionRecord{ID: d.recipient, Mode: domain.SessionModeTUI}}}
+			if _, err := delivery.Submit(d.ctx, d.recipient, "report", key); err != nil || terminal.sentKey != key {
+				t.Fatalf("accepted by the terminal = %v, last key %q, want one send under %q", err, terminal.sentKey, key)
+			}
+			terminal.sendErr = sessionmanager.ErrComposerBusy
+			if _, err := delivery.Submit(d.ctx, d.recipient, "report", key); !errors.Is(err, reportsvc.ErrOrchestratorBusy) {
+				t.Fatalf("a busy terminal = %v, want ErrOrchestratorBusy", err)
+			}
+		})
 	}
 }
 

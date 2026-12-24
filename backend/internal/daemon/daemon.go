@@ -2375,13 +2375,22 @@ func wakeOutcome(turn domain.ConversationTurn) error {
 	}
 }
 
+// wentToChat keeps an older Chat turn from deciding a send that went to a terminal, which accepts without a turn id.
+func (d reportSemanticDelivery) wentToChat(ctx context.Context, id domain.SessionID, turnID string, sendErr error) bool {
+	if sendErr == nil {
+		return turnID != ""
+	}
+	rec, ok, err := d.store.GetSession(ctx, id)
+	return err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+}
+
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	// The chat answers a retried wake with its first turn, or refuses its new text, whatever became of that turn.
-	for d.chat != nil {
+	for d.chat != nil && d.wentToChat(ctx, id, turnID, err) {
 		turn, found, lookupErr := d.chat.TurnByClientMessageID(ctx, id, idempotencyKey)
 		if lookupErr != nil {
 			err = errors.Join(err, lookupErr)

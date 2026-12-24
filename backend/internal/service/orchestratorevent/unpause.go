@@ -142,6 +142,9 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 	case errors.Is(err, reportsvc.ErrDeliveryUnclear):
 		// It can never be repeated, so holding the project for it would hold it for good. Its watches stay open.
 		payload.Watches = nil
+		if errors.Is(err, reportsvc.ErrFailureNotSaved) {
+			workerErr = errors.Join(workerErr, err)
+		}
 	case err != nil:
 		return errors.Join(err, workerErr)
 	}
