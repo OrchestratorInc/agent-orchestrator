@@ -233,7 +233,10 @@ func (s *Service) builtIn(ctx context.Context, worktree, app string) (string, bo
 
 func relInside(root, target string) (string, bool) {
 	rel, err := filepath.Rel(root, target)
-	return rel, err == nil && rel != "." && filepath.IsLocal(rel)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return rel, true
 }
 
 // inspectBuild reads an app's processors (Android) and says why it cannot be
