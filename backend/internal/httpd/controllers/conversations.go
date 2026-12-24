@@ -18,7 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	sessioncaller "github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -1073,7 +1073,7 @@ func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *ht
 	defer cancel()
 
 	serviceReq := chatsvc.SwitchAndContinueRequest{
-		SenderSessionID:   caller.From(r.Context()),
+		SenderSessionID:   sessioncaller.From(r.Context()),
 		ExpectedTurnID:    strings.TrimSpace(req.ExpectedTurnID),
 		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
 		TargetHarness:     domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),

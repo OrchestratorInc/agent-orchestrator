@@ -6310,6 +6310,7 @@ func batchedDelivery(row gen.ListConversationBatchedTurnsInRangeRow) domain.Conv
 	}
 }
 
+// GetSwitchContinueOutcome returns an empty string for an unseen switch key.
 func (s *Store) GetSwitchContinueOutcome(ctx context.Context, conversationID, key string) (string, error) {
 	result, err := s.qr.GetSwitchContinueOutcome(ctx, gen.GetSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -6318,6 +6319,7 @@ func (s *Store) GetSwitchContinueOutcome(ctx context.Context, conversationID, ke
 	return result, err
 }
 
+// SaveSwitchContinueOutcome records a switch that produced no continuation message.
 func (s *Store) SaveSwitchContinueOutcome(ctx context.Context, conversationID, key, result string) error {
 	return s.qw.SaveSwitchContinueOutcome(ctx, gen.SaveSwitchContinueOutcomeParams{ConversationID: conversationID, IdempotencyKey: key, ResultJson: result})
 }
