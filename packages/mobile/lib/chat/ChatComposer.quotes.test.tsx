@@ -55,6 +55,7 @@ vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullReques
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
 import { ChatComposer } from "./ChatComposer";
+import { forgetCloudAccountCaches } from "../cloud/accountCaches";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { cloudDraftKey, keepUnansweredSend, readUnansweredSend } from "../cloud/unansweredSend";
 import { updateComposerAttachments } from "./composerAttachments";
@@ -527,4 +528,19 @@ it("forgets a Cloud send without an answer once its draft is cleared by hand", a
 	await attach([]);
 	await act(async () => { loaded(null); });
 	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+});
+
+it("gives a failed Cloud send's text back, but not to another account", async () => {
+	for (const switched of [false, true]) {
+		const p = props();
+		let fail!: (cause: Error) => void;
+		p.onSend = vi.fn(() => new Promise<string>((_, reject) => { fail = reject; }));
+		await act(async () => { renderer = create(<ChatComposer {...p} machine={CLOUD_HOST_ID} sessionId="cloud.s2" cloud />); });
+		act(() => renderer.root.findByType(TextInput).props.onChangeText("private"));
+		await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+		if (switched) forgetCloudAccountCaches();
+		await act(async () => { fail(new Error("Couldn't reach Orchestrator Cloud.")); });
+		expect(renderer.root.findByType(TextInput).props.value).toBe(switched ? "" : "private");
+		act(() => renderer.unmount());
+	}
 });

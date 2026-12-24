@@ -81,7 +81,7 @@ import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
-import { forgetUnansweredSend } from "../cloud/unansweredSend";
+import { forgetUnansweredSend, watchAccount } from "../cloud/unansweredSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
@@ -707,6 +707,7 @@ function Composer({
 		// This send owns these attachments and no others: it can finish after the
 		// conversation was left and reopened, and the new composer may have added more.
 		const sentKey = attachmentKey;
+		const accountChanged = watchAccount();
 		const sent = new Set(attachments.map((item) => item.id));
 		// Dismissed on the tap, not after the send lands. Waiting for the request
 		// tied the keyboard's exit to the network, so it dropped whenever the
@@ -797,6 +798,8 @@ function Composer({
 						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
 					}).catch(() => {});
 				}
+			} else if (clearedAtSend && cloud && accountChanged()) {
+				// One account's words never go to the next one's field.
 			} else if (clearedAtSend && draftKey) {
 				// Unless something new was typed meanwhile; a composer opened since gets it instead.
 				// Only this send's entry: a composer opened since may have one in flight.
