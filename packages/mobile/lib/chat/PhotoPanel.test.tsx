@@ -223,6 +223,35 @@ describe("PhotoPanel", () => {
 		await next;
 	});
 
+	it("can be closed while a photo is still being read, and ignores the photo or failure that comes later", async () => {
+		const failure = new Error("iCloud");
+		for (const [leave, late] of [["photo-panel-back", read], ["photo-panel-outside", read], ["photo-panel-back", failure]] as const) {
+			let settle!: () => void;
+			fixtures.readLibraryPhoto.mockReturnValue(new Promise((resolve, reject) => { settle = () => (late === failure ? reject(late) : resolve(late)); }));
+			const measureButton = vi.fn(async () => PLUS);
+			act(() => { renderer = create(<AttachPanelHost />); });
+			handPanelOrigin(cardOrigin(measureButton));
+			let chosen!: ReturnType<typeof openPhotoPanel>;
+			await act(async () => { chosen = openPhotoPanel({ base64: true }); });
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				await act(async () => { cells()[0].props.onPress(); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+			} finally {
+				vi.useRealTimers();
+			}
+			expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Reading photo").length).toBeGreaterThan(0);
+			await act(async () => { byTestId(leave).props.onPress(); });
+			await act(async () => { settle(); });
+			await settled();
+			await expect(chosen).resolves.toBeNull();
+			expect(shown()).toBe(false);
+			expect(measureButton).toHaveBeenCalledOnce();
+			expect(isExpectingPhoto()).toBe(false);
+			act(() => renderer?.unmount());
+		}
+	});
+
 	it("attaches a photo in one tap and flies it into its tile in the composer", async () => {
 		const measureButton = vi.fn(async () => PLUS);
 		act(() => { renderer = create(<AttachPanelHost />); });

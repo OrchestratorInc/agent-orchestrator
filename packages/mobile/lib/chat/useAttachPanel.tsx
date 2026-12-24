@@ -116,6 +116,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	const fly = useSharedValue(0);
 	const flightAlpha = useSharedValue(1);
 	const held = useRef(false);
+	const waiting = useRef(false);
 	const landing = useRef(false);
 	// A capture or photo read can finish after the panel is gone: it must not
 	// start a landing then, or end the one a later panel has started.
@@ -185,12 +186,22 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		alpha.value = withDelay(PANEL_CLOSE_MS * 0.7, withTiming(0, { duration: PANEL_CLOSE_MS * 0.3 }));
 	}, [alpha, content, fromColor, morph, origin, reduceMotion, retarget, scale, tint, toColor]);
 
-	/** Closes the panel, unless it is already closing or held on a photo. */
-	const finish = useCallback(async (settle: () => void) => {
-		if (closing.value) return;
+	const stopWaiting = useCallback(() => {
+		const was = waiting.current;
+		waiting.current = false;
+		return was;
+	}, []);
+
+	const startClosing = useCallback(() => {
+		if (!stopWaiting() && closing.value) return false;
 		closing.value = true;
-		await leave(settle);
-	}, [closing, leave]);
+		return true;
+	}, [closing, stopWaiting]);
+
+	/** Closes the panel, unless it is already closing or handing over a photo that is ready. */
+	const finish = useCallback(async (settle: () => void) => {
+		if (startClosing()) await leave(settle);
+	}, [leave, startClosing]);
 
 	const close = useCallback(() => void finish(() => request.resolve(null)), [finish, request]);
 
@@ -200,8 +211,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	 * its rows fading in. With no menu to go back to it closes into the plus.
 	 */
 	const returnToMenu = useCallback(async () => {
-		if (closing.value) return;
-		closing.value = true;
+		if (!startClosing()) return;
 		const menu = origin ? await origin.backToMenu().catch(() => null) : null;
 		if (!menu) {
 			void leave(() => request.resolve(null));
@@ -226,7 +236,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		content.value = withTiming(0, { duration: CONTENT_OUT_MS, easing: STANDARD });
 		tint.value = withDelay(CONTENT_OUT_MS / 2, withTiming(1, { duration: TINT_MS, easing: STANDARD }));
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
-	}, [alpha, closing, content, fromColor, leave, morph, origin, reduceMotion, request, retarget, tint, toColor]);
+	}, [alpha, content, fromColor, leave, morph, origin, reduceMotion, request, retarget, startClosing, tint, toColor]);
 
 	// Android's back goes back a step, to the menu, as the panel's own Back does.
 	useEffect(() => {
@@ -256,6 +266,13 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		setStill({ uri, box, picture: known ? coverFrame(box, known) : null });
 		return true;
 	}, [closing, controlsAlpha, from, morph, to]);
+
+	/** Holds a photo that is still being read: the panel can be closed until stopWaiting, which is false if it was. */
+	const holdWhileRead = useCallback((uri: string, size: PhotoSize) => {
+		if (!hold(uri, size)) return false;
+		waiting.current = true;
+		return true;
+	}, [hold]);
 
 	/** Waits until the photo being handed over is drawn, or `timeoutMs` at most. */
 	const stillDrawn = useCallback((timeoutMs: number) => new Promise<void>((resolve) => {
@@ -435,6 +452,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		};
 	});
 	const controlsStyle = useAnimatedStyle(() => ({ opacity: controlsAlpha.value }));
+	const stillControlsStyle = useAnimatedStyle(() => ({ opacity: content.value * alpha.value }));
 	// The photo over the panel follows the panel's own drag until it flies off
 	// to the tile. Only transforms, opacity and corners change on the way.
 	const stillStyle = useAnimatedStyle(() => {
@@ -499,13 +517,15 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		finish,
 		close,
 		returnToMenu,
-		hold,
+		holdWhileRead,
+		stopWaiting,
 		letGo,
 		land,
 		drag,
 		panelStyle,
 		contentStyle,
 		controlsStyle,
+		stillControlsStyle,
 		still,
 		stillStyle,
 		outerClipStyle,

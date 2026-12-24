@@ -30,11 +30,12 @@ const DISC_SIZE = touchTarget;
  * It opens and closes as the camera does (see ./useAttachPanel), but it is
  * not dragged away: a swipe down the grid only scrolls it, so reaching the top
  * of the grid never closes the panel by accident. Back returns to the attach
- * menu and a tap outside closes it. iOS only (see ./pickPhotos).
+ * menu and a tap outside closes it, also while a chosen photo is still being
+ * read (one only in iCloud can take a while). iOS only (see ./pickPhotos).
  */
 export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 	const panel = useAttachPanel(request);
-	const { frame, closing, close, finish, hold, letGo, land } = panel;
+	const { frame, closing, close, finish, holdWhileRead, stopWaiting, letGo, land } = panel;
 	const [photos, setPhotos] = useState<LibraryPhoto[] | null>(null);
 	const next = useRef<string | null>(null);
 	const loading = useRef(false);
@@ -63,23 +64,29 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 	};
 
 	const choose = async (photo: LibraryPhoto) => {
-		if (!hold(photo.uri, photo)) return;
+		if (!holdWhileRead(photo.uri, photo)) return;
 		haptics.tap();
 		const working = setTimeout(() => setReading(true), READING_SHOWN_AFTER_MS);
 		try {
 			const read = await readLibraryPhoto(photo, { base64: request.base64 });
-			clearTimeout(working);
-			setReading(false);
-			void land(read);
+			if (stopWaiting()) void land(read);
 		} catch {
+			if (stopWaiting()) letGo(() => request.reject(new AoError("PHOTO_READ_FAILED", PHOTO_READ_FAILED)));
+		} finally {
 			clearTimeout(working);
 			setReading(false);
-			letGo(() => request.reject(new AoError("PHOTO_READ_FAILED", PHOTO_READ_FAILED)));
 		}
 	};
 	const browse = () => {
 		if (!closing.value) void finish(() => request.browse());
 	};
+
+	const back = (
+		<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-back">
+			<ControlGlass radius={DISC_SIZE / 2} />
+			<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
+		</Pressable>
+	);
 
 	return (
 		<View style={StyleSheet.absoluteFill} onLayout={panel.onLayout} accessibilityViewIsModal onAccessibilityEscape={() => void panel.returnToMenu()}>
@@ -123,10 +130,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						</View>
 					) : null}
 					<Animated.View style={[styles.controls, { bottom: panel.footGap }, panel.controlsStyle]} pointerEvents="box-none">
-						<Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => void panel.returnToMenu()} hitSlop={space.xs} style={({ pressed }) => [styles.disc, pressed && styles.pressed]} testID="photo-panel-back">
-							<ControlGlass radius={DISC_SIZE / 2} />
-							<AppSymbol name="back" size={iconSize.lg} color={onCamera.controlMark} />
-						</Pressable>
+						{reading ? <View style={styles.disc} /> : back}
 						<Pressable accessibilityRole="button" accessibilityLabel="All Photos" onPress={browse} hitSlop={space.xs} style={({ pressed }) => [styles.pill, pressed && styles.pressed]} testID="photo-panel-all">
 							<ControlGlass radius={DISC_SIZE / 2} />
 							<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.pillText}>All Photos</Text>
@@ -141,6 +145,11 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 					</View>
 				) : null}
 			</PanelStill>
+			{reading && panel.still ? (
+				<Animated.View style={[styles.overStill, { left: panel.still.box.x, top: panel.still.box.y, width: panel.still.box.width, height: panel.still.box.height }, panel.stillControlsStyle]} pointerEvents="box-none">
+					<View style={[styles.controls, { bottom: panel.footGap }]} pointerEvents="box-none">{back}</View>
+				</Animated.View>
+			) : null}
 		</View>
 	);
 }
@@ -170,6 +179,7 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "space-between",
 	},
+	overStill: { position: "absolute" },
 	disc: {
 		width: DISC_SIZE,
 		height: DISC_SIZE,
